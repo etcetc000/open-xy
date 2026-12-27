@@ -67,7 +67,7 @@ def calls(table, wrapper, service, linked):
 
 
 def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-           loadable=False):
+           loadable=False, l2=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (MachineRecord.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -83,6 +83,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     kit_absent (null) when the selection leaves the extension out.
     extensions: the build links the extension runtime, which takes the built-in
     extensions first, so hooks can read what they supply (ExtensionParts).
+    l2: prepare spare banks on both boards before registration. A kit with the loader off uses kit_absent.
     loadable: the build has run-time loadable synths (loadable.cpp.in). The menu, the
     owned-page check and the preset check then also ask its slots; the step-lock calls
     every build links also reach its loader, "loaded" with each deserialized project and
@@ -91,6 +92,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     declarations, screens = [], []
     kept = 'u32 sdk_project_kept(void*) { return 0; }'
     load = []
+    if l2:
+        declarations.append('void sdk_l2_startup() __asm__("sdk_l2_startup");')
     if checkpoint:
         declarations.append('void sdk_checkpoint_discard() __asm__("sdk_checkpoint_discard");')
         load.append('sdk_checkpoint_discard();')
@@ -160,7 +163,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                  LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n',
                  LOADER_WAITING='    if (const int waits = sdk_loader_waiting(engine)) return waits;\n')
     values = dict(DECLARATIONS='\n'.join(declarations), AUX_STARTUP='\n'.join(screens),
-                  EXTENSIONS='    sdk_extensions_built_in();\n' if extensions else '',
+                  EXTENSIONS=('    sdk_l2_startup();\n' if l2 else '') +
+                             ('    sdk_extensions_built_in();\n' if extensions else ''),
                   ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,
                   **{key: text if loadable else '' for key, text in hooks.items()})
     source = (ROOT / TEMPLATE).read_text(encoding='utf-8')
@@ -172,8 +176,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
 
 
 def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-             loadable=False):
+             loadable=False, l2=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, loadable),
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, loadable, l2),
                            encoding='utf-8', newline='\n')
     return destination

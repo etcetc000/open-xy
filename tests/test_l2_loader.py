@@ -586,9 +586,9 @@ class Profile(unittest.TestCase):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
         self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True})
         self.assertEqual(registry['l2_wide'], {'build': True, 'switch': True})
-        self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide'))
+        self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide', 'l2_data'))
         cpu = document(ROOT / 'extensions/cpu/extension.json')
-        self.assertTrue({'l2_loader', 'l2_wide'} <= set(cpu['capabilities']))
+        self.assertTrue({'l2_loader', 'l2_wide', 'l2_data'} <= set(cpu['capabilities']))
         self.assertNotIn('settings', cpu)
         # Declared, it turns its service on.
         e = extensions.extension_at(ROOT / 'extensions/cpu')

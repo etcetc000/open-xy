@@ -92,12 +92,9 @@ ARENA = ((ARENA_START, ARENA_END),)
 # only after its own check on that board (L2Loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
-# With l2_data, the fixed split of the spare L2 (docs/cpu-capabilities.md#l2_data): code gets 256 KiB in all, less
-# 1 KiB so the boundary sits on an 8 KB cache way: the arena's 63 KiB and the wide page's first 192 KiB,
-# WIDE_START..CODE_END. The rest of the wide page and the l2_data pages above it are one data range,
-# CODE_END..DATA_END (576 KiB). The page mapping is unchanged (WIDE_END): only the loader's code range ends lower.
-# Without l2_data the wide range is the whole page, as before (the builder's kits never carry l2_data).
-CODE_END = 0x08070000
+# The 63 KiB arena and full 256 KiB wide page stay available for code with both switches.
+# Send buffers share only the two pages above that range.
+CODE_END = WIDE_END
 # A build's loader range: False (the arena alone), True (l2_wide: the whole wide page), DATA (l2_wide with l2_data:
 # the wide page up to CODE_END). Every function below that takes `wide` takes one of these.
 DATA = 'l2_data'

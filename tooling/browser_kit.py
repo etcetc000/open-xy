@@ -281,19 +281,22 @@ def loader_objects(package, tools, compiler, profile, machines, objects, object_
         return None, {}
     switch_units = {}
     with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
-        units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
-                                               machines, native.package_version(package),
-                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir,
-                                               graphics_dir=graphics_dir)
-    # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
-    # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
-    # linkKit). Also written under objects/switch-units/l2_wide/.
-    for name, data in wide.items():
-        destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
-        switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
-            dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+        units, l2, plain, switches = native.l2_loader_kit(
+            package, Path(scratch) / 'analysis', tools, compiler, profile, machines, native.package_version(package),
+            wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir, graphics_dir=graphics_dir)
+    # Each switch replaces its default objects in place when selected (core.mjs linkModule).
+    for service, variants in switches.items():
+        for name, data in variants.items():
+            destination = child(object_dir / 'switch-units', service + '/' + name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            switch_units.setdefault(service, []).append(
+                dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    for entry in objects:
+        if entry['name'] in plain:
+            data = plain[entry['name']]
+            child(object_dir, entry['name']).write_bytes(data)
+            entry.update(bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data))
     # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
     # the kit carries the ones built as above instead, where a package with it off would put them.
     objects[:] = [o for o in objects if o['name'] not in units]
@@ -352,7 +355,7 @@ def loader_position(objects):
 
 def refuse_adapter_capabilities(extensions_):
     """A browser kit's objects are compiled once for every selection, so it cannot carry a capability
-    that changes every machine's generated code (extensions.adapter_capabilities: idle, l2_data). Every other
+    that changes every machine's generated code (extensions.adapter_capabilities: idle). Every other
     capability it carries: image edits, and SDK units it links with the capability
     (docs/builder.md#capabilities)."""
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
@@ -547,9 +550,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             genericPage=generic.decode('utf-8'),
             genericPageSha256=sha(generic),
             capabilities=list(xymod.CAPABILITIES),
-            exports=[dict(name=name, symbol=symbol,
-                          **({'service': xymod.EXPORTS['services'][name], 'absent': loader_source.absent_symbol(name)}
-                             if name in xymod.EXPORTS['services'] else {}))
+            exports=[loader_source.export_binding(name, symbol)
                      for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
     if packages_dir is not None:

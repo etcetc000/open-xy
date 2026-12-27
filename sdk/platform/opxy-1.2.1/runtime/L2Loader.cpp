@@ -49,6 +49,7 @@ using ll::u32;
 using ll::u16;
 
 extern "C" {
+void sdk_l2_startup() __asm__("sdk_l2_startup");
 void sdk_l2_request(u32 track, u32 number, u32 from) __asm__("sdk_l2_request");
 /// @param unused Required by the stock worker callback ABI. No payload is read.
 void sdk_l2_job(void* unused) __asm__("sdk_l2_job");
@@ -80,6 +81,7 @@ extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated 
 #ifdef OPXY_L2_DATA
 extern const ll::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");   // generated (tooling/native.py l2_data_unit)
 int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) __asm__("sdk_l2_data_buffer");
+int* sdk_l2_file_buffer(u32 track, u32 bytes) __asm__("sdk_l2_file_buffer");
 u32 sdk_l2_data_borrow(u32 bytes, u32* status) __asm__("sdk_l2_data_borrow");
 void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
 // The last borrow's status, address and bytes, for the benchmark's report (Benchmark.cpp callback_report).
@@ -315,6 +317,13 @@ bool effect_alive(u32 track, u32 number) {
 }
 // Stock's words: the effect is the send's object (built).
 bool effect_built(u32 track, u32 number) { return word(kCurrent + 4 * track) == number; }
+/// @brief First word of the send's live object, as in SendFx.cpp. Only tracks 14 and 15.
+u32 file_owner(u32 track) {
+    const u32 object = word(0x11b01d88 + 4 * track);
+    return object ? word(object) : 0;
+}
+/// @brief A fading effect still owns its buffer until stock replaces the object.
+bool file_alive(u32 track, u32 owner) { return file_owner(track) == owner; }
 // A leaving region is freed after a block flag change, or this many cycles (8 blocks), without its effect.
 const u32 kSettle = 8 * 580352;
 #endif
@@ -390,6 +399,44 @@ void run(bool sync) {
 }
 }
 
+/// @brief Recover spare L2 after a warm reset, once per processor before any machine registers.
+/// Never called from audio. First use still requires all mapping, bank status and alias checks.
+void sdk_l2_startup() {
+#ifdef OPXY_L2_WIDE
+    static bool attempted;
+    if (attempted || sdk_l2_state.wide) return;
+    attempted = true;
+    if ((word(kIdCode) & kFamilyMask) != kFamily || !mapped(kDcplbAddr, kDcplbData) ||
+        !mapped(kIcplbAddr, kIcplbData)) return;
+    bool upper = false;
+#ifdef OPXY_L2_DATA
+    upper = ll::data_split_ok(sdk_l2_table) && cached_page(ll::data::kUpper) &&
+            cached_page(ll::data::kUpper + 0x40000);
+#endif
+    // A software reset can clear even the two stock banks' status bits. Request only unused
+    // banks through L2CTL0_INIT. Never issue a memory read or write to a bank to initialize it.
+    const u32 banks = ll::startup_banks(word(kL2Istat), word(kL2Pctl), word(kL2Actl), upper);
+    if (banks) {
+        const u32 kL2Init = 0x20008024;
+        word(kL2Init) = banks;
+        __asm__ __volatile__("SSYNC;" : : : "memory");
+        // A missing bank must never stall boot, even if the cycle counter is stopped.
+        const u32 start = cycles();
+        for (u32 i = 0; i < 65536 && cycles() - start < 1600000; ++i)
+            if ((word(kL2Istat) & banks) == banks) break;
+    }
+#ifdef OPXY_L2_DATA
+    // A file effect can initialize before the first send selection or background tick. Validate
+    // the pool here, including on a cold boot. Leave a pending bank for the usual first-use check.
+    const u32 required = kWideBanks | kUpperBanks;
+    if (upper && (word(kL2Istat) & required) == required) {
+        Masked m;
+        data_check();
+    }
+#endif
+#endif
+}
+
 /// @brief Advance one bounded pass of the L2 loader state machine.
 /// @return KDone to finish, kAgain for immediate work or kWait for a block boundary.
 u32 sdk_l2_step() { return ll::step(sdk_l2_state, table(), platform); }
@@ -462,6 +509,19 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
 // effect whose number is `id`, else stock's per-send scratch (8d50e048), as an effect without the capability gets.
 int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) {
     if (const u32 at = ll::data_take(sdk_l2_state, track, reinterpret_cast<u32>(id))) return reinterpret_cast<int*>(at);
+    return opxy::platform::stock<int*(u32, u32)>(OPXY_STOCK(8d50e048))(track, bytes);
+}
+/// @brief File effects call the existing scratch export from init. No heap, clearing or bank probes here.
+/// @param track Send number.
+/// @param bytes Buffer size in bytes.
+/// @return The fixed pool region, or the original scratch result on a miss.
+int* sdk_l2_file_buffer(u32 track, u32 bytes) {
+    if ((track == 14 || track == 15) && opxy::platform::byte(kRole) == 0) {
+        Masked m;
+        const u32 at = ll::data_file_take(sdk_l2_state, track, file_owner(track), bytes);
+        if (at) return reinterpret_cast<int*>(at);
+        ++sdk_l2_state.data.count.scratch;
+    }
     return opxy::platform::stock<int*(u32, u32)>(OPXY_STOCK(8d50e048))(track, bytes);
 }
 u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
@@ -548,7 +608,7 @@ void sdk_l2_tick() {
     }
     {
         Masked m;
-        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);
+        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle, file_alive);
     }
 #endif
     if (post) post_job();

@@ -1203,6 +1203,11 @@ class Glue(unittest.TestCase):
                                     'trackControl': {'stateBytes': 6, 'stateAlignment': 4, 'aux': [12]}})
         self.assertEqual(packing.gui_requests(shared)[1:], [(xymod.CONTROL_STATE, 16 * 8, 4)])
         bare = loader_source.export_symbols(())
+        scratch = xymod.EXPORT_NAMES.index('stock_8d50e048')
+        self.assertEqual(bare[scratch], 'stock_8d50e048')
+        self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide'})[scratch], bare[scratch])
+        self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide', 'l2_data'})[scratch],
+                         'sdk_l2_file_buffer')
         self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
