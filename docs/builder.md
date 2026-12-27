@@ -406,7 +406,8 @@ selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables; see [memory and limits](rules.md#memory-and-limits). The builder shows no running total: it refuses a
 selection that does not fit and says why. CPU headroom is not measured.
 
-The builder selects **Use shared RAM (220 MiB)** by default for new selections on OS 1.2.1.
+The memory options are on the Extensions page. The builder selects **Use shared RAM (220 MiB)** by default for new
+selections on OS 1.2.1.
 Saved selections keep their memory setting. If a kit does not support shared RAM,
 the builder selects **Use 3.84 MiB for machines** when available. Otherwise it uses standard memory.
 
