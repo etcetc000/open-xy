@@ -30,7 +30,6 @@ void* player_state(void* object) { return static_cast<char*>(object)+0x800; }
 volatile PlayerInput* player_input(void* object) {
     return reinterpret_cast<volatile PlayerInput*>(static_cast<char*>(object)+0x800+player::state_bytes);
 }
-void release_root(void* object, u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
 void player_mute_gate(void*) {}

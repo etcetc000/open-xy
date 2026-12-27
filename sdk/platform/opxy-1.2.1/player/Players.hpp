@@ -265,10 +265,6 @@ void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param update Read-only update borrowed for this call.
 void update_plan(void* object, const opxy::player::v1::Update& update);
-/// @brief Stock's release of a root's chord, less the pitches another held root still sounds.
-/// @param object Borrowed object supplied by the current stock callback.
-/// @param root Note that owns the scheduled chord.
-void release_root(void* object, u32 root);
 // GUI snapshot of notes stock has emitted and still holds.
 void player_output(void* object, opxy::player::Display& display);
 // Track mute, on the sequencer right before stock's step: while the object's track is muted in

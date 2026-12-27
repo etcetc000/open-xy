@@ -25,6 +25,7 @@
 // likewise conditional.
 #include "player.cpp"
 #include "Players.hpp"
+#include "PlayerPlans.hpp"
 #include "Stock.hpp"
 extern "C" {
 const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
@@ -295,8 +296,10 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
 static void release(void* object, u32 note) {
     OPXY_PLAYER_WRITING(object);
-    if (!@NAMESPACE@::release(state(object), note))
-        opxy::platform::release_root(object, note);
+    if (!@NAMESPACE@::release(state(object), note)) {
+        opxy::platform::player_keep_shared_at(object, note);   // inline: a loaded player imports only the export table
+        opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+    }
     apply_updates(object);
 }
 #if OPXY_PLAYER_LOOP

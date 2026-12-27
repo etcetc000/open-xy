@@ -260,7 +260,7 @@ void player_base_controls(void* object, void* into) {
 /// @brief Stock's release of a root's chord, less the pitches another held root still sounds.
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param root Note that owns the scheduled chord.
-void release_root(void* object, u32 root) {
+static void release_root(void* object, u32 root) {
     player_keep_shared_at(object, root);
     stock<void(void*, u32)>(kMaestroRelease)(object, root);
 }
