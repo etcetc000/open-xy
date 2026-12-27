@@ -24,6 +24,8 @@ const BACK = 'To go back to the official OS, switch on while holding ▶, turn k
 const after = ({startup}) => startup === 'opxy-121' ? AGAIN : AGAIN + ' ' + BACK;
 // An install cut by a pulled cable goes on by itself when the same OP–XY is back within this time; later it asks.
 const RESUME_MS = 120_000;
+// Open-XY starts by itself this long after an install that left nothing to decide.
+const START_MS = 5_000;
 // The protocol minor (1.x) the page needs: delete marks for any firmware, as removeOlder sets them (XY Forever's
 // docs/protocol/cmd-config.md: since 1.49).
 const NEEDS_MINOR = 49;
@@ -439,7 +441,9 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       try { storage.setItem(KEEP_KEY, JSON.stringify(keep)); } catch {}
     }
     const starts = device.library.find(entry => entry.id === device.startup), when = 'when you switch your OP–XY on';
-    show('installed', {found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
+    // The button stays the only way where there is something to act on, or where another firmware is set to start.
+    const itself = starts?.id === device.openXy.id && !kept.length && (removed || !older.length);
+    show('installed', {...(itself && {detail: 'Open-XY starts in a few seconds. ' + after(device)}), found: [...contents(builder.summary()), ...(!starts ? [] : [starts.id === device.openXy.id ? `Starts ${when}` : `${client.firmwareName(starts)} starts ${when}`]),
         ...projects.map(name => `Your open project is in your project list as “${name}”`)],
       notes: [
         // With another firmware set to start, the page's Start boots Open-XY once: XY Forever then deletes the old one only
@@ -448,7 +452,9 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
         ...(removed ? [] : older.map(({called}) => `Your ${called} couldn’t be removed. Install again to retry.`)),
         ...kept.map(({id, why}) => `Your ${older.find(other => other.id === id).called} stays: the project open in it couldn’t be saved to your project list (${why}). Free some space, or save it as a project in the old one, then untick its Keep box to remove it.`),
       ],
-      buttons: [['Start Open-XY', startIt], ['Change something else', builder.next]]});
+      buttons: [['Start Open-XY', startIt], ['Change something else', () => { ticket++; return builder.next(); }]]});
+    const mine = ticket;
+    if (itself) later(() => { if (mine === ticket && state === 'installed' && step === 4) return startIt(); }, START_MS);
   }
 
   async function read(mine) {
@@ -563,14 +569,14 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
   async function startIt() {
     if (busy || !connection) return;
     busy = true;
-    const mine = ++ticket;
+    const mine = ++ticket, {found, notes} = shown[1];  // what the install said stays readable
     try {
       await writes('starting', () => {
         show('starting'); progress('Getting it ready');
         return startOpenXy(client, connection, device, share => mine === ticket && progress('Getting it ready', share));
       });
       if (mine !== ticket) return;
-      connection = null; show('started');
+      connection = null; show('started', {found: found.filter(line => !line.startsWith('Starts when ')), notes});
     } catch (error) {
       if (mine !== ticket) return;
       if (errorState(client, error, true) === 'lost') { drop(); return show('lost'); }
@@ -700,8 +706,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
       } else if (INSTALL.has(state)) show('idle');
       if (['idle', 'back'].includes(state)) connect(false);
     },
-    // Another step is shown: an install waiting for the cable is no longer wanted.
-    leave() { if (!busy) wanted = false; },
+    // Another step is shown: an install waiting for the cable is no longer wanted, nor Open-XY's start after one.
+    leave() { if (!busy) { wanted = false; if (state === 'installed') ticket++; } },
     install() { wanted = true; return connect(true); },
     // The address left #connect: the port is free for others again.
     stop() {

@@ -85,6 +85,8 @@ differs.
   or an Open-XY to replace whose content is in place with no OP-XY 1.2.1 in the library to switch to meanwhile.
 - The end says what starts when the OP–XY is switched on and, unless that is OP-XY 1.2.1 already, how to go back to it:
   switch on while holding ▶, turn knob 2 on the firmware row to OP-XY 1.2.1 and press m4 (XY Forever's menu).
+- Five seconds later Open-XY starts by itself. **Change something else** or opening another step stops that. It waits for
+  **Start Open-XY** where another firmware is set to start, or an older Open-XY couldn't be removed or its project saved.
 
 ### An older Open-XY
 
