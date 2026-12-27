@@ -477,8 +477,9 @@ static void startupCompleteJob(void*)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
-    // Only a registered owner can accept a snapshot request. Rows appear at activation.
-    if (sdk_audio_owner_count) {
+    // Only a registered owner can accept a snapshot request. Rows appear at activation; a tape
+    // machine has none here, but answers for its own key (TelemetryRegistry.cpp).
+    if (sdk_audio_owner_count || sdkTapeNumber()) {
         sdkTelemetryAudioService();
     }
     if (l2Enabled()) {

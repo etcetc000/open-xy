@@ -1045,6 +1045,8 @@ class Glue(unittest.TestCase):
         self.assertIn('giveBack(s);\n            s.reason = v;', compare)
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
+        # A page's updates are sent for a tape machine alone too: it has no row of its own to count.
+        self.assertIn('if (sdk_audio_owner_count || sdkTapeNumber()) sdkTelemetryAudioService();', tick)
         self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
