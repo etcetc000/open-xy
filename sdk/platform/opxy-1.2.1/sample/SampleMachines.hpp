@@ -56,6 +56,11 @@ extern opxy::u32 sdk_sample_machine_count __asm__("sdk_sample_machine_count");
 // The machine registered as `engine`, when its stock record and name are still
 // ours; null for stock, absent and conflicting registrations.
 const opxy::platform::SampleMachine* sdk_sample_machine(opxy::u32 engine) __asm__("sdk_sample_machine");
+/// @brief The stock engine a track's engine number plays as on the sampler pages.
+opxy::u32 sdk_sample_alias(opxy::u32 engine) __asm__("sdk_sample_alias");
+/// @brief Paste stock's copied pad onto a track's key.
+/// @return Nonzero when something was pasted.
+opxy::u32 sdk_sample_pad_paste(opxy::u32 track, opxy::u32 key) __asm__("sdk_sample_pad_paste");
 // Each track's keyboard octave as last stored or looked up on the GUI
 // (DrumControlsStock.cpp); audio maps drum notes with it instead of calling
 // GUI project getters.

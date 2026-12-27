@@ -119,6 +119,12 @@ int sdkLoaderRegisterEngine(const Record* record)
     offered_record = const_cast<Record*>(record);
     return 1;
 }
+/// The same for a tape machine's calls: activateMachine passes them on.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client)
+{
+    offered_tape = client;
+}
 /// The same for an effect's record.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderRegisterEffect(const Record* record)

@@ -13,7 +13,11 @@ using opxy::i32;
 using opxy::u32;
 
 extern "C" {
-u32 sdk_track_stage(u32 track, i32* sum, u32 voices) __asm__("sdk_track_stage");
+u32 sdk_track_stage(u32 track, i32* sum, u32 voices, const unsigned char* frame) __asm__("sdk_track_stage");
+// the tape's (tape/TapeHost.cpp; kit_absent, doing nothing, in a build without the tape): its
+// playback into its machine's track before that track's stage, and every track's sum after it, for a take.
+u32 sdk_tape_stage_play(u32 track, i32* sum, u32 engine) __asm__("sdk_tape_stage_play");
+void sdk_tape_stage_track(u32 track, i32* sum, const unsigned char* frame) __asm__("sdk_tape_stage_track");
 }
 
 namespace {
@@ -29,10 +33,17 @@ const u32 kAudioEngines = 0x11b01d48;
 /// @param sum Borrowed sum for this call.
 /// @param voices Number of simultaneous notes contributing to the block.
 /// @return Value of `voices` on completion.
-u32 sdk_track_stage(u32 track, i32* sum, u32 voices) {
+u32 sdk_track_stage(u32 track, i32* sum, u32 voices, const unsigned char* frame) {
     if (track >= stage::kTracks) return voices;
-    return stage::block(tracks[track], sdk_track_stages, sdk_track_stage_count, track,
-                        opxy::platform::word(kAudioEngines + track * 4), sum, stage::words(track), voices);
+    const u32 engine = opxy::platform::word(kAudioEngines + track * 4);
+    // The tape first, on its own track, so the stage's silence check (stage::block) hears it.
+    // A newly selected Tape can still have the previous voice ID. Run
+    // Tape's always-awake stage in that case so the mixer counts its audio.
+    const u32 tape = sdk_tape_stage_play(track, sum, engine);
+    const u32 count = stage::block(tracks[track], sdk_track_stages, sdk_track_stage_count, track, tape ? tape : engine, sum,
+                                   stage::words(track), voices);
+    sdk_tape_stage_track(track, sum, frame);
+    return count;
 }
 
 void sdk_track_stages_changed() { stage::look_again(tracks, stage::kTracks); }

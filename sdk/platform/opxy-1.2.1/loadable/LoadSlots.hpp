@@ -148,6 +148,8 @@ struct Slot {
     /// The stock record inside its part, given the slot's numbers, name and factory when its rows
     /// appear (showRows).
     Record* own;
+    /// A tape machine's calls, in its part, which then never leaves memory once active; else null.
+    const opxy::platform::TapeClient* tape;
     /// The factory its own record came with, which the slot's factory calls while it is active.
     Factory ownFactory;
     /// The page its own record came with: one of stock's for a machine without a screen of its own.

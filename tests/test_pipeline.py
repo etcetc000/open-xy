@@ -128,6 +128,10 @@ class Services(unittest.TestCase):
         self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive'})
         self.assertEqual(active_services(profile, ['synth', 'deviceIdentity']), {'device_identity', 'parameter_receive'})
         self.assertEqual(active_services(profile, ['effect', 'romFloat']), {'effect_slot', 'rom_float'})
+        # The tape: its own units, the master bus's shared handler and receiver, and the telemetry wire for its status.
+        # A lift pastes through the sample hooks' held-pad paste (TapeLift.cpp), so a tape build has those too.
+        self.assertEqual(active_services(profile, ['synth', 'trackControl', 'auxTrack', 'tape']),
+                         {'control', 'aux', 'aux_menu', 'tape', 'master_bus', 'parameter_receive', 'telemetry', 'audio_tick', 'samples'})
         # A drumline_page extension uses the drum hooks it extends and its own.
         self.assertEqual(active_services(profile, ['synth', 'drumline_page']),
                          {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline', 'step_pass'})

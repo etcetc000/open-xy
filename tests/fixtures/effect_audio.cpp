@@ -36,6 +36,8 @@ u32 host_link_number(const char* symbol) {
 NativeBank<2, 2, true> synth_audio;
 extern "C" wire::Bank* probesynth_audio_bank(u32 track) __asm__("probesynth_audio_bank");
 extern "C" wire::Bank* probesynth_audio_bank(u32 track) { return synth_audio.resolve(track); }
+// The tape's telemetry owner: a build without a tape has none (kit_absent on the device).
+extern "C" const opxy::platform::telemetry::Owner* sdk_tape_owner() { return nullptr; }
 u32 enter() { return 0; }
 void leave(u32) {}
 wire::Bank* construct_bank(void* storage, volatile u32* words, u32 count, u32 mode, bool reset, u32 prefix) {

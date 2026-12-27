@@ -51,6 +51,9 @@ void activateMachine(Slot& s)
     }
     setPage(s, s.ownPage);
     showRows(s);
+    if (s.tape) { // its code stays from here on (leaves, followUse)
+        sdk_tape_attach(s.tape);
+    }
     opxy::platform::barrier();
     s.running = true;
     if (!s.made->sample) {

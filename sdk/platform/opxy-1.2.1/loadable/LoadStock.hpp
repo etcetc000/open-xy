@@ -6,6 +6,7 @@
 
 #include <opxy/parameters/Caption.hpp>
 
+#include "../tape/TapeHost.hpp"
 #include "../display/Screen.hpp"
 #include "../player/Players.hpp"
 #include "../runtime/L2Loader.hpp"
@@ -248,6 +249,9 @@ extern opxy::screen::Base* stock_screen_slots[] __asm__("__stock_screen_slots");
 /// @return 1.
 int sdkLoaderRegisterEngine(const opxy::platform::Record* record) __asm__(
     "sdk_loader_register_engine");
+/// The same for a tape machine's calls (tape/TapeHost.hpp), which it hands over as it registers.
+/// @param client The calls.
+void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client) __asm__("sdk_loader_tape_attach");
 /// Stock's effect records, 48 bytes each, by effect number.
 /// @return The first record.
 extern char stock_effect_records[] __asm__("__stock_effect_records");

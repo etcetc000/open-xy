@@ -130,12 +130,16 @@ class TrackCall(unittest.TestCase):
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
         # The engine's R0..R2 are kept in callee-saved registers across the reset and passed
         # to the loop; the loop's count (R0) goes to the stage as its third argument.
-        self.assertIn('    [--SP] = RETS;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
+        self.assertIn('    [--SP] = RETS;\n    [--SP] = (R7:5);\n    SP += -16;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
         self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n.Lvoice:\n    P0.H', body)
-        # With no stage in the table (a loader base) the loop's count goes straight back.
-        self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n'
-                      '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 12;\n'
-                      '    (R7:5) = [SP++];\n    RETS = [SP++];\n    RTS;\n', body)
+        # With no stage in the table (a loader base) the loop's count goes straight back, unless a tape machine is
+        # there (the build's tape service defines OPXY_TAPE_HOST): it takes the stage's calls without a stage row.
+        tape = re.search(r'\.ifdef OPXY_TAPE_HOST\n(.*?)\.endif\n', body, re.DOTALL)
+        self.assertIn('    P0.H = sdk_tape_client; P0.L = sdk_tape_client;\n    R2 = [P0];\n    R1 = R1 | R2;\n', tape[1])
+        plain = re.sub(r'    /\*.*?\*/\n', '', body.replace(tape[0], ''), flags=re.DOTALL)
+        self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n    [SP + 12] = FP;\n'
+                      '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 16;\n'
+                      '    (R7:5) = [SP++];\n    RETS = [SP++];\n    RTS;\n', plain)
 
     def test_the_track_call_is_used_by_every_user_of_its_services(self):
         services = config()['services']
@@ -267,7 +271,8 @@ class Plan(unittest.TestCase):
                           'player_project': native.PLAYER_PROJECT_FALLBACKS,
                           'extensions': {'sdk_extensions_master': 'kit_absent'},
                           'players': {native.PLAYER_MACHINE: 'kit_absent'},
-                          'loadable': dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent')})
+                          'loadable': dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent'),
+                          'tape': {'sdk_tape_stage_play': 'kit_absent', 'sdk_tape_stage_track': 'kit_absent'}})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 

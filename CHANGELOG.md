@@ -2,6 +2,11 @@
 
 ## 0.9 beta
 
+- Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
+  transport keys and the encoders' presses.
+- Interface 1.3: a base can load a tape machine from its file, one that plays through the mixer, records tracks and the
+  master, and pastes onto samplers. It stays in memory until the restart. Files that use none of this load where they did.
+
 - Show machines that come as files by their names again, not their IDs, and so in the order they had.
 - Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
 - The installer always opens at the first screen, also in a browser that has connected before, and Connect has

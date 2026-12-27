@@ -272,7 +272,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes', 'pageKeys')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -711,6 +711,7 @@ def validate_synth_resources(resources):
         require(type(control.get('unique', False)) is bool, 'Track control unique must be true or false')
         require(type(control.get('sharedLfo', False)) is bool, 'Track control sharedLfo must be true or false')
         require(type(control.get('inputNotes', False)) is bool, 'Track control inputNotes must be true or false')
+        require(type(control.get('pageKeys', False)) is bool, 'Track control pageKeys must be true or false')
         require('savedBytes' not in control or control.get('unique') is True,
                 'A track control machine that keeps data with projects must be unique')
         # Track control runs on aux tracks only, so a machine that steers other

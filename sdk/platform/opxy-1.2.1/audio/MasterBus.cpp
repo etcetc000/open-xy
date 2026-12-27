@@ -45,6 +45,11 @@ void sdk_studio_master(i32* left, i32* right) __asm__("sdk_studio_master");
 /// @param value Source value in the caller's representation.
 /// @return Whether the Studio receiver handled this message.
 u32 sdk_studio_receive(u32 id, i32 value) __asm__("sdk_studio_receive");
+// The tape's (tape/TapeHost.cpp): its record source's tap on the mix before the master processing, its record tap and
+// playback, and its global parameters.
+void sdk_tape_source(i32* left, i32* right) __asm__("sdk_tape_source");
+void sdk_tape_master(i32* left, i32* right) __asm__("sdk_tape_master");
+u32 sdk_tape_receive(u32 id, i32 value) __asm__("sdk_tape_receive");
 /// @brief Resolve kit absent for master-bus processing.
 /// @return Kit absent in the representation used by master-bus processing.
 int kit_absent() __asm__("kit_absent");
@@ -76,9 +81,13 @@ bool processor_linked() {
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param left,right Independent channel state retained across blocks.
 void sdk_master_process(void* object, i32* left, i32* right) {
+    // The tape's record source, when it records the mix before the master processing.
+    sdk_tape_source(left, right);
     if (processor_linked()) sdk_processor_process(object, left, right);
     else stock_whole<void(void*, i32*, i32*), 0x11a02c10>()(object, left, right);
     sdk_studio_master(left, right);
+    // The tape records the bus as it is now, then adds its own tracks.
+    sdk_tape_master(left, right);
 }
 
 // 8d5b145e (after the device identity's receiver in a build with it): the player's numbers,
@@ -91,6 +100,7 @@ void sdk_master_process(void* object, i32* left, i32* right) {
 /// @param value Source value in the caller's representation.
 void sdk_master_receive(u32 base, u32 id, i32 value) {
     if (sdk_studio_receive(id, value)) return;
+    if (sdk_tape_receive(id, value)) return;
     if (processor_linked()) sdk_processor_receive(base, id, value);
     else stock<void(u32, u32, i32)>(kStockSet)(base, id, value);
 }

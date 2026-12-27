@@ -292,6 +292,8 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
+/// The calls it handed over, a tape machine alone (sdkLoaderTapeAttach).
+const opxy::platform::TapeClient* offered_tape;
 // A part's record, and each table the base reads that the record points to, grows only at its end,
 // with a new minor version of the interface; a file that states an older one has the shorter one. The
 // base reads a copy as long as its own, the fields the file is too old for zero (placedTable). When
@@ -610,6 +612,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return 13;
     }
     offered_record = nullptr;
+    offered_tape = nullptr;
     made->register_machine();
     Record* const own = offered_record;
     if (!own) {
@@ -617,6 +620,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     }
     s.made = made;
     s.own = own;
+    s.tape = offered_tape;
     s.ownFactory = function<Factory>(own->factory);
     s.ownPage = own->page;
     o.flag = own->flag;
