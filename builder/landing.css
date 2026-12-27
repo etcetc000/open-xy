@@ -4,7 +4,7 @@
 @font-face { font-family:"Open-XY Sans"; src:url("./InterDisplay-Thin.woff2") format("woff2"); font-weight:100 900; font-display:swap; }
 :root {
   color-scheme:dark;
-  --paper:#000; --panel:#151515; --ink:#eee; --muted:#999; --line:#3d3d3d;
+  --paper:#000; --panel:#151515; --ink:#eee; --muted:#c4c4c4; --line:#3d3d3d;
   --soft:#262626; --screen:#080808; --bar:#000;
   /* The eight greys of the OP–XY screen's header (sdk/browser/display.mjs headerSvg):
      the site header steps through them, and the block buttons take theirs from it. */
@@ -341,10 +341,9 @@ html:has(.machine-preview[open]) { overflow:hidden; }
   .site-footer { grid-template-columns:1fr; gap:22px; padding-bottom:28px; }
   .site-footer>a:last-child { grid-column:auto; }
 }
-/* Small text on a phone, held either way: a thin face at 12 to 14px in the desktop's grey is
-   too faint there, so it is larger and lighter, and a description shows in full. */
+/* Small text on a phone, held either way: a thin face at 12 to 14px is
+   too small there, so it is larger, and a description shows in full. */
 @media (max-width:700px), (max-height:500px) and (pointer:coarse) {
-  :root { --muted:#c4c4c4; }
   .hero-copy>p,.hero-touch-note,.machine-card p,.showcase-status,.browse button,.browse-sort,.browse-result,
   .install-intro p,.install-steps span,.install-action p,.player-status,.player-note>p { font-size:16px; }
   .browse .keyword-filters button,.player-hint,.player-note a,.player-toolbar { font-size:15px; }
