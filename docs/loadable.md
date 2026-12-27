@@ -306,7 +306,7 @@ stock fails later, when it allocates. The machines and extensions loaded at one 
 
 | Memory | Audio processor | GUI processor |
 | --- | --- | --- |
-| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.125 MiB (`budgets.GUI_BUDGET`) |
+| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 4.875 MiB (`budgets.GUI_BUDGET`) |
 | Full | 16 MiB (`budgets.FULL_BUDGET`) | 16 MiB |
 
 Development builds replace them all with `--loadable-heap-budget`. The audio processor's counts
@@ -382,7 +382,7 @@ So a slot's page has its artwork only while it shows, and a start spends none of
   Generic pages share one text cache, rebound on every artwork load.
   When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
   letter spacing and set up the page, as at a start. The log names each (`page slot= us=`).
-- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (384 KiB, more than any
+- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (640 KiB, more than any
   published mod's), or leaving the kernel's heap less than 64 KiB
   (`kKernelReserve`). Stock keeps the lowest its kernel's heap has been (`0x11800048`): with all 111 published mods
   enabled, it stayed at 198,320 bytes or more on both layouts while every synth, kit and sample engine showed its page

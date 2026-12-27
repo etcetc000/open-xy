@@ -33,7 +33,7 @@ HEAP_BUDGET_REASON = 28
 # under the stress routine, less a buffer (docs/loadable.md).
 # The loader keeps a mod's artwork only while its page shows (LoadGui.hpp showPage), so the budgets count none:
 # there is room for one at a time. A page over it would show the generic one, so it isn't packaged.
-ARTWORK_ROOM = 384 << 10
+ARTWORK_ROOM = 640 << 10
 GUI_BUDGET = 5_767_168 - ARTWORK_ROOM  # 5.5 MiB in all: leaves headroom for 8-track sample-heavy multisampler/drum projects (~12.3 MiB stock GUI peak of 18 MiB)
 # With full memory each processor's budget is this instead (kFullBudget): samples, the OS and loaded synths share
 # one heap there. The largest module a build accepts leaves that heap 128 MiB, less the OS's 21 MiB guarantee and

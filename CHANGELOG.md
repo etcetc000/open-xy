@@ -2,6 +2,10 @@
 
 ## 2.0 beta
 
+- Let the artwork of a machine file's page take up to 640 KiB on the device, from 384 KiB. Only the page that shows has
+  its artwork in memory. With standard memory the pages of the loaded machines get 256 KiB less for it. An Open-XY
+  before 2.0.2 shows the generic page for artwork over 384 KiB.
+
 - Keep an Open-XY whose update over USB is cut off. A cable pulled, or the OP–XY switched off, while the new one took the
   place of the old could lose both: the next Install erased them. Connect now finishes the change or puts the old one
   back ([XY Forever's client](docs/builder.md#xy-forever-client) from commit `8bcc432c`).
