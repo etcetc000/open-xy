@@ -48,6 +48,21 @@ class OutsideExports(ValueError):
     """A machine that builds, but whose part needs a routine the export table doesn't have: it can't be a file yet."""
 
 
+def referenced(data):
+    """The symbols an object's relocations name. GCC declares a helper that it then expands in place, which leaves an
+    undefined symbol that nothing refers to and no link resolves."""
+    headers = [h for _at, h in elf_sections(data)]
+    names = set()
+    for h in headers:
+        if h[1] == 4:
+            symtab = headers[h[6]]
+            strings = headers[symtab[6]][4]
+            for pos in range(h[4], h[4] + h[5], 12):
+                at = strings + struct.unpack_from('<I', data, symtab[4] + (struct.unpack_from('<I', data, pos + 4)[0] >> 8) * 16)[0]
+                names.add(data[at:data.index(b'\0', at)].decode('ascii'))
+    return names
+
+
 def check_imports(m, bodies, part='audio', numbers=()):
     """A part may import only the export table's routines, and its own `numbers`. It reaches stock through the base alone, so no file holds a
     stock address, and one file serves every base of its interface version."""
@@ -56,7 +71,7 @@ def check_imports(m, bodies, part='audio', numbers=()):
     for data in bodies:
         own, imports = symbols(data)
         defined |= own
-        wanted |= imports
+        wanted |= imports & referenced(data)
     outside = sorted(wanted - defined - set(EXPORT_NAMES) - set(numbers))
     if outside:
         raise OutsideExports(f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')

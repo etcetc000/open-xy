@@ -2,6 +2,9 @@
 
 ## 0.9 beta
 
+- Run a machine file's audio code from on-chip memory also where it divides 64-bit numbers, and package a machine whose
+  compiled code only names an arithmetic helper without calling it. Before, the first ran from slower memory and the
+  second could not be packaged.
 - Show machines that come as files by their names again, not their IDs, and so in the order they had.
 - Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
 - CPU enables the full 1 MiB L2 mapping on supported processors in native and browser builds.
