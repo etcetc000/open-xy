@@ -54,7 +54,7 @@ class SampleServices(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='sample-services-') as folder:
             binary = Path(folder) / (name + ('.exe' if os.name == 'nt' else ''))
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'drum_trigger'):
+            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'benchmark_loaded', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'drum_trigger'):
                 probe = replace(fixture('probesample'), id='probe', identity=dict(engine=46, page=7))
                 if name == 'sample_callbacks':
                     probe = replace(probe, definition=dict(probe.definition,
@@ -75,13 +75,13 @@ class SampleServices(unittest.TestCase):
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
                 elif name == 'keyboard_octaves':
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/KeyboardOctaves.cpp', Path(folder))
-                elif name in ('benchmark', 'benchmark_mix'):  # beside the host Stock.hpp, which its quoted include then finds
+                elif name in ('benchmark', 'benchmark_mix', 'benchmark_loaded'):  # beside the host Stock.hpp, which its quoted include then finds
                     for unit in ('Benchmark.cpp', 'BenchmarkMix.hpp'):
                         copy_unit(folder, unit)
                 elif name == 'drum_trigger':
                     for unit in ('DrumValues.hpp', 'DrumTrigger.cpp'):
                         copy_unit(folder, unit)
-            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
+            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'benchmark_loaded', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
                 stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/Stock.hpp').read_text()
@@ -213,3 +213,6 @@ class SampleServices(unittest.TestCase):
         self.assertEqual(sorted(listed), list(range(31)))
         for count, groups in listed.items():
             self.assertEqual(groups, mix_groups(min(count, MIX_SYNTHS)), count)
+
+    def test_benchmark_measures_a_loaded_synth_alone_and_in_the_mixed_workload(self):
+        self.run_fixture('benchmark_loaded')

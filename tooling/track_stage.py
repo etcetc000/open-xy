@@ -100,6 +100,14 @@ def benchmark_symbol(m):
     return m.prefix + '_stage_benchmark'
 
 
+def package_entry(m):
+    """The package-local pointer and process function for an optional second L2 entry."""
+    from .loadable.eligible import loaded
+    if loaded(m) and track_stage(m):
+        return m.prefix + '_track_target', stage_symbols(m)[1]
+    return None
+
+
 def stage_row(m):
     """A declaring synth's row in the stage table (TrackStage.hpp Stage), as adapters.Row; None
     for any other machine."""
@@ -108,11 +116,21 @@ def stage_row(m):
         return None
     p = m.prefix
     reset, process = stage_symbols(m)
+    entry, dispatch = process, ''
+    stage = package_entry(m)
+    if stage:
+        # The base copies Stage by value. Keep the mutable word in the part, where
+        # L2PL can restore it when the stage leaves the arena.
+        target, _ = stage
+        entry = p + '_track_dispatch'
+        dispatch = (f'decltype(&{process}) volatile {target} __asm__("{target}") = {process};\n'
+                    f'static void {entry}(opxy::u32 t, opxy::i32* sum, const opxy::i32* w, opxy::u32 n) {{\n'
+                    f'    {target}(t, sum, w, n);\n}}\n')
     return Row((f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
                 f'int {p}_record_ready() __asm__("{p}_record_ready");',
                 f'void {reset}(opxy::u32) __asm__("{reset}");',
                 f'void {process}(opxy::u32, opxy::i32*, const opxy::i32*, opxy::u32) __asm__("{process}");'),
-               f'{{{p}_engine_id, {p}_record_ready, {reset}, {process}, {hold(m)}u}}')
+               f'{{{p}_engine_id, {p}_record_ready, {reset}, {entry}, {hold(m)}u}}', dispatch)
 
 
 def generate_table(directory, machines):

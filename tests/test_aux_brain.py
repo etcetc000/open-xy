@@ -52,8 +52,10 @@ class Profile(unittest.TestCase):
         self.assertIn('aux_brain', extensions.build_capabilities())
         self.assertNotIn('aux_brain', extensions.adapter_capabilities())
         self.assertEqual(config()['services']['aux_brain'], ['aux_brain'])
-        self.assertEqual({u: s for u, s in native.UNIT_SERVICES.items() if s == 'aux_brain'},
-                         dict.fromkeys(UNITS, 'aux_brain'))
+        # Its units are also in every build with the loader, which switches the sites (tests/test_loadable_sites.py).
+        self.assertEqual(config()['services']['site_switch'], ['aux_brain', 'loadable'])
+        self.assertEqual({u: s for u, s in native.UNIT_SERVICES.items() if s == 'site_switch'},
+                         dict.fromkeys(UNITS, 'site_switch'))
         self.assertTrue(set(UNITS) <= set(native.SDK_UNITS))
         # Not a CPU capability: the CPU extension does not select it.
         self.assertNotIn('aux_brain', extension_at(ROOT / 'extensions/cpu').capabilities)
@@ -112,7 +114,7 @@ class OffUnlessAsked(unittest.TestCase):
         profile = config()
         selection = Machines(settings_extension(self, ['aux_brain']))
         services = active_services(profile, native.service_users(selection))
-        self.assertEqual(services, {'aux_brain'})
+        self.assertEqual(services, {'aux_brain', 'site_switch'})
         for profiling in (False, True):
             self.assertEqual(sorted(p['address'] for p in edits(profile) if patch_active(p, services, profiling)),
                              sorted(SITES))

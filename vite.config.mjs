@@ -6,7 +6,8 @@ import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
 import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
-import {showcaseFiles} from './builder/showcase.mjs';
+import {packagePreviews, packageScreens, showcaseFiles} from './builder/showcase.mjs';
+import {listedPackages} from './tools/site_packages.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 // A new public build for each release. Never package a previous or internal reference.
@@ -48,7 +49,7 @@ const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/gra
 const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
 // The site's pages: the landing page, the installer and the list of every machine.
 const pages = ['index.html', 'install.html', 'machines.html'];
-const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'InterDisplay-Thin.woff2', 'showcase.mjs', 'machine-player.mjs', 'device.mjs', 'machines.mjs', 'cards.mjs', 'browse-address.mjs', 'browse-controls.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
+const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'InterDisplay-Thin.woff2', 'showcase.mjs', 'machine-player.mjs', 'device.mjs', 'machines.mjs', 'cards.mjs', 'browse-address.mjs', 'browse-controls.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'xy-forever.mjs', 'connect.mjs', 'xy-install.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 // The site's icon (builder/favicon.ico), written into each page's <!-- icon --> as a data
@@ -115,6 +116,7 @@ export default defineConfig(async ({command, mode}) => {
   const configured = process.env.OPEN_XY_KIT ?? env.OPEN_XY_KIT;
   const output = process.env.OPEN_XY_OUT_DIR ?? env.OPEN_XY_OUT_DIR;
   const bundleFolder = process.env.OPEN_XY_BUNDLES ?? env.OPEN_XY_BUNDLES;
+  const packageFolder = process.env.OPEN_XY_PACKAGES ?? env.OPEN_XY_PACKAGES;
   const kitPath = configured ? resolve(root, configured) : null;
   if (mode === 'release' && !kitPath) throw new Error('OPEN_XY_KIT must identify a verified collection for a release build.');
   let kit = kitPath ? await readCollection(kitPath) : null;
@@ -123,9 +125,16 @@ export default defineConfig(async ({command, mode}) => {
   const previewSource = process.env.OPEN_XY_SHOWCASE ?? env.OPEN_XY_SHOWCASE;
   const previewPath = command === 'serve' && previewSource ? resolve(root, previewSource) : null;
   const noShowcase = () => showcaseFiles({machines:[]});
-  const readShowcase = () => kit ? showcaseFiles(JSON.parse(kit))
+  // The dev server runs without the packages' folder, showing their synths without screens; a build needs it.
+  const readScreens = async () => {
+    try {
+      const files = listedPackages(kit, packageFolder, kitPath);
+      return [await packageScreens(files), await packagePreviews(JSON.parse(kit), files)];
+    } catch (error) { if (command !== 'serve') throw error; console.warn(error.message); return [{}, {}]; }
+  };
+  const readShowcase = async () => kit ? showcaseFiles(JSON.parse(kit), ...await readScreens())
     : previewPath ? showcaseFiles(JSON.parse(readFileSync(previewPath, 'utf8'))) : noShowcase();
-  let showcase = readShowcase();
+  let showcase = await readShowcase();
   let releaseOutput;
   const clientDir = resolve(root, 'node_modules/vite/dist/client');
   const allowedFs = [...renderers, ...sharedData, ...sharedModules, resolve(clientDir, 'env.mjs')];
@@ -143,7 +152,10 @@ export default defineConfig(async ({command, mode}) => {
     },
     preview: {host:'127.0.0.1', port:8919, strictPort:true},
     build: {outDir:resolve(root, output || 'dist/open-xy'), emptyOutDir:!kit, target:'es2022', sourcemap:false,
-      rollupOptions:{input:pages.map(page => resolve(browserRoot, page))}},
+      rollupOptions:{input:pages.map(page => resolve(browserRoot, page)), output:{
+        // Minifying drops comments: XY Forever's client keeps its licence (tests/web/builder.test.mjs).
+        postBanner:chunk => chunk.moduleIds.some(id => id.endsWith('/xy-forever.mjs'))
+          ? '/*!\n' + readFileSync(resolve(browserRoot, 'xy-forever.LICENSE'), 'utf8') + '*/' : ''}}},
     plugins: [{
       name:'open-xy-browser-only',
       configResolved(config) {
@@ -192,6 +204,16 @@ export default defineConfig(async ({command, mode}) => {
             res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
             res.setHeader('Content-Type','application/json'); res.end(req.method === 'HEAD' ? undefined : bundle.source); return;
           }
+          if (path.startsWith('/packages/') && kit) {
+            let pkg = null;
+            try { pkg = listedPackages(kit, packageFolder, kitPath).find(p => '/' + p.fileName === path); }
+            catch (error) { server.config.logger.error(error.message); }
+            if (pkg) {
+              res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
+              res.setHeader('Content-Type', path.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+              res.end(req.method === 'HEAD' ? undefined : pkg.source); return;
+            }
+          }
           if (!paths.has(path) && !showcase.has(path.slice(1))) { res.writeHead(404); res.end(); return; }
           // Reject junctions/symlinks for authored files as well.
           const file = browserFiles.includes(path.slice(1)) ? resolve(browserRoot,path.slice(1))
@@ -218,7 +240,7 @@ export default defineConfig(async ({command, mode}) => {
           if (!watched.includes(changed)) return;
           try {
             if (changed === kitPath) kit = await readCollection(kitPath);
-            showcase = readShowcase();
+            showcase = await readShowcase();
           } catch (error) {
             if (changed === kitPath) kit = null;
             showcase = noShowcase(); server.config.logger.error(error.message);
@@ -233,7 +255,7 @@ export default defineConfig(async ({command, mode}) => {
           '  X-Content-Type-Options: nosniff',
           '  Referrer-Policy: no-referrer',
           '  X-Frame-Options: DENY',
-          '  Permissions-Policy: midi=(self), usb=(self)',
+          '  Permissions-Policy: midi=(self), usb=(self), serial=(self)',
           // Pages and the showcase are revalidated on every visit; hashed assets below are not.
           ...['/', ...pages.slice(1).map(page => '/' + page), '/showcase.json', '/showcase/*']
             .flatMap(path => [path, '  Cache-Control: no-cache']),
@@ -253,6 +275,7 @@ export default defineConfig(async ({command, mode}) => {
         if (!kit) return;
         this.emitFile({type:'asset',fileName:'kit.json.gz',source:gzipSync(kit)});
         for (const bundle of listedBundles(kit, bundleFolder)) this.emitFile({type:'asset', ...bundle});
+        for (const pkg of listedPackages(kit, packageFolder, kitPath)) this.emitFile({type:'asset', ...pkg});
         const {version} = JSON.parse(kit);
         for (const file of kitModules) this.emitFile({type:'asset',fileName:`sdk/${version}/${file}`,source:readFileSync(resolve(root, file))});
       },

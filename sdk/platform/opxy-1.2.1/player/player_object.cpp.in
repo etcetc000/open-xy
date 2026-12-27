@@ -58,11 +58,16 @@ opxy::u8* state_extra_bank(opxy::u32 index) {
 }
 namespace opxy { namespace player {
 static u8* state_extra(const void* state) {
+#if OPXY_PLAYER_STATE_LOADED
+    // A player loaded from its file: the base says which track's slot holds it.
+    return state_extra_bank(sdk_player_state_track(state));
+#else
     // Stock's factory builds each track's players in its 64 KiB slot from here (PlayerLifecycle.cpp kSlotBase).
     OPXY_STOCK_AT(base, 84efc7a8);
     const opxy::platform::Address at = reinterpret_cast<opxy::platform::Address>(state);
     const opxy::u32 track = at >= base && at - base < (opxy::platform::kTracks << 16) ? (at - base) >> 16 : opxy::platform::kTracks;
     return state_extra_bank(track);
+#endif
 }
 }}
 #endif

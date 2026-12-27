@@ -17,10 +17,12 @@ const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) {
     return nullptr;
 }
 
-/// @brief Resolve the stock-facing engine identity of a registered kit.
+bool sdk_drum_kit_engine(opxy::u32 engine) { return opxy::platform::drum_known(engine) || sdk_drum_machine(engine); }
+
+/// @brief Resolve the stock-facing engine identity of a kit.
 /// @param engine Firmware engine assigned by this layout.
-/// @return The encoded result `sdk_drum_machine(engine) ? 4 : engine`.
-opxy::u32 sdk_drum_alias(opxy::u32 engine) { return sdk_drum_machine(engine) ? 4 : engine; }
+/// @return The encoded result `sdk_drum_kit_engine(engine) ? 4 : engine`.
+opxy::u32 sdk_drum_alias(opxy::u32 engine) { return sdk_drum_kit_engine(engine) ? 4 : engine; }
 
 // Project load's check of each pattern's track object (drum_hooks.s, 8d588ec8):
 // the engine's alias, after a padMix kit's per-hit lock words get their base
@@ -32,7 +34,9 @@ opxy::u32 sdk_drum_alias(opxy::u32 engine) { return sdk_drum_machine(engine) ? 4
 /// @return Layout identifier for this selection.
 opxy::u32 sdk_drum_load_engine(opxy::u32 engine, opxy::u32 object) {
     using namespace opxy::platform;
-    const DrumMachine* machine = sdk_drum_machine(engine);
-    if (machine && machine->pad_mix && object) drum_lock_store_neutral_words(at<volatile opxy::i32>(object + kDrumLockBase));
-    return machine ? 4 : engine;
+    const opxy::u32 known = drum_known(engine);
+    const DrumMachine* machine = known ? nullptr : sdk_drum_machine(engine);
+    if ((known & kDrumPadMix || (machine && machine->pad_mix)) && object)
+        drum_lock_store_neutral_words(at<volatile opxy::i32>(object + kDrumLockBase));
+    return known || machine ? 4 : engine;
 }

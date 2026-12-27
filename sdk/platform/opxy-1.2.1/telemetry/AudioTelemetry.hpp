@@ -24,6 +24,6 @@ inline u32 synth_audio_track(const i32* parameters) {
 /// @param parameters Borrowed parameters for this call.
 /// @return Borrowed pointer, null if no matching record is available.
 inline const i32* synth_prepared_amplitude(const i32* parameters) {
-    return synth_audio_track(parameters)<8 ? reinterpret_cast<const i32*>(0x11903400u) : nullptr;
+    return synth_audio_track(parameters)<8 ? at<const i32>(OPXY_STOCK(11903400)) : nullptr;
 }
 }}

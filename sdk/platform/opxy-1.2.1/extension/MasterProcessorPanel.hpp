@@ -52,11 +52,9 @@ void blank() {
 } // namespace
 /// @brief Retained output for the current repaint.
 /// @param elapsed Time since the previous update.
-void frame(i32 elapsed) {
-    if (!registration(menu.type).processor) {
-        blank();
-        return;
-    }
+/// @param values The processor's values, in slot order.
+/// @param shown The slot each knob shows.
+void frame(i32 elapsed, const i32* values, const u8* shown) {
     if (!constructed) {
         base_construct(&object.base, 0, OPXY_MASTER_ASSET);
         object.base.vtable = &methods;
@@ -85,14 +83,12 @@ void frame(i32 elapsed) {
     input.track = 0xffffffffu;
     input.held_notes = draw::notes_unavailable;
     for (u32 i = 0; i < parameter_slots; ++i)
-        input.slots[i] = menu.values[i];
+        input.slots[i] = values[i];
     for (u32 i = 0; i < page_controls; ++i) {
-        input.shown[i] = menu.shown[i];
-        input.parameters[i] = menu.values[menu.shown[i]];
+        input.shown[i] = shown[i];
+        input.parameters[i] = values[shown[i]];
     }
-    u32 count = 0;
-    const Parameter* declared = parameters(count);
-    refresh_authored_header(&object.base, declared, count, input);
+    refresh_authored_header(&object.base, master_parameters, master_parameter_count, input);
     binding::display_render(&state, &input, &output);
     Renderer::apply(&object, output);
     apply_header(&object.base, output);

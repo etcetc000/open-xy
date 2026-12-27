@@ -252,8 +252,8 @@ inline void drumline_lock_choices(const DrumlinePage& page, u32 mask, const i32*
 /// The GUI side, which the shared hooks reach while the build links the drumline service (Drumline.cpp),
 ///     through drumline_service(); null otherwise.
 struct Drumline {
-    /// Whether a track (0..7) is a Drumline track: its own engine is stock's 4, never a kit's alias
-    ///     (sdk_drum_alias).
+    /// Whether a track (0..7) is a Drumline track with a second page: its own engine is stock's 4, never a
+    ///     kit's alias (sdk_drum_alias), and an extension with a page is active. The others are for such a track.
     bool (*track)(u32 track);
     /// An unshifted turn of the per-key editor (8c0b147a, control 0..3) on page 2: true when handled.
     bool (*edit)(u32 track, u32 key, u32 control, const u32* event);
@@ -272,9 +272,6 @@ extern "C" {
 /// @brief The service, or null: the generated startup's accessor (tooling/startup.py).
 /// @return Pointer into the storage used for the optional second Drumline page.
 const void* sdk_drumline_get() __asm__("sdk_drumline_get");
-/// @brief The linked drumline_page extension's page (tooling/extensions.py).
-/// @return Pointer into the storage used for the optional second Drumline page.
-const opxy::platform::DrumlinePage* sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");
 // Each stock dbox voice's send pair (drum_send_pair) of its last block
 // (DrumSend.cpp), as the render wrapper keeps it; 0 (TRK) in a build without the service.
 /// @return Linker-supplied address for the optional second Drumline page.
@@ -285,7 +282,7 @@ namespace opxy { namespace platform {
 /// @brief Resolve drumline service for the optional second Drumline page.
 /// @return Pointer into the storage used for the optional second Drumline page.
 inline const Drumline* drumline_service() { return static_cast<const Drumline*>(sdk_drumline_get()); }
-/// @brief A Drumline track while the build links the service.
+/// @brief A Drumline track while an active extension gives it a second page.
 /// @param track Zero-based stock track index.
 /// @return Whether the drumline track check succeeded.
 inline bool drumline_track(u32 track) {

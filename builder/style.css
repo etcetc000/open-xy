@@ -7,8 +7,8 @@
   color-scheme:dark;
   --paper:#111; --panel:#191919; --ink:#eee; --muted:#aaa; --line:#494949;
   --accent:#eee; --accent-ink:#111; --accent-hover:#fff; --soft:#292929;
-  --warning:#ccc; --error:#fff; --code:#ccc; --state:#aaa; --shared:#777;
-  --tables:#999; --machine-1:#dedede; --machine-2:#b5b5b5; --machine-3:#8f8f8f; --machine-4:#c8c8c8;
+  --warning:#ccc; --error:#fff; --code:#ccc; --state:#aaa;
+  --machine-1:#dedede;
   /* One weight across the installer: UltraLight. The landing pages use Inter Display Thin (landing.css). */
   --weight:100;
   --sans:"Open-XY Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
@@ -240,6 +240,8 @@ details input { max-width:100%; }
 .machine-meta span+span { display:none; }
 .machine-meta .machine-memory { display:inline; margin-left:10px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .machine-meta .machine-origin { display:inline; margin-left:10px; font-size:10px; border:1px solid var(--line); padding:1px 6px; border-radius:4px; }
+.machine-meta .machine-state { display:inline-block; margin-left:0; }
+.machine-meta .machine-origin:has(+.machine-state) { margin-right:10px; }
 .inspector-tags { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
 .tag.detail-cpu-high { color:#ffd45c; border:1px solid #ffd45c; }
 .tag.detail-cpu-high[hidden] { display:none; }
@@ -303,29 +305,13 @@ details input { max-width:100%; }
 .machine-facts dt { color:var(--muted); }
 .machine-facts dd { margin:0; font-family:Consolas,monospace; }
 .inspector .machine-facts { min-height:calc(6lh + 40px); align-content:start; }
-.capacity { margin-top:32px; padding-top:24px; border-top:1px solid var(--line); }
-.capacity-heading { display:flex; justify-content:space-between; gap:12px; margin-bottom:14px; }
-.capacity-heading h2 { font-size:14px; margin:0; }
-.capacity-heading strong { font:var(--weight) 12px Consolas,monospace; }
-.memory-map { display:flex; height:12px; background:#333; overflow:hidden; border-radius:3px; }
-.memory-segment { height:100%; min-width:0; border-right:1px solid #111; }
-.memory-legend { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); font-size:11px; margin-top:12px; }
-.memory-legend span::before { content:''; display:inline-block; width:7px; height:7px; background:var(--swatch); margin-right:7px; }
-/* A selection that does not fit: the same bar scaled to what it needs, a marker at the limit, and the bytes past it
-   hatched in the site's greys (app.mjs drawMemory). */
-.memory-map { position:relative; }
-.memory-overflow { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(135deg,var(--ink) 0 2px,var(--paper) 2px 5px); }
-.memory-limit { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--ink); box-shadow:0 0 0 1px var(--paper); }
-.memory-legend .memory-over { color:var(--ink); }
-.capacity[data-over=true] #room-value { color:#ffe083; }
-.capacity-foot { display:flex; flex-wrap:wrap; gap:12px 24px; color:var(--muted); font-size:12px; margin-top:18px; }
-.capacity details { margin-bottom:0; }
-.memory-options { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:16px; }
-.memory-expand { display:flex; gap:10px; align-items:center; font-size:13px; }
+.memory-choice { flex:none; padding:14px 14px 14px 11px; border-bottom:1px solid var(--line); }
+.memory-options { display:flex; flex-wrap:wrap; gap:8px 20px; }
+.memory-expand { display:flex; gap:50px; align-items:center; font-size:14px; }
 .memory-expand[hidden] { display:none; }
-.memory-expand input { flex:none; margin:0; cursor:pointer; }
+.memory-expand input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent); cursor:pointer; }
 .memory-expand-name { display:flex; flex-wrap:wrap; align-items:center; gap:8px; cursor:pointer; }
-.memory-expand-note { color:var(--muted); font-size:12px; margin:4px 0 0; }
+.memory-expand-note { color:var(--muted); font-size:12px; margin:6px 0 0; padding-left:68px; }
 #download-overview { width:100%; text-align:center; max-width:760px; margin:auto; }
 .download-card h2 { font-size:19px; }
 #bundle-art { max-width:440px; max-height:240px; overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; margin:0 auto 28px; text-align:left; }
@@ -464,10 +450,10 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
   .device-guide-figure figcaption { display:flex; gap:12px; justify-content:center; align-items:center; color:var(--ink); font-size:12px; margin-top:12px; }
   .device-guide-figure kbd { display:grid; place-items:center; border:1px solid #bbb; background:#eee; color:#111; width:40px; height:40px; border-radius:6px; font:var(--weight) 13px var(--sans); flex:none; }
 }
-@media(min-width:1000px) and (max-height:850px) { main { padding-top:16px; padding-bottom:16px; gap:16px 24px; } .main-stage { padding-top:20px; padding-bottom:20px; } .flow-body { margin:12px 0 0; } .boot-hardware { max-width:560px; } .lcd-closeup { max-width:380px; } .boot-guide figcaption { font-size:12px; } .capacity { margin-top:20px; padding-top:16px; } .machine { padding-top:9px; padding-bottom:9px; } .page-header { margin-bottom:18px; } }
+@media(min-width:1000px) and (max-height:850px) { main { padding-top:16px; padding-bottom:16px; gap:16px 24px; } .main-stage { padding-top:20px; padding-bottom:20px; } .flow-body { margin:12px 0 0; } .boot-hardware { max-width:560px; } .lcd-closeup { max-width:380px; } .boot-guide figcaption { font-size:12px; } .machine { padding-top:9px; padding-bottom:9px; } .page-header { margin-bottom:18px; } }
 @media(max-width:1050px) { main { padding:20px; gap:20px; } .main-stage { padding:26px; } .workspace { gap:22px; grid-template-columns:minmax(0,1fr) minmax(0,1fr); } .machine { grid-template-columns:22px 28px minmax(0,1fr) auto; gap:8px; padding:12px 8px; } .machine-name { font-size:15px; } }
 @media(max-width:800px) { main { grid-template-columns:1fr; padding:20px 16px; gap:20px; } .sidebar { padding:0; gap:24px; } .brand span { display:inline; margin-left:14px; } .steps { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; } .steps button { padding:12px 10px; gap:10px; font-size:13px; } .steps b { display:none; } .nav-icon { width:26px; } .main-stage { padding:26px; border-radius:14px; } .page-header .eyebrow { margin-bottom:32px; } .footer-meta { flex-basis:100%; } .footer-copy { grid-template-columns:1fr; gap:8px; } .risk-notice .eyebrow { margin-bottom:30px; } }
-@media(max-width:560px) { :root { font-size:14px; } main { padding:16px 12px; } .brand { font-size:23px; } .brand span { display:block; margin-left:0; } .main-stage { padding:24px 16px; } h1,#flow-title { font-size:24px; } .page-header { margin-bottom:24px; } .steps button { font-size:12px; gap:8px; padding:10px 8px; } .nav-icon { width:23px; } .workspace { grid-template-columns:1fr; gap:28px; } .machine { grid-template-columns:24px 34px minmax(0,1fr) auto; gap:14px; padding:12px; } .machine-name { font-size:17px; } .controls { gap:8px; } .capacity-heading { flex-wrap:wrap; gap:8px; } .copy-guide { grid-template-columns:1fr; gap:12px; max-width:380px; } .copy-arrow { transform:rotate(90deg); text-align:center; } .copy-tree { padding:18px; } .copy-tree h3 { margin-bottom:14px; } .instruction-list { font-size:13px; padding-left:22px; } .flow-actions { gap:8px; } .flow-actions .primary,.flow-actions .secondary { width:100%; } .flow-navigation { gap:4px; } .flow-navigation button { padding:9px 14px; font-size:12px; } .actions { flex-wrap:wrap; } .actions .primary { padding:12px 16px; } .risk-notice p,.risk-accept { font-size:13px; } .risk-notice h1 { margin-bottom:22px; } .risk-notice .eyebrow { margin-bottom:24px; } }
+@media(max-width:560px) { :root { font-size:14px; } main { padding:16px 12px; } .brand { font-size:23px; } .brand span { display:block; margin-left:0; } .main-stage { padding:24px 16px; } h1,#flow-title { font-size:24px; } .page-header { margin-bottom:24px; } .steps button { font-size:12px; gap:8px; padding:10px 8px; } .nav-icon { width:23px; } .workspace { grid-template-columns:1fr; gap:28px; } .machine { grid-template-columns:24px 34px minmax(0,1fr) auto; gap:14px; padding:12px; } .machine-name { font-size:17px; } .controls { gap:8px; } .copy-guide { grid-template-columns:1fr; gap:12px; max-width:380px; } .copy-arrow { transform:rotate(90deg); text-align:center; } .copy-tree { padding:18px; } .copy-tree h3 { margin-bottom:14px; } .instruction-list { font-size:13px; padding-left:22px; } .flow-actions { gap:8px; } .flow-actions .primary,.flow-actions .secondary { width:100%; } .flow-navigation { gap:4px; } .flow-navigation button { padding:9px 14px; font-size:12px; } .actions { flex-wrap:wrap; } .actions .primary { padding:12px 16px; } .risk-notice p,.risk-accept { font-size:13px; } .risk-notice h1 { margin-bottom:22px; } .risk-notice .eyebrow { margin-bottom:24px; } }
 
 @media(max-width:999px) { .flow-body { grid-template-columns:1fr; min-height:0; gap:22px; } .flow-copy { max-width:600px; width:100%; margin:auto; } .flow-visual { max-width:440px; } .boot-hardware { max-width:560px; } .flow-copy .flow-actions { justify-content:center; } .flow-navigation { justify-content:center; margin-left:0; } }
 @media(max-width:800px) { .main-stage { min-height:0; } .page-header .eyebrow { margin-bottom:18px; } .sidebar { gap:16px; } }
@@ -485,9 +471,6 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
   #download-overview .route-choice p { margin-bottom:10px; }
   #download-overview .primary { width:fit-content; }
   #download-overview .copy-file { padding:4px 0; }
-  .capacity { margin-top:20px; padding-top:16px; }
-  .capacity-heading { gap:8px; flex-wrap:wrap; }
-  .capacity details { margin-top:14px; }
   .workspace .inspector { padding-top:0; }
 }
 @media(min-width:1000px) and (max-height:850px) {
@@ -508,9 +491,6 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
   .machine { padding-top:6px; padding-bottom:6px; }
   .machine-list { --machine-row:64px; --machine-gap:4px; }
   .actions { margin-top:16px; padding-top:12px; }
-  .capacity-heading { margin-bottom:8px; }
-  .capacity { margin-top:14px; padding-top:12px; }
-  .memory-legend { margin-top:8px; gap:4px 12px; }
 }
 @media(min-width:1200px) {
   .detail-description { min-height:2lh; }
@@ -530,7 +510,7 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
 }
 /* Machines and Settings share the desktop frame, keeping the Source link in
    place. The machine screen takes the remaining space; its list can grow
-   without moving the memory bar or install button. */
+   without moving the memory options or install button. */
 @media(min-width:801px) and (min-height:700px) {
   main:has(:is([data-page="2"],[data-page="3"]):not([hidden])) { align-items:stretch; height:100dvh; padding-top:16px; padding-bottom:16px; }
   main:has(:is([data-page="2"],[data-page="3"]):not([hidden])) .main-stage { min-height:0; padding-top:16px; padding-bottom:16px; }
@@ -590,16 +570,6 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
 .machine input { width:16px; height:16px; }
 .machine-name { font-size:14px; }
 .machine-meta { font-size:11px; margin-top:1px; }
-/* Memory: the bar alone; hovering or focusing it shows what uses the memory. */
-.capacity { flex:none; margin-top:14px; padding-top:12px; }
-.capacity-heading { margin-bottom:8px; }
-.memory-bar { position:relative; padding:4px 0; border-radius:4px; }
-.memory-bar:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
-.memory-breakdown { display:none; position:absolute; left:0; right:0; bottom:calc(100% + 8px); z-index:2; padding:12px 14px; background:var(--paper); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px #0009; }
-.memory-bar:hover .memory-breakdown,.memory-bar:focus .memory-breakdown,.memory-bar.open .memory-breakdown { display:block; }
-.memory-breakdown .memory-legend { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 16px; margin:0; }
-.memory-breakdown .machine-facts { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
-.memory-breakdown .capacity-foot { margin:10px 0 0; font-size:11px; }
 
 .extension-inspector .selection-summary { margin-top:24px; padding-top:18px; }
 @media(min-width:561px) {
@@ -608,10 +578,15 @@ footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-de
 }
 #extension-details #extension-description { color:var(--ink); font-size:14px; line-height:1.45; min-height:0; margin-bottom:0; }
 #extension-details .extension-note { color:var(--muted); font-size:12px; line-height:1.4; margin-top:6px; }
+#extension-details .detail-source { margin:10px 0 0; }
 .extension-conflict { display:block; color:var(--muted); font-size:11px; margin:4px 0; }
 .extension-inspector .machine-facts { grid-template-columns:1fr; }
 .extension-inspector .machine-facts dd { text-align:left; margin-bottom:8px; }
-@media(max-width:800px) { #extensions { height:auto; max-height:40dvh; } }
+@media(max-width:800px) { #extensions { height:auto; max-height:none; } }
+/* An extension's checkbox takes clicks on the whole left of its row, its icon included, not the small box alone. */
+:is(#extensions .machine,.graphics-extension) { position:relative; }
+:is(#extensions .machine>label,.graphics-extension-check) { cursor:pointer; }
+:is(#extensions .machine>label,.graphics-extension-check)::before { content:''; position:absolute; inset:0 auto 0 0; width:62px; }
 @media(max-width:560px) {
   .steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .extension-inspector .selection-summary { border-top:1px solid var(--line); }
@@ -701,6 +676,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .section-count { font-size:12px; color:var(--muted); margin-right:auto; }
 .section-head button { min-height:32px; padding:4px 12px; font-size:12px; }
 .section-head .section-select { color:var(--ink); border-color:var(--line); }
+.section-head .section-select[aria-disabled=true] { opacity:.4; cursor:default; }
 /* A section's heading folds it. */
 .section-heading { margin:0; }
 .section-head .section-fold { display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:2px 4px 2px 0; font:inherit; font-size:17px; color:var(--ink); background:none; border:0; }
@@ -789,6 +765,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .gallery-inspector .inspector-close { display:none; }
 .gallery-inspector .inspect-select { width:100%; margin:4px 0 8px; }
 .gallery-inspector .inspect-select.secondary { min-height:46px; color:var(--ink); border-color:var(--line); }
+.remove-installed { min-height:32px; padding:4px 0; text-decoration:underline; text-underline-offset:3px; }
 .gallery-inspector .detail-bundle { color:var(--ink); }
 /* The gallery's panel is compact: it fits each machine's summary rather than the tallest one, without gaps. */
 .gallery-inspector .summary-sizing { display:none; }
@@ -819,14 +796,6 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-tray { position:sticky; bottom:0; z-index:5; display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; margin:12px -12px 0; padding:10px 12px; background:var(--panel); border-top:1px solid var(--line); }
 .tray-count { font-size:14px; min-width:84px; }
 .tray-memory { flex:1; min-width:240px; }
-.machine-tray .capacity { margin:0; padding:0; border:0; }
-.machine-tray .capacity-heading { margin-bottom:2px; }
-.machine-tray .capacity-heading h2 { font-size:12px; color:var(--muted); }
-.machine-tray .memory-options { gap:4px 16px; margin-top:6px; }
-.machine-tray .memory-expand { gap:7px; font-size:12px; }
-.machine-tray .memory-expand-name { gap:6px; }
-.machine-tray .memory-expand .tag { padding:1px 5px; font-size:10px; }
-.machine-tray .memory-expand-note { font-size:11px; margin-top:2px; }
 .selection-warning { margin:4px 0 0; font-size:12px; line-height:1.4; color:#ffe083; }
 .selection-warning:empty { display:none; }
 .tray-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
@@ -836,3 +805,44 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-card .card-open { grid-template-columns:minmax(0,1fr); }
 /* A long list of what does not fit stays two lines in the tray; the whole message is its title. */
 .selection-warning { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
+/* The Connect screen (connect.mjs). */
+.connect-state { align-self:flex-start; margin:0 0 12px; font-size:13px; }
+.connect-state::before { content:''; display:inline-block; width:8px; height:8px; margin-right:9px; border-radius:50%; background:var(--shared); }
+.connect-state[data-connected=true]::before { background:#73f59b; }
+#builder-workspace:has([data-page="6"]:not([hidden])) .connect-state { display:none; }
+/* With an OP–XY connected there is nothing to browse without one. */
+.mode-bar:has(+ .connect-state[data-connected=true]:not([hidden])) #just-browsing { display:none; }
+.connect-found,.connect-notes { list-style:none; margin:18px 0 0; padding:0; display:grid; gap:8px; font-size:14px; overflow-wrap:anywhere; }
+.connect-found li { position:relative; padding-left:26px; }
+.connect-found li::before { content:'✓'; position:absolute; left:0; color:#73f59b; }
+.connect-found li.unticked::before { content:none; }
+.connect-notes li { padding:12px 14px; border:1px solid var(--line); border-radius:7px; }
+.connect-keep { margin:14px 0 0; display:grid; gap:10px; font-size:14px; }
+.connect-keep[hidden] { display:none; }
+.connect-care { margin:14px 0 0; font-size:14px; }
+.connect-keep label { display:flex; align-items:center; gap:10px; cursor:pointer; }
+.connect-keep input { flex:none; width:18px; height:18px; margin:0; accent-color:#73f59b; }
+#connect-actions a { flex:1 1 160px; text-align:center; text-decoration:none; }
+/* Disconnect: a quiet link on a line of its own under the actions, never one of them; only the word is clickable. */
+#connect-actions:has(>.connect-disconnect)::after { content:''; order:1; flex:0 0 100%; height:0; }
+#connect-actions>.connect-disconnect { order:2; flex:0 0 auto; align-self:flex-start; display:inline-flex; align-items:center; min-height:24px; padding:0 2px; background:none; border:0; text-decoration:underline; text-underline-offset:3px; }
+#connect-progress { margin-top:20px; }
+#connect-progress .file-result { margin:10px 0 0; }
+.transfer-bar[data-moving=true] span { width:30%!important; }
+@media(prefers-reduced-motion:no-preference) { .transfer-bar[data-moving=true] span { animation:connect-moving 1.4s ease-in-out infinite alternate; } }
+@keyframes connect-moving { to { transform:translateX(233%); } }
+.connect-tfw { display:grid; gap:14px; margin:18px 0 0; padding-left:20px; font-size:14px; }
+.connect-tfw[hidden] { display:none; }
+.connect-tfw .drop { min-height:120px; margin-top:10px; }
+#connect-other,.ways>.text-button { padding:0; text-decoration:underline; text-underline-offset:3px; }
+#connect-other { margin-top:24px; }
+/* The first screen: with XY Forever, two buttons of one size; without it, small below them. */
+.ways { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 0; text-align:center; }
+.ways p { margin:0; font-size:18px; line-height:24px; text-wrap:balance; }
+.ways .name { white-space:nowrap; }
+.ways h1 { margin:0 0 16px; font-size:clamp(34px,4.6vw,56px); line-height:1; text-wrap:balance; }
+.ways .flow-actions { width:100%; max-width:560px; margin:40px 0 32px; }
+.ways .flow-actions>:is(a,button) { flex:1 1 240px; max-width:100%; min-height:56px; padding:12px 16px; font-size:17px; white-space:nowrap; }
+.ways>.text-button { min-height:0; font-size:14px; line-height:20px; }
+/* Taller than a short window, it scrolls. */
+main:has([data-page="7"]:not([hidden])) { height:auto; }

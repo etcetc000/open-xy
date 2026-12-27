@@ -91,7 +91,7 @@ OPXY_STOCK_AT(kScreen, 8400b9d0);
 /// KScreen while the sample browser is open.
 const u32 kSampleBrowserScreen = 4;
 /// 64 per-sample phase increments of the voice being rendered.
-const u32 kPitchIncrements = 0x11902c00;
+OPXY_STOCK_AT(kPitchIncrements, 11902c00);
 /// Sample object the allocator publishes before a factory call.
 OPXY_STOCK_AT(kCurrentSample, 84052fc0);
 /// Stock voice method-table entry +40.

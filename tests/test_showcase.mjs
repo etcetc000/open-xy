@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CARD_COUNT, DESCRIPTION_LIMIT, FEATURED, cardDescription, isPlayable, sampleCards, sampleMachines, sampleSpotlight, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
+import {CARD_COUNT, DESCRIPTION_LIMIT, FEATURED, cardDescription, isPlayable, sampleCards, sampleMachines, sampleSpotlight, packageScreens, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
+import {makeXymod} from './fixtures/xymod.mjs';
 
 test('the public showcase contains custom screens and excludes installation data', () => {
   const preview = {wasm:'public-browser-module', sha256:'hash', defaults:[], graphics:{}};
@@ -48,6 +49,26 @@ test('the index carries what the filters read, and a preview file does not', () 
   assert.deepEqual([own.origin, own.updated, own.keywords], ['official', '2026-10-25', ['fm']]);
   assert.deepEqual(Object.keys(plain).filter(key => ['origin', 'updated', 'keywords'].includes(key)), []);
   assert.doesNotMatch(files.get('showcase/own.json'), /keywords|updated|origin/);
+});
+
+test('loadable synths are listed beside the built-in machines, with the screen from their package', async () => {
+  const gem = await makeXymod({id:'gem', name:'Gem'}), plain = await makeXymod({id:'plain', name:'Plain'});
+  const screens = await packageScreens([{fileName:'packages/index.json', source:new Uint8Array(2)},
+    {fileName:'packages/gem.xymod', source:gem.bytes}]);
+  assert.deepEqual(screens, {gem:'<svg id="gem"/>\n'});
+  const source = {repository:'https://github.com/example/gem', maintainer:'someone'};
+  const files = showcaseFiles({machines:[{id:'fx', name:'FX', kind:'effect', artwork:'<g/>'}],
+    packages:{packages:[{...gem.pkg, source}, plain.pkg, {...plain.pkg, id:'capture', kind:'extension'}]}}, {...screens, capture:'<svg/>'});
+  const {machines} = JSON.parse(files.get('showcase.json'));
+  assert.deepEqual(machines.map(m => m.id), ['fx','gem','plain']);  // no extension: they are not machines
+  assert.deepEqual(machines[1], {id:'gem', name:'Gem', description:'Synth Gem', kind:'synth', source, origin:'catalog', artwork:true, playable:false});
+  assert.equal(machines[2].artwork, false);
+  const {artwork, sha256, file} = JSON.parse(files.get('showcase/gem.json'));
+  assert.deepEqual([artwork, sha256, file], [screens.gem, undefined, undefined]);
+  // Any other kind's package has no display record, only its screen.
+  const kit = await makeXymod({id:'kit', display:null, content:{'display/kit.svg':new TextEncoder().encode('<svg/>')}});
+  assert.deepEqual(await packageScreens([{fileName:'packages/kit.xymod', source:kit.bytes}]), {kit:'<svg/>'});
+  await assert.rejects(packageScreens([{fileName:'packages/other.xymod', source:gem.bytes}]), /mismatch/);
 });
 
 test('a long description is shortened at a word for its card, so showcase files stay small', () => {

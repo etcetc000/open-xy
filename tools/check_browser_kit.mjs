@@ -97,7 +97,7 @@ const record = done => {
 // Each check links in the browser and runs GNU ld, objcopy and the comparison; GNU's links run side by side
 // (OPXY_RELEASE_JOBS, by default one per CPU up to 16). Both layouts use the same extension checks.
 const checks = [];
-for (const mask of checkedSelections(kit.machines, kit.linked, allSelections)) {
+for (const mask of checkedSelections(kit.machines, kit.linked, allSelections, Boolean(kit.loader))) {
   const selected = kit.machines.filter((_, i) => mask & selectionBit(i)).map(m => m.id);
   // A mask runs to 78 digits: a short digest names the selection stably and keeps paths short.
   const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);

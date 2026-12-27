@@ -31,7 +31,8 @@ export async function referenceLink(ld, script, prefix, linked, objectDir) {
     // l2RecordsObject), written beside.
     ...linked.objects.map(o => {
       if (!o.elf) return placed ? o.path ?? o.name : resolve(objectDir, o.path ?? o.name);
-      const file = prefix + (o.name === 'sdk/l2_loader_records.o' ? '.l2-records.o' : '.records.o');
+      const file = prefix + (o.name === 'sdk/l2_loader_records.o' ? '.l2-records.o'
+        : o.name === 'sdk/loadable_records.o' ? '.loadable-records.o' : '.records.o');
       writeFileSync(file, o.elf);
       return file;
     })];

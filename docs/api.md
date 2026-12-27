@@ -323,7 +323,7 @@ identity unknown, as on the device just after boot; on the device that call
 does nothing and returns false.
 
 A machine that includes the header must declare `"deviceIdentity": 1`. Only a
-firmware with such a machine links the service that reads, sends and receives
+firmware with such a machine, every loader base, or a `--loadable` build whose files declare it links the service that reads, sends and receives
 the identity; others are unchanged. The service adds a check to each pass of
 stock's main loop (on the audio processor it returns at once) and to each of
 stock's global parameter messages the audio processor receives, and sends the
@@ -352,7 +352,8 @@ its screen: declaring it is the machine's choice that **its audio follows the
 ROM routines' results** on the device, with the differences below, in return
 for their speed. Only the declaring machine's compiled objects change (its own units and the
 adapter code the SDK generates for it): other machines in the same firmware
-keep libgcc's helpers, and a firmware without such a machine is unchanged. A
+keep libgcc's helpers, and a firmware without such a machine is unchanged,
+except a loader base, which links the ROM entries for the files it may load. A
 call to one of the four functions without the key fails the native link with
 a message that says so (the browser preview's link names only the missing
 function); a machine that defines one of them itself while

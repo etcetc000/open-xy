@@ -20,6 +20,8 @@ bool fake_shift = false;
 int fake_register = 0;
 volatile i32 sdk_track_octaves[8] = {};
 extern "C" {
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u32 sdk_drum_mark_count = 0;
 u32 sdk_instrument_next(platform::ScreenCursor* cursor, u32 selected) __asm__("sdk_instrument_next");
 u32 sdk_screen_next(platform::ScreenCursor*, u32) __asm__("sdk_screen_next");
 #define KIT(prefix)                                                                                             \

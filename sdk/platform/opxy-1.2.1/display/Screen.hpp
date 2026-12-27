@@ -103,7 +103,8 @@ struct Base {
     /// Uninterpreted bytes preserving the stock field offsets.
     u32 stock56[5];
 };
-static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");
+static_assert(sizeof(void*) != 4 || (sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24),
+              "Stock 1.2.1 screen object");
 
 /// @brief Bind the stock object before first use.
 /// @param o Live base used by binding the visible machine page.

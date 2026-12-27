@@ -23,6 +23,7 @@
 
 extern "C" {
 void* sdk_player_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("sdk_player_build");
+void sdk_player_become(void* object, const opxy::platform::Player* player) __asm__("sdk_player_become");
 opxy::u32 sdk_player_keep(opxy::u32 type) __asm__("sdk_player_keep");
 opxy::u32 sdk_player_ui_type() __asm__("sdk_player_ui_type");
 const char* sdk_player_name(opxy::u32 type) __asm__("sdk_player_name");
@@ -306,6 +307,25 @@ using namespace opxy::platform;
 /// Local name for `__UINT32_TYPE__` in scheduling held chords on the player clock.
 using opxy::u32;
 
+/// @brief A stock Maestro object becomes the player's, as built: State zeroed, the input at the shift row's defaults,
+///     then its method table.
+/// @param object Borrowed object supplied by the current stock callback.
+/// @param p Read-only player borrowed for this call.
+void sdk_player_become(void* object, const Player* p) {
+    __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
+    volatile PlayerInput* input = player_input(object);
+    for (u32 i = 0; i < 8; ++i) {
+        input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
+        input->shift_turns[i] = 0;
+    }
+    for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
+    volatile PlayerTurns* turns = player_turns(object);
+    for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
+    turns->events = 0;
+    for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
+    *static_cast<const void* const**>(object) = p->vtable;
+}
+
 /// @brief An owned type becomes a stock Maestro without the selection flag, which would reset the track's
 ///     recorded Maestro chord, then takes its own methods.
 /// @param track Zero-based stock track index.
@@ -318,18 +338,7 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
     if (!p) return reinterpret_cast<void*>(kContinue);
     void* object = stock<void*(u32, u32, u32)>(kFactory)(track, kMaestro, 0);
     if (object) {
-        __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
-        volatile PlayerInput* input = player_input(object);
-        for (u32 i = 0; i < 8; ++i) {
-            input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
-            input->shift_turns[i] = 0;
-        }
-        for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
-        volatile PlayerTurns* turns = player_turns(object);
-        for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
-        turns->events = 0;
-        for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
-        *static_cast<const void* const**>(object) = p->vtable;
+        sdk_player_become(object, p);
         if (track < kTracks) rows[track] = 0;
     }
     return object;

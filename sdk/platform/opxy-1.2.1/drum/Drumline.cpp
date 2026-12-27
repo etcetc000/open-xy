@@ -1,11 +1,13 @@
 /// @file
 
 // Stock Drumline's second page (Drumline.hpp), linked only with a drumline_page
-// extension. The GUI functions run from the shared hooks through
-// drumline_service(); the render wrapper and the page's texts from this unit's
-// own hooks (drumline_hooks.s). The extension's page and processor come from
-// sdk_drumline_page_extension, which the extension's own object defines.
+// extension, or for the startup loader. The GUI functions run from the shared
+// hooks through drumline_service(); the render wrapper and the page's texts from
+// this unit's own hooks (drumline_hooks.s). The page and its processor are the
+// active extension's (sdk_extension_parts). While there is none, Drumline is
+// stock's and what pads and steps hold for a page is left as it is.
 #include "Drumline.hpp"
+#include "ExtensionRecord.hpp"
 #include "Stock.hpp"
 #include "LockHandles.hpp"
 
@@ -24,9 +26,9 @@ const void* sdk_drumline_service() __asm__("sdk_drumline_service");
 }
 
 namespace {
-/// @brief Recover the page from the supplied record.
-/// @return Reference into the active the optional second Drumline page state.
-const DrumlinePage& page_of() { return *sdk_drumline_page_extension(); }
+/// @brief The active extension's page. Call it only for a track that is_drumline.
+/// @return Its table.
+const DrumlinePage& page_of() { return *sdk_extension_parts.page; }
 
 /// @brief Track object during the optional second Drumline page.
 /// @param track Zero-based stock track index.
@@ -40,10 +42,10 @@ unsigned char* pad_slot(u32 track, u32 slot) {
     return slot < kDrumlinePads ? at<unsigned char>(track_object(track) + kDrumlineRecords + slot * kDrumlineRecordBytes)
                                 : nullptr;
 }
-/// @brief Test whether the current selection is drumline.
-/// @param t Operand 1 in the stock calling convention.
-/// @return True when `t < kTracks && track_engine(t) == kDrumlineEngine`.
-bool is_drumline(u32 t) { return t < kTracks && track_engine(t) == kDrumlineEngine; }
+/// @brief Test whether a track is stock's Drumline and has a second page.
+/// @param t Zero-based stock track index.
+/// @return False while no active extension has a page.
+bool is_drumline(u32 t) { return sdk_extension_parts.page && t < kTracks && track_engine(t) == kDrumlineEngine; }
 // The key stock's editor edits and its dbox page shows (Stock.hpp): the key it
 // holds for editing, else the track's last played key. Page 2 shows and locks
 // the same, as stock's page 1 does.
@@ -254,6 +256,8 @@ struct Voice {
     u32 pair;
     /// Retained choices for the optional second Drumline page.
     opxy::drumline::Choices choices;
+    /// Whether the page was active at its first block: until then the voice is stock's to its end.
+    bool taken;
     /// Tracks whether processed applies during the optional second Drumline page.
     bool processed;
     /// Bookkeeping retained between invocations.
@@ -295,15 +299,18 @@ const void* sdk_drumline_service() { return &service; }
 /// @return Value of `result` on completion.
 u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32* parameters) {
     typedef u32 Render(unsigned char*, i32*, const i32*, const i32*);
+    const DrumlinePage* const active = sdk_extension_parts.page;
+    if (!active) return stock_whole<Render, 0x11a06d28>()(self, out, region, parameters);
     const u32 index = dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)));
     if (index >= kDboxVoices || !region) {
         if (index < kDboxVoices) sdk_drum_send_dbox[index] = 0;
         return stock_whole<Render, 0x11a06d28>()(self, out, region, parameters);
     }
     Voice& v = voices[index];
-    const DrumlinePage& page = page_of();
+    const DrumlinePage& page = *active;
     const opxy::drumline::Processor* processor = page.processor;
     if (!*reinterpret_cast<const u32*>(self + kBlockCount)) {
+        v.taken = true;
         for (u32 i = 0; i < 8; ++i) v.payload[i] = region[i];
         v.pair = drum_send_carried(v.payload);
         drumline_unpack(page, drumline_carried(v.payload, drumline_own_low(page)), v.choices);
@@ -312,6 +319,7 @@ u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32*
         for (u32 i = 0; i < opxy::drumline::voice_words; ++i) v.state.word[i] = 0;
         if (v.processed && processor->start) processor->start(v.state, v.choices);
     }
+    if (!v.taken) return stock_whole<Render, 0x11a06d28>()(self, out, region, parameters);
     sdk_drum_send_dbox[index] = static_cast<opxy::u16>(v.pair);
     const u32 result = stock_whole<Render, 0x11a06d28>()(self, out, v.payload, parameters);
     if (v.processed && processor->process) processor->process(v.state, v.choices, out);

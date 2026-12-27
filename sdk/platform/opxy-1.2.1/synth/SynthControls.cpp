@@ -917,7 +917,7 @@ bool sdk_synth_shift_engine(u32 engine) {
 ///     in its first pad record, as Drumline (4).
 /// @param engine Firmware engine assigned by this layout.
 /// @return Stock identifier used to persist this engine's preset.
-u32 sdk_preset_alias(u32 engine) { return sdk_drum_machine(engine) || sdk_synth_shift_engine(engine) ? 4 : engine; }
+u32 sdk_preset_alias(u32 engine) { return sdk_drum_kit_engine(engine) || sdk_synth_shift_engine(engine) ? 4 : engine; }
 
 namespace {
 // Presets keep the row as a drum kit's preset keeps a key (DrumStorage.hpp): the

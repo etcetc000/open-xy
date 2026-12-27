@@ -17,6 +17,7 @@ void require(bool ok, const char* message) {
 
 const u32 kHz = 400000000u;
 u32 latency = 700;            // interrupt to task, cycles (the model's; the device's is not known)
+u32 held = 0;                 // more of it for the next wake: another thread had interrupts masked
 const u32 kCopy = 2500;       // the slack's copy before its hand-over
 
 typedef unsigned long long u64;
@@ -43,9 +44,10 @@ struct Model {
     void block(u32 run, bool slack, u32 other_path = 0) {
         const u64 j = last_boundary(now);
         const bool waited = j <= consumed;
-        if (waited) { ++consumed; now = boundary(consumed) + latency; }
+        if (waited) { ++consumed; now = boundary(consumed) + latency + held; }
         else consumed = j;
-        lb::wake(state.clock, counts, static_cast<u32>(now), waited, period256);
+        held = 0;
+        lb::wake(state.clock, counts, static_cast<u32>(now), waited, state.period);
         u64 slack_time = 0;
         if (slack) { slack_time = now + kCopy; handovers.push_back(slack_time); now += kCopy; }
         now += run;
@@ -160,6 +162,26 @@ int main() {
 
     latency = 700;
 
+    // A wake held up for a moment, then a block that ends just after the next boundary: every block still plays.
+    for (u32 slack = 0; slack < 2; ++slack) {
+        Model m(4242);
+        for (u32 i = 0; i < 400; ++i) {
+            if (i % 40 == 20) held = T / 20;
+            m.block(i % 40 == 20 ? T - T / 25 : T / 2, slack != 0);
+        }
+        check(m, slack ? "held slack" : "held stock");
+        require(slack ? m.counts.overruns == 0 && m.counts.behind == 10 : m.counts.overruns == 20, "held counts");
+    }
+
+    // The two clocks drift apart by 100 parts in a million: the boundaries are still followed.
+    for (u32 i = 0; i < 2; ++i) {
+        Model m(4242);
+        m.period256 += i ? m.period256 / 10000 : 0 - m.period256 / 10000;
+        for (u32 k = 0; k < 40000; ++k) m.block(T - T / 50, true);
+        check(m, "drift");
+        require(m.counts.overruns == 0, "drift counts");
+    }
+
     // A long stall (the task held for ~20 periods): the boundaries between are counted at once.
     {
         Model m(1);
@@ -215,7 +237,7 @@ int main() {
     }
 
     // The report: the magic, then the counters' words, within one frame (at most 249 bytes).
-    require(lb::kWords == 24 && 4 * (1 + lb::kWords) <= 249, "report size");
+    require(lb::kWords == 27 && 4 * (1 + lb::kWords) <= 249, "report size");
     std::printf("ok\n");
     return 0;
 }

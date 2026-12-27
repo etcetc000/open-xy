@@ -99,7 +99,7 @@ class Sites(unittest.TestCase):
             self.assertIn(fallback, body.group(1), symbol)              # what the editor doesn't take is stock's
             self.assertIn('const studio::Editor* e = editor();' if symbol.endswith('frame') else
                           'const studio::Editor* e = keys_editor();', body.group(1), symbol)
-        self.assertIn('const studio::Editor* editor() { return sdk_sample_studio_editor(); }', host)
+        self.assertIn('const studio::Editor* editor() { return sdk_extension_parts.editor; }', host)
         frame = re.search(r'\nvoid sdk_sample_studio_frame\(void\* screen, i32 elapsed\) \{(.*?)\n\}', host, re.S).group(1)
         self.assertIn('e->frame(elapsed)', frame)
 
@@ -245,7 +245,8 @@ class Sites(unittest.TestCase):
         mixer = code(PLATFORM / 'audio/Mixer.cpp')
         for name in native.MIXER_STUDIO:
             self.assertRegex(code(AUDIO), r'\nvoid ' + name + r'\([^)]*\) \{', name)
-            self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 1, name)
+            # Once each, at its site; the level also where the trimmed mixes pass that site by (sdk_mixer_kept).
+            self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 2 if name == 'sdk_studio_level' else 1, name)
         self.assertEqual(native.service_fallbacks({'mixer'})['sample_studio'], dict.fromkeys(native.MIXER_STUDIO, 'kit_absent'))
         self.assertNotIn('sample_studio', native.service_fallbacks({'drum_sends', 'drums'}))
         for path in (PLATFORM / 'drum/DrumSend.cpp', PLATFORM / 'audio/Mixer.cpp', AUDIO):
@@ -320,7 +321,7 @@ class Tooling(unittest.TestCase):
         text = (ROOT / 'tooling/extensions.py').read_text()
         self.assertIn("require(len(studios) <= 1, 'Sample Studio has multiple owners: '", text)
         self.assertNotIn('build them apart', text)   # a master processor shares the build (MasterBus.cpp)
-        self.assertIn('sdk_sample_studio_', text)   # the editor and player accessors the SDK's sites call
+        self.assertIn('const studio::Player* player() { return sdk_extension_parts.player; }', AUDIO.read_text())
 
     def test_service_user_from_the_extension(self):
         from tooling import native
@@ -336,6 +337,9 @@ class Tooling(unittest.TestCase):
         self.assertIn('sampleStudio', native.service_users(Built([Machine()], [Studio()])))
         with self.assertRaises(Exception):
             native.service_users(Built([Synth()], [Studio()]))   # needs the samples service
+        base = Built([], [Studio()])
+        base.inputs = {native.LOADABLE_BASE: True}   # which every loader base links
+        self.assertIn('sampleStudio', native.service_users(base))
 
         class Identity(Machine):
             definition = {'resources': {'deviceIdentity': 1}}

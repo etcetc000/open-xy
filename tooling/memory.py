@@ -80,6 +80,16 @@ def memory_profile(profile, memory):
     return full_memory.full_profile(profile)
 
 
+def build_memory(asked=None, recorded=None, loader=False):
+    """The memory a build links for: the one asked for, else the one its layout records, else standard. A base with
+    the startup loader (docs/loadable.md) has full memory unless standard is asked for, whatever its layout records,
+    and never expanded memory, whose smaller stock heaps leave loaded synths no tested room."""
+    if not loader:
+        return asked or recorded or STANDARD
+    require(asked != EXPANDED, f'Loaded synths need {FULL} or {STANDARD} memory, not {EXPANDED}')
+    return asked or FULL
+
+
 def memory_of(profile, reviewed):
     """Which layout a profile from memory_profile is."""
     if profile.get(full_memory.SERVICE):
