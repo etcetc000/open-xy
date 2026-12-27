@@ -169,35 +169,51 @@ test('a cable pulled at any write: the next install ends as one that was never c
   start.put('settings.json', {...start.read('settings.json'), schema_version: 2});
   start.put('state.json', {...start.read('state.json'), skipped: {moth: {crc32: '00000001', reason: 'crash'}}});
   const mine = start.copy(); mine.firmware('mine', {name: 'Mine', kind: 'custom'}); mine.startup = 'mine';
-  const gaps = [];
   for (const [name, from] of [['first', new Opxy()], ['back to stable', start], ['another one starts', mine]]) {
     const whole = from.copy(), count = (await install(whole)).length; assert.ok(count > 10);
     const end = opxy => [...opxy.files].filter(([path]) => !path.endsWith('/')).map(([path, data]) => [path, Client.hex(data)]).sort(([a], [b]) => a < b ? -1 : 1);
     for (let cut = 1; cut <= count; cut++) {
       const opxy = from.copy(), storage = memory(); opxy.cut = cut;
       await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(unfinished(storage, await readDevice(Client, opxy.connect(), KIT)));
-      // What is set to start is there, but between the two renames of XY Forever's swap, which leave no entry for a moment.
-      const swapped = /^move \S+\/firmware\/(\S+) \S+-old$/.exec(opxy.writes.at(-1))?.[1] === opxy.startup;
-      if (swapped) gaps.push(name);
-      else assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${opxy.startup}/os.ldr`), `${name}, cut at write ${cut}: ${opxy.writes.at(-1)}`);
+      // What is set to start is there: between the two renames of XY Forever's swap it was not, and that read put it back.
+      assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${opxy.startup}/os.ldr`), `${name}, cut at write ${cut}: ${opxy.writes.at(-1)}`);
       for (const [id, own] of Object.entries(from.read('state.json')?.numbers ?? {})) assert.deepEqual(opxy.read('state.json').numbers[id], own);
       await install(opxy, {storage});
       assert.deepEqual(end(opxy), end(whole), `${name}, cut at write ${cut}`);
       assert.deepEqual([opxy.startup, unfinished(storage, await readDevice(Client, opxy.connect(), KIT))], [whole.startup, null]);
     }
   }
-  assert.deepEqual(gaps, ['back to stable']);
   assert.equal(mine.startup, 'mine');
   assert.equal(startupAfter({library: [], startup: 'opxy-121', openXy: OPEN_XY}, {startup: 'deleted since'}), null);
 });
 
-test('cut between the two renames of XY Forever’s swap, the Open-XY comes back under its name, or the one that gives its ID', async () => {
+// Cuts an install between the two renames of XY Forever's swap. `lost`: as a client up to 4d3ff9ab then left it, which erased both.
+async function cutSwap(from, storage, lost) {
+  const writes = await install(from.copy()), opxy = from.copy(), at = writes.findIndex(what => /^move .*\.old$/.test(what)); assert.ok(at >= 0);
+  opxy.cut = at + 2;
+  await assert.rejects(install(opxy, {storage}), {code: 'disconnected'});
+  const [, id] = /\/firmware\/(\S+) /.exec(writes[at]); assert.ok(!opxy.library.includes(id));
+  for (const path of [...opxy.files.keys()]) if (lost && /\/firmware\/[^/]+\.(old|new)(\/|$)/.test(path)) opxy.files.delete(path);
+  return opxy;
+}
+
+test('cut between the two renames of XY Forever’s swap, reading the OP–XY brings the Open-XY back whole, with its ID and name', async () => {
+  for (const [id, name] of [['user-open-xy', 'Open-XY'], ['user-open-xy', 'Mine'], ['user-open-xy-2', 'Mine']]) {
+    const from = new Opxy(); from.firmware(id, {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = id;
+    const storage = memory(), opxy = await cutSwap(from, storage);
+    const device = await readDevice(Client, opxy.connect(), KIT);
+    assert.deepEqual([device.openXy?.id, opxy.library.filter(one => one !== 'opxy-121'), opxy.record(id).name], [id, [id], name]);
+    assert.ok(opxy.files.has(`${Client.LIBRARY_ROOT}/${id}/os.ldr`)); assert.ok(unfinished(storage, device));
+    await install(opxy, {storage});
+    assert.deepEqual([opxy.library.filter(one => one !== 'opxy-121'), opxy.record(id).name, opxy.startup], [[id], name, id]);
+  }
+});
+
+test('an Open-XY that an earlier client lost in a cut swap comes back under its name, or the one that gives its ID', async () => {
   for (const [id, name, back] of [['user-mine', 'Mine', ['user-mine', 'Mine']], ['user-open-xy', 'Mine', ['user-open-xy', 'Open-XY']],
     ['user-open-xy-2', 'Mine', ['user-mine', 'Mine']]]) {
     const from = new Opxy(); from.firmware(id, {name, version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = id;
-    const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
-    opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
-    await assert.rejects(install(opxy, {storage}), {code: 'disconnected'}); assert.ok(!opxy.library.includes(id));
+    const storage = memory(), opxy = await cutSwap(from, storage, true);
     await install(opxy, {storage});
     const now = opxy.library.filter(one => one !== 'opxy-121');
     assert.deepEqual([now, opxy.record(now[0]).name, opxy.startup], [[back[0]], back[1], back[0]], id);
@@ -297,13 +313,11 @@ test('what XY Forever’s own add would refuse is said before anything is writte
   }
 });
 
-test('one a cut swap took out that comes back under another ID: the project open in it is saved among the others', async () => {
+test('one an earlier client lost in a cut swap that comes back under another ID: the project open in it is saved among the others', async () => {
   const from = new Opxy(); from.firmware('user-open-xy-2', {name: 'Mine', version: '0.0.7', kind: 'open-xy', loader: 'yes'}); from.startup = 'user-open-xy-2';
   for (const [path, data] of Object.entries({'/yaffs2/xy-forever/workspace-state.json': json({state: 'active', entry: 'user-open-xy-2'}),
     '/fat32/projects/workspace.xy': json('song')})) from.files.set(path, data);
-  const writes = await install(from.copy()), opxy = from.copy(), storage = memory();
-  opxy.cut = writes.findIndex(what => what.endsWith('-old')) + 2;
-  await assert.rejects(install(opxy, {storage}), {code: 'disconnected'});
+  const storage = memory(), opxy = await cutSwap(from, storage, true);
   assert.deepEqual((await replace(opxy, {storage, remove: () => false})).projects, ['From Mine 0.0.7']);  // the version it was, not the new one's
   assert.deepEqual([opxy.library, saved(opxy)], [['opxy-121', 'user-mine'], ['From Mine 0.0.7.xy']]);
 });

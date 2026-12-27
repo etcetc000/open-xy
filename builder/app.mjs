@@ -2291,7 +2291,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';  // the same os.ldr can be chosen again
     }
     // A tap opens the memory breakdown on screens without hover.
-    $('builder-version').textContent = 'v' + kit.version;
+    $('builder-version').textContent = 'v' + kit.version + (siteChannel() === 'beta' ? ' beta' : '');
     expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
     offerMemory();

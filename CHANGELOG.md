@@ -2,6 +2,12 @@
 
 ## 2.0 beta
 
+- Keep an Open-XY whose update over USB is cut off. A cable pulled, or the OP–XY switched off, while the new one took the
+  place of the old could lose both: the next Connect erased them. Connect now finishes the change or puts the old one
+  back ([XY Forever's client](docs/builder.md#xy-forever-client) from commit `8bcc432c`).
+
+- Say on the beta site that it is the beta, beside the version, and before an install to keep the cable connected.
+
 - Connect has **Disconnect**: the page lets go of the OP–XY so other apps and tabs can use it, and doesn't take it again
   until **Connect** is clicked. Before, it held the port, and took it back by itself, until the tab was closed.
 
