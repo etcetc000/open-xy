@@ -9,7 +9,8 @@ opxy::u32 sdk_live_input_option_bits() { return 0; }
 void sdk_live_input_publish() {}
 // Default to stock input. A page can redirect a live preview to a track and pitch.
 static opxy::u32 preview_route;
-opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32) { return preview_route; }
+static const void* offered_event;
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void* event) { offered_event = event; return preview_route; }
 opxy::u32 sdk_control_track_key(const opxy::u32*) { return 0; }
 opxy::u32 sdk_control_record_key(const opxy::u32*) { return 0; }
 
@@ -247,7 +248,10 @@ int main() {
     reject_note=true; note(); reject_note=false;
     step_entry=true; note(); step_entry=false;
     sdk_extensions_note_accepted(selected,60);
-    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr);
+    const unsigned char midi[8]={0x97,72,80};
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_off(0x860c6adc,7,72,1,2,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr); CHECK(!offered_event);
     CHECK(seen.notes_on==1);
     CHECK(seen.input.track==7 && seen.input.pitch==72 && seen.input.velocity==80 && seen.input.pressed);
     // A step or sample recorder workflow leaves the pattern editable, not recordable.

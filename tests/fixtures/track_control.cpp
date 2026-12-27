@@ -1068,11 +1068,11 @@ int main() {
     selected_byte = 11;
     play_keys = 1 + 3;
     tick(0, "Keyboard page wrote an overlay");
-    require(sdk_control_key_offer(11, 60, 1) == (0x100u | 3), "The key isn't played on the asked track");
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == (0x100u | 3), "The key isn't played on the asked track");
     tick(0, "Keyboard page wrote an overlay");
     require(seen_key_count == 1 && seen_keys[0].pitch == 60 && seen_keys[0].pressed == 1 && seen_keys[0].position == 7,
             "The page didn't see the press");
-    require(sdk_control_key_offer(11, 60, 0) == (0x100u | 3), "The release isn't played on the asked track");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == (0x100u | 3), "The release isn't played on the asked track");
     tick(0, "Keyboard page wrote an overlay");
     require(seen_key_count == 1 && seen_keys[0].pitch == 60 && seen_keys[0].pressed == 0, "The page didn't see the release");
     tick(0, "Keyboard page wrote an overlay");
@@ -1083,45 +1083,60 @@ int main() {
     octaves[2] = -2;
     tick(0, "Read track 3 octave");
     const u32 held = 0x102u | (37u << 16);
-    require(!octave_writes && sdk_control_key_offer(11, 60, 1) == held, "Inherit track 3 without writing");
+    require(!octave_writes && sdk_control_key_offer(11, 60, 1, nullptr) == held, "Inherit track 3 without writing");
     octave_delta = 1;
     tick(0, "Step instrument octave");
     tick(0, "No repeated edit");
     require(octave_writes == 1 && octaves[2] == -1 && shown_octave == -1, "Shared octave and popup");
-    require(sdk_control_key_offer(11, 61, 1) == (0x102u | (50u << 16)), "Next key follows octave edit");
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == (0x102u | (50u << 16)), "Next key follows octave edit");
     octaves[2] = 1;
     tick(0, "Instrument changed octave");
-    require(sdk_control_key_offer(11, 62, 1) == (0x102u | (75u << 16)), "Follow instrument changes");
+    require(sdk_control_key_offer(11, 62, 1, nullptr) == (0x102u | (75u << 16)), "Follow instrument changes");
     play_keys = 5;
     octave_delta = -1;
     tick(0, "New source with two-octave steps");
-    require(sdk_control_key_offer(11, 63, 1) == (0x104u | (40u << 16)), "Read effective two-octave pitch");
+    require(sdk_control_key_offer(11, 63, 1, nullptr) == (0x104u | (40u << 16)), "Read effective two-octave pitch");
     require(shown_octave == -1 && octaves[2] == 1 && octave_writes == 2, "No edits on previous source");
-    require(sdk_control_key_offer(11, 60, 0) == held &&
-            sdk_control_key_offer(11, 61, 0) == (0x102u | (50u << 16)) &&
-            sdk_control_key_offer(11, 62, 0) == (0x102u | (75u << 16)) &&
-            sdk_control_key_offer(11, 63, 0) == (0x104u | (40u << 16)), "Held pitches follow original press");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == held &&
+            sdk_control_key_offer(11, 61, 0, nullptr) == (0x102u | (50u << 16)) &&
+            sdk_control_key_offer(11, 62, 0, nullptr) == (0x102u | (75u << 16)) &&
+            sdk_control_key_offer(11, 63, 0, nullptr) == (0x104u | (40u << 16)), "Held pitches follow original press");
     linked_keyboard = false;
     own_octave = 0;
     play_keys = 4;
     preview_octaves = 1;
     tick(0, "Transpose wrote an overlay");
     const u32 high = 0x103u | (73u << 16);
-    require(sdk_control_key_offer(11, 60, 1) == high, "C4 should sound as C5");
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == high, "C4 should sound as C5");
     preview_octaves = -1;
     play_keys = 1 + 2;
     tick(0, "Transpose wrote an overlay");
     const u32 low = 0x102u | (50u << 16);
-    require(sdk_control_key_offer(11, 61, 1) == low, "C#4 should sound as C#3");
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == low, "C#4 should sound as C#3");
     play_keys = 0;
     preview_octaves = 0;
     tick(0, "Keyboard page wrote an overlay");
-    require(sdk_control_key_offer(11, 60, 0) == high && sdk_control_key_offer(11, 61, 0) == low,
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == high && sdk_control_key_offer(11, 61, 0, nullptr) == low,
             "Releases must follow the original pitch and track after page changes");
     tick(0, "Keyboard page wrote an overlay");
-    require(sdk_control_key_offer(11, 61, 1) == 0, "A plain page took the key");
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == 0, "A plain page took the key");
     tick(0, "Keyboard page wrote an overlay");
     require(seen_key_count == 0, "A plain page saw the key");
+
+    // MIDI-in (an event) for another track stays with stock, and ends only its own source's notes.
+    const unsigned char midi_3[8] = {0x92, 60, 90}, midi_12[8] = {0x9b, 60, 90};
+    play_keys = 1 + 3;
+    tick(0, "Keyboard page wrote an overlay");
+    require(sdk_control_key_offer(2, 60, 1, midi_3 + 4) == 0, "The page took another track's MIDI note");
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == (0x100u | 3), "The key isn't played on the asked track");
+    require(sdk_control_key_offer(2, 60, 0, midi_3 + 4) == 0, "The key's press swallowed another track's MIDI release");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == (0x100u | 3), "A MIDI release ended the key");
+    require(sdk_control_key_offer(11, 60, 1, midi_12 + 4) == (0x100u | 3), "MIDI on the page's own track isn't its keyboard");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == 0, "A key's release ended a MIDI note");
+    require(sdk_control_key_offer(3, 60, 0, midi_12 + 4) == (0x100u | 3), "A MIDI release lost its press on a track change");
+    play_keys = 0;
+    tick(0, "Keyboard page wrote an overlay");
+    tick(0, "Keyboard page wrote an overlay");
 
     // Input::page_shown: the page's track selected on the instrument/aux screen; another track or screen is not.
     require(seen_page_shown == 1, "The shown page wasn't told");
@@ -1384,6 +1399,20 @@ int main() {
     milliseconds += 10 * control::play_retry_ms;
     tick(0, "Play request wrote an overlay");
     require(handled_count == 2 && seen_play_refused == 0, "Play pressed again after the user's Stop");
+
+    // A project loaded meanwhile: the press already made is released, and the new project gets no other.
+    handled_count = 0;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    require(handled_count == 1 && handled[0][1] == 0x7f, "Play's press not handed to stock");
+    sdk_control_forget();
+    for (u32 n = 0; n < 8; ++n) {
+        tick(0, "Play request wrote an overlay");
+        require(seen_play_refused == 0, "The new project's page was told of the last one's Play");
+        milliseconds += control::play_retry_ms;
+    }
+    require(handled_count == 2 && handled[1][1] == 0, "Play pressed in the project loaded after it was asked for");
     refused_presses = 0;
 
     // Stop (own_stop_key): taken while asked for and the sequencer is stopped, press and release; while it plays,

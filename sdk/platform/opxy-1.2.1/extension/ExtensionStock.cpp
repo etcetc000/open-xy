@@ -26,7 +26,7 @@ void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, op
     const void*) __asm__("sdk_extensions_live_note_off");
 /// @brief A keyboard key offered to the page (TrackControl.cpp); kit_absent, 0, in a build without track control.
 /// @return 0 for stock, 1 when the page took it, or where it plays (TrackControl.hpp).
-opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_control_key_offer");
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void*) __asm__("sdk_control_key_offer");
 /// @brief A queued key offered to a page that takes the track keys.
 /// @return 1 when it took it.
 opxy::u32 sdk_control_track_key(const opxy::u32*) __asm__("sdk_control_track_key");
@@ -253,7 +253,7 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
                         const void* event) {
     // A page that takes the keyboard (track control machines' own_keys): the key plays nothing; one whose
     // keyboard plays an instrument track (play_keys_on): the note goes there.
-    const u32 route = sdk_control_key_offer(track, note, 1);
+    const u32 route = sdk_control_key_offer(track, note, 1, event);
     if (route == 1) return;
     if (route & 0x100) {
         // Played on that track as a preview plays (flags 0, no event: track_control.cpp's note_on), so neither
@@ -290,7 +290,7 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 /// @param event Incoming event borrowed until return.
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
-    const u32 route = sdk_control_key_offer(track, note, 0);
+    const u32 route = sdk_control_key_offer(track, note, 0, event);
     if (route == 1) return;
     if (route & 0x100) {
         stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller, route & 0xff, preview_note(route, note), a3, 0, nullptr);

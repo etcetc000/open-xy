@@ -401,6 +401,7 @@ u8 leave_due, leave_key; ///< leave_key: the queued key number of the track key 
 u8 play_on[control::all_tracks]; ///< 1 + the instrument track the page's keyboard plays, 0: its own
 control::Key keys[control::all_tracks][control::key_capacity]; ///< What Input::keys gets next tick, by track.
 u32 key_count[control::all_tracks]; ///< How many of them.
+u8 note_source[128]; ///< Where the press in taken or played came from (key_source).
 u8 taken[128]; ///< track + 1 that took a pitch's press, 0: none
 signed char play_octaves[control::all_tracks]; ///< Overlay::play_octaves, by track.
 u8 played_pitch[128]; ///< Note-offs follow the press through page and octave changes.
@@ -748,13 +749,23 @@ static u32 preview_route(u32 to, u32 note) {
     const u32 pitch = played_pitch[note];
     return 0x100u | to | (pitch == note ? 0u : (pitch + 1u) << 16);
 }
+/// @brief Where a live note comes from, so a release ends only its own source's press.
+/// @param event The hook's: null for the device's keys, a MIDI-in note's message from its fifth byte on
+///     (stock 8d58e4a4 and 8d58e44a pass message + 4 for a press and a release alike).
+/// @return 0 for the device's keys, 1 + the MIDI channel for MIDI-in.
+static u8 key_source(const void* event) {
+    return event ? static_cast<u8>(1 + (static_cast<const u8*>(event)[-4] & 15)) : 0;
+}
 /// @brief A keyboard key, before stock plays it (TrackControl.hpp).
-/// @param track The track selected.
+/// @param track The track it is for: the selected one, or the one a MIDI channel plays.
 /// @param note The key.
 /// @param pressed Its press, or 0 for its release.
+/// @param event Null for the device's keys; a MIDI-in note's message, 4 bytes on.
 /// @return 0 for stock, 1 when the page took it, or where it plays.
-extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
+extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed, const void* event) {
     if (note >= 128) return 0;
+    const u8 source = key_source(event);
+    if (!pressed && note_source[note] != source) return 0;
     if (!pressed && played[note]) {
         const u32 to = played[note] - 1u;
         played[note] = 0;
@@ -777,10 +788,11 @@ extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
     }
     const u32 selected = byte(kSelectedTrack);
     if (plain_instrument(selected)) last_instrument = selected;
+    // MIDI-in for another track isn't played on this page.
+    if (source && track != selected) return 0;
     if (!page_shown(selected)) return 0;
     if (!owning_keys[selected]) {
         // The page's keyboard plays an instrument track: the note goes there, its release after it.
-        (void)track;
         if (!play_on[selected]) return 0;
         const u32 to = play_on[selected] - 1u;
         // Saturate in whole octaves, preserving the pitch class at MIDI limits.
@@ -789,6 +801,7 @@ extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
         while (pitch > 127) pitch -= 12;
         played_pitch[note] = static_cast<u8>(pitch);
         played[note] = static_cast<u8>(to + 1);
+        note_source[note] = source;
         // The page sees the key too (it still plays): a press now, its release after it.
         played_by[note] = static_cast<u8>(selected + 1);
         queue_key(selected, control::Key{static_cast<u8>(note), static_cast<u8>((note + 120 - 53) % 24), 1,
@@ -796,6 +809,7 @@ extern "C" u32 sdk_control_key_offer(u32 track, u32 note, u32 pressed) {
         return preview_route(to, note);
     }
     taken[note] = static_cast<u8>(selected + 1);
+    note_source[note] = source;
     if (key_count[selected] < control::key_capacity)
         keys[selected][key_count[selected]++] = control::Key{static_cast<u8>(note), static_cast<u8>((note + 120 - 53) % 24), 1,
                                                              static_cast<u8>(shift_held() ? 1 : 0)};
@@ -1254,6 +1268,10 @@ extern "C" void sdk_control_forget() {
     if (leave_due == 4) leave_due = 5;  // Release the bank key only.
     else if (leave_due != 2 && leave_due != 5) leave_due = 0;
     return_from = kNoTrack;
+    // A Play the last project's page asked for: no more presses, and nobody to tell. One already pressed is released.
+    if (play_due == 1) play_due = 0;
+    play_waiting = play_for = play_refused = 0;
+    play_presses = control::play_tries;
     for (u32 t = 0; t < control::tracks; ++t) {
         return_on_instrument[t] = false;
         track_key_time[t] = 0;

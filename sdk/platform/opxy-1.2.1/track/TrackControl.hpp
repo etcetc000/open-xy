@@ -144,11 +144,13 @@ bool sdk_control_turn_offer(opxy::u32 track, opxy::u32 slot, const opxy::i32* ev
 /// 0 keeps stock routing, 1 consumes the key. Bit 8 selects preview routing.
 /// The low byte is the track. The upper half is zero for the original pitch
 /// or the destination MIDI pitch plus one (including MIDI pitch zero).
-/// @param track The track selected.
+/// @param track The track it is for: the selected one, or the one a MIDI channel plays.
 /// @param note The key.
 /// @param pressed Its press, or 0 for its release.
+/// @param event Null for the device's keys; a MIDI-in note's message, 4 bytes on.
 /// @return The routing above.
-opxy::u32 sdk_control_key_offer(opxy::u32 track, opxy::u32 note, opxy::u32 pressed) __asm__("sdk_control_key_offer");
+opxy::u32 sdk_control_key_offer(opxy::u32 track, opxy::u32 note, opxy::u32 pressed, const void* event)
+    __asm__("sdk_control_key_offer");
 /// @brief A queued key event (extension_stock.cpp, before the extensions' router): 1 when a page that takes the
 /// track keys took it.
 /// @param event The queued key: its number, its value (0 on release) and its time.

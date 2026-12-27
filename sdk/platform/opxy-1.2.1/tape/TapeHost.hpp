@@ -20,8 +20,10 @@ struct TapeClient {
     void (*master)(i32* left, i32* right);
     /// Audio processor: a global parameter; nonzero when it was the tape's.
     u32 (*receive)(u32 id, i32 value);
-    /// Audio processor: an instrument track's sum before its stage; the machine's number when it
-    /// played into it, else 0.
+    /// Audio processor: an instrument track's sum before its stage; the machine's number on the
+    /// track it plays into, whether it rolls or not (a number that comes and goes would restart
+    /// that track's stage), and 0 on any other. The machine needs a stage, or the mixer may count
+    /// the track as silent.
     u32 (*stagePlay)(u32 track, i32* sum, u32 engine);
     /// Audio processor: that sum after its stage, with the caller's mixer frame.
     void (*stageTrack)(u32 track, i32* sum, const unsigned char* frame);
