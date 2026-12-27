@@ -23,8 +23,8 @@ returns to the normal builder. Until an OS is loaded, **Machines** and
 
 On the site, **OS** first asks how to install: with [XY Forever](https://github.com/trappar/xy-forever), a firmware
 manager for the OP–XY (Chrome, Edge or Opera on a computer), or **Install without it**, the guide below. **Get XY
-Forever** opens its Install page, which leads back to `#connect`; **I already have XY Forever** goes there, and a browser
-that has connected before opens there directly. **I don’t have XY Forever** there leads back and forgets that. The single-file builder only has the guide.
+Forever** opens its Install page, which leads back to `#connect`; **I already have XY Forever** goes there, and
+**I don’t have XY Forever** there leads back. The site always opens at that first screen. The single-file builder only has the guide.
 
 **Connect** (`builder/connect.mjs`) takes the place of step 1. It finds an OP–XY in XY Forever's menu over Web Serial,
 reads OS 1.2.1, the installed Open-XY, its machines and extensions with their settings, and the

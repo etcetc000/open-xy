@@ -42,7 +42,7 @@ async function open(t, {serial = true, hash = ''} = {}) {
   // Only as far as the notice: there is no kit to load after it.
   createBuilder({wizardApi: {createWizard: () => wizard}, supportsBrowser: () => true,
     visuals: {reveal() {}, icon: () => new Element(), graphicsExamples: () => ({elements: [], setGraphics() {}})},
-    connect: given => { builder = given; return {supported: serial, before: false, getXyForever: 'https://xy-forever.test/', start() {}, stop() { stops++; }, leave() {}}; }}).catch(() => {});
+    connect: given => { builder = given; return {supported: serial, getXyForever: 'https://xy-forever.test/', start() {}, stop() { stops++; }, leave() {}}; }}).catch(() => {});
   const $ = id => elements.get(id);
   while (!$('risk-form').onsubmit) await new Promise(setImmediate);
   $('risk-acknowledgement').checked = true; $('risk-form').onsubmit({preventDefault() {}});
