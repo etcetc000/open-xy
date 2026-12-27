@@ -330,6 +330,7 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     $('connect-detail').textContent = line; $('connect-detail').hidden = !line;
     $('connect-progress').hidden = !WORKING.has(next);
     $('connect-tfw').hidden = next !== 'noOs';
+    $('connect-other').textContent = next === 'unsupported' ? 'Install without XY Forever' : 'I don’t have XY Forever';
     $('connect-other').hidden = step !== 1 || !['unsupported', 'idle', 'notChosen', 'noAnswer'].includes(next);
     for (const [id, lines] of [['connect-found', [...found.map(text => [text, '']), ...others.map(text => [text, 'unticked'])]], ['connect-notes', notes.map(text => [text, ''])]]) {
       $(id).replaceChildren(...lines.map(([text, name]) => node('li', text, name)));
@@ -686,7 +687,8 @@ export function createConnect(builder, {load = () => import('./xy-forever.mjs'),
     event.preventDefault(); dropArea.dataset.drag = String(type === 'dragover');
     if (type === 'drop') addTfw(event.dataTransfer.files[0]);
   });
-  $('connect-other').onclick = () => builder.other();
+  // Back to the first screen, which this browser then opens at again (hasConnected) until it reads an OP–XY.
+  $('connect-other').onclick = () => { try { storage.removeItem(CONNECTED_KEY); } catch {} builder.other(); };
 
   return {
     supported: Boolean(serial), before: hasConnected(), getXyForever: getXyForever(),

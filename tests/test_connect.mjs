@@ -85,10 +85,21 @@ function screen(t, {library = [], mods = {files: [], settings: settings('ok')}, 
     const button = f.$('connect-actions').children.find(b => b.textContent === label);
     assert.ok(button, 'Missing action: ' + label); await button.onclick(); await f.settle();
   };
+  f.builder = builder;
   f.connect = createConnect(builder, {load: load ?? (async () => client), serial, visuals: {device: () => new Element()}, storage,
     later: run => f.timers.push(run), clock: () => f.now ?? Date.now()});
   return f;
 }
+
+test('someone without XY Forever can leave Connect, and the browser then opens at the first screen again', async t => {
+  const f = screen(t); let left = 0; f.builder.other = () => left++;
+  f.stored.set('open-xy-connected', 'true');
+  f.connect.start(); await f.settle();
+  const other = f.$('connect-other');
+  assert.deepEqual([f.state(), other.hidden, other.textContent], ['idle', false, 'I don’t have XY Forever']);
+  other.onclick();
+  assert.deepEqual([left, f.stored.has('open-xy-connected')], [1, false]);
+});
 
 test('Connect reads the OP–XY, fills the builder and goes on', async t => {
   const f = screen(t, {files: {'/yaffs2/open-xy/state.json': json({schema: 'open-xy.state', schema_version: 1, numbers: NUMBERS})},
