@@ -322,6 +322,7 @@ def service_fallbacks(services, shared=False):
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
             dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_remove', 'sdk_l2_where', 'sdk_l2_owner'), 'kit_absent'))
     if 'l2_loader' in services:
+        fallbacks.setdefault(l2_loader.SERVICE, {})['sdk_l2_startup'] = 'kit_absent'
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'

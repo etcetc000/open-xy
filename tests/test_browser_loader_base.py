@@ -225,15 +225,14 @@ console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Bu
             format=xymod.STANDARD, device=xymod.DEVICE, os=xymod.OS,
             slots=xymod.SLOTS, rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET, capabilities=list(xymod.CAPABILITIES),
-            exports=[dict(name=n, symbol=s,
-                          **({'service': xymod.EXPORTS['services'][n], 'absent': loader_source.absent_symbol(n)}
-                             if n in xymod.EXPORTS['services'] else {}))
+            exports=[loader_source.export_binding(n, s)
                      for n, s in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
         kit = dict(profile=profile, fixed=FIXED_NUMBERS, reserved=site_reserved(), loader=loader_meta)
         cases = [
             ('empty-no-l2', [], {}, ['audio_tick', 'loadable'], False),
             ('empty-with-l2', [], {}, ['audio_tick', 'l2_loader', 'loadable'], True),
+            ('file-buffers', [], {}, ['audio_tick', 'l2_loader', 'l2_wide', 'l2_data', 'loadable'], True),
             ('mixed-no-l2',
              [SimpleNamespace(id='probefx', prefix='probefx', kind='effect', identity={'effect': 25, 'page': 120}, loadable=False),
               SimpleNamespace(id='probepads', prefix='probepads', kind='player', identity={'player': 5, 'page': 121}, loadable=False)],

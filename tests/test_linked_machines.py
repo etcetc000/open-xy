@@ -11,7 +11,7 @@ from tooling import native
 from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False, capabilities=()) for i in ('page', 'master'))
 
 
 class LinkerArguments(unittest.TestCase):
@@ -86,6 +86,15 @@ class LinkedMachines(unittest.TestCase):
                                      (['fm2op', 'macroosc', 'extension:page'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:master'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page', 'extension:master'], 'module')])
+
+    def test_buffered_units_keep_their_loader_in_each_fit_link(self):
+        cpu = SimpleNamespace(id='cpu', sample_studio=False, capabilities=('l2_loader', 'l2_wide', 'l2_data'))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, cpu])
+        self.assertEqual(list(result), [FM, MACRO])
+        self.assertEqual(calls[1:], [(['big', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'module')])
 
     def test_an_extension_too_big_beside_the_official_ones_fails_by_name(self):
         with self.assertRaisesRegex(ValueError, 'The page extension does not fit beside the official machines'):

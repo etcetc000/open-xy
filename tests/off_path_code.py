@@ -54,7 +54,7 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
 # (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
 CPU_CAPABILITIES = ('idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                    'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide',
+                    'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'l2_data',
                     'fast_memory')
 # The capabilities a collection selects with a settings extension of its own: not in extensions/cpu.
 OUTSIDE_CPU_EXTENSION = ('idle',)

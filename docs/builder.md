@@ -784,12 +784,15 @@ holds no extension for developers alone ([`dev_tools`](dev-tools.md)).
   A switch whose units change when it is on (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
   works the same way: a kit whose collection declares the switch holds the units
   a build with it on compiles (`switchUnits`) and links them when it is on in place of its
-  own of the same names. It is kept apart from `unitSources` because a switch does
+  own of the same names. The `l2_loader` switch selects the startup code that calls
+  the warm-start hook. If the kit offers the input overlay, it carries startup
+  code with and without that hook for each overlay setting. A switch stays
+  separate from `unitSources` because it does
   not fit that mechanism: `unitSources` is for a capability with no image edits
   whose units are plain SDK units every build links, it carries both values'
   objects, and the export's GNU ld check and recovery try each value alone. A
-  switch has edits (recovery reads it from them), its units are a service's that
-  link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
+  switch has edits (recovery reads it from them), some units link only with
+  another switch on (`l2_wide` needs `l2_loader`), the kit already
   holds its off objects, and its links when on hold the loader's records, which the GNU
   ld check does not link as extra rows. The per-service alternates (`requiresService`,
   `unlessService`) do not fit either: they choose between two objects of
@@ -797,11 +800,10 @@ holds no extension for developers alone ([`dev_tools`](dev-tools.md)).
   overlay units. A new alternate-object need should use one of these three, not
   add a fourth.
 - **machine code**: a capability marked `"adapters": true` in the registry
-  (`idle`, [deprecated](cpu-capabilities.md#idle), and
-  [`l2_data`](cpu-capabilities.md#l2_data), whose effect adapters take their
-  buffer from the on-chip loader) changes the code generated for every machine. A kit's objects serve every selection, so `sdk.py kit`
+  ([deprecated idle](cpu-capabilities.md#idle)) changes the code generated for every machine. A kit's objects serve every selection, so `sdk.py kit`
   refuses an extension that names one, before it builds anything; `sdk.py
-  build` still takes it.
+  build` still takes it. The [`l2_data`](cpu-capabilities.md#l2_data) switch carries both versions of
+  each buffered effect adapter and the benchmark. Its loader replaces the wide-only loader when selected.
 - **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
   runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
   a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the

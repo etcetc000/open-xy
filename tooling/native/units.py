@@ -673,7 +673,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services, loadable='loadable' in services))
+                                        checkpoint='checkpoint' in services, loadable='loadable' in services,
+                                        l2=l2_loader.SERVICE in services))
         if step == 'loadable':
             return cxx(loader_source.generate(folder))
         if step == 'output_slack' and LATE_BLOCKS in services:
