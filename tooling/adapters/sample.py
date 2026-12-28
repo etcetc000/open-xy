@@ -63,7 +63,8 @@ def sample_row(m):
     declarations = [f'int {p}_ready() __asm__("{p}_ready");',
                     # The engine ID is an absolute symbol the linker supplies; the stock page is the machine's own.
                     f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");']
-    values = [p + '_engine_id', str(m.sample_page), p + '_ready']
+    values = [p + '_engine_id', str(m.sample_page), str(resources.get('extraShiftPresses', 0)),
+              str(resources.get('padReleaseMask', 0)), p + '_ready']
     for flag, entries in SAMPLE_SERVICES:
         declared = bool(resources.get(flag, 0))
         if flag == 'sampleAnalysis':

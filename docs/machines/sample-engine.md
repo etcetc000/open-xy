@@ -176,6 +176,17 @@ void drum_panel(opxy::PadSettings, const opxy::SampleRegion& saved, opxy::Parame
 | 3 | Stock end marker | Machine, knob 2 |
 | 4 | Machine, knob 3 | Stock volume |
 
+For SDK 2 single-pad editing, set `padReleaseMask` to receive selected
+plain clicks on release. Bits 0 through 3 correspond to encoders 1 through 4.
+For example, 10 selects encoders 2 and 4. The SDK reads held switches once
+per GUI frame. A click shorter than one frame can be missed. Turning the
+encoder, using Shift or leaving the pad cancels a pending click. This
+option requires `drumControls` and does not change multi-pad editing.
+
+With `extraShiftPresses` enabled, Shift + encoder 1 and 4 presses arrive with
+both `pressed` and `shifted` set. Their turns still control reverse and
+volume. A kit that consumes a press to switch rows keeps priority.
+
 `drum_control` receives each turn (signed direction) or press of a machine
 encoder, with `shifted` set on the Shift row, and edits the settings. `held`
 marks a turn while the encoder is held down; turning suppresses the click on
