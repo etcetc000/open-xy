@@ -45,11 +45,11 @@ transport keys and the encoders' presses, and light the steps (`Input::keys`, `O
 them in `opxy/track_control/TrackControl.hpp`). What a page doesn't ask for stays with stock. Such a machine's file needs
 interface 1.3; every other file keeps the version it needed.
 
-`opxy::control::project_name(out, capacity)` copies the open project's name, and follows a rename. It answers 0 while a
-project loads. A machine file that calls it needs interface 1.4.
-
 None of these permissions writes sequencer notes. SDK 1.x Aux synths keep their
 existing access.
+
+`opxy::control::project_name(out, capacity)` copies the open project's name, and follows a rename. It answers 0 while a
+project loads. A machine file that calls it needs interface 1.4.
 
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side once per stock GUI tick while its machine holds

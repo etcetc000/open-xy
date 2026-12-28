@@ -301,11 +301,12 @@
     "stock_11b00d48",
     "stock_8400ccfc",
     "stock_8403957a",
-    "sdk_control_project_name"
+    "_sdk_control_project_name"
   ],
   "services": {
     "comment": "The base service that defines an export; a build without it binds kit_missing there, and the loader refuses a file that imports it, or kit_absent, which answers 0, for an export whose 0 means none (tooling/loadable/loader_source.py answers_none). Every loader base links the services a packaged machine can use.",
     "_sdk_control_display": "control",
+    "_sdk_control_project_name": "control",
     "sdk_track_octaves": "octaves",
     "_opxy_sample_overview": "samples",
     "sdk_sample_overview_update": "samples",

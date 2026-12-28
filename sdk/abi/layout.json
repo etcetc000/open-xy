@@ -173,7 +173,7 @@
  "sdk_sample_alias": "u32 sdk_sample_alias ( u32 )",
  "sdk_sample_machine": "const SampleMachine * sdk_sample_machine ( u32 )",
  "sdk_sample_pad_paste": "u32 sdk_sample_pad_paste ( u32 , u32 )",
- "sdk_control_project_name": "u32 sdk_control_project_name ( char * , u32 )",
+ "_sdk_control_project_name": "u32 sdk_control_project_name ( char * , u32 )",
  "__ZN4opxy9benchmark8allocateEm": "void * ( u32 )",
  "__ZN4opxy9benchmark7releaseEPv": "void ( void * )",
  "__ZN4opxy8platform13legacyCaptionERKNS0_13LegacyCaptionElPc": "bool ( const LegacyCaption & , i32 , char * )",
