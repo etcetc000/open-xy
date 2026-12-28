@@ -308,7 +308,11 @@ each beside its machine's file, as `opxy-site-bundle/5`: the builder shows
 an unlocked machine's screen and plays it from the bundle's copy, checked
 against its listing's SHA-256, and never asks the site for it. A folder
 without previews seals `opxy-site-bundle/4`; a format-4 entry listing a
-preview the bundle does not hold opens without one.
+preview the bundle does not hold opens without one. A folder with a
+[grayscale design's own file](loadable.md#a-grayscale-design-with-its-own-display-code)
+seals `opxy-site-bundle/6`: that file and its preview ride with the machine's as
+`grayscale`, and the builder installs and shows them from the bundle in
+grayscale.
 
 Nothing of a bundle of files is linked into the site's OS, so it does not
 depend on the site kit's objects. Its listing requires a site kit whose loader
@@ -565,8 +569,9 @@ its own machines.
 ### Format
 
 A bundle is one JSON document, identified as `opxy-site-bundle/3`, or
-`opxy-site-bundle/4` for a [bundle of machine files](#bundles-of-machine-files)
-and `opxy-site-bundle/5` for one with preview files.
+`opxy-site-bundle/4` for a [bundle of machine files](#bundles-of-machine-files),
+`opxy-site-bundle/5` for one with preview files and `opxy-site-bundle/6` for
+one with a grayscale design's own file.
 A builder also opens the second format (no wrapped keys: the payload sealed
 under the unlock file's key itself) and refuses earlier ones:
 
