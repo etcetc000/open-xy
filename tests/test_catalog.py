@@ -200,6 +200,11 @@ class Validation(unittest.TestCase):
 
 
 class Official(unittest.TestCase):
+    def test_tx_kit_is_a_core_drum_machine(self):
+        kit = next(e for e in catalog.load() if e['id'] == 'txkit')
+        self.assertEqual(kit['kind'], 'drum')
+        self.assertTrue(catalog.official(kit))
+
     def test_only_listed_ids_are_open_xys_own_whoever_hosts_them(self):
         karplus = next(e for e in catalog.load() if e['id'] == 'karplus')
         self.assertTrue(catalog.official(karplus))
