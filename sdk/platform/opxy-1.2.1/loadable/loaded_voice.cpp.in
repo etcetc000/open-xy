@@ -7,7 +7,7 @@
 #include "core.h"
 #include "engine.cpp"
 #include "VoiceZero.hpp"
-using Voice = @NAMESPACE@::Voice;
+@CLOCK_INCLUDE@using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
@@ -31,7 +31,7 @@ static void destroy(void* voice, void* shared, opxy::u32 owner) {
 }
 static void render(void* voice, void* shared, opxy::u32 owner, opxy::i32* output, const opxy::i32* controls,
                    const opxy::u32* increments) {
-    @NAMESPACE@::render(voice_of(voice), shared_of(shared), owner, output, controls, increments);
+    @NAMESPACE@::render(voice_of(voice), shared_of(shared), owner, output, controls, increments@CLOCK_ARGUMENT@);
 }
 @RELEASE_FUNCTION@// The part's one entry (tooling/loadable/xymod.py ENTRIES): its callbacks in the order of
 // LoadedVoices.hpp Audio, release null without one. The on-chip loader re-points its

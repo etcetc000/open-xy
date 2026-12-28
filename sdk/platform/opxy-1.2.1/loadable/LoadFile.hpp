@@ -319,7 +319,7 @@ constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
 /// The sizes this table a MachineRecord points to has had.
-constexpr RecordSize kSampleMachineSizes[] = {{0, sizeof(op::SampleMachine)}};
+constexpr RecordSize kSampleMachineSizes[] = {{0, 52}, {5, sizeof(op::SampleMachine)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumMachineSizes[] = {{0, sizeof(op::DrumMachine)}};
 /// The sizes this table a MachineRecord points to has had.
