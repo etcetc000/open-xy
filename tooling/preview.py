@@ -123,6 +123,8 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
+    elif kind == 'synth' and definition['resources'].get('transport'):
+        exports += ('opxy_audio_frame',)
     link_machine(compiler, out, units, paths, exports, machine)
     # A drum kit's model count, for the contract to read every key and model the builder shows.
     models = (definition['resources']['modelCount'],) if kind == 'drum' else ()

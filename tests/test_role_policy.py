@@ -53,6 +53,8 @@ class RolePolicy(unittest.TestCase):
                 allowed = set(optional[role].split()) | {'deviceIdentity', 'romFloat'}
                 if major == 2:
                     allowed.add('deviceSeed')
+                    if role == 'synth':
+                        allowed.add('transport')
                 elif role == 'synth':
                     allowed.add('trackControl')
                 for name in names:
