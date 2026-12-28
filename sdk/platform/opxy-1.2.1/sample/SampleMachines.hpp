@@ -15,11 +15,7 @@ struct SampleMachine {
     /// Absolute symbol: the engine ID, supplied at link time.
     const char* engine_id;
     /// Stock sample page, 2 or 7: what the machine is, never renumbered.
-    u16 page;
-    /// Deliver Shift + encoder 1 and 4 presses too. Both fields share the old page word.
-    u8 extra_shift_presses;
-    /// Mask of unshifted clicks to deliver on release instead of press.
-    u8 release_mask;
+    u32 page;
     /// The producer has completed its update.
     int (*ready)();
     // padSettings
@@ -48,6 +44,10 @@ struct SampleMachine {
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by sample voice playback.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(engine_id)); }
+    /// Deliver Shift presses on encoders 1 and 4. Older files leave both options zero.
+    u8 extra_shift_presses;
+    /// Mask of unshifted clicks to deliver on release instead of press.
+    u8 release_mask;
 };
 }}
 

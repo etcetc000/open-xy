@@ -183,6 +183,9 @@ per GUI frame. A click shorter than one frame can be missed. Turning the
 encoder, using Shift or leaving the pad cancels a pending click. This
 option requires `drumControls` and does not change multi-pad editing.
 
+The loader reads these encoder options from the end of the sample record
+starting with interface 1.5. Older files keep the default press behavior.
+
 With `extraShiftPresses` enabled, Shift + encoder 1 and 4 presses arrive with
 both `pressed` and `shifted` set. Their turns still control reverse and
 volume. A kit that consumes a press to switch rows keeps priority.

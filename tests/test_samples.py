@@ -120,8 +120,9 @@ class Generation(unittest.TestCase):
             others = [fixture('probesynth'), fixture('probefx')]
             text = adapters.generate_sample_callbacks(directory, [first, second, *others]).read_text()
         # Engine IDs are symbols the linker supplies; each machine keeps its stock page.
-        self.assertIn('{probesample_engine_id, 7, 1, 10, probesample_ready, probesample_sample_defaults, ', text)
-        self.assertIn('{slicer_engine_id, 2, 0, 0, slicer_ready, ', text)
+        self.assertIn('{probesample_engine_id, 7, probesample_ready, probesample_sample_defaults, ', text)
+        self.assertRegex(text, r'probesample_engine_id, 7, [^}]+, 1, 10}')
+        self.assertRegex(text, r'slicer_engine_id, 2, slicer_ready, [^}]+, 0, 0}')
         self.assertNotIn('probesynth', text)
         self.assertNotIn('probefx', text)
 
@@ -146,7 +147,7 @@ class Generation(unittest.TestCase):
         m = replace(fixture('probesample'), display='drawing', identity=dict(engine=46, page=90))
         self.assertEqual(m.sample_page, 2)
         with tempfile.TemporaryDirectory() as directory:
-            self.assertIn('probesample_engine_id, 2, 0, 0, probesample_ready',
+            self.assertIn('probesample_engine_id, 2, probesample_ready',
                           adapters.generate_sample_callbacks(directory, [m]).read_text(encoding='utf-8'))
         self.assertEqual(fixture('probesample').sample_page, fixture('probesample').identity['page'])
 

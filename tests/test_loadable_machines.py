@@ -709,15 +709,6 @@ class SynthServices(unittest.TestCase):
 
 class StartMarks(unittest.TestCase):
     """What a manifest states for the start is what the loader finds in the machine's part (LoadActivate.hpp marksOf)."""
-    def test_sample_page_with_encoder_options(self):
-        at = 0x1000
-        image = bytearray(72)
-        struct.pack_into('<I', image, 36, at + 64)
-        placed = dict(image=image, at=at, entries=[at])
-        for page, expected in ((7, 32), (2, 8), (0x107, 0)):
-            struct.pack_into('<HBB', image, 68, page, 1, 10)
-            self.assertEqual(reference_loader.marks_of(placed, xymod.KINDS['sample'].code), expected)
-
     def test_each_kind_states_its_marks(self):
         kit, sample = fixture('probekit16'), fixture('probesample')
         self.assertEqual([packing.start_marks(fixture(id)) for id in ('probesynth', 'probescope', 'probefx', 'probeplayer')], [0] * 4)

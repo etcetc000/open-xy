@@ -65,10 +65,10 @@ opxy::u32 sdk_tape_lift_copied() __asm__("sdk_tape_lift_copied");
 opxy::u32 sdk_tape_lift_copied() { lift_newest = false; return 0; }
 opxy::u32 sdk_screen_sample_page() { return 0; }
 static SampleMachine sdk_sample_machines_rows[] = {
-    {reinterpret_cast<const char*>(35), 7, 0, 0, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
-    {reinterpret_cast<const char*>(36), 2, 0, 0, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr},
-    {reinterpret_cast<const char*>(37), 7, 0, 0, owned, defaults, assign, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock},
-    {reinterpret_cast<const char*>(38), 2, 0, 0, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr}
+    {reinterpret_cast<const char*>(35), 7, owned, defaults, assign, control, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock, 0, 0},
+    {reinterpret_cast<const char*>(36), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0},
+    {reinterpret_cast<const char*>(37), 7, owned, defaults, assign, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, slice_clock, 0, 0},
+    {reinterpret_cast<const char*>(38), 2, owned, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, nullptr, nullptr, nullptr, 0, 0}
 };
 const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
 opxy::u32 sdk_sample_machine_count = 4;
