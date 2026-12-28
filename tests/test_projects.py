@@ -127,7 +127,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
     stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;', 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
-    for pointer in ('T*', 'const volatile u32*'):
+    for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
@@ -1622,6 +1622,14 @@ class PlayerTypes(unittest.TestCase):
             run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env({}))
             self.assertEqual((folder / 'song.oxy').read_bytes(), companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}))
             self.assertNotIn(b'player-types', (folder / 'song.oxy').read_bytes())
+
+    def test_a_control_reads_the_open_projects_name(self):
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            writer = host_writer(Path(directory), 'project_companion.cpp')
+            for name in ('', 'dusk', 'exactly fifteen', 'sixteen letters.', 'a name longer than sixteen'):
+                run = subprocess.run([str(writer), name, '1', 'name'], capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, name)
+                self.assertEqual(run.stdout.strip('\n'), f'{name}|{name[:12]}||0')
 
     def test_an_older_reader_keeps_the_companion(self):
         # open-xy.player-types is any other owner's section to a reader before it, which then still

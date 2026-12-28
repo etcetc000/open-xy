@@ -609,6 +609,41 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
 
+namespace {
+/// Stock's string: its text inline below a capacity of 16, else in a heap block of its own.
+struct ProjectName {
+    u32 allocator; ///< Not read here.
+    /// Where the text is.
+    union {
+        char text[16];    ///< Inline.
+        char* allocated;  ///< In a block that whoever holds the string frees.
+    };
+    u32 length;   ///< Characters.
+    u32 capacity; ///< Characters it has room for.
+};
+#if defined(__bfin__)
+static_assert(sizeof(ProjectName) == 28, "stock's string");
+#endif
+} // namespace
+
+/// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
+/// @param out Receives the name and a zero.
+/// @param capacity Bytes in out.
+/// @return Characters copied, 0 while a project loads.
+u32 sdk_control_project_name(char* out, u32 capacity) {
+    if (!out || !capacity) return 0;
+    out[0] = 0;
+    if (!opxy::platform::gui_role() || opxy::platform::word(kProjectLoading)) return 0;
+    ProjectName name = {};
+    stock<void(ProjectName*)>(OPXY_STOCK(8d4e19d8))(&name);
+    const char* const text = name.capacity >= 16 ? name.allocated : name.text;
+    u32 n = 0;
+    for (; n + 1 < capacity && n < name.length && text[n]; ++n) out[n] = text[n];
+    out[n] = 0;
+    if (name.capacity >= 16) stock<void(void*)>(OPXY_STOCK(8d4d2910))(name.allocated);
+    return n;
+}
+
 /// @brief Clear retained machine assignments before initializing a new project.
 /// @param a Left operand.
 /// @param b Right operand.

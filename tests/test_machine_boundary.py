@@ -98,3 +98,4 @@ class MachineBoundary(unittest.TestCase):
             flags = boundary.host_providers(imports)
             self.assertIn('-DOPXY_PROVIDES_opxy_synth_shift', flags)
             self.assertNotIn('-DOPXY_PROVIDES_sdk_control_display', flags)
+            self.assertIn('-DOPXY_PROVIDES_sdk_control_project_name', flags)

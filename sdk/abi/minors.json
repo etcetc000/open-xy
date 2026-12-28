@@ -159,5 +159,9 @@
         "sdk_tape_attach"
       ]
     }
+  },
+  {
+    "exports": 286,
+    "detectable": true
   }
 ]

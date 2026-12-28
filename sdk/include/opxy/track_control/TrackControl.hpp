@@ -350,6 +350,17 @@ inline i32 from_control(u32 index)
 {
     return sdk_control_display(index);
 }
+// GUI side, for a control: the open project's name, as the project screen shows it. It follows a
+// rename. Copies at most `capacity` - 1 characters and a zero, and returns how many; 0 and an
+// empty name while a project loads, so keep the last name until there is one again. Each call asks
+// stock: a few times a second is enough. Needs a base with interface 1.4.
+/// @param out Receives the name and a zero.
+/// @param capacity Bytes in out.
+/// @return Characters copied.
+inline u32 project_name(char* out, u32 capacity)
+{
+    return sdk_control_project_name(out, capacity);
+}
 
 /// @brief Queue an instrument word overlay for the current tick.
 /// @param overlay Pending controller edits.
