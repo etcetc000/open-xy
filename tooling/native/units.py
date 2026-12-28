@@ -427,7 +427,9 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'loadable', 'l2_loader', 'l2_loader_hooks', 'tape_host', *full_memory.UNITS)
+             rom_float.UNIT, 'loadable', 'tape_host',
+             # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
+             'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
