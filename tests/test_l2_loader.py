@@ -1065,7 +1065,9 @@ class KitOrder(unittest.TestCase):
         from types import SimpleNamespace
         from tooling import browser_kit, native
         linked = [SimpleNamespace(id='probe'), SimpleNamespace(id='capture')]
-        services = {'extensions', 'players', 'drums', 'samples'}
+        # Every service an SDK unit belongs to, so a unit added after the loader's in SDK_UNITS fails here.
+        services = set(native.units.UNIT_SERVICES.values()) - {l2_loader.SERVICE, native.units.full_memory.SERVICE}
+        self.assertLessEqual({'extensions', 'loadable', 'tape'}, services)
         runtime = [dict(name='sdk/runtime/_muldi3.o', owner=None, runtime=True)]
         on = [name for name, _m, _step in native.sdk_plan(services | {l2_loader.SERVICE}, [], linked)]
         self.assertIn('sdk/extension_runtime.o', on)
