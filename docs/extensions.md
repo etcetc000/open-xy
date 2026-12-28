@@ -725,6 +725,10 @@ with the same nonzero format ID in both packages. Check for an empty span
 before use. The first caller reserves the channel until restart. A conflicting
 ID gets an empty span. A missing writer leaves zeroes.
 
+An XYMod imports the channel storage from the loader. Both clients use
+the same storage on each processor. A loader without this service rejects
+the file. Install the matching writer and reader together.
+
 Use one writer per channel. Access each channel only from serialized callbacks
 on the same thread. Use `CompanionChannel::Audio` on the audio processor,
 `Display` for GUI updates and `Reply` for display feedback on the GUI thread.
