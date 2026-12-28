@@ -15,7 +15,9 @@
 #pragma once
 #include <opxy/types.hpp>
 
-namespace opxy { namespace platform { namespace multi_lfo {
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
 const u32 instruments = 8, tracks = 16, copies = 3, words = 8, lfos = copies + 1;
 // Stock's LFO parameters are track words 24-31 (+0x60 of a track's words).
 const u32 first_word = 24;
@@ -27,9 +29,12 @@ struct Settings {
     i32 words[8];
 };
 // Stock's LFO types: 0 tremolo, 1 value, 2 random, 3 element, 6 duck.
-bool valid_type(u32 type);
+bool validType(u32 type);
 // Aux uses the shared four controls and its own waveform, never the instrument type selector.
-inline u32 setting_words(u32 track) { return track < instruments ? words : 4; }
+inline u32 settingWords(u32 track)
+{
+    return track < instruments ? words : 4;
+}
 
 // B3 virtual parameters, 200-230, clear of device identity and Sample Studio (through 160).
 // - A copy is a transaction: begin (track | slot << 4 | sequence << 6), flags
@@ -61,9 +66,9 @@ void clear();
 // begin, then each byte, then the end: the section's version when it was read
 // whole (0 when not) and whether stock loaded the project. A load that failed
 // changes nothing.
-void load_begin() __asm__("sdk_multi_lfo_load_begin");
-void load_byte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
-void load_end(u32 version, bool loaded) __asm__("sdk_multi_lfo_load_end");
+void loadBegin() __asm__("sdk_multi_lfo_load_begin");
+void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
+void loadEnd(u32 version, bool loaded) __asm__("sdk_multi_lfo_load_end");
 // The GUI tick: after a project load, take its copies (or clear them: one saved
 // without them), then publish up to two changed copies to the audio role. Every
 // four idle ticks revisit one slot (all 48 in turn). Retry slots used
@@ -85,8 +90,8 @@ void save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // own LFO storage on the track's current pattern: read it, and load it through
 // stock's setters (MultiLfoSend.cpp, or a test's doubles).
 void send(u32 id, i32 value);
-void read_stock(u32 track, Settings& out);
-void load_stock(u32 track, const Settings& settings);
+void readStock(u32 track, Settings& out);
+void loadStock(u32 track, const Settings& settings);
 
 // Audio role: a B3 message; true when it was one of ours. A complete
 // transaction becomes a pending change of its track.
@@ -94,33 +99,41 @@ bool receive(u32 id, i32 value);
 struct Change {
     bool swap;
     u32 slot;
-    Settings next;   // the slot's next settings
-    Settings stock;  // a swap: stock's next settings
+    Settings next;  // the slot's next settings
+    Settings stock; // a swap: stock's next settings
 };
 // The render takes its track's oldest pending change, which sets the slot's
 // copy; false when there is none.
 bool take(u32 track, Change& out);
 // The render, at the start of a track's block: its pending changes, in order.
-// A swap exchanges stock's LFO state with the slot's (exchange_states,
+// A swap exchanges stock's LFO state with the slot's (exchangeStates,
 // MultiLfoAudio.cpp) and sets stock's audio-side LFO (stock_lfo below).
-void apply(u32 track, u32* aux_phase = nullptr);
-void exchange_states(u32 track, u32 slot);
+void apply(u32 track, u32* auxPhase = nullptr);
+void exchangeStates(u32 track, u32 slot);
 const Settings& audio(u32 track, u32 slot);
 // A shared-M4 controller on CV consumes GUI values. Reuse its single held
 // telemetry word (25). The top nibble names the affected engine controls.
 // Divide the remaining 28 bits among just those destinations, in slot order.
-inline u32 held_width(u32 mask) {
+inline u32 heldWidth(u32 mask)
+{
     const u32 count = (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
     return count <= 1 ? 28 : count == 2 ? 14 : count == 3 ? 9 : 7;
 }
-inline u32 held_pack(const i32* before, const i32* after) {
+inline u32 heldPack(const i32* before, const i32* after)
+{
     u32 mask = 0;
-    for (u32 i = 0; i < 4; ++i)
-        if (before[i] != after[i]) mask |= 1u << i;
-    const u32 width = held_width(mask);
-    u32 result = mask << 28, shift = 0;
     for (u32 i = 0; i < 4; ++i) {
-        if (!(mask & (1u << i))) continue;
+        if (before[i] != after[i]) {
+            mask |= 1u << i;
+        }
+    }
+    const u32 width = heldWidth(mask);
+    u32 result = mask << 28;
+    u32 shift = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        if (!(mask & (1u << i))) {
+            continue;
+        }
         // Stock engine words are nonnegative. Truncate magnitudes toward zero.
         const i32 delta = after[i] - before[i];
         const u32 magnitude = static_cast<u32>(delta < 0 ? -delta : delta) >> (32 - width);
@@ -129,13 +142,19 @@ inline u32 held_pack(const i32* before, const i32* after) {
     }
     return result;
 }
-inline i32 held_amount(u32 packed, u32 index) {
+inline i32 heldAmount(u32 packed, u32 index)
+{
     const u32 mask = packed >> 28;
-    if (index >= 4 || !(mask & (1u << index))) return 0;
-    const u32 width = held_width(mask);
+    if (index >= 4 || !(mask & (1u << index))) {
+        return 0;
+    }
+    const u32 width = heldWidth(mask);
     u32 shift = 0;
-    for (u32 i = 0; i < index; ++i)
-        if (mask & (1u << i)) shift += width;
+    for (u32 i = 0; i < index; ++i) {
+        if (mask & (1u << i)) {
+            shift += width;
+        }
+    }
     return static_cast<i32>((packed >> shift) << (32 - width));
 }
 
@@ -143,4 +162,6 @@ inline i32 held_amount(u32 packed, u32 index) {
 bool hasCopies(u32 track);
 // Renderer only, after checking the instrument track index.
 u32& routes(u32 track);
-}}}
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

@@ -23,7 +23,7 @@ namespace {
 u32 audio_types[16];
 unsigned char audio_on[16];
 i32 audio_words[16][58];
-i32 slot_index[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, slot_original[16];
+i32 slotIndex[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, slotOriginal[16];
 alignas(4) unsigned char voice_state[ml::state_bytes];
 alignas(4) unsigned char track_states[8][ml::state_bytes];
 
@@ -35,7 +35,7 @@ i32 typeon_sent[8] = {-999, -999, -999, -999, -999, -999, -999, -999};
 bool words_marked[8];
 
 // The one GUI-to-audio queue.
-enum Kind { b3, typeon, track_words };
+enum Kind { b3, typeon, trackWords };
 struct Message {
     Kind kind;
     u32 id;
@@ -60,7 +60,7 @@ void publish_typeon(u32 t, u32 type, u32 on) {
     push(m);
 }
 void publish_words(u32 t) {
-    Message m = {track_words, 0, 0, t, 0, 0, {}};
+    Message m = {trackWords, 0, 0, t, 0, 0, {}};
     for (u32 i = 0; i < ml::words; ++i) m.words[i] = gui[t].words[i];
     push(m);
 }
@@ -88,8 +88,8 @@ u32 evaluate_double(Address, u32 track, Address words, u32 pass) {
     const i32* w = reinterpret_cast<const i32*>(words);
     if (pass != 3 && pass != static_cast<u32>(w[ml::first_word + 2])) return 0;
     const i32 index = w[ml::first_word];
-    slot_index[track] = index;
-    slot_original[track] = audio_words[track][index];
+    slotIndex[track] = index;
+    slotOriginal[track] = audio_words[track][index];
     audio_words[track][index] += w[ml::first_word + 1];
     return 1;
 }
@@ -101,14 +101,14 @@ void send(u32 id, i32 value) {
     Message m = {b3, id, value, 0, 0, 0, {}};
     push(m);
 }
-void read_stock(u32 track, Settings& out) { out = gui[track]; }
-void load_stock(u32 track, const Settings& s) {
+void readStock(u32 track, Settings& out) { out = gui[track]; }
+void loadStock(u32 track, const Settings& s) {
     gui[track] = s;
     publish_typeon(track, s.type, s.on ? 1 : 0);
     words_marked[track] = true;
 }
 namespace stock_lfo {
-void evaluate_aux(u32*, u32, i32*) { __builtin_trap(); }
+void evaluateAux(u32*, u32, i32*) { __builtin_trap(); }
 // The double stores its requested pass directly in word 2.
 u32 passBits(const Settings& s) {
     const u32 pass = static_cast<u32>(s.words[2]);
@@ -117,17 +117,17 @@ u32 passBits(const Settings& s) {
 u32 evaluate(Address state, u32 track, Address words, u32 pass) { return evaluate_double(state, track, words, pass); }
 void reset(Address, u32, Address) {}
 void restore(u32 track) {
-    if (::slot_index[track] == -1) return;
-    audio_words[track][::slot_index[track]] = ::slot_original[track];
-    ::slot_index[track] = -1;
+    if (::slotIndex[track] == -1) return;
+    audio_words[track][::slotIndex[track]] = ::slotOriginal[track];
+    ::slotIndex[track] = -1;
 }
 void telemetry(u32, u32, i32, i32) {}
 bool on(u32 track) { return audio_on[track] != 0; }
-unsigned char& on_flag(u32 track) { return audio_on[track]; }
+unsigned char& onFlag(u32 track) { return audio_on[track]; }
 u32& type(u32 track) { return audio_types[track]; }
 i32* words(u32 track) { return audio_words[track]; }
-i32& slot_index(u32 track) { return ::slot_index[track]; }
-i32& slot_original(u32 track) { return ::slot_original[track]; }
+i32& slotIndex(u32 track) { return ::slotIndex[track]; }
+i32& slotOriginal(u32 track) { return ::slotOriginal[track]; }
 }
 }}}
 
@@ -139,19 +139,19 @@ void block() {
     for (u32 t = 0; t < 8; ++t) {
         const Address words = reinterpret_cast<Address>(audio_words[t]);
         const Address track = reinterpret_cast<Address>(track_states[t]);
-        const u32 before = ml::track_pass(track, t, words, 2);
+        const u32 before = ml::trackPass(track, t, words, 2);
         if (t == 0) {
             const Address voice = reinterpret_cast<Address>(voice_state);
-            ml::voice_pass0(voice, t, words);
-            const u32 restore = ml::voice_pass1(voice, t, words);
+            ml::voicePass0(voice, t, words);
+            const u32 restore = ml::voicePass1(voice, t, words);
             heard1 = audio_words[0][1];
             heard2 = audio_words[0][2];
             heard3 = audio_words[0][3];
             heard4 = audio_words[0][4];
-            if (restore) ml::voice_restore(t);
+            if (restore) ml::voiceRestore(t);
         }
-        if (ml::track_pass(track, t, words, 4)) ml::track_restore(t, ml::track_after);
-        if (before) ml::track_restore(t, ml::track_before);
+        if (ml::trackPass(track, t, words, 4)) ml::trackRestore(t, ml::TrackAfter);
+        if (before) ml::trackRestore(t, ml::TrackBefore);
     }
 }
 // One GUI frame (the SDK's tick, then stock's word publication), the audio
@@ -187,8 +187,8 @@ bool hears(i32 one, i32 two) { return heard1 == one && heard2 == two; }
 // again (0: at once), or a large number when they never do.
 u32 run(bool lose) {
     // Start: a project load without the section, every copy published off.
-    ml::load_begin();
-    ml::load_end(0, true);
+    ml::loadBegin();
+    ml::loadEnd(0, true);
     frames(16);
     audio_words[0][1] = 100;
     audio_words[0][2] = 200;

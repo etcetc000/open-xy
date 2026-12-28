@@ -15,7 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tooling.platform_files import cpp_stem  # noqa: E402
+from tooling.platform_files import INCLUDES, cpp_stem  # noqa: E402
 from tooling.language import PORTABLE_STD  # noqa: E402
 
 CXX = ('.hpp', '.h', '.cpp', '.cc')
@@ -168,7 +168,9 @@ def main(argv=None):
             if retired(path):
                 continue
             language = 'c++-header' if path.endswith(('.hpp', '.h')) else 'c++'
-            command = [tidy, '--quiet', *split_filter(path, since), path, '--', '-x', language, *TIDY_FLAGS]
+            # Platform sources resolve stock bindings through the native include search path.
+            platform = [f"-I{p}" for p in INCLUDES] if Path(path).as_posix().startswith("sdk/platform/") else []
+            command = [tidy, '--quiet', *split_filter(path, since), path, '--', '-x', language, *TIDY_FLAGS, *platform]
             if subprocess.run(command, cwd=ROOT).returncode:
                 failed.append(f'{path}: clang-tidy')
     for line in failed:

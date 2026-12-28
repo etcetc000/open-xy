@@ -1206,7 +1206,7 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     if (!hosts[track]->shared_lfo) return 0;
     const u32 held = word(kTelemetry + kHeldId * 4);
 #ifdef OPXY_MULTI_LFO
-    if (opxy::platform::multi_lfo::enabled()) return opxy::platform::multi_lfo::held_amount(held, index);
+    if (opxy::platform::multi_lfo::enabled()) return opxy::platform::multi_lfo::heldAmount(held, index);
 #endif
     // Not published yet: stock's pair is this track's only while it is selected.
     if ((held & 0xff000000u) != kHeldTag) return selected_track() == track ? stock_amount : 0;

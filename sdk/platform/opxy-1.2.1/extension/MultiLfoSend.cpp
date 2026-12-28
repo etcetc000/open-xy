@@ -16,23 +16,41 @@
 #include "MultiLfo.hpp"
 #include "Stock.hpp"
 
-namespace opxy { namespace platform { namespace multi_lfo {
-namespace { OPXY_STOCK_AT(kGuiWords, 86bd027c); }
-void send(u32 id, i32 value) { stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(id, value); }
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
+namespace {
+OPXY_STOCK_AT(kGuiWords, 86bd027c);
+}
+void send(u32 id, i32 value)
+{
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(id, value);
+}
 
-void read_stock(u32 track, Settings& out) {
+void readStock(u32 track, Settings& out)
+{
     out.type = track >= instruments ? 0 : stock<u32(u32)>(OPXY_STOCK(8d587920))(track);
     out.on = stock<u32(u32)>(OPXY_STOCK(8d5879c0))(track) & 0xffu ? 1u : 0u;
-    for (u32 i = 0; i < setting_words(track); ++i)
-        out.words[i] = stock<i32(u32, u32, u32)>(OPXY_STOCK(8d5ac910))(kGuiWords, track, first_word + i);
+    for (u32 i = 0; i < settingWords(track); ++i) {
+        out.words[i] =
+            stock<i32(u32, u32, u32)>(OPXY_STOCK(8d5ac910))(kGuiWords, track, first_word + i);
+    }
 }
 
-void load_stock(u32 track, const Settings& s) {
-    for (u32 i = 0; i < setting_words(track); ++i) stock<void(u32, u32, i32)>(OPXY_STOCK(8d587a20))(track, first_word + i, s.words[i]);
-    if (track < instruments) stock<void(u32, u32)>(OPXY_STOCK(8d5878e8))(track, s.type);
+void loadStock(u32 track, const Settings& s)
+{
+    for (u32 i = 0; i < settingWords(track); ++i) {
+        stock<void(u32, u32, i32)>(OPXY_STOCK(8d587a20))(track, first_word + i, s.words[i]);
+    }
+    if (track < instruments) {
+        stock<void(u32, u32)>(OPXY_STOCK(8d5878e8))(track, s.type);
+    }
     stock<void(u32, u32)>(OPXY_STOCK(8d587984))(track, s.on ? 1u : 0u);
-    stock<void(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(track & 0xffu,
-        track < instruments ? s.type : stock<u32(u32)>(OPXY_STOCK(8d587920))(track), s.on ? 1u : 0u);
+    stock<void(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(
+        track & 0xffu, track < instruments ? s.type : stock<u32(u32)>(OPXY_STOCK(8d587920))(track),
+        s.on ? 1u : 0u);
     stock<void(u32, u32)>(OPXY_STOCK(8d5accf8))(kGuiWords, track);
 }
-}}}
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

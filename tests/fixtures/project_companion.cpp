@@ -11,8 +11,8 @@
 namespace { opxy::u32 lfo_messages; }
 void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
 // Stock's LFO storage on track 3: a value LFO, which showing LFO 2 moves to a slot.
-void opxy::platform::multi_lfo::read_stock(opxy::u32, Settings& out) { out = {1, 1, {11, 12, 13, 14, 15, 16, 17, 18}}; }
-void opxy::platform::multi_lfo::load_stock(opxy::u32, const Settings&) {}
+void opxy::platform::multi_lfo::readStock(opxy::u32, Settings& out) { out = {1, 1, {11, 12, 13, 14, 15, 16, 17, 18}}; }
+void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) {}
 #endif
 
 #include "player_machines.hpp"

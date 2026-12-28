@@ -81,8 +81,8 @@ int main() {
         CHECK(ml::saveWord(n % 8, n % 3, n % 58, -1000 - static_cast<i32>(n)));
     CHECK(!ml::saveWord(0, 0, 1, 99));
     for (int n = 95; n >= 0; --n) {
-        ml::put_back(n % 8, n % 3);
-        CHECK(ml::depth == static_cast<u32>(n) && track_words[n % 8][n % 58] == -1000 - n);
+        ml::putBack(n % 8, n % 3);
+        CHECK(ml::depth == static_cast<u32>(n) && trackWords[n % 8][n % 58] == -1000 - n);
     }
     for (u32 n = 0; n < sizeof(l1); ++n)
         if (!(n >= 0x59a8 && n < 0x5b28) && !(n >= 0x7ec0 && n < 0x7f80))

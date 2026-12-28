@@ -1531,17 +1531,17 @@ u32 lfo_version;
 bool lfo_section(Parser& p, bool& ok) {
     ok = lfo_ok = false;
     lfo_version = 0;
-    multi_lfo::load_begin();
+    multi_lfo::loadBegin();
     if (p.peek() != '{') return p.skip();
     bool version_ok = false, copies_ok = false;
     u32 version = 0;
     const bool read = p.object([&](const Text& key) {
         if (key.is("version")) return p.natural(version, version_ok);
         if (!key.is("copies")) return p.skip();
-        multi_lfo::load_begin();
+        multi_lfo::loadBegin();
         copies_ok = false;
         if (p.peek() != '"') return p.skip();
-        return p.base64([](u32 byte) { multi_lfo::load_byte(byte); }, copies_ok);
+        return p.base64([](u32 byte) { multi_lfo::loadByte(byte); }, copies_ok);
     });
     ok = version_ok && version >= 1;
     lfo_ok = ok && (version == 1 || version == 2 || version == multi_lfo::save_version) && copies_ok;
@@ -2151,7 +2151,7 @@ u32 sdk_project_load(void* project, const char* path) {
     sdk_project_players_begin();
 #ifdef OPXY_MULTI_LFO
     lfo_ok = lfo_applies = false;
-    multi_lfo::load_begin();
+    multi_lfo::loadBegin();
 #endif
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
@@ -2159,7 +2159,7 @@ u32 sdk_project_load(void* project, const char* path) {
         sdk_project_loaded(path);
     }
 #ifdef OPXY_MULTI_LFO
-    multi_lfo::load_end(lfo_applies ? lfo_version : 0, loaded && project && path);
+    multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path);
 #endif
     return loaded;
 }

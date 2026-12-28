@@ -32,22 +32,28 @@
 #include "MultiLfo.hpp"
 #include "Stock.hpp"
 
-namespace opxy { namespace platform { namespace multi_lfo {
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
 // Scopes of the save stack: a voice, a track before its voices (passes 2 and
 // 3) and a track after them (pass 4).
-enum Scope : u32 { voice_scope = 0, track_before = 1, track_after = 2 };
+enum Scope : u32 {
+    VoiceScope = 0,
+    TrackBefore = 1,
+    TrackAfter = 2,
+};
 
 // The renderers' per-voice passes. Pass 0 returns nothing: both passes always
 // run, since copies may use either. Pass 1 returns whether the voice needs its
 // restore (stock's LFO applied, or a copy's words are to be put back).
-void voice_pass0(Address state, u32 track, Address words);
-u32 voice_pass1(Address state, u32 track, Address words);
+void voicePass0(Address state, u32 track, Address words);
+u32 voicePass1(Address state, u32 track, Address words);
 // After the voice: stock's restore when its LFO applied, then the copies'.
-void voice_restore(u32 track);
+void voiceRestore(u32 track);
 // A track's pass (2, 3 or 4): whether it needs its restore.
-u32 track_pass(Address state, u32 track, Address words, u32 pass);
+u32 trackPass(Address state, u32 track, Address words, u32 pass);
 // After the track's voices (after), or at its end (before).
-void track_restore(u32 track, Scope scope);
+void trackRestore(u32 track, Scope scope);
 // A note start: stock's reset of its LFO state, then each copy's.
 void reset(Address state, u32 track, Address words);
 // Stock's selected-track telemetry, only for stock's own LFO.
@@ -57,33 +63,44 @@ void telemetry(u32 track, u32 index, i32 wave, i32 amount);
 // Stock pass helpers (floor_hooks.s). Keep all possible engine-dependent
 // outcomes because an engine can change without a new LFO edit. Pass 3
 // always matches. A bit in each nibble lets apply() combine the three copies.
-inline u32 possiblePasses(const Settings& s) {
+inline u32 possiblePasses(const Settings& s)
+{
     const u32 any = 0x1000u;
-    if (s.type == 0 || s.type == 6) return any | 0x10u;
+    if (s.type == 0 || s.type == 6) {
+        return any | 0x10u;
+    }
     i32 range;
     bool voice;
     if (s.type == 3) {
         // Signed 9-bit extract at bit 21 after arithmetic shift right by 8.
         voice = (s.words[0] >> 29) == 2;
         range = s.words[2] >> 29;
-        if (range == 3) range = (s.words[3] >> 29) + 3;
+        if (range == 3) {
+            range = (s.words[3] >> 29) + 3;
+        }
     } else {
         const i32 x = (s.words[2] >> 8) * 6;
         voice = !(x & 0x800000);
         range = x >> 24;
     }
-    if (range >= 3) return any | 0x10u;
+    if (range >= 3) {
+        return any | 0x10u;
+    }
     u32 bits = any | (voice ? 1u : 0x100u);
-    if (range == 0 && (s.words[s.type == 2 ? 7 : 3] >> 29) == 3) bits |= 0x100u;
-    if (range == 2) bits |= 0x10000u;
+    if (range == 0 && (s.words[s.type == 2 ? 7 : 3] >> 29) == 3) {
+        bits |= 0x100u;
+    }
+    if (range == 2) {
+        bits |= 0x10000u;
+    }
     return bits;
 }
 // Aux uses one phase word and the separate stock Aux evaluator per slot.
-void aux_pass(u32 track, u32* phase, i32* params);
-void aux_restore(u32 track);
-void aux_reset(u32 track);
+void auxPass(u32 track, u32* phase, i32* params);
+void auxRestore(u32 track);
+void auxReset(u32 track);
 namespace stock_lfo {
-void evaluate_aux(u32* phase, u32 track, i32* params);
+void evaluateAux(u32* phase, u32 track, i32* params);
 u32 passBits(const Settings& s);
 u32 evaluate(Address state, u32 track, Address words, u32 pass);
 void reset(Address state, u32 track, Address words);
@@ -91,10 +108,12 @@ void restore(u32 track);
 void telemetry(u32 track, u32 index, i32 wave, i32 amount);
 bool on(u32 track);
 // Stock's audio-side LFO on flag and type table, the track's words and its save slot.
-unsigned char& on_flag(u32 track);
+unsigned char& onFlag(u32 track);
 u32& type(u32 track);
 i32* words(u32 track);
-i32& slot_index(u32 track);
-i32& slot_original(u32 track);
-}
-}}}
+i32& slotIndex(u32 track);
+i32& slotOriginal(u32 track);
+} // namespace stock_lfo
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

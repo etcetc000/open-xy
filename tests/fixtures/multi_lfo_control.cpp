@@ -25,11 +25,11 @@ Address opxy::platform::host_stock_address(Address id) {
     }
 }
 
-void sdk_page_stock_aux_turn(void*, u32, const i32*) { ++passed; }
-void sdk_page_stock_turn(void*, u32, const i32*) { ++passed; }
-int kit_absent() { return 0; }
-void master_message(u32, u32, i32) { __builtin_trap(); }
-void identity_message(u32, u32 id, i32) { forwarded = id; }
+void sdkPageStockAuxTurn(void*, u32, const i32*) { ++passed; }
+void sdkPageStockTurn(void*, u32, const i32*) { ++passed; }
+int kitAbsent() { return 0; }
+void masterMessage(u32, u32, i32) { __builtin_trap(); }
+void identityMessage(u32, u32 id, i32) { forwarded = id; }
 bool multi_lfo::receive(u32 id, i32) {
     if (id < message_begin || id > swap_commit) return false;
     ++copy_messages;
@@ -46,47 +46,47 @@ int main() {
     i32 event[] = {0, 1};
     for (selected = 0; selected < 8; ++selected) {
         event[1] = 1;
-        sdk_page_turn(&top, 0, event);
+        sdkPageTurn(&top, 0, event);
         CHECK(current[selected] == 1 && popup == '2');
         event[1] = -1;
-        sdk_page_turn(&top, 4, event);
-        sdk_page_turn(&top, 0, event);
+        sdkPageTurn(&top, 4, event);
+        sdkPageTurn(&top, 0, event);
         CHECK(current[selected] == 3 && popup == '4');
     }
     CHECK(!passed);
-    sdk_page_turn(&top, 0, event); // Aux
+    sdkPageTurn(&top, 0, event); // Aux
     top = 0x0803fb6c;
     for (selected = 8; selected < 16; ++selected) {
         event[1] = 1;
-        sdk_page_aux_turn(&top, 4, event);
+        sdkPageAuxTurn(&top, 4, event);
         CHECK(current[selected] == 1 && popup == '2');
         event[1] = -1;
-        sdk_page_aux_turn(&top, 0, event);
+        sdkPageAuxTurn(&top, 0, event);
         CHECK(!current[selected] && popup == '1');
     }
-    sdk_page_aux_turn(&top, 0, event); // invalid track
+    sdkPageAuxTurn(&top, 0, event); // invalid track
     selected = 11;
     aux_page = 0x40; // replacement owns M4
-    sdk_page_aux_turn(&top, 0, event);
+    sdkPageAuxTurn(&top, 0, event);
     aux_page = 0x1f;
     page = 0;
-    sdk_page_aux_turn(&top, 0, event);
+    sdkPageAuxTurn(&top, 0, event);
     page = 3;
     CHECK(current[11] == 0 && passed == 4);
     top = 0x8400dff8;
     selected = 0;
-    sdk_page_turn(&top, 1, event);
+    sdkPageTurn(&top, 1, event);
     shift = 0;
-    sdk_page_turn(&top, 0, event);
+    sdkPageTurn(&top, 0, event);
     shift = 1;
     page = 2;
-    sdk_page_turn(&top, 0, event);
+    sdkPageTurn(&top, 0, event);
     page = 3;
     top = 0;
-    sdk_page_turn(&top, 0, event);
+    sdkPageTurn(&top, 0, event);
     CHECK(passed == 8 && current[0] == 3);
-    sdk_lfo_receive(0, 160, 3);
-    sdk_lfo_receive(0, multi_lfo::message_begin, 0);
+    sdkLfoReceive(0, 160, 3);
+    sdkLfoReceive(0, multi_lfo::message_begin, 0);
     CHECK(forwarded == 160 && copy_messages == 1);
     return 0;
 }

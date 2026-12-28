@@ -17,8 +17,8 @@
 namespace { opxy::u32 lfo_messages; }
 void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
 // Stock's LFO storage: nothing shows another LFO here.
-void opxy::platform::multi_lfo::read_stock(opxy::u32, Settings&) { __builtin_trap(); }
-void opxy::platform::multi_lfo::load_stock(opxy::u32, const Settings&) { __builtin_trap(); }
+void opxy::platform::multi_lfo::readStock(opxy::u32, Settings&) { __builtin_trap(); }
+void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) { __builtin_trap(); }
 #endif
 
 #include "player_machines.hpp"
