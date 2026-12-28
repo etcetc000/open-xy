@@ -1,0 +1,23 @@
+{
+  "id": "spectralsmear",
+  "kind": "effect",
+  "maintainer": "galfaroth",
+  "status": "published",
+  "repository": "https://github.com/galfaroth/open-xy-spectral-smear",
+  "tag": "v1.0.0",
+  "commit": "f86c33e9e1a024081314970413eef3fa6b5644fc",
+  "path": ".",
+  "keywords": [
+    "ambient",
+    "drone",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v1",
+    "commit": "f86c33e9e1a024081314970413eef3fa6b5644fc",
+    "firmware_sha256": "a09b959587ad7c1908e88f7af419982469ad6c65384152227b25cdf87c98b099",
+    "runs": 1,
+    "block_percent": 0.816358,
+    "peak_percent": 2.684062
+  }
+}
