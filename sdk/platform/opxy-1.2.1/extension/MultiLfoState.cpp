@@ -128,6 +128,66 @@ u32 staged_full;
 /// True while accepting fields for a transaction.
 bool staging;
 
+// This mailbox is local to the GUI processor. The receive interrupt publishes
+// the serial last. A tick interrupted by a new report waits for the next tick.
+/// Most recently received readings in background slot order.
+volatile u32 incoming[copies];
+/// Track associated with the most recent complete frame.
+volatile u32 incomingTrack;
+/// Even serials identify complete packets. An odd serial means a write is in progress.
+volatile u32 serial;
+/// Last frame adopted or discarded by the GUI thread.
+u32 seenSerial;
+/// The track whose display can use the current frame.
+u32 displayTrack = tracks;
+/// Expire the display if the producer or its transport stops.
+u32 remainingTicks;
+/// Parameters affected in the current GUI frame.
+u32 destinations[copies];
+/// Per-copy offsets in Q28 for summation without overflow.
+i32 offsets[copies];
+
+/// Discard queued feedback on page changes and project loads.
+void forgetDisplay()
+{
+    displayTrack = tracks;
+    seenSerial = serial;
+}
+
+/// Adopt at most one coherent frame. Keep screen drawing free of queue access.
+void refreshDisplay()
+{
+    if (remainingTicks) {
+        --remainingTicks;
+        if (!remainingTicks) {
+            displayTrack = tracks;
+        }
+    }
+    const u32 start = serial;
+    if (start == seenSerial || (start & 1)) {
+        return;
+    }
+    const u32 t = incomingTrack;
+    u32 frame[copies];
+    for (u32 c = 0; c < copies; ++c) {
+        frame[c] = incoming[c];
+    }
+    if (start != serial) {
+        return;
+    }
+    seenSerial = start;
+    displayTrack = t;
+    remainingTicks = 8;
+    for (u32 c = 0; c < copies; ++c) {
+        const u32 v = frame[c];
+        destinations[c] = (v & 63u) - 1;
+        // Signed Q12 times Q12 yields Q24. Keep room for four additions.
+        const i32 wave = static_cast<i32>(v) >> 19;
+        const i32 depth = static_cast<i32>(v << 13) >> 19;
+        offsets[c] = wave * depth * 16;
+    }
+}
+
 /// Empty settings for invalid requests and cleared copies.
 const Settings kOff = {};
 /// @param track Track number.
@@ -345,6 +405,7 @@ bool show(u32 track, u32 lfo)
     }
     // The swap goes first: stock's messages for the target follow it in the
     // same queue, and the audio role sets each value only once.
+    forgetDisplay();
     publishSwap(track, slot, leaving, target);
     slots_gui[track][slot] = leaving;
     // The slot is published again as a copy on the next tick: the same value if
@@ -362,6 +423,7 @@ bool show(u32 track, u32 lfo)
 /// Reset every slot and schedule the changes for publication.
 void clear()
 {
+    forgetDisplay();
     for (u32 t = 0; t < tracks; ++t) {
         resetTrack(t);
     }
@@ -409,6 +471,7 @@ void loadEnd(u32 version, bool loaded)
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
 {
+    refreshDisplay();
     if (adopted != loads) {
         adopted = loads;
         clear();
@@ -609,6 +672,50 @@ const Settings& audio(u32 track, u32 slot)
 {
     return inRange(track, slot) ? copies_audio[track][slot] : kOff;
 }
+/// Receive a validated display packet on the GUI processor.
+/// @param track Track selected when the sample was taken.
+/// @param values Three packed oscillator readings in copy order.
+void receiveAnimation(u32 track, const u32* values)
+{
+    if (track >= tracks) {
+        return;
+    }
+    serial = serial + 1;
+    incomingTrack = track;
+    for (u32 c = 0; c < copies; ++c) {
+        incoming[c] = values[c];
+    }
+    serial = serial + 1;
+}
+
+/// @param track Track whose page is being drawn.
+/// @param index Parameter being displayed.
+/// @param stock Offset for the oscillator in the stock editor.
+/// @return Combined offset, saturated once after summing all matches.
+i32 animationAmount(u32 track, u32 index, i32 stock)
+{
+    if (track != displayTrack || track >= tracks || index >= 58) {
+        return stock;
+    }
+    i32 extra = 0;
+    for (u32 c = 0; c < copies; ++c) {
+        if (destinations[c] == index && slots_gui[track][c].on) {
+            extra += offsets[c];
+        }
+    }
+    if (!extra) {
+        return stock;
+    }
+    const i32 sum = (stock >> 3) + extra;
+    if (sum >= 0x10000000) {
+        return 0x7fffffff;
+    }
+    if (sum < -0x10000000) {
+        return -0x7fffffff - 1;
+    }
+    return sum * 8 + (stock & 7);
+}
+
 /// @param track Track number.
 /// @return Whether any background oscillator is active.
 bool hasCopies(u32 track)

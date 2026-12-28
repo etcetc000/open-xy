@@ -62,6 +62,19 @@ class MultiLfo(unittest.TestCase):
             map_stock(Path(folder))
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_fast.cpp', folder)
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_display_packets_are_bounded_and_do_not_consume_machine_traffic(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-display-') as tmp:
+            folder = Path(tmp)
+            # Keep the native service and actual wire codec. Supply host doubles
+            # for the device clock, queue, selected track and machine registry.
+            transport = PLATFORM.parent / 'telemetry'
+            (folder / 'telemetry').mkdir()
+            for header in ('AudioTransportNative.hpp', 'telemetry/XyStock.hpp'):
+                (folder / header).touch()
+            (folder / 'TelemetryNative.cpp').write_bytes((transport / 'TelemetryNative.cpp').read_bytes())
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_display.cpp', folder, (transport,))
+
     def test_fast_storage_is_outside_all_reviewed_data_moves(self):
         from tooling import data_moves
         blocks = data_moves.enabled(PROFILE)
@@ -211,7 +224,8 @@ class MultiLfo(unittest.TestCase):
         receiver = next(p for p in PROFILE['patches'] if p.get('address') == '0x8d5b145e')
         for users in ([], ['master_filter'], ['deviceIdentity'], ['sampleStudio'], ['tape']):
             enabled = active_services(PROFILE, users + ['multi_lfo'])
-            self.assertTrue({'parameter_receive', 'extensions', 'multi_lfo'} <= enabled)
+            self.assertTrue({'parameter_receive', 'extensions', 'multi_lfo', 'display_amount',
+                             'telemetry', 'audio_tick'} <= enabled)
             self.assertEqual(hook_symbol(receiver, enabled), 'sdk_lfo_receive')
             self.assertNotIn('multi_lfo', active_services(PROFILE, users))
 

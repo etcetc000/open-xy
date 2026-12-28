@@ -18,8 +18,8 @@
 //   it after stock's own restore: last in, first out.
 // - Per-sample buffers (pitch, amplitude, pan): stock scales them in place,
 //   buf *= 1 + lfo, so copies and stock's LFO compose.
-// Stock's selected-track telemetry (the knob animation) stays stock's LFO's:
-// the LFO its page shows.
+// The visible slot keeps stock telemetry. The other slots leave a reading
+// for the background display service without sending from the renderer.
 //
 // A swap (showing another LFO on the page) arrives as a pending change; pass 2,
 // the first LFO site of a track's block, takes the track's pending changes

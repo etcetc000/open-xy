@@ -176,7 +176,7 @@ void sdkLfoAuxReset(u32 track)
 {
     multi_lfo::auxReset(track);
 }
-/// Keep animation on the shown slot and preserve the shared controller's telemetry.
+/// Route each Aux reading to stock or the background display service.
 void sdkLfoAuxReport(u32 track, u32 index, i32 wave, i32 amount)
 {
     multi_lfo::telemetry(track, index, wave, amount);

@@ -1120,7 +1120,18 @@ R7 points at its current phase in either memory layout. The three copies run
 through `8d50f3a4` with independent phases, reset alongside stock at
 `8d50f2f6`. The visible oscillator runs last. At `8d51072c` stock restores
 that slot, then the SDK unwinds just that track's three saves in reverse order.
-The telemetry call at `8d50f422` still animates only the visible slot.
+The calls at `8d50f422` and `11a04628` pass the visible slot to stock.
+For each background slot the renderer keeps the most recent destination
+and signed high 13 bits of waveform and depth in one word. At most once
+every 32 ms the audio service takes the selected track's three readings,
+clears them and tries one 42-byte B5 snapshot after machine telemetry.
+An empty set sends nothing. Service key `0x4002` uses wire track zero and
+the actual track plus one as generation. The GUI discards old sequences,
+multiplies the signed fractions and expires a frame after eight GUI ticks.
+At `8d5aca48` it sums matching enabled slots with the visible amount and
+saturates before the stock base or live addition. A controller on the shared
+CV page bypasses this sum to avoid counting its modulation twice.
+
 For a shared CV controller, id 25 instead carries the combined engine-control
 deltas. Its high nibble selects controls 0-3. The other bits store signed
 amounts in index order with 28, 14, 9 or 7 bits each for one to four changed

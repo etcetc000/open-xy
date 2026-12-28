@@ -1202,7 +1202,13 @@ const u32 kTelemetry = 0x080376e4, /**< Stock address for telemetry in this firm
 /// @param stock_amount Original stock control value.
 /// @return Modulation applied to the displayed held parameter.
 extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
-    if (track != kHeldTrack || !hosts[track]) return stock_amount;
+    if (track != kHeldTrack || !hosts[track]) {
+#ifdef OPXY_MULTI_LFO
+        if (opxy::platform::multi_lfo::enabled())
+            return opxy::platform::multi_lfo::animationAmount(track, index, stock_amount);
+#endif
+        return stock_amount;
+    }
     if (!hosts[track]->shared_lfo) return 0;
     const u32 held = word(kTelemetry + kHeldId * 4);
 #ifdef OPXY_MULTI_LFO

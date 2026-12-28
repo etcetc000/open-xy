@@ -201,6 +201,7 @@
   "services": {
     "multi_lfo": ["multi_lfo"],
     "aux_lfo_report": ["auxTrack", "multi_lfo"],
+    "display_amount": ["trackControl", "hidePages", "multi_lfo"],
     "checkpoint": [
       "checkpoint"
     ],
@@ -412,6 +413,7 @@
       "tape"
     ],
     "telemetry": [
+      "multi_lfo",
       "audioTransport",
       "tape"
     ],
@@ -431,6 +433,7 @@
       "l2_wide"
     ],
     "audio_tick": [
+      "multi_lfo",
       "audioTransport",
       "l2_loader",
       "loadable",
@@ -2375,8 +2378,12 @@
       "length": 4,
       "before": "000c1b18",
       "symbol": "sdk_param_shown_hook",
+      "symbols": {
+        "control": "sdk_param_shown_hook",
+        "multi_lfo": "sdk_multi_lfo_shown"
+      },
       "call": false,
-      "service": "control"
+      "service": "display_amount"
     },
     {
       "kind": "hook",

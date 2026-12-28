@@ -174,9 +174,11 @@ bool stock_after[instruments];
 // The voice being rendered pushed copies' words.
 /// Whether this voice has outstanding background parameter writes.
 bool copies_voice;
-// Set while a copy runs: its telemetry is not stock's LFO's.
-/// Suppress knob feedback from background oscillators.
-bool running_copy;
+/// One plus the background slot. Zero selects the stock publisher.
+u32 runningCopy;
+/// Latest waveform and depth, one atomic word per track and background slot.
+/// The bottom six bits hold the destination plus one. Zero denotes no report.
+volatile u32 readings[tracks][copies];
 
 // A copy's settings in stock's place (its type in the type table, its words
 // in the track's LFO words) for one call of stock's code, then stock's back.
@@ -260,9 +262,9 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
             slot = -1;
             {
                 Swap swap(track, trackWords, s);
-                running_copy = true;
+                runningCopy = c + 1;
                 stock_lfo::evaluate(own, track, trackWords, pass);
-                running_copy = false;
+                runningCopy = 0;
             }
             if (static_cast<u32>(slot) < 58) {
                 if (saveWord(track, scope, static_cast<u32>(slot), original)) {
@@ -352,6 +354,7 @@ void apply(u32 track, u32* auxPhase)
     // take writes the entire record on success. Skip clearing it on every idle audio block.
     Change change; // NOLINT(cppcoreguidelines-pro-type-member-init)
     while (take(track, change)) {
+        readings[track][change.slot] = 0;
         // Recompute only on edits. Each pass has one bit for each copy.
         u32& mask = routes(track);
         mask &= ~(0x11111u << change.slot);
@@ -432,9 +435,9 @@ void auxPass(u32 track, u32* phase, i32* params)
             params[first_word + i] = s.words[i];
         }
         slot = -1;
-        running_copy = true;
+        runningCopy = c + 1;
         stock_lfo::evaluateAux(&row.phase[c], track, params);
-        running_copy = false;
+        runningCopy = 0;
         for (u32 i = 0; i < 4; ++i) {
             params[first_word + i] = held[i];
         }
@@ -517,9 +520,31 @@ void reset(Address state, u32 track, Address trackWords)
 
 void telemetry(u32 track, u32 index, i32 wave, i32 amount)
 {
-    if (!running_copy) {
+    if (!runningCopy) {
         stock_lfo::telemetry(track, index, wave, amount);
+    } else if (track < tracks && index < 58) {
+        // Two signed high 13-bit fractions suffice for the display. The GUI
+        // computes the product. No cross-processor send in the render loop.
+        readings[track][runningCopy - 1] = (static_cast<u32>(wave) & 0xfff80000u) |
+                                           ((static_cast<u32>(amount) >> 13) & 0x7ffc0u) |
+                                           (index + 1);
     }
+}
+
+// Called with the audio interrupt masked by the background service. Clear
+// consumed readings so stopped voices cannot leave a frozen animation.
+bool readAnimation(u32 track, u32* out)
+{
+    if (track >= tracks) {
+        return false;
+    }
+    u32 any = 0;
+    for (u32 c = 0; c < copies; ++c) {
+        out[c] = readings[track][c];
+        readings[track][c] = 0;
+        any |= out[c];
+    }
+    return any != 0;
 }
 } // namespace multi_lfo
 } // namespace platform

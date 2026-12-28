@@ -61,7 +61,7 @@ u32 evaluate_double(Address state, u32 track, Address words, u32 pass) {
     // Stock calls its telemetry from inside the evaluator: the SDK hooks that call.
     const i32 sign = square && ((runs - 1) / w[ml::first_word + 4]) % 2 ? -1 : 1;
     const i32 delta = sign * w[ml::first_word + 1];
-    ml::telemetry(track, w[ml::first_word], static_cast<i32>(runs), delta);
+    ml::telemetry(track, w[ml::first_word], 0x40000000, static_cast<i32>(static_cast<u32>(delta) << 21));
     if (types[track] == 1) {
         const i32 index = w[ml::first_word];
         slots[track] = index;
@@ -104,7 +104,7 @@ void evaluateAux(u32* phase, u32 track, i32* params) {
     slots[track] = dest;
     originals[track] = params[dest];
     params[dest] += params[first_word + 1];
-    ml::telemetry(track, dest, 0, 0);
+    ml::telemetry(track, dest, 0x40000000, 0x20000000);
 }
 // The double stores its requested pass directly in word 2.
 u32 passBits(const Settings& s) {
@@ -208,6 +208,7 @@ static int cutoffEdges() {
             ml::tick();
             const bool before = ml::trackPass(track, t, words(t), 2);
             CHECK(before == bool(perTrack));
+            i32 last = 0;
             for (int key = 0; key < 4; ++key) {
                 const int age = block - starts[key];
                 if (age < 0) continue;
@@ -218,13 +219,26 @@ static int cutoffEdges() {
                 const int clock = perTrack ? block : age;
                 const i32 expected = clock % (2 * half) < half ? 30 : -30;
                 CHECK(trackWords[t][16] == 100 + expected);
-                // 008 sends one selected destination even when another is moving.
+                last = expected;
+                // Only the selected slot uses stock telemetry.
                 const bool selected = ml::shown(t) == 2;
                 CHECK(displayed_index == (selected ? 16u : 3u));
-                CHECK(displayed_delta == (selected ? expected : 5));
+                CHECK(displayed_delta == (selected ? expected : 5) * (1 << 21));
                 ml::voiceRestore(t);
                 if (!perTrack) CHECK(trackWords[t][16] == 100);
             }
+            u32 frame[3];
+            CHECK(ml::readAnimation(t, frame));
+            ml::receiveAnimation(t, frame);
+            CHECK(!ml::readAnimation(t, frame));
+            ml::tick();
+            const auto shown = [](u32 index) {
+                return ml::animationAmount(t, index, displayed_index == index ? displayed_delta / 2 : 0);
+            };
+            CHECK(shown(16) == last * (1 << 20));
+            CHECK(shown(3) == 5 * (1 << 20));
+            CHECK(shown(5) == 7 * (1 << 20));
+            CHECK(shown(6) == 8 * (1 << 20));
             CHECK(!ml::trackPass(track, t, words(t), 4));
             if (before) ml::trackRestore(t, ml::TrackBefore);
             CHECK(ml::depth == 0 && trackWords[t][16] == 100 && slots[t] == -1);
@@ -582,6 +596,36 @@ int main() {
         CHECK(trackWords[t][1] == 103 + 3 * static_cast<i32>(t) && slots[t] == -1);
         CHECK(trackWords[t][25] == 40 && trackWords[t][28] == 91);
         CHECK(ml::depth == 0 && telemetry_calls == reports);
+        u32 frame[3];
+        CHECK(ml::readAnimation(t, frame));
+        ml::receiveAnimation(t, frame);
+        ml::tick();
+        CHECK(ml::animationAmount(t, 1, 4) == 0x30000004);
+        CHECK(ml::animationAmount(t, 1, -0x30000000) == 0);
+        CHECK(ml::animationAmount(t, 1, 0x60000000) == 0x7fffffff);
+        CHECK(ml::animationAmount(t, 2, 5) == 5);
+        CHECK(ml::animationAmount(t - 1, 1, 6) == 6);
+        CHECK(ml::animationAmount(t, 58, 7) == 7);
+    }
+    for (u32 i = 0; i < 8; ++i) ml::tick();
+    CHECK(ml::animationAmount(15, 1, 1) == 1);
+    {
+        u32 frame[3];
+        for (u32 i = 1; i <= 3; ++i) {
+            ml::runningCopy = i;
+            ml::telemetry(15, 1, -0x40000000, 0x20000000);
+        }
+        ml::runningCopy = 0;
+        CHECK(ml::readAnimation(15, frame));
+        ml::receiveAnimation(15, frame);
+        ml::tick();
+        CHECK(ml::animationAmount(15, 1, -0x60000000) == -0x7fffffff - 1);
+        auto muted = ml::get(15, 0);
+        muted.on = 0;
+        CHECK(ml::set(15, 0, muted));
+        CHECK(ml::animationAmount(15, 1, 0) == -0x20000000);
+        muted.on = 1;
+        CHECK(ml::set(15, 0, muted));
     }
     for (u32 t = 8; t < 16; ++t) {
         if (t % 2) ml::stock_lfo::evaluateAux(&phase[t], t, trackWords[t]);
@@ -594,6 +638,7 @@ int main() {
     stock_gui[15] = lfo(0, 1, 40, 0);
     stockOn[15] = true;
     CHECK(ml::show(15, 3));
+    CHECK(ml::animationAmount(15, 1, 2) == 2);
     ml::auxPass(15, &phase[15], trackWords[15]);
     CHECK(phase[15] == 1 && ml::aux[7].phase[2] == 91 && trackWords[15][25] == 17);
     ml::auxRestore(15);

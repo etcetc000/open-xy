@@ -169,6 +169,13 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
+            if p['address'] == '0x8d5aca48':
+                self.assertEqual(p['service'], 'display_amount')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('control', 'sdk_param_shown_hook'), ('multi_lfo', 'sdk_multi_lfo_shown')])
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_shown')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_param_shown_hook')
+                continue
             if p['address'] == '0x8d50f422':
                 # The Aux report hook serves the shared CV page and Multi LFO.
                 self.assertEqual(p['service'], 'aux_lfo_report')
@@ -243,8 +250,8 @@ class TrackCall(unittest.TestCase):
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
         # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
         # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops), plus the Aux LFO telemetry call.
-        self.assertEqual(len(edits), 12)
+        # handles and players' pattern loops), plus Aux telemetry and displayed parameter amounts.
+        self.assertEqual(len(edits), 13)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()

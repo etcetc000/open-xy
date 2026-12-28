@@ -310,3 +310,25 @@ sdk_multi_lfo_aux_reset:
     HOOK_RESTORE
     JUMP.L stock_8d50f2c0;
 .size sdk_multi_lfo_aux_reset, .-sdk_multi_lfo_aux_reset
+
+/* The control service has its own path through this getter. Without it,
+ * add the background amounts to R6, replay the displaced live/base test,
+ * and let stock do the final clamped addition on either path. */
+.section .text
+.align 2
+.global sdk_multi_lfo_shown
+.type sdk_multi_lfo_shown, STT_FUNC
+sdk_multi_lfo_shown:
+    HOOK_SAVE
+    R0 = R4;
+    R1 = R7;
+    R2 = R6;
+    CALL sdk_multi_lfo_animation_amount;
+    R6 = R0;
+    HOOK_RESTORE
+    CC = R0 == 0;
+    IF CC JUMP .Lmulti_base;
+    JUMP.L stock_8d5aca4c;
+.Lmulti_base:
+    JUMP.L stock_8d5aca80;
+.size sdk_multi_lfo_shown, .-sdk_multi_lfo_shown

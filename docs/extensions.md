@@ -398,7 +398,11 @@ eight instrument tracks and on every Aux track with the stock LFO page,
 including FX I and FX II. Hold Shift and turn encoder 1 on that page to
 choose one. A popup identifies the number. Stock controls edit the selected
 LFO. A new slot starts switched off with a copy of the previous settings.
-The other three run in the background. Only the selected LFO animates knobs.
+Enabled background slots also animate their destination knobs on the selected
+track. Offsets targeting the same knob add together and can cancel. The display
+samples the latest reported voice, so it can miss fast edges or show just one
+note of a chord. The audio processor collects readings and sends at most one
+extra display packet every 32 ms. The GUI calculates the background offsets.
 
 The Aux roles use their own stock oscillator, rate, depth, group and target.
 A send retains its usual destinations, including the first four effect controls.

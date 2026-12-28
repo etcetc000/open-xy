@@ -6,6 +6,9 @@
 #include "AudioTransportNative.hpp"
 #include "telemetry/XyStock.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 
 /// @brief Transfer or compare the active telemetry native.cpp state.
 /// @param destination Caller-owned target of the transfer.
@@ -160,6 +163,59 @@ void frame_end(u32 engine, u32 track, u32 reset) {
     gui->service(wire::xy_now_ms(), wire::xy_send, &queue);
 }
 
+#ifdef OPXY_MULTI_LFO
+namespace {
+/// Service snapshots use wire track zero. Generation identifies the actual track.
+const u32 animation_key = service_key | 2;
+/// Stock's audio-side selection, also checked by the stock LFO publisher.
+OPXY_STOCK_AT(kAudioSelection, 84039158);
+/// Last opportunity to publish a display frame in milliseconds.
+u32 animation_time;
+/// Monotonic sequence of attempted display frames.
+u32 animation_sequence;
+/// Sequence of the newest accepted packet on the GUI processor.
+u32 animation_received;
+
+/// Publish at most one 42-byte snapshot every 32 ms after servicing machines.
+/// @param now Audio service clock in milliseconds.
+/// @param queue Shared nonblocking transport with stock capacity checks.
+void animation_service(u32 now, wire::XYQueue& queue) {
+    if (now - animation_time < 32 || !multi_lfo::enabled()) return;
+    animation_time = now;
+    const u32 track = word(kAudioSelection);
+    if (track >= multi_lfo::tracks) return;
+    u32 values[multi_lfo::copies];
+    {
+        const wire::Critical critical = wire::xy_critical();
+        wire::Guard guard(critical);
+        if (!multi_lfo::readAnimation(track, values)) return;
+    }
+    animation_sequence = advance(animation_sequence);
+    const wire::Header header = {wire::Kind::Snapshot, wire::Mode::Persistent,
+        {animation_key, 0, track + 1}, animation_sequence, 0, multi_lfo::copies, 0, multi_lfo::copies};
+    wire::Packet frame;
+    if (wire::encode(header, values, frame)) wire::xy_send(&queue, frame);
+}
+
+/// Accept a complete display frame without disturbing the active machine inbox.
+/// @param h Validated SDK packet header.
+/// @param bytes Complete packet with little-endian control readings.
+void animation_receive(const wire::Header& h, const wire::u8* bytes) {
+    if (h.kind != wire::Kind::Snapshot || h.mode != wire::Mode::Persistent ||
+        h.key.track || !h.key.generation || h.key.generation > multi_lfo::tracks ||
+        h.total != multi_lfo::copies || h.count != multi_lfo::copies || h.offset || h.command ||
+        !multi_lfo::enabled() || (animation_received && !wire::newer(h.sequence, animation_received))) return;
+    animation_received = h.sequence;
+    u32 values[multi_lfo::copies];
+    for (u32 i = 0; i < multi_lfo::copies; ++i) {
+        const wire::u8* p = bytes + wire::header_bytes + 4 * i;
+        values[i] = u32(p[0]) | u32(p[1]) << 8 | u32(p[2]) << 16 | u32(p[3]) << 24;
+    }
+    multi_lfo::receiveAnimation(h.key.generation - 1, values);
+}
+}
+#endif
+
 /// @brief This is called only from the authenticated audio service-loop hook.
 void audio_service() {
     if (gui_role()) return;
@@ -176,6 +232,9 @@ void audio_service() {
     }
     wire::XYQueue queue;
     endpoint.service(now, wire::xy_send, &queue);
+#ifdef OPXY_MULTI_LFO
+    animation_service(now, queue);
+#endif
 }
 /// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
 /// @param engine Its wire key.
@@ -193,6 +252,12 @@ bool receive(const wire::u8* bytes, u32 length) {
     if (!wire::decode(bytes, length, h)) return true;
     const bool gui_side = gui_role();
     if ((h.kind == wire::Kind::Snapshot) != gui_side) return true;
+#ifdef OPXY_MULTI_LFO
+    if (h.key.engine == animation_key) {
+        if (gui_side) animation_receive(h, bytes);
+        return true;
+    }
+#endif
     u32 words, mode, prefix; bool reset;
     if (!configuration(h.key.engine, words, mode, reset, prefix) || words != h.total || mode != u32(h.mode) ||
         (mode == 2 && bytes[29] != prefix) ||

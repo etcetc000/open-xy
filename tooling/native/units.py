@@ -629,13 +629,16 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'cxx', str(path), includes(), defines
         if step == 'track_control' and ('tape' in services or 'multi_lfo' in services):
             flags = ('-DOPXY_TAPE_HOST=1',) if 'tape' in services else ()
-            if 'multi_lfo' in services and 'aux' in services:
+            if 'multi_lfo' in services:
                 flags += ('-DOPXY_MULTI_LFO',)
             return 'cxx', TEMPLATES + 'track/TrackControl.cpp', includes(), (*defines, *flags)
         if step == 'track_hooks' and 'tape' in services:
             return 'as', TEMPLATES + 'track/track_hooks.s', ('--defsym', 'OPXY_TAPE_DRY=1')
         if step == 'track_call' and 'tape' in services:
             return 'as', TEMPLATES + 'track/track_call.s', ('--defsym', 'OPXY_TAPE_HOST=1')
+        if step == 'telemetry_native' and 'multi_lfo' in services:
+            sections = ('-ffunction-sections',) if split else ()
+            return 'cxx', str(SPLIT_UNITS[step]), includes(), (*defines, *sections, '-DOPXY_MULTI_LFO')
         if split and step in SPLIT_UNITS:
             return 'cxx', str(SPLIT_UNITS[step]), includes(), (*defines, '-ffunction-sections')
         def extension_cxx(path, extra=()):

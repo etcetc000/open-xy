@@ -168,6 +168,12 @@ inline i32 heldAmount(u32 packed, u32 index)
     return static_cast<i32>((packed >> shift) << (32 - width));
 }
 
+// The audio service reads three independent packed readings. The GUI combines
+// them with stock's selected oscillator only in the displayed-value getter.
+bool readAnimation(u32 track, u32* out) __asm__("sdk_multi_lfo_animation_read");
+void receiveAnimation(u32 track, const u32* values) __asm__("sdk_multi_lfo_animation_receive");
+i32 animationAmount(u32 track, u32 index, i32 stock) __asm__("sdk_multi_lfo_animation_amount");
+
 /// True while the current audio block has at least one enabled background LFO.
 bool hasCopies(u32 track);
 // Renderer only, after checking the instrument track index.
