@@ -1279,6 +1279,12 @@ adding one (`8d587d58`). The project (word `840a0524`) holds the current scene a
 from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
 +0xd7c + t * 0x53f44 + 0x53f40.
 
+Four LFOs reads the sound link mask at +0xc and source pattern indices
+at +0xe before consulting the scene. Its two full-pattern clipboard hooks
+replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
+record and mirror the corresponding companion row by pattern address.
+Partial paste across track groups leaves the destination LFOs in place.
+
 ## Sample engines
 
 Stock's sampler, multisampler, drum and drumline engines are synth
@@ -1455,7 +1461,7 @@ not traced end to end). That call is hooked: the SDK calls stock `deserialize`, 
 succeeds opens the `.oxy` beside the `.xy`, measures the `.xy` as the writer
 does, and uses the companion only when its binding matches, its
 `open-xy.machines` section is version 1 for `opxy-1.2.1`, and the whole file
-is valid JSON of at most 64 KiB ([format](projects.md#format)). The reader
+is valid JSON of at most 100 KiB ([format](projects.md#format)). The reader
 streams the file through a 4 KiB buffer and keeps no document; its
 [limits](projects.md#reader-limits) are part of the format. Any problem
 leaves the project as saved, and the load never fails because of its
@@ -3325,7 +3331,7 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   reads it only when both match and its binding does; else its players stage nothing.
 - **Kept copies of other players.** The service measures the `kept` object and
   writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
-  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  leaves room too. The base budget is 64 KiB plus 36 KiB reserved for extra LFO patterns. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a

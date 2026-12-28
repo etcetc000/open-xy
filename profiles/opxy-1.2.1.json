@@ -199,9 +199,18 @@
   },
   "screen_template_sha256": "d71b110ac905c1bcfcecc9ad94237aa72fe12c531e651f170bb5a1042547fb16",
   "services": {
-    "multi_lfo": ["multi_lfo"],
-    "aux_lfo_report": ["auxTrack", "multi_lfo"],
-    "control_or_lfo": ["trackControl", "hidePages", "multi_lfo"],
+    "multi_lfo": [
+      "multi_lfo"
+    ],
+    "aux_lfo_report": [
+      "auxTrack",
+      "multi_lfo"
+    ],
+    "control_or_lfo": [
+      "trackControl",
+      "hidePages",
+      "multi_lfo"
+    ],
     "checkpoint": [
       "checkpoint"
     ],
@@ -6016,6 +6025,28 @@
       "before": "00e80c00e305866f",
       "symbol": "sdk_page_aux_turn",
       "call": false,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: copy full pattern",
+      "address": "0x8d581a5e",
+      "file_offset": "0x1b8cba",
+      "length": 8,
+      "before": "00de0204c4010000",
+      "symbol": "sdk_multi_lfo_pattern",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: paste full pattern",
+      "address": "0x8d581ad8",
+      "file_offset": "0x1b8d34",
+      "length": 8,
+      "before": "00de0204c4010000",
+      "symbol": "sdk_multi_lfo_pattern",
+      "call": true,
       "service": "multi_lfo"
     },
     {

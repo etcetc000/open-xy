@@ -6,6 +6,7 @@
 // LFO's, and showing another LFO swaps it with stock's without restarting or
 // doubling either.
 #include <MultiLfoState.cpp>
+#include "multi_lfo_patterns.hpp"
 #include <MultiLfoAudio.cpp>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;
@@ -335,6 +336,127 @@ static int passCombinations() {
     return 0;
 }
 
+static int patternCases() {
+    ml::clear();
+    auto& v = ml::testView;
+    v.count[0] = v.count[15] = 2;
+    publish();
+    stock_gui[0] = lfo(1, 1, 23, 0);
+    CHECK(ml::show(0, 2));
+    CHECK(ml::set(0, 2, lfo(2, 1, 45, 0)));
+    CHECK(ml::set(15, 0, lfo(0, 1, 67, 0)));
+    publish();
+    const u32 before = stock_loads;
+    v.current[0] = 1;
+    publish();
+    CHECK(!ml::shown(0) && !ml::hasCopies(0) && ml::audio(15, 0).words[1] == 67);
+    CHECK(ml::set(0, 1, lfo(1, 1, 99, 0)));
+    // A new pattern inherits the source once, then edits diverge.
+    v.count[0] = 3;
+    v.current[0] = 2;
+    publish();
+    CHECK(ml::get(0, 1).words[1] == 99);
+    CHECK(ml::set(0, 1, ml::Settings{}));
+    v.current[0] = 0;
+    v.current[15] = 1;
+    publish();
+    CHECK(ml::shown(0) == 2 && ml::holder(0, 1) == 0 && ml::audio(0, 1).words[1] == 23);
+    CHECK(ml::audio(0, 2).words[1] == 45 && !ml::hasCopies(15) && stock_loads == before);
+    ml::patternClipboard(0, 0, false);
+    CHECK(ml::set(0, 2, lfo(2, 1, 81, 0)));
+    ml::patternClipboard(1, 0, true);
+    publish();
+    CHECK(ml::shown(1) == 2 && ml::audio(1, 2).words[1] == 45);
+    unsigned char bank[ml::save_bytes];
+    const u32 length = ml::save(bank);
+    CHECK(length == ml::mask_bytes + 4 * ml::track_bytes);
+    auto load = [](const unsigned char* bytes, u32 size, u32 version) {
+        ml::loadBegin();
+        for (u32 i = 0; i < size; ++i) ml::loadByte(bytes[i]);
+        ml::loadEnd(version, true);
+    };
+    ml::clear();
+    publish();
+    ml::testLoading = true;
+    ml::loadBegin();
+    for (u32 i = 0; i < length; ++i) ml::loadByte(bank[i]);
+    ml::loadEnd(4, true, bank);
+    ml::tick();
+    CHECK(!ml::any());
+    ml::testLoading = false;
+    // The old project is still active. A failed second load cannot smear
+    // its bytes over the first project's pending bank.
+    ml::loadBegin();
+    for (u32 i = 0; i < length; ++i) ml::loadByte(0xff);
+    ml::loadEnd(4, false);
+    ml::tick();
+    CHECK(!ml::any());
+    v.project = bank;
+    v.current[0] = 1;
+    publish();
+    CHECK(ml::audio(0, 1).words[1] == 99 && ml::shown(1) == 2);
+    v.current[0] = 0;
+    v.current[15] = 0;
+    publish();
+    CHECK(ml::shown(0) == 2 && ml::audio(0, 2).words[1] == 81 && ml::audio(15, 0).words[1] == 67);
+    // Delete the middle pattern. The old third pattern was empty.
+    v.current[0] = 1;
+    publish();
+    v.count[0] = 2;
+    publish();
+    CHECK(!ml::shown(0) && !ml::hasCopies(0));
+    // A link supplies the sound while Arrange copies the scene pattern.
+    ml::testLinked = true;
+    v.selected[0] = 1;
+    v.current[0] = 0;
+    publish();
+    CHECK(ml::shown(0) == 2);
+    v.count[0] = 3;
+    v.selected[0] = 2;
+    publish();
+    ml::testLinked = false;
+    v.current[0] = 2;
+    publish();
+    CHECK(!ml::shown(0) && !ml::hasCopies(0));
+    load(bank, length - 1, 4);
+    publish();
+    CHECK(!ml::any() && !ml::save(bank));
+    // A v3 track row migrates to all existing patterns, including inactive ones.
+    CHECK(ml::set(0, 1, lfo(1, 1, 75, 0)));
+    for (u32 t = 0; t < ml::tracks; ++t) ml::encodeRow(t, bank + t * ml::track_bytes);
+    load(bank, ml::v3_bytes, 3);
+    publish();
+    v.current[0] = 2;
+    publish();
+    CHECK(ml::audio(0, 1).words[1] == 75);
+    ml::clear();
+    for (auto& n : v.count) n = ml::patterns;
+    for (u32 i = 0; i < ml::patterns; ++i) {
+        for (auto& index : v.current) index = i;
+        ml::tick();
+        for (u32 t = 0; t < ml::tracks; ++t) {
+            CHECK(ml::set(t, 0, lfo(0, 1, 1 + i * 16 + t, 0)));
+        }
+    }
+    CHECK(ml::save(bank) == sizeof(bank));
+    load(bank, sizeof(bank), 4);
+    publish();
+    for (u32 i = 0; i < ml::patterns; ++i) {
+        for (auto& index : v.current) index = i;
+        publish();
+        for (u32 t = 0; t < ml::tracks; ++t) {
+            CHECK(ml::audio(t, 0).words[1] == static_cast<i32>(1 + i * 16 + t));
+        }
+    }
+    ml::clear();
+    v.project = nullptr;
+    for (auto& n : v.count) n = 1;
+    for (auto& i : v.current) i = 0;
+    publish();
+    CHECK(!ml::any());
+    return 0;
+}
+
 int main() {
     // A fresh project's idle refresh cycle sends nothing.
     const u32 cycle = ml::tracks * ml::copies * ml::kRefreshTicks;
@@ -575,8 +697,8 @@ int main() {
     publish();
 
     // Saving (version 3): per track the LFO shown, then each slot's LFO, flags and words.
-    unsigned char bytes[ml::save_bytes];
-    ml::save(bytes);
+    unsigned char bytes[ml::v3_bytes];
+    for (u32 t = 0; t < ml::tracks; ++t) ml::encodeRow(t, bytes + t * ml::track_bytes);
     const u32 at = 2 * ml::track_bytes + 1 + (3 + 4 * ml::words);
     CHECK(bytes[2 * ml::track_bytes] == 0 && bytes[at] == 2 && bytes[at + 1] == 1 && bytes[at + 2] == 1);
     CHECK(bytes[at + 3] == 4 && bytes[at + 7] == 20 && bytes[at + 11] == 4);
@@ -585,19 +707,19 @@ int main() {
     CHECK(bytes[four + 72] == 1 && bytes[four + 73] == 2 && bytes[four + 74] == 5);
     // A load that failed keeps everything; one that succeeded takes its section.
     ml::loadBegin();
-    for (u32 i = 0; i < ml::save_bytes; ++i) ml::loadByte(i == at + 7 ? 33 : bytes[i]);
+    for (u32 i = 0; i < ml::v3_bytes; ++i) ml::loadByte(i == at + 7 ? 33 : bytes[i]);
     ml::loadEnd(3, false);
     publish();
     CHECK(ml::get(2, 1).words[1] == 20);
     ml::loadBegin();
-    for (u32 i = 0; i < ml::save_bytes; ++i) ml::loadByte(i == at + 7 ? 33 : bytes[i]);
+    for (u32 i = 0; i < ml::v3_bytes; ++i) ml::loadByte(i == at + 7 ? 33 : bytes[i]);
     ml::loadEnd(3, true);
     CHECK(publish() <= 12);  // untouched Aux slots need no clear messages
     CHECK(ml::get(2, 1).words[1] == 33 && ml::audio(2, 1).words[1] == 33 && ml::audio(2, 0).on);
     CHECK(ml::shown(4) == 3 && ml::holder(4, 2) == 0 && ml::holder(4, 0) == 1 && equal(ml::get(4, 2), track4));
     // A track whose LFO order does not add up loads with LFO 1 shown, its copies off.
     ml::loadBegin();
-    for (u32 i = 0; i < ml::save_bytes; ++i) ml::loadByte(i == four ? 1 : bytes[i]);
+    for (u32 i = 0; i < ml::v3_bytes; ++i) ml::loadByte(i == four ? 1 : bytes[i]);
     ml::loadEnd(3, true);
     publish();
     CHECK(ml::shown(4) == 0 && ml::holder(4, 2) == 3 && !ml::get(4, 2).on && ml::get(2, 1).words[1] == 20);
@@ -743,7 +865,7 @@ int main() {
     ml::auxRestore(15);
     ml::auxReset(15);
     CHECK(!ml::aux[7].phase[2] && ml::aux[6].phase[2] == 1);
-    ml::save(bytes);
+    for (u32 t = 0; t < ml::tracks; ++t) ml::encodeRow(t, bytes + t * ml::track_bytes);
     ml::clear();
     ml::loadBegin();
     for (unsigned char b : bytes) ml::loadByte(b);
@@ -779,7 +901,7 @@ int main() {
         ml::Settings bad = safe;
         bad.words[k] = -1;
         CHECK(!ml::set(9, 0, bad) && ml::set(9, 0, safe));
-        ml::save(bytes);
+        for (u32 t = 0; t < ml::tracks; ++t) ml::encodeRow(t, bytes + t * ml::track_bytes);
         bytes[9 * ml::track_bytes + 4 + 4 * k + 3] |= 0x80;
         ml::loadBegin();
         for (auto b : bytes) ml::loadByte(b);
@@ -795,7 +917,7 @@ int main() {
         ml::publishSwap(9, 0, bad, safe);
         CHECK(ml::gates[9].produced == pendingBefore);
     }
-    ml::save(bytes);
+    for (u32 t = 0; t < ml::tracks; ++t) ml::encodeRow(t, bytes + t * ml::track_bytes);
     ml::loadBegin();
     for (auto b : bytes) ml::loadByte(b);
     ml::loadEnd(3, true);
@@ -817,5 +939,6 @@ int main() {
     ml::auxPass(9, &phase[9], trackWords[9]);
     CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9) && trackWords[9][1] == 100);
     if (const int failure = passCombinations()) return failure;
-    return cutoffEdges();
+    if (const int failure = cutoffEdges()) return failure;
+    return patternCases();
 }

@@ -77,24 +77,39 @@ void clear() __asm__("sdk_multi_lfo_clear");
 // changes nothing.
 void loadBegin() __asm__("sdk_multi_lfo_load_begin");
 void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
-void loadEnd(u32 version, bool loaded) __asm__("sdk_multi_lfo_load_end");
+void loadEnd(u32 version, bool loaded, const void* project = nullptr) __asm__("sdk_multi_lfo_load_end");
 // The GUI tick: after a project load, take its copies (or clear them: one saved
 // without them), then publish up to two changed copies to the audio role. Every
 // four idle ticks revisit one slot (all 48 in turn). Retry slots used
 // since boot, including clears, because the audio role cannot acknowledge.
 void tick() __asm__("sdk_multi_lfo_tick");
-// Whether a save has anything to keep, and its bytes (save_bytes of them,
-// version save_version): per track, the LFO shown, then per slot the LFO it
-// holds, on, type and eight little-endian words.
-const u32 save_version = 3;
+// V4 stores one little-endian pattern mask per track, then occupied rows
+// in track and pattern order. Stock owns the selected oscillator's settings.
+const u32 save_version = 4;
+const u32 patterns = 16;
+const u32 mask_bytes = 2 * tracks;
 const u32 track_bytes = 1 + copies * (3 + 4 * words);
-const u32 save_bytes = tracks * track_bytes;
+const u32 v3_bytes = tracks * track_bytes;
+const u32 save_bytes = mask_bytes + patterns * v3_bytes;
+/// Snapshot of the pattern in use on each track, including temporary overrides.
+struct PatternView {
+    /// Stock project that owns this snapshot.
+    const void* project;
+    /// Scene pattern indices before sound link, used for structural edits.
+    unsigned char selected[tracks];
+    /// Active pattern indices.
+    unsigned char current[tracks];
+    /// Populated pattern slots per track.
+    unsigned char count[tracks];
+};
+bool patternView(PatternView& out);
+void patternClipboard(u32 track, u32 pattern, bool paste);
 // Version 1 (multi-lfo-001): per track and slot on, type and eight words; LFO 1 shown.
 const u32 v2_bytes = instruments * track_bytes;
 const u32 v1_bytes = instruments * copies * (2 + 4 * words);
 bool enabled() __asm__("sdk_multi_lfo_enabled");
 bool any() __asm__("sdk_multi_lfo_any");
-void save(unsigned char* out) __asm__("sdk_multi_lfo_save");
+u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's
 // own LFO storage on the track's current pattern: read it, and load it through
 // stock's setters (MultiLfoSend.cpp, or a test's doubles).

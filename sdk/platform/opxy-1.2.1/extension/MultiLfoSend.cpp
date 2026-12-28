@@ -23,6 +23,58 @@ namespace {
 /// Stock GUI parameter table for the selected pattern.
 OPXY_STOCK_AT(kGuiWords, 86bd027c);
 } // namespace
+// Match the pattern selection used by the stock controls. A track override
+// takes precedence over the scene. The old project stays open during load.
+bool patternView(PatternView& out)
+{
+    const u32 project = word(OPXY_STOCK(840a0524));
+    if (!project || word(OPXY_STOCK(840a0528))) {
+        return false;
+    }
+    out.project = reinterpret_cast<const void*>(static_cast<Address>(project));
+    const u32 scene = byte(project + 6);
+    if (scene >= 100) {
+        return false;
+    }
+    const u32 mask = byte(project + 12) | (byte(project + 13) << 8);
+    for (u32 t = 0; t < tracks; ++t) {
+        const u32 n = word(project + 0x54cbc + t * 0x53f44);
+        const u32 selected = byte(project + 0x98 + scene * 33 + t);
+        const u32 i = mask & (1u << t) ? byte(project + 14 + t) : selected;
+        if (n > patterns || (n && (selected >= n || i >= n))) {
+            return false;
+        }
+        out.selected[t] = static_cast<unsigned char>(n ? selected : 0);
+        out.count[t] = static_cast<unsigned char>(n);
+        out.current[t] = static_cast<unsigned char>(n ? i : 0);
+    }
+    return true;
+}
+
+// Stock's complete pattern clipboard copies. Decode the actual pointer,
+// since the selected scene and a track override may address different rows.
+extern "C" void* sdkMultiLfoPattern(void*, const void*, u32) __asm__("sdk_multi_lfo_pattern");
+/// @param dst Stock pattern or clipboard.
+/// @param src Stock clipboard or pattern.
+/// @param size Whole record size.
+/// @return The destination, just like the replaced ROM copy.
+extern "C" void* sdkMultiLfoPattern(void* dst, const void* src, u32 size)
+{
+    void* result = __builtin_memcpy(dst, src, size);
+    const u32 project = word(OPXY_STOCK(840a0524));
+    const bool paste = reinterpret_cast<Address>(src) == OPXY_STOCK(84ffd208);
+    const Address at = reinterpret_cast<Address>(paste ? dst : src);
+    if (project && size == 0x53f4 && at >= project + 0xd7c) {
+        const Address offset = at - project - 0xd7c;
+        const u32 track = offset / 0x53f44;
+        const u32 within = offset % 0x53f44;
+        if (track < tracks && within % 0x53f4 == 0) {
+            patternClipboard(track, within / 0x53f4, paste);
+        }
+    }
+    return result;
+}
+
 void send(u32 id, i32 value)
 {
     stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(id, value);

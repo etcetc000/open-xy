@@ -676,7 +676,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
     with step locks takes (native.check_companion_room). Each player's entry takes its saved bytes;
     what does not fit beside the locks goes, all of it, to the players' part (song@players.oxy),
     which the companion names by size and CRC-32; nothing is lost and the companion stays within
-    the 64 KiB every reader accepts."""
+    the original 64 KiB write budget."""
 
     FLAGS = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,3728)', '-DFIXTURE_ALPHA_ROOM=3728', '-DFIXTURE_LOCKS',
              '-DFIXTURE_MACHINES=237')
@@ -712,7 +712,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         # first two, so a notice shows in the third, for two seconds (binary32 2.0).
         self.popups = [line for line in lines if line.startswith('popup:')]
         self.gamma_saves = [line for line in lines if line.startswith('gamma-saves:')]
-        return projects.parse((song or self.song).with_suffix('.oxy').read_bytes())  # the tooling's 64 KiB reader
+        return projects.parse((song or self.song).with_suffix('.oxy').read_bytes())  # the tooling's bounded reader
 
     NOT_SAVED = ['popup:players not saved:2:1:40000000']
     # gamma's save after which track 2's copy grows: after the second write measured it, before it is
@@ -1399,7 +1399,7 @@ class FirmwareReader(unittest.TestCase):
             'truncated': companion(PROJECT, SAVED)[:-3],
             'trailing data': companion(PROJECT, SAVED) + b'{}',
             'invalid utf-8': companion(PROJECT, SAVED).replace(b'"version": 1\n}', b'"version": 1, "x": "\xc0\xaf"\n}'),
-            'over 64 KiB': companion(PROJECT, SAVED) + b' ' * LIMIT,
+            'over the reader limit': companion(PROJECT, SAVED) + b' ' * LIMIT,
             'NaN': edited(document, later=float('nan')),
             'Infinity': edited(document, later=[float('-inf'), float('inf')]),
             'a lone high half before an invalid escape':

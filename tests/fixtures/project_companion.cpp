@@ -7,6 +7,7 @@
 #include <ProjectCompanion.cpp>
 #ifdef OPXY_MULTI_LFO
 #include <MultiLfoState.cpp>
+#include "multi_lfo_patterns.hpp"
 // The copies' B3 transport: counted, not sent.
 namespace { opxy::u32 lfo_messages; }
 void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
@@ -24,7 +25,7 @@ void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
 extern "C" opxy::u32 sdk_project_kept(void* file) {
 #ifdef OPXY_MULTI_LFO
-    if (std::getenv("LFO") && sdk_companion_reserved != 2360) std::abort();
+    if (std::getenv("LFO") && sdk_companion_reserved != 280) std::abort();
 #endif
     return sdk_control_kept_write(file);
 }
@@ -32,7 +33,7 @@ extern "C" void sdk_project_loaded(const char* path) { sdk_control_kept_load(pat
 // What startup.cpp gives a build without the step-lock handles.
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
 #ifdef OPXY_MULTI_LFO
-    if (std::getenv("LFO") && room + 2360 + kPartsRoom != locks_budget()) std::abort();
+    if (std::getenv("LFO") && room + 280 + kPartsRoom != locks_budget()) std::abort();
 #else
     (void)room;
 #endif

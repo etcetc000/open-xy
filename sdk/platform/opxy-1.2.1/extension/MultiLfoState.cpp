@@ -53,6 +53,17 @@ struct Slots {
         bank[i / 24] &= ~(1u << (i % 24));
     }
 };
+/// Companion row for one pattern. An empty row has no valid permutation.
+struct PatternRow {
+    /// The same representation is used in memory and on disk.
+    unsigned char data[track_bytes];
+};
+/// Snapshots for inactive patterns. The GUI arrays own each active row.
+PatternRow rows[tracks][patterns];
+/// Last snapshot synchronized with the GUI.
+PatternView view;
+/// Mirrors the full-pattern clipboard independently of subsequent edits.
+PatternRow clipboard;
 /// Pending GUI edits for the next tick.
 Slots dirty;
 /// Most recent outgoing transaction identifier.
@@ -71,8 +82,13 @@ u32 idle_ticks;
 u32 refresh_next;
 // The last load's section. Stock loads every project into one buffer, so a
 // load is told apart by its count, not by the project's address.
-/// Bounded project section buffer for the current and previous formats.
-unsigned char loaded_bytes[save_bytes > v1_bytes ? save_bytes : v1_bytes];
+/// Buffer for the incoming section and the previous successful load. An
+/// unsuccessful second load must leave a pending first load intact.
+unsigned char sections[2][save_bytes];
+/// Index of the completed section.
+u32 completed;
+/// Stock must publish this buffer before the GUI can consume its patterns.
+const void* loaded_project;
 /// Number of companion bytes received.
 u32 loaded_count;
 /// Companion version supplied at the end of a load.
@@ -314,12 +330,172 @@ bool validOrder(const unsigned char* p)
     }
     return true;
 }
+/// @param t Track index.
+/// @return Whether the live row differs from a fresh pattern.
+bool used(u32 t)
+{
+    for (u32 c = 0; c < copies; ++c) {
+        if (holders[t][c] != kHolders[c] || !pristine(slots_gui[t][c])) {
+            return true;
+        }
+    }
+    return visible[t] != 0;
+}
+
+/// @param t Track index.
+/// @param[out] out One complete row, as in versions 2 and 3.
+void encodeRow(u32 t, unsigned char* out)
+{
+    *out++ = visible[t];
+    for (u32 c = 0; c < copies; ++c) {
+        const Settings& s = slots_gui[t][c];
+        *out++ = holders[t][c];
+        *out++ = static_cast<unsigned char>(s.on);
+        *out++ = static_cast<unsigned char>(s.type);
+        for (i32 value : s.words) {
+            for (u32 b = 0; b < 4; ++b) {
+                *out++ = static_cast<unsigned char>(static_cast<u32>(value) >> (8 * b));
+            }
+        }
+    }
+}
+
+/// @param t Track whose live controls belong to the outgoing pattern.
+void remember(u32 t)
+{
+    PatternRow& row = rows[t][view.current[t]];
+    if (used(t)) {
+        encodeRow(t, row.data);
+    } else {
+        row = PatternRow{};
+    }
+}
+
+/// @param t Track index.
+/// @param p Incoming row. Stock already selected the visible oscillator.
+void restore(u32 t, const unsigned char* p)
+{
+    const bool valid = validOrder(p);
+    visible[t] = valid ? *p : 0;
+    ++p;
+    for (u32 c = 0; c < copies; ++c) {
+        Settings s = {};
+        holders[t][c] = valid ? *p : kHolders[c];
+        p = readSettings(p + 1, s);
+        set(t, c, valid && validSettings(t, s) ? s : kOff);
+    }
+}
+
+/// @return Whether the mask describes exactly the bytes received.
+bool completeBank()
+{
+    u32 size = mask_bytes;
+    for (u32 i = 0; i < mask_bytes; ++i) {
+        for (u32 bits = sections[1 - completed][i]; bits; bits &= bits - 1) {
+            size += track_bytes;
+        }
+    }
+    return size == loaded_count;
+}
+
+/// Import an entire project only once stock has switched its active buffer.
+/// @param next Pattern counts and selections in the incoming project.
+void adopt(const PatternView& next)
+{
+    clear();
+    view = next;
+    const unsigned char* loaded_bytes = sections[completed];
+    const unsigned char* p = loaded_bytes;
+    if (loaded_version == save_version) {
+        p += mask_bytes;
+        for (u32 t = 0; t < tracks; ++t) {
+            for (u32 i = 0; i < patterns; ++i) {
+                if (loaded_bytes[2 * t + i / 8] & (1u << (i % 8))) {
+                    if (i < view.count[t]) {
+                        for (unsigned char& b : rows[t][i].data) {
+                            b = *p++;
+                        }
+                    } else {
+                        p += track_bytes;
+                    }
+                }
+            }
+            restore(t, rows[t][view.current[t]].data);
+        }
+    } else if (loaded_version) {
+        // Older projects shared one row across every pattern on the track.
+        const u32 count = loaded_version == 3 ? tracks : instruments;
+        for (u32 t = 0; t < count; ++t) {
+            if (loaded_version == 1) {
+                for (u32 c = 0; c < copies; ++c) {
+                    Settings s = {};
+                    p = readSettings(p, s);
+                    set(t, c, s);
+                }
+            } else {
+                restore(t, p);
+                p += track_bytes;
+            }
+            remember(t);
+            for (u32 i = 0; i < view.count[t]; ++i) {
+                rows[t][i] = rows[t][view.current[t]];
+            }
+        }
+    }
+}
+
+/// Follow manual changes, scene changes and temporary pattern overrides.
+/// @return False while the stock project is unavailable.
+bool synchronize()
+{
+    PatternView next;
+    if (loading || !patternView(next)) {
+        return false;
+    }
+    if (adopted != loads) {
+        if (loaded_project && next.project != loaded_project) {
+            return false;
+        }
+        adopt(next);
+        return true;
+    }
+    for (u32 t = 0; t < tracks; ++t) {
+        const u32 old = view.current[t];
+        const u32 count = view.count[t];
+        if (old == next.current[t] && count == next.count[t]) {
+            continue;
+        }
+        remember(t);
+        // Arrange edits the scene pattern even when another supplies its sound.
+        const u32 selected = view.selected[t];
+        for (u32 i = count; count && i < next.count[t]; ++i) {
+            rows[t][i] = rows[t][selected];
+        }
+        if (next.count[t] < count) {
+            // Stock compacts later records over the deleted scene pattern.
+            const u32 removed = count - next.count[t];
+            for (u32 i = selected; i < next.count[t]; ++i) {
+                rows[t][i] = rows[t][i + removed];
+            }
+        }
+        for (u32 i = next.count[t]; i < count; ++i) {
+            rows[t][i] = PatternRow{};
+        }
+        if (old != next.current[t] || next.count[t] < count) {
+            forgetDisplay();
+            restore(t, rows[t][next.current[t]].data);
+        }
+    }
+    view = next;
+    return true;
+}
 } // namespace
 
 /// @param track Track number.
 /// @return Logical number of the visible LFO, starting at zero.
 u32 shown(u32 track)
 {
+    synchronize();
     return track < tracks ? visible[track] : 0;
 }
 /// @param track Track number.
@@ -362,7 +538,7 @@ bool set(u32 track, u32 slot, const Settings& settings)
 /// @return Whether the requested oscillator is now visible.
 bool show(u32 track, u32 lfo)
 {
-    if (track >= tracks || lfo >= lfos) {
+    if (track >= tracks || lfo >= lfos || !synchronize() || !view.count[track]) {
         return false;
     }
     if (visible[track] == lfo) {
@@ -404,6 +580,32 @@ bool show(u32 track, u32 lfo)
     return true;
 }
 
+/// Mirror a complete stock pattern copy or paste. A partial cross-family
+/// paste leaves the destination sound in place.
+/// @param track Source or destination track.
+/// @param pattern Actual pattern addressed by the stock copy.
+/// @param paste True for clipboard to pattern.
+void patternClipboard(u32 track, u32 pattern, bool paste)
+{
+    if (!paste) {
+        clipboard = PatternRow{};
+    }
+    if (track >= tracks || !synchronize() || pattern >= view.count[track]) {
+        return;
+    }
+    PatternRow& row = rows[track][pattern];
+    if (paste) {
+        row = clipboard;
+        if (pattern == view.current[track]) {
+            forgetDisplay();
+            restore(track, row.data);
+        }
+    } else {
+        remember(track);
+        clipboard = row;
+    }
+}
+
 /// Reset every slot and schedule the changes for publication.
 void clear()
 {
@@ -411,7 +613,13 @@ void clear()
     adopted = loads;
     loading = false;
     forgetDisplay();
+    idle_ticks = 0;
+    clipboard = PatternRow{};
+    view = PatternView{};
     for (u32 t = 0; t < tracks; ++t) {
+        for (PatternRow& row : rows[t]) {
+            row = PatternRow{};
+        }
         resetTrack(t);
     }
     // Never-used slots are already silent on both processors. Do not fill
@@ -431,14 +639,15 @@ void loadByte(u32 byte)
     if (!loading) {
         return;
     }
-    if (loaded_count < sizeof(loaded_bytes)) {
-        loaded_bytes[loaded_count] = static_cast<unsigned char>(byte);
+    if (loaded_count < save_bytes) {
+        sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
     }
     ++loaded_count;
 }
 /// @param version Format number, or zero for a missing section.
 /// @param loaded Whether stock completed the project load.
-void loadEnd(u32 version, bool loaded)
+/// @param project Buffer that stock will publish after deserialization.
+void loadEnd(u32 version, bool loaded, const void* project)
 {
     if (!loading) {
         return;
@@ -447,49 +656,24 @@ void loadEnd(u32 version, bool loaded)
     if (!loaded) {
         return;
     }
+    loaded_project = project;
     loaded_version = (version == 1 && loaded_count == v1_bytes) ||
                              (version == 2 && loaded_count == v2_bytes) ||
-                             (version == save_version && loaded_count == save_bytes)
+                             (version == 3 && loaded_count == v3_bytes) ||
+                             (version == save_version && loaded_count >= mask_bytes && completeBank())
                          ? version
                          : 0;
+    completed = 1 - completed;
     ++loads;
 }
 
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
 {
-    refreshDisplay();
-    if (adopted != loads) {
-        clear();
-        const unsigned char* p = loaded_bytes;
-        if (loaded_version == 1) {
-            // Saved by multi-lfo-001: LFO 1 in stock's storage, slot c holding LFO c + 2.
-            for (u32 t = 0; t < instruments; ++t) {
-                for (u32 c = 0; c < copies; ++c) {
-                    Settings s = {};
-                    p = readSettings(p, s);
-                    // An unknown type keeps that copy off.
-                    set(t, c, s);
-                }
-            }
-        } else if (loaded_version == 2 || loaded_version == save_version) {
-            const u32 count = loaded_version == 2 ? instruments : tracks;
-            for (u32 t = 0; t < count; ++t, p += track_bytes) {
-                // A track whose LFO order does not add up keeps LFO 1 shown, its copies off.
-                if (!validOrder(p)) {
-                    continue;
-                }
-                visible[t] = p[0];
-                const unsigned char* q = p + 1;
-                for (u32 c = 0; c < copies; ++c) {
-                    holders[t][c] = q[0];
-                    Settings s = {};
-                    q = readSettings(q + 1, s);
-                    set(t, c, s);
-                }
-            }
-        }
+    if (!synchronize()) {
+        return;
     }
+    refreshDisplay();
     if (dirty.any()) {
         idle_ticks = 0;
         for (u32 sent = 0; dirty.any() && sent < 2; ++sent) {
@@ -522,40 +706,44 @@ bool enabled()
     return true;
 }
 
-/// @return Whether the project needs a companion section for its LFOs.
+/// @param[out] out Destination with room for save_bytes bytes.
+/// @return Encoded length, or zero when no pattern needs extra settings.
+u32 save(unsigned char* out)
+{
+    synchronize();
+    for (u32 i = 0; i < mask_bytes; ++i) {
+        out[i] = 0;
+    }
+    u32 size = mask_bytes;
+    for (u32 t = 0; t < tracks; ++t) {
+        remember(t);
+        for (u32 i = 0; i < patterns; ++i) {
+            const PatternRow& row = rows[t][i];
+            if (validOrder(row.data)) {
+                out[2 * t + i / 8] |= 1u << (i % 8);
+                for (unsigned char b : row.data) {
+                    out[size++] = b;
+                }
+            }
+        }
+    }
+    return size == mask_bytes ? 0 : size;
+}
+
+/// @return Whether any active or inactive pattern has extra settings.
 bool any()
 {
     for (u32 t = 0; t < tracks; ++t) {
-        if (visible[t]) {
+        if (used(t)) {
             return true;
         }
-        for (u32 c = 0; c < copies; ++c) {
-            if (!same(slots_gui[t][c], kOff)) {
+        for (u32 i = 0; i < view.count[t]; ++i) {
+            if (i != view.current[t] && validOrder(rows[t][i].data)) {
                 return true;
             }
         }
     }
     return false;
-}
-
-/// @param[out] out Destination buffer with room for save_bytes bytes.
-void save(unsigned char* out)
-{
-    for (u32 t = 0; t < tracks; ++t) {
-        *out++ = visible[t];
-        for (u32 c = 0; c < copies; ++c) {
-            const Settings& s = slots_gui[t][c];
-            *out++ = holders[t][c];
-            *out++ = static_cast<unsigned char>(s.on ? 1 : 0);
-            *out++ = static_cast<unsigned char>(s.type);
-            for (u32 i = 0; i < words; ++i) {
-                const u32 w = static_cast<u32>(s.words[i]);
-                for (u32 b = 0; b < 4; ++b) {
-                    *out++ = static_cast<unsigned char>(w >> (8 * b));
-                }
-            }
-        }
-    }
 }
 
 /// @param id Virtual parameter number.

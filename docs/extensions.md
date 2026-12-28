@@ -430,14 +430,19 @@ previously used slots in case the queue dropped a change. Each retry spans
 four idle ticks. Edits take priority and unchanged copies do not wake the
 audio handler.
 
-The project companion stores the selected number and three per-track copies
-in `open-xy.lfo-copies` version 3. Versions 1 and 2 restore instruments
-and clear the extra Aux slots. Version 1 loads with LFO 1 selected.
-Back up projects before downgrading. Older builds cannot read version 3.
-Only the selected LFO follows stock patterns, preset operations, pattern copy
-and step locks. Switching LFOs can interrupt an active lock. Starting a new
-or randomized project clears the background slots. Duck and Element behavior,
-CPU margin and simultaneous modulation need device testing.
+Each pattern keeps its four LFOs and the selected number. Sound link uses
+the linked pattern. New patterns inherit the current sound. Full pattern
+copy and paste carries all four within the instrument or Aux group.
+The GUI publishes up to two changed background slots per tick, so a scene
+change can take several frames to reach every track.
+
+Stock saves the selected oscillator in the pattern. Keep the matching
+`.oxy` project companion for the selection and background settings
+([format](projects.md#sections)). Older firmware cannot read the new
+section. Back up both files before downgrading.
+Presets, sound-only paste and step locks follow the selected slot.
+Changing slots can interrupt an active lock. Checkpoint undo does not
+capture the background slots. New or randomized projects clear them.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test
 instructions in the matching core machines branch under `extensions/multi_lfo`.

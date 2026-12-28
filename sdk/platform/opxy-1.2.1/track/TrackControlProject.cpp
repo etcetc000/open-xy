@@ -46,7 +46,9 @@ using opxy::platform::stock;
 OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
-const u32 kReadBytes = 64 * 1024;
+const u32 kReadBytes = 100 * 1024;
+/// Extra pattern rows have their own allowance outside the normal write budget.
+const u32 kWriteBytes = 64 * 1024;
 /// One more, to tell a longer file.
 char project_text[kReadBytes + 1];
 /// One machine's kept bytes, as it saved them or as read back.
@@ -177,7 +179,7 @@ private:
 };
 
 // What this section may take, so the whole companion stays within what its readers
-// take (kReadBytes): less its envelope and this section's end (kFixedBytes) and the
+// use (kWriteBytes): less its envelope and this section's end (kFixedBytes) and the
 // open-xy.machines section after it, at most kEntryBytes for each machine listed,
 // and the open-xy.locks section the companion writer has sized (sdk_companion_reserved).
 /// @brief Resolve section budget for saved controller words in the companion.
@@ -188,7 +190,7 @@ u32 section_budget() {
     for (const opxy::platform::CompanionMachine* m = sdk_companion_machines; m->id; ++m) ++machines;
     // And what open-xy.locks, written after this section, takes (ProjectCompanion.cpp).
     const u32 rest = kFixedBytes + kEntryBytes * machines + sdk_companion_reserved;
-    return rest < kReadBytes ? kReadBytes - rest : 0;
+    return rest < kWriteBytes ? kWriteBytes - rest : 0;
 }
 /// @brief Recover the length from the supplied record.
 /// @param s Character range supplied by the caller.

@@ -390,7 +390,7 @@ LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
 # open-xy.parts, naming the players' part or saying it went unwritten, with a margin
 # (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
 COMPANION_PARTS_BYTES = 200
-# Three copies and selection per track, v3, in base64 plus the section framing.
+# Charge up to the v3 size. Additional v4 rows have a separate 36 KiB allowance.
 LFO_SECTION_MOST = ((16 * 106 + 2) // 3) * 4 + 96
 
 
