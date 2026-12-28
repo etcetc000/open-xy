@@ -92,11 +92,15 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
     if m.kind == 'synth' and m.definition['resources'].get('transport'):
-        values['AUDIO_INCLUDE'] += '#include "Benchmark.hpp"\n'
-        values['AUDIO_CONTEXT'] += (
-            '        auto& clock = opxy::benchmark::synth_clock;\n'
-            f'        const auto time = clock.engine == {m.prefix}_engine_id || clock.voice == self\n'
-            '            ? clock.read() : opxy::platform::audio_transport();\n')
+        if getattr(m, 'loadable', False):
+            # Whole files use the project clock. The diagnostic clock belongs to the base.
+            values['AUDIO_CONTEXT'] += '        const auto time = opxy::platform::audio_transport();\n'
+        else:
+            values['AUDIO_INCLUDE'] += '#include "Benchmark.hpp"\n'
+            values['AUDIO_CONTEXT'] += (
+                '        auto& clock = opxy::benchmark::synth_clock;\n'
+                f'        const auto time = clock.engine == {m.prefix}_engine_id || clock.voice == &sdk_pool.handles[owner - 1]\n'
+                '            ? clock.read() : opxy::platform::audio_transport();\n')
         values['AUDIO_ARGUMENT'] = ', time' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
     if m.kind == 'drum':
@@ -129,7 +133,10 @@ def generate_loaded_voice(directory, m):
     base's voice pool calls (LoadedVoices.hpp); the pool itself, and the output level, are the base's."""
     from . import expand
     release = m.definition['resources'].get('releaseCallback', 0)
+    transport = m.definition['resources'].get('transport')
     values = dict(voice_values(m.definition), PREFIX=m.prefix,
+                  CLOCK_INCLUDE='#include "Stock.hpp"\n' if transport else '',
+                  CLOCK_ARGUMENT=', opxy::platform::audio_transport()' if transport else '',
                   RELEASE_FUNCTION=render('loaded_release', NAMESPACE=m.definition['id']) + '\n' if release else '',
                   RELEASE_ENTRY='reinterpret_cast<const void*>(&release)' if release else 'nullptr')
     for key in ('PEAK', 'CHANNELS', 'RELEASE_CALLBACK'):

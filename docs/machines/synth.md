@@ -19,10 +19,13 @@ resource to keep the original signature.
 Read `time.bpm_x10` in tenths of BPM. Zero means the tempo is unavailable.
 Use `time.playing` and `time.ticks96` (96 ticks per quarter note) to follow
 the sequencer. The device supplies a snapshot at each voice render. Allow
-for jumps at loop boundaries. Browser previews, host CPU tests and device
+for jumps at loop boundaries. Browser previews, host CPU tests and built-in synth
 benchmarks simulate continuous playback at 120 BPM. Each device run starts
 at tick zero, including each sweep setting. All voices in a mixed block
-share one timestamp. The project transport stays stopped during profiling. Pass an explicit snapshot in sound tests.
+share one timestamp. The project transport stays stopped during profiling.
+A standalone XYMod reads the project clock even during a benchmark. Use a
+built-in build to measure a synth with simulated playback. Pass an explicit
+snapshot in sound tests.
 
 ### A synth's Shift row
 

@@ -18,10 +18,18 @@ class SynthTransport(unittest.TestCase):
                 definition = dict(base.definition, resources=resources)
                 machine = replace(base, definition=definition)
                 native = adapters.generate_voice(folder, machine).read_text()
+                loaded = replace(machine, loadable=1)
+                whole = adapters.generate_voice(folder, loaded).read_text()
+                part = adapters.generate_loaded_voice(folder, loaded).read_text()
+                for source in (whole, part):
+                    self.assertEqual(source.count('opxy::platform::audio_transport()'), int(bool(flag)))
+                    self.assertNotIn('synth_clock', source)
+                self.assertEqual('increments, opxy::platform::audio_transport()' in part, bool(flag))
+                self.assertEqual('increments, time' in whole, bool(flag))
                 browser = adapters.generate_voice_preview(folder, definition).read_text()
                 self.assertEqual('increments, time' in native, bool(flag))
                 self.assertEqual('clock.read() : opxy::platform::audio_transport()' in native, bool(flag))
-                self.assertEqual(f'clock.engine == {machine.prefix}_engine_id || clock.voice == self' in native,
+                self.assertEqual(f'clock.engine == {machine.prefix}_engine_id || clock.voice == &sdk_pool.handles[owner - 1]' in native,
                                  bool(flag))
                 self.assertEqual('pitch, opxy::Transport{1200u' in browser, bool(flag))
                 self.assertEqual('void opxy_audio_frame(' in browser, bool(flag))
