@@ -215,7 +215,9 @@ def marks_of(placed, kind):
     if kind == KINDS['drum'].code:
         return 6 if word(word(record + 60) + 40) else 2  # MachineRecord::drum, DrumMachine::pad_mix
     if kind == KINDS['sample'].code:  # MachineRecord::sample and controls, SampleMachine::page
-        return {7: 32, 2: 16 if word(record + 40) else 8}.get(word(word(record + 36) + 4), 0)
+        # The two bytes after page hold the Shift and release options.
+        page = struct.unpack_from('<H', placed['image'], word(record + 36) + 4 - placed['at'])[0]
+        return {7: 32, 2: 16 if word(record + 40) else 8}.get(page, 0)
     return 0
 
 
