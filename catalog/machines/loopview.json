@@ -1,0 +1,9 @@
+{
+  "id": "loopview",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "experimental"
+  ]
+}

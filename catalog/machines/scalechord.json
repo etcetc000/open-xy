@@ -1,0 +1,9 @@
+{
+  "id": "scalechord",
+  "kind": "player",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "chord"
+  ]
+}

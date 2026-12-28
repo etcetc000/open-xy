@@ -1,0 +1,11 @@
+{
+  "id": "electric",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "physical",
+    "pluck",
+    "chord"
+  ]
+}

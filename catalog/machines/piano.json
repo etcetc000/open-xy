@@ -1,0 +1,10 @@
+{
+  "id": "piano",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "physical",
+    "additive"
+  ]
+}

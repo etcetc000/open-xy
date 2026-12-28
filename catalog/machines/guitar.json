@@ -1,0 +1,10 @@
+{
+  "id": "guitar",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "pluck",
+    "chord"
+  ]
+}

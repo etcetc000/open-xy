@@ -1,0 +1,10 @@
+{
+  "id": "fmconductor",
+  "kind": "controller",
+  "maintainer": "FoundMotive",
+  "status": "reserved",
+  "keywords": [
+    "lofi",
+    "experimental"
+  ]
+}
