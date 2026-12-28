@@ -177,10 +177,12 @@ build and starts it:
 
 ```sh
 python -m pip install xy-forever
+xyf stock-os
 xyf dev ../builds/mine-001
 ```
 
-It starts the build once, and the next normal start goes back to the OS that was set to start. `--persist` makes the
+`xyf stock-os` copies the stock OS from your OP-XY; `xyf dev` checks builds against it, so run it once first.
+`xyf dev` starts the build once, and the next normal start goes back to the OS that was set to start. `--persist` makes the
 build the one that starts. [Its guide](https://github.com/trappar/xy-forever/blob/main/clients/python/README.md) has the rest.
 
 Do not use te-boot's "5. write os to boot partition" there: XY Forever is what the boot partition holds, so writing a
