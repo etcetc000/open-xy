@@ -372,9 +372,10 @@ public:
         do { digits[count++] = static_cast<char>('0' + v % 10); v /= 10; } while (v);
         while (count) byte(digits[--count]);
     }
-    /// @brief Write a fixed hexadecimal representation.
-    /// @param v Input to the current conversion.
 #ifdef OPXY_MULTI_LFO
+    /// Write a complete binary section as base64.
+    /// @param data Bytes to encode.
+    /// @param count Number of input bytes.
     void base64(const unsigned char* data, u32 count) {
         const char* digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         for (u32 i = 0; i < count; i += 3) {
@@ -386,6 +387,8 @@ public:
         }
     }
 #endif
+    /// Write a fixed hexadecimal representation.
+    /// @param v Unsigned value to write as eight digits.
     void hex(u32 v) {
         for (int shift = 28; shift >= 0; shift -= 4) byte("0123456789abcdef"[(v >> shift) & 15]);
     }
@@ -629,7 +632,14 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // fits beside the locks, else all of it in the players' part (song@players.oxy), never a
     // part of it left out. open-xy.control, written first, leaves room for what the companion keeps.
     const u32 whole = locks_budget();
-    const u32 budget = whole > kPartsRoom ? whole - kPartsRoom : 0;
+#ifdef OPXY_MULTI_LFO
+    // Include the LFO section once, before sizing locks, players and control.
+    // Match tooling/native/services.py, including the margin for JSON framing.
+    const u32 lfoBytes = multi_lfo::any() ? ((multi_lfo::save_bytes + 2) / 3) * 4 + 96 : 0;
+#else
+    const u32 lfoBytes = 0;
+#endif
+    const u32 budget = whole > kPartsRoom + lfoBytes ? whole - kPartsRoom - lfoBytes : 0;
     const u32 locks = sdk_project_locks_size(project, budget);
     const u32 room = budget > locks ? budget - locks : 0;
     const u32 players = sdk_project_players_size();
@@ -644,7 +654,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const bool inline_players = players && (!in_part || (!parted && players <= room));
     const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
     const bool unwritten = in_part && !parted && ((how & kSayUnwritten) || !(inline_players && kept == all_kept));
-    sdk_companion_reserved = locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
+    sdk_companion_reserved = lfoBytes + locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
@@ -656,6 +666,16 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // Track control's section goes here, before open-xy.machines, written to the file directly.
     w.flush();
     sdk_project_kept(file);
+#ifdef OPXY_MULTI_LFO
+    if (lfoBytes) {
+        static unsigned char copies[multi_lfo::save_bytes];
+        multi_lfo::save(copies);
+        w.put("    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
+        w.base64(copies, multi_lfo::save_bytes);
+        w.put("\",\n      \"version\": 3\n    },\n");
+        w.flush();
+    }
+#endif
     if (locks) sdk_project_locks_write(file);
     sdk_companion_reserved = 0;
     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
@@ -673,16 +693,6 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     }
     w.put(listed ? "\n      },\n" : "},\n");
     w.put("      \"profile\": \"opxy-1.2.1\",\n      \"version\": 1\n    }");
-#ifdef OPXY_MULTI_LFO
-    if (multi_lfo::any()) {
-        static unsigned char copies[multi_lfo::save_bytes];
-        multi_lfo::save(copies);
-        w.put(",\n    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
-        w.base64(copies, multi_lfo::save_bytes);
-        // Version 3 (multi_lfo::save_version): the LFO shown, then each slot's LFO.
-        w.put("\",\n      \"version\": 3\n    }");
-    }
-#endif
     master_processor::Saved master;
     if (master_processor::save_state(master)) {
         w.put(",\n    \"open-xy.master-filter\": {\n      \"version\": 2,\n      \"processor\": \"");
@@ -1520,8 +1530,6 @@ NamedPlayer named_players[kPlayerTracks];
 
 /// The master processor's choice in the companion file, and whether it has a valid one.
 master_processor::Saved master_saved;
-/// Whether master_saved holds a complete, valid choice from the project being read, to give the
-/// master processor.
 #ifdef OPXY_MULTI_LFO
 // open-xy.lfo-copies: like open-xy.locks, the bytes of versions 1-3 go one by
 // one to the LFOs' staged section; lfo_ok says it was read whole, lfo_version
@@ -1550,6 +1558,7 @@ bool lfo_section(Parser& p, bool& ok) {
 }
 
 #endif
+/// Whether the project carries a complete master processor selection.
 bool master_applies;
 /// @brief Copy a name a companion may give a processor or parameter (tooling/definitions.py identifier), which a save
 ///     writes back as it is.
@@ -1820,6 +1829,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         // Only the last sections object counts.
         applies = false;
         master_applies=false;
+#ifdef OPXY_MULTI_LFO
+        lfo_ok = false;
+        lfo_version = 0;
+        multi_lfo::loadBegin();
+#endif
         locks_ok = false;
         players_ok = false;
         players_listed = players_parted = false;

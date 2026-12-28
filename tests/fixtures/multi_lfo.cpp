@@ -402,8 +402,8 @@ int main() {
     // Every LFO state of the track: stock's and the copies' in the voice and the track.
     ml::voicePass0(voice(), 2, words(2));
     ml::voiceRestore(2);
-    const Address voice_copy = reinterpret_cast<Address>(ml::find(voice(), false)->state[1]);
-    const Address track_copy = reinterpret_cast<Address>(ml::find(tracks, false)->state[1]);
+    const Address voice_copy = reinterpret_cast<Address>(ml::find(voice(), false, 2)->state[1]);
+    const Address track_copy = reinterpret_cast<Address>(ml::find(tracks, false, 2)->state[1]);
     *reinterpret_cast<u32*>(voice_state) = 111;
     *reinterpret_cast<u32*>(voice_copy) = 222;
     *reinterpret_cast<u32*>(track_state) = 333;
@@ -657,5 +657,51 @@ int main() {
     ml::loadEnd(2, true);
     publish();
     CHECK(!ml::shown(15) && !ml::hasCopies(15) && !ml::get(8, 0).on);
+    // A new track reuses an old voice while its three copies are disabled.
+    // A later page swap must not resurrect the previous track's state.
+    auto* previousOwner = ml::find(voice(), true, 2);
+    for (auto c = 0u; c < ml::copies; ++c) {
+        previousOwner->state[c][0] = 99;
+        previousOwner->state[c][ml::state_bytes - 1] = 55;
+    }
+    voice_state[ml::state_bytes - 1] = 42;
+    ml::reset(voice(), 5, words(5));
+    for (auto c = 0u; c < ml::copies; ++c) {
+        ml::exchangeStates(5, c);
+        CHECK(!runs(voice()) && voice_state[ml::state_bytes - 1] == 42);
+    }
+    // Aux lookup controls are unsigned even if a companion or transaction
+    // supplies a negative word. Signed depth remains legal.
+    const ml::Settings safe = lfo(0, 1, -1, 0);
+    for (u32 k = 0; k < 4; ++k) {
+        if (k == 1) continue;
+        ml::clear();
+        publish();
+        ml::Settings bad = safe;
+        bad.words[k] = -1;
+        CHECK(!ml::set(9, 0, bad) && ml::set(9, 0, safe));
+        ml::save(bytes);
+        bytes[9 * ml::track_bytes + 4 + 4 * k + 3] |= 0x80;
+        ml::loadBegin();
+        for (auto b : bytes) ml::loadByte(b);
+        ml::loadEnd(3, true);
+        publish();
+        CHECK(!ml::get(9, 0).on && !ml::hasCopies(9));
+        stock_gui[9] = safe;
+        CHECK(ml::show(9, 1));
+        CHECK(!stock_gui[9].on && stock_gui[9].words[k] >= 0);
+        publish();
+        const u32 pendingBefore = ml::gates[9].produced;
+        ml::publishSwap(9, 0, safe, bad);
+        ml::publishSwap(9, 0, bad, safe);
+        CHECK(ml::gates[9].produced == pendingBefore);
+    }
+    ml::save(bytes);
+    ml::loadBegin();
+    for (auto b : bytes) ml::loadByte(b);
+    ml::loadEnd(3, true);
+    ml::clear();
+    publish();
+    CHECK(!ml::any() && !ml::hasCopies(9));
     return cutoffEdges();
 }

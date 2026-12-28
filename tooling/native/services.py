@@ -233,7 +233,7 @@ def service_fallbacks(services, shared=False):
         # Shared companion, controller and CPU units can outlive the selection.
         fallbacks['multi_lfo'] = dict.fromkeys(
             ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
-                                                    'animation_read', 'animation_receive', 'animation_amount')),
+                                                    'clear', 'animation_read', 'animation_receive', 'animation_amount')),
             'kit_absent')
         fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
         fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}
@@ -390,6 +390,8 @@ LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
 # open-xy.parts, naming the players' part or saying it went unwritten, with a margin
 # (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
 COMPANION_PARTS_BYTES = 200
+# Three copies and selection per track, v3, in base64 plus the section framing.
+LFO_SECTION_MOST = ((16 * 106 + 2) // 3) * 4 + 96
 
 
 def check_companion_room(machines, services):
@@ -401,6 +403,8 @@ def check_companion_room(machines, services):
     if 'drum_locks' not in services:
         return
     need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
+    if 'multi_lfo' in services:
+        need += LFO_SECTION_MOST
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')

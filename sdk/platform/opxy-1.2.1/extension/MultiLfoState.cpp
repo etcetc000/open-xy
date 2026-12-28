@@ -197,6 +197,14 @@ bool inRange(u32 track, u32 slot)
 {
     return track < tracks && slot < copies;
 }
+/// @param track Destination track.
+/// @param s Settings to display or send to the evaluator.
+/// @return Whether stock can use the type and all Aux lookup controls.
+bool validSettings(u32 track, const Settings& s)
+{
+    return validType(s.type) &&
+           (track < instruments || (s.words[0] >= 0 && s.words[2] >= 0 && s.words[3] >= 0));
+}
 /// @param a First snapshot.
 /// @param b Second snapshot.
 /// @return Whether every stored field agrees.
@@ -359,7 +367,7 @@ const Settings& get(u32 track, u32 slot)
 /// @return Whether the settings and indices are valid.
 bool set(u32 track, u32 slot, const Settings& settings)
 {
-    if (!inRange(track, slot) || !validType(settings.type)) {
+    if (!inRange(track, slot) || !validSettings(track, settings)) {
         return false;
     }
     Settings next = settings;
@@ -395,7 +403,7 @@ bool show(u32 track, u32 lfo)
     readStock(track, leaving);
     leaving.on = leaving.on ? 1 : 0;
     // A slot holds only stock's own types.
-    if (!validType(leaving.type)) {
+    if (!validSettings(track, leaving) || !validSettings(track, slots_gui[track][slot])) {
         return false;
     }
     Settings target = slots_gui[track][slot];
@@ -423,6 +431,9 @@ bool show(u32 track, u32 lfo)
 /// Reset every slot and schedule the changes for publication.
 void clear()
 {
+    // A new project supersedes a completed load still waiting for a GUI tick.
+    adopted = loads;
+    loading = false;
     forgetDisplay();
     for (u32 t = 0; t < tracks; ++t) {
         resetTrack(t);
@@ -473,7 +484,6 @@ void tick()
 {
     refreshDisplay();
     if (adopted != loads) {
-        adopted = loads;
         clear();
         const unsigned char* p = loaded_bytes;
         if (loaded_version == 1) {
@@ -483,9 +493,7 @@ void tick()
                     Settings s = {};
                     p = readSettings(p, s);
                     // An unknown type keeps that copy off.
-                    if (validType(s.type)) {
-                        set(t, c, s);
-                    }
+                    set(t, c, s);
                 }
             }
         } else if (loaded_version == 2 || loaded_version == save_version) {
@@ -501,9 +509,7 @@ void tick()
                     holders[t][c] = q[0];
                     Settings s = {};
                     q = readSettings(q + 1, s);
-                    if (validType(s.type)) {
-                        set(t, c, s);
-                    }
+                    set(t, c, s);
                 }
             }
         }
@@ -613,7 +619,9 @@ bool receive(u32 id, i32 value)
     // Mask bits: the slot's flags and words 0-8, stock's 9-17.
     const u32 base = id >= swap_stock_flags ? 9 : 0;
     if (id == commit) {
-        if (value >= 0 && word == staged_sequence && staged_mask == staged_full) {
+        if (value >= 0 && word == staged_sequence && staged_mask == staged_full &&
+            validSettings(staged_track, staged.next) &&
+            (!staged.swap || validSettings(staged_track, staged.stock))) {
             AudioGate& gate = gates[staged_track];
             const u32 at = gate.produced;
             Settings& last = queued[staged_track][staged.slot];

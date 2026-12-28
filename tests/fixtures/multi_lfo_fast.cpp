@@ -63,7 +63,7 @@ int main() {
     std::memset(l2, 0xa5, sizeof(l2));
     CHECK(!sdk_multi_lfo_l2_base);
     alignas(4) unsigned char first[ml::state_bytes] = {};
-    auto* entry = ml::find(reinterpret_cast<Address>(first), true);
+    auto* entry = ml::find(reinterpret_cast<Address>(first), true, 0);
     CHECK(entry && entry->state == ml::fallback[entry - ml::owned].state);
     *entry = ml::Owned{};
     sdk_multi_lfo_l2_base = l2_loader::data::kFloor;
@@ -74,7 +74,7 @@ int main() {
     for (u32 n = 0; n < ml::kStates; ++n) CHECK(!ml::owned[n].key);
     for (auto b : l2) CHECK(b == 0xa5);
     CHECK(run_lfo_cases() == 0);
-    auto* current = ml::find(voice(), false);
+    auto* current = ml::find(voice(), false, 2);
     CHECK(current && current->state == reinterpret_cast<ml::Row*>(l2)[current - ml::owned].state);
     CHECK(ml::depth == 0);
     for (u32 n = 0; n < 96; ++n)

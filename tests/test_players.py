@@ -1530,6 +1530,9 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         native.check_companion_room([saved] * 237, {'drum_locks'})
         with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
             native.check_companion_room([saved] * 238, {'drum_locks'})
+        native.check_companion_room([saved] * 219, {'drum_locks', 'multi_lfo'})
+        with self.assertRaisesRegex(Exception, '220 machines leave a project companion less room'):
+            native.check_companion_room([saved] * 220, {'drum_locks', 'multi_lfo'})
         native.check_companion_room([saved] * 256, set())  # no step locks to keep
 
     def test_a_big_rooms_memory_is_its_own_machines(self):

@@ -22,10 +22,22 @@ void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) {}
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
-extern "C" opxy::u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }
+extern "C" opxy::u32 sdk_project_kept(void* file) {
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && sdk_companion_reserved != 2360) std::abort();
+#endif
+    return sdk_control_kept_write(file);
+}
 extern "C" void sdk_project_loaded(const char* path) { sdk_control_kept_load(path); }
 // What startup.cpp gives a build without the step-lock handles.
-extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
+extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && room + 2360 + kPartsRoom != locks_budget()) std::abort();
+#else
+    (void)room;
+#endif
+    return 0;
+}
 extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
@@ -242,6 +254,9 @@ int main(int argc, char** argv) {
     } else {
         return 2;
     }
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && opxy::platform::multi_lfo::any() != (mode == "busy")) return 4;
+#endif
     for (opxy::u32 r = 0; r < restored_count; ++r) {
         std::printf("aux %u %u", restored[r][0], restored[r][1]);
         for (opxy::u32 i = 0; i < 8; ++i) std::printf(" %d", restored_controls[r][i]);

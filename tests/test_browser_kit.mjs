@@ -968,8 +968,8 @@ test('checkpoint storage and control support follow the selected extension and m
 });
 test('track control and hidden pages use the control service, whose entry points fall back while unused', () => {
   const k=fixture(), o=k.objects[0];
-  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['trackControl']}])],['display_amount','control']);
-  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['hidePages']}])],['display_amount','control']);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['trackControl']}])],['control_or_lfo','control']);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['hidePages']}])],['control_or_lfo','control']);
   assert.deepEqual([...activeServices(k.profile,[{kind:'synth'}])],[]);
   // Shared startup calls the control service's saved data, which only a control build links.
   k.definitions.fallback=k.profile.module_base;

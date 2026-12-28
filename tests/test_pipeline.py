@@ -122,7 +122,7 @@ class Services(unittest.TestCase):
         self.assertEqual(active_services(profile, ['synth', 'audioTransport']), {'telemetry', 'audio_tick'})
         self.assertEqual(active_services(profile, ['drum', 'padMix']), {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'step_pass'})
         self.assertEqual(active_services(profile, ['drum', 'hidePages', 'padMix']),
-                         {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'control', 'display_amount', 'step_pass'})
+                         {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'control', 'control_or_lfo', 'step_pass'})
         # The master processor shares the global parameter receiver's call with the device identity
         # and Sample Studio, and the master EQ call with Sample Studio.
         self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive'})
@@ -131,7 +131,7 @@ class Services(unittest.TestCase):
         # The tape: its own units, the master bus's shared handler and receiver, and the telemetry wire for its status.
         # A lift pastes through the sample hooks' held-pad paste (TapeLift.cpp), so a tape build has those too.
         self.assertEqual(active_services(profile, ['synth', 'trackControl', 'auxTrack', 'tape']),
-                         {'control', 'display_amount', 'aux', 'aux_menu', 'aux_lfo_report', 'tape', 'master_bus', 'parameter_receive', 'telemetry', 'audio_tick', 'samples'})
+                         {'control', 'control_or_lfo', 'aux', 'aux_menu', 'aux_lfo_report', 'tape', 'master_bus', 'parameter_receive', 'telemetry', 'audio_tick', 'samples'})
         # A drumline_page extension uses the drum hooks it extends and its own.
         self.assertEqual(active_services(profile, ['synth', 'drumline_page']),
                          {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline', 'step_pass'})

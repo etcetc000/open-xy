@@ -7,6 +7,9 @@ unsigned char selected;
 u32 current[16], aux_page = 0x1f;
 u32 active_page(void*) { return aux_page; }
 char popup;
+u32 loading, cleared;
+u32 newProject(u32 a, u32 b, u32 c) { return a+b+c; }
+u32 randomProject(u32 a, u32 b, u32 c) { return a+b+c+1; }
 u32 shifted() { return shift; }
 const u32* controller_top() { return &top; }
 void notify(const char* message, u32, u32, u32) { popup = message[4]; }
@@ -14,6 +17,9 @@ void notify(const char* message, u32, u32, u32) { popup = message[4]; }
 
 Address opxy::platform::host_stock_address(Address id) {
     switch (id) {
+    case 0x840a0528: return reinterpret_cast<Address>(&loading);
+    case 0x8d588114: return reinterpret_cast<Address>(&newProject);
+    case 0x8d588988: return reinterpret_cast<Address>(&randomProject);
     case kSelectedTrack: return reinterpret_cast<Address>(&selected);
     case 0x8c08f53c: return reinterpret_cast<Address>(&active_page);
     case 0x0801eae4:
@@ -35,6 +41,7 @@ bool multi_lfo::receive(u32 id, i32) {
     ++copy_messages;
     return true;
 }
+void multi_lfo::clear() { ++cleared; }
 u32 multi_lfo::shown(u32 track) { return current[track]; }
 bool multi_lfo::show(u32 track, u32 lfo) {
     current[track] = lfo;
@@ -88,5 +95,9 @@ int main() {
     sdkLfoReceive(0, 160, 3);
     sdkLfoReceive(0, multi_lfo::message_begin, 0);
     CHECK(forwarded == 160 && copy_messages == 1);
+    loading = 1;
+    CHECK(sdkLfoNew(1,2,3) == 6 && sdkLfoRandom(1,2,3) == 7 && !cleared);
+    loading = 0;
+    CHECK(sdkLfoNew(1,2,3) == 6 && sdkLfoRandom(1,2,3) == 7 && cleared == 2);
     return 0;
 }

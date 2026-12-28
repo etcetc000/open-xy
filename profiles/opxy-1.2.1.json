@@ -201,7 +201,7 @@
   "services": {
     "multi_lfo": ["multi_lfo"],
     "aux_lfo_report": ["auxTrack", "multi_lfo"],
-    "display_amount": ["trackControl", "hidePages", "multi_lfo"],
+    "control_or_lfo": ["trackControl", "hidePages", "multi_lfo"],
     "checkpoint": [
       "checkpoint"
     ],
@@ -1638,8 +1638,12 @@
       "length": 4,
       "before": "00e3d2a8",
       "symbol": "sdk_project_clear",
+      "symbols": {
+        "control": "sdk_project_clear",
+        "multi_lfo": "sdk_multi_lfo_clear_project"
+      },
       "call": true,
-      "service": "control"
+      "service": "control_or_lfo"
     },
     {
       "kind": "hook",
@@ -1648,8 +1652,12 @@
       "length": 4,
       "before": "00e3c8ac",
       "symbol": "sdk_project_clear_random",
+      "symbols": {
+        "control": "sdk_project_clear_random",
+        "multi_lfo": "sdk_multi_lfo_clear_project_random"
+      },
       "call": true,
-      "service": "control"
+      "service": "control_or_lfo"
     },
     {
       "kind": "text",
@@ -2383,7 +2391,7 @@
         "multi_lfo": "sdk_multi_lfo_shown"
       },
       "call": false,
-      "service": "display_amount"
+      "service": "control_or_lfo"
     },
     {
       "kind": "hook",

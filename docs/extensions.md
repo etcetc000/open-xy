@@ -430,7 +430,7 @@ and clear the extra Aux slots. Version 1 loads with LFO 1 selected.
 Back up projects before downgrading. Older builds cannot read version 3.
 Only the selected LFO follows stock patterns, preset operations, pattern copy
 and step locks. Switching LFOs can interrupt an active lock. Starting a new
-project can retain copies until a project is loaded. Duck and Element behavior,
+or randomized project clears the background slots. Duck and Element behavior,
 CPU margin and simultaneous modulation need device testing.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test

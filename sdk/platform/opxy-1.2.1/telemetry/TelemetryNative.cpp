@@ -171,6 +171,8 @@ const u32 animation_key = service_key | 2;
 OPXY_STOCK_AT(kAudioSelection, 84039158);
 /// Last opportunity to publish a display frame in milliseconds.
 u32 animation_time;
+/// Prior selection. The first sample after a switch can predate the selection.
+u32 animation_track = multi_lfo::tracks;
 /// Monotonic sequence of attempted display frames.
 u32 animation_sequence;
 /// Sequence of the newest accepted packet on the GUI processor.
@@ -183,12 +185,14 @@ void animation_service(u32 now, wire::XYQueue& queue) {
     if (now - animation_time < 32 || !multi_lfo::enabled()) return;
     animation_time = now;
     const u32 track = word(kAudioSelection);
+    const bool changed = animation_track != multi_lfo::tracks && track != animation_track;
+    animation_track = track;
     if (track >= multi_lfo::tracks) return;
     u32 values[multi_lfo::copies];
     {
         const wire::Critical critical = wire::xy_critical();
         wire::Guard guard(critical);
-        if (!multi_lfo::readAnimation(track, values)) return;
+        if (!multi_lfo::readAnimation(track, values) || changed) return;
     }
     animation_sequence = advance(animation_sequence);
     const wire::Header header = {wire::Kind::Snapshot, wire::Mode::Persistent,

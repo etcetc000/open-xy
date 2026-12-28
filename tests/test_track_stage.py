@@ -169,8 +169,14 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
+            if p['address'] in ('0x8d572f70', '0x8d572ff8'):
+                suffix = '_random' if p['address'] == '0x8d572ff8' else ''
+                self.assertEqual(p['service'], 'control_or_lfo')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_clear_project' + suffix)
+                self.assertEqual(hook_symbol(p, everything), 'sdk_project_clear' + suffix)
+                continue
             if p['address'] == '0x8d5aca48':
-                self.assertEqual(p['service'], 'display_amount')
+                self.assertEqual(p['service'], 'control_or_lfo')
                 self.assertEqual(list(p['symbols'].items()),
                                  [('control', 'sdk_param_shown_hook'), ('multi_lfo', 'sdk_multi_lfo_shown')])
                 self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_shown')

@@ -66,7 +66,7 @@ bool set(u32 track, u32 slot, const Settings& settings);
 // for out-of-range numbers.
 bool show(u32 track, u32 lfo);
 // Every copy off and cleared, LFO 1 shown, and each copy to be published.
-void clear();
+void clear() __asm__("sdk_multi_lfo_clear");
 // A project load's companion section (open-xy.lfo-copies), byte by byte:
 // begin, then each byte, then the end: the section's version when it was read
 // whole (0 when not) and whether stock loaded the project. A load that failed

@@ -109,6 +109,10 @@ class MultiLfo(unittest.TestCase):
             saved = subprocess.run([str(writer), str(project), '1'], capture_output=True, text=True, timeout=30,
                                    env=dict(os.environ, LFO='1'))
             self.assertEqual(saved.returncode, 0, saved.stderr)
+            for mode in ('busy', 'clear', 'random'):
+                reset = subprocess.run([str(writer), str(project), '1', mode], capture_output=True, text=True,
+                                       timeout=30, env=dict(os.environ, LFO='1'))
+                self.assertEqual(reset.returncode, 0, reset.stderr)
             companion = project.with_suffix('.oxy')
             document = json.loads(companion.read_bytes())
             section = document['sections']['open-xy.lfo-copies']
@@ -126,6 +130,14 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(loaded.returncode, 0, loaded.stderr)
             self.assertEqual(loaded.stdout.split(), ['show:2,1', 'lfo:2,0,0,1,1,11,12,13,14,15,16,17,18',
                                                      'lfo:2,1,2,1,6,100,-200,300,0,5,6,7,-8'])
+            self.assertEqual(list(document['sections']), sorted(document['sections']))
+            # A later sections object supersedes all earlier entries.
+            last = dict(document['sections'])
+            del last['open-xy.lfo-copies']
+            duplicate = json.dumps(document)[:-1] + ', "sections": ' + json.dumps(last) + '}'
+            companion.write_text(duplicate, encoding='utf-8')
+            loaded = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
+            self.assertEqual((loaded.returncode, loaded.stdout.strip()), (0, ''))
             # Version 1 (the first test build's): LFO 1 shown, slot c holding LFO c + 2.
             v1 = bytearray(8 * 3 * 34)
             v1[(2 * 3 + 1) * 34:(2 * 3 + 1) * 34 + 3] = bytes([1, 6, 9])
@@ -224,7 +236,7 @@ class MultiLfo(unittest.TestCase):
         receiver = next(p for p in PROFILE['patches'] if p.get('address') == '0x8d5b145e')
         for users in ([], ['master_filter'], ['deviceIdentity'], ['sampleStudio'], ['tape']):
             enabled = active_services(PROFILE, users + ['multi_lfo'])
-            self.assertTrue({'parameter_receive', 'extensions', 'multi_lfo', 'display_amount',
+            self.assertTrue({'parameter_receive', 'extensions', 'multi_lfo', 'control_or_lfo',
                              'telemetry', 'audio_tick'} <= enabled)
             self.assertEqual(hook_symbol(receiver, enabled), 'sdk_lfo_receive')
             self.assertNotIn('multi_lfo', active_services(PROFILE, users))

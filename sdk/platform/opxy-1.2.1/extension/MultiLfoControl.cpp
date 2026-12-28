@@ -7,6 +7,8 @@ using namespace opxy;
 using namespace opxy::platform;
 
 extern "C" {
+u32 sdkLfoNew(u32, u32, u32) __asm__("sdk_multi_lfo_clear_project");
+u32 sdkLfoRandom(u32, u32, u32) __asm__("sdk_multi_lfo_clear_project_random");
 void sdkPageTurn(void*, u32, const i32*) __asm__("sdk_page_turn");
 void sdkPageAuxTurn(void*, u32, const i32*) __asm__("sdk_page_aux_turn");
 /// Forward a turn to the Aux controller.
@@ -23,6 +25,8 @@ void masterMessage(u32, u32, i32) __asm__("sdk_master_receive");
 }
 
 namespace {
+/// Stock ignores both new-project requests while a project is loading.
+OPXY_STOCK_AT(kProjectLoading, 840a0528);
 // Query the active Aux page, including any installed page owner. M4 alone
 // does not imply an LFO on an Aux replacement.
 /// Handle Shift plus encoder one only on a stock LFO page.
@@ -108,4 +112,34 @@ void sdkLfoReceive(u32 base, u32 id, i32 value)
     } else {
         stock<Receiver>(OPXY_STOCK(8d50eb8c))(base, id, value);
     }
+}
+
+/// Clear background slots after stock accepts a new project, on builds without track control.
+/// @param a First stock argument, forwarded unchanged.
+/// @param b Second stock argument, forwarded unchanged.
+/// @param c Third stock argument, forwarded unchanged.
+/// @return Stock project initialization result.
+u32 sdkLfoNew(u32 a, u32 b, u32 c)
+{
+    const bool clear = !word(kProjectLoading);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588114))(a, b, c);
+    if (clear) {
+        multi_lfo::clear();
+    }
+    return result;
+}
+
+/// Clear background slots after stock accepts a random project, on builds without track control.
+/// @param a First stock argument, forwarded unchanged.
+/// @param b Second stock argument, forwarded unchanged.
+/// @param c Third stock argument, forwarded unchanged.
+/// @return Stock project initialization result.
+u32 sdkLfoRandom(u32 a, u32 b, u32 c)
+{
+    const bool clear = !word(kProjectLoading);
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588988))(a, b, c);
+    if (clear) {
+        multi_lfo::clear();
+    }
+    return result;
 }

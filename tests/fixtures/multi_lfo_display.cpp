@@ -93,5 +93,20 @@ int main() {
     machine.bytes[9] = 0;
     CHECK(service::receive(machine.bytes, machine.size));
     CHECK(service::current_inbox().write == 1 && !wire::guards);
+    // A pending reading for a stopped voice cannot get a fresh timestamp
+    // when selecting its track again.
+    service::onGui = false;
+    render(0x20000000);
+    service::selected = 1;
+    wire::now += 32;
+    service::audio_service();
+    service::selected = 15;
+    wire::now += 32;
+    service::audio_service();
+    CHECK(wire::sent == 2);
+    render(0x20000000);
+    wire::now += 32;
+    service::audio_service();
+    CHECK(wire::sent == 3);
     return 0;
 }

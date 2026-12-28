@@ -276,7 +276,7 @@ class TrackControl(unittest.TestCase):
         steering.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4}
         aux = copy.deepcopy(steering)
         aux.definition['resources']['trackControl'].update(unique=True, aux=[12])
-        hooks = [p for p in config()['patches'] if p.get('service') in ('control', 'display_amount') and p['kind'] == 'hook']
+        hooks = [p for p in config()['patches'] if p.get('service') in ('control', 'control_or_lfo') and p['kind'] == 'hook']
         self.assertEqual(sorted(p['symbol'] for p in hooks),
                          ['sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook'] + ['sdk_param_step_set'] * 3 +
                          ['sdk_project_clear',
@@ -317,7 +317,7 @@ class TrackControl(unittest.TestCase):
                  if p.get('symbol') in ('sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook')]
         self.assertEqual([(int(p['address'], 16), p['length'], p['call']) for p in hooks],
                          [(0x8c0baade, 8, True), (0x8d5ad5ae, 4, True), (0x8d5aca48, 4, False)])
-        self.assertEqual([p['service'] for p in hooks], ['control', 'control', 'display_amount'])
+        self.assertEqual([p['service'] for p in hooks], ['control', 'control', 'control_or_lfo'])
         # CC = R0 == 0; IF CC JUMP 8d5aca80: the getter's choice of live or base value.
         self.assertEqual(hooks[2]['before'], '000c1b18')
         for unit in ('track_control', 'track_control_hooks'):

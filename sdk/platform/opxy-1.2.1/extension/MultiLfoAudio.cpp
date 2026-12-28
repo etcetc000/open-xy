@@ -64,14 +64,18 @@ Owned owned[kStates];
 
 /// Look up background state for a stock oscillator.
 /// @param stockState Address of the stock oscillator.
-/// @param create Seed all copies from stock on first use.
+/// @param create Allocate a row if the voice has no copies yet.
+/// @param track Current owner. Reseed inactive copies too when a voice changes tracks.
 /// @return Matching row, or null if absent or full.
-Owned* find(Address stockState, bool create)
+Owned* find(Address stockState, bool create, u32 track)
 {
     u32 at = static_cast<u32>(static_cast<u32>(stockState >> 2) * 2654435761u) >> 26;
     for (u32 n = 0; n < kStates; ++n, at = (at + 1) & (kStates - 1)) {
         Owned& o = owned[at];
-        if (o.key == stockState) {
+        if (o.key && o.key != stockState) {
+            continue;
+        }
+        if (o.key && o.track == track) {
             return &o;
         }
         if (!o.key) {
@@ -82,15 +86,16 @@ Owned* find(Address stockState, bool create)
             Row* rows = sdk_multi_lfo_l2_base ? platform::at<Row>(sdk_multi_lfo_l2_base) : fallback;
             o.state = rows[at].state;
 #endif
-            const unsigned char* from = reinterpret_cast<const unsigned char*>(stockState);
-            for (u32 c = 0; c < copies; ++c) {
-                for (u32 i = 0; i < state_bytes; ++i) {
-                    o.state[c][i] = from[i];
-                }
-            }
             o.key = stockState;
-            return &o;
         }
+        o.track = track;
+        const unsigned char* from = reinterpret_cast<const unsigned char*>(stockState);
+        for (u32 c = 0; c < copies; ++c) {
+            for (u32 i = 0; i < state_bytes; ++i) {
+                o.state[c][i] = from[i];
+            }
+        }
+        return &o;
     }
     return nullptr; // full: copies do not run there
 }
@@ -244,10 +249,7 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
     const u32 mask = (all >> (4 * pass)) & 7u;
     // Seed even a nonmatching first pass before stock can advance its phase.
     // A page exchange must also know this voice's current owner.
-    Owned* o = (mask || (all && (pass == 0 || pass == 2))) ? find(state, true) : nullptr;
-    if (o) {
-        o->track = track;
-    }
+    Owned* o = (mask || (all && (pass == 0 || pass == 2))) ? find(state, true, track) : nullptr;
     if (o && mask) {
         for (u32 c = 0; c < copies; ++c) {
             if (!(mask & (1u << c))) {
@@ -499,12 +501,8 @@ void reset(Address state, u32 track, Address trackWords)
     stock_lfo::reset(state, track, trackWords);
     // A voice started on another track: a swap there must not take its state.
     const bool active = hasCopies(track);
-    Owned* o = find(state, active);
-    if (!o) {
-        return;
-    }
-    o->track = track;
-    if (!active) {
+    Owned* o = find(state, active, track);
+    if (!o || !active) {
         return;
     }
     for (u32 c = 0; c < copies; ++c) {

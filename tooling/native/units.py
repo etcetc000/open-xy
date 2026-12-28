@@ -680,6 +680,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if 'multi_lfo' in services:
             if step == 'extension_stock':
                 return 'cxx', TEMPLATES + 'extension/ExtensionStock.cpp', includes(), (*extension_defines, '-DOPXY_MULTI_LFO')
+            if step == 'track_control_project':
+                return 'cxx', TEMPLATES + 'track/TrackControlProject.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO')
             if step == 'project_companion':
                 return 'cxx', TEMPLATES + 'project/ProjectCompanion.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO')
             if step == 'multi_lfo_audio_stock' and 'aux' in services:
