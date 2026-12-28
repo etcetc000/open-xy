@@ -408,7 +408,7 @@ def validate_legacy(value, kind, *, sdk=None):
         require(type(gain) in (int, float) and math.isfinite(gain) and 0 <= gain <= OUTPUT_GAIN_MOST,
                 'outputGainDb is a number of dB from 0 to %s' % OUTPUT_GAIN_MOST)
     if kind == 'synth':
-        for flag in ('stereoOutput', 'releaseCallback'):
+        for flag in ('transport', 'stereoOutput', 'releaseCallback'):
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
         if 'trackStage' in resources:
             validate_track_stage(resources['trackStage'])
