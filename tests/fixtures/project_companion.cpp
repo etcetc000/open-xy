@@ -5,6 +5,16 @@
 #include <cstdlib>
 #include <string>
 #include <ProjectCompanion.cpp>
+#ifdef OPXY_MULTI_LFO
+#include <MultiLfoState.cpp>
+// The copies' B3 transport: counted, not sent.
+namespace { opxy::u32 lfo_messages; }
+void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
+// Stock's LFO storage on track 3: a value LFO, which showing LFO 2 moves to a slot.
+void opxy::platform::multi_lfo::read_stock(opxy::u32, Settings& out) { out = {1, 1, {11, 12, 13, 14, 15, 16, 17, 18}}; }
+void opxy::platform::multi_lfo::load_stock(opxy::u32, const Settings&) {}
+#endif
+
 #include "player_machines.hpp"
 #include "project_master.hpp"
 #include "host_heap.hpp"
@@ -180,6 +190,12 @@ int main(int argc, char** argv) {
     holding = std::getenv("HOLD") != nullptr;
     // The aux service, as its startup fills it in (unless NOAUX: a build without it).
     if (!std::getenv("NOAUX")) sdk_aux = opxy::platform::AuxService{nullptr, nullptr, aux_kept, aux_restore, aux_forget};
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO")) {
+        opxy::platform::multi_lfo::Settings copy = {1, 6, {100, -200, 300, 0, 5, 6, 7, -8}};
+        if (!opxy::platform::multi_lfo::set(2, 1, copy) || !opxy::platform::multi_lfo::show(2, 1)) return 3;
+    }
+#endif
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";

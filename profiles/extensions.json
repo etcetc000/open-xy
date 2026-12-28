@@ -25,6 +25,7 @@
     "l2_loader": {"build": true, "switch": true},
     "l2_wide": {"build": true, "switch": true},
     "l2_data": {"build": true, "switch": true},
-    "fast_memory": {"build": true}
+    "fast_memory": {"build": true},
+    "multi_lfo": {"build": true, "development": true}
   }
 }

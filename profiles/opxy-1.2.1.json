@@ -199,6 +199,8 @@
   },
   "screen_template_sha256": "d71b110ac905c1bcfcecc9ad94237aa72fe12c531e651f170bb5a1042547fb16",
   "services": {
+    "multi_lfo": ["multi_lfo"],
+    "aux_lfo_report": ["auxTrack", "multi_lfo"],
     "checkpoint": [
       "checkpoint"
     ],
@@ -219,10 +221,12 @@
       "auxTrack"
     ],
     "extensions": [
+      "multi_lfo",
       "extension",
       "controlNotes"
     ],
     "control_keys": [
+      "multi_lfo",
       "extension",
       "shiftButtons",
       "controlNotes"
@@ -401,6 +405,7 @@
       "deviceIdentity"
     ],
     "parameter_receive": [
+      "multi_lfo",
       "master_filter",
       "deviceIdentity",
       "sampleStudio",
@@ -2355,8 +2360,12 @@
       "length": 4,
       "before": "fee34b3a",
       "symbol": "sdk_lfo_aux_publish",
+      "symbols": {
+        "multi_lfo": "sdk_lfo_aux_report",
+        "aux": "sdk_lfo_aux_publish"
+      },
       "call": true,
-      "service": "aux"
+      "service": "aux_lfo_report"
     },
     {
       "kind": "hook",
@@ -3039,6 +3048,7 @@
       "call": true,
       "service": "parameter_receive",
       "symbols": {
+        "multi_lfo": "sdk_lfo_receive",
         "device_identity": "sdk_identity_receive",
         "master_bus": "sdk_master_receive"
       }
@@ -5981,6 +5991,226 @@
       "symbol": "sdk_tone_pitch",
       "call": true,
       "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: Aux controller encoder turn before page routing",
+      "address": "0x8c08fa0c",
+      "file_offset": "0xc6c48",
+      "length": 8,
+      "before": "00e80c00e305866f",
+      "symbol": "sdk_page_aux_turn",
+      "call": false,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: Aux copies before the visible on flag",
+      "address": "0x8d5106e8",
+      "file_offset": "0x147944",
+      "length": 4,
+      "before": "00e35643",
+      "symbol": "sdk_multi_lfo_aux_words",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: Aux parameter restore after the sends",
+      "address": "0x8d51072c",
+      "file_offset": "0x147988",
+      "length": 4,
+      "before": "00e30543",
+      "symbol": "sdk_lfo_aux_restore",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: Aux oscillator reset",
+      "address": "0x8d50f2f6",
+      "file_offset": "0x146552",
+      "length": 4,
+      "before": "ffe3e5ff",
+      "symbol": "sdk_multi_lfo_aux_reset",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: L1 voice renderer pass 0 (stock LFO-on gate)",
+      "address": "0x11a0953e",
+      "file_offset": "0xcbce",
+      "length": 8,
+      "before": "0f600899000c021c",
+      "symbol": "sdk_multi_lfo_a_pass0",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: L1 voice renderer pass 1 (stock LFO-on gate)",
+      "address": "0x11a095f6",
+      "file_offset": "0xcc86",
+      "length": 8,
+      "before": "03600899000c021c",
+      "symbol": "sdk_multi_lfo_a_pass1",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: L1 voice renderer LFO restore",
+      "address": "0x11a09bfc",
+      "file_offset": "0xd28c",
+      "length": 8,
+      "before": "00de518d368d0000",
+      "symbol": "sdk_multi_lfo_voice_restore",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: L1 voice renderer LFO note reset",
+      "address": "0x11a09f32",
+      "file_offset": "0xd5c2",
+      "length": 8,
+      "before": "00de508dfe470000",
+      "symbol": "sdk_multi_lfo_reset",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: voice renderer 8d51b274 pass 0 (stock LFO-on gate)",
+      "address": "0x8d51b3d8",
+      "file_offset": "0x152634",
+      "length": 8,
+      "before": "0899000c021cc923",
+      "symbol": "sdk_multi_lfo_b_pass0",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: voice renderer 8d51b274 pass 1 (stock LFO-on gate)",
+      "address": "0x8d51b520",
+      "file_offset": "0x15277c",
+      "length": 8,
+      "before": "0899000c021c1323",
+      "symbol": "sdk_multi_lfo_b_pass1",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: voice renderer 8d51b274 LFO restore",
+      "address": "0x8d51b8dc",
+      "file_offset": "0x152b38",
+      "length": 4,
+      "before": "ffe32dea",
+      "symbol": "sdk_multi_lfo_voice_restore",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: voice renderer 8d51b274 LFO note reset",
+      "address": "0x8d51bb9e",
+      "file_offset": "0x152dfa",
+      "length": 4,
+      "before": "ffe33046",
+      "symbol": "sdk_multi_lfo_reset",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: audio loop track pass 2 (before voices)",
+      "address": "0x8d510aac",
+      "file_offset": "0x147d08",
+      "length": 8,
+      "before": "000c031c00e2fc0c",
+      "symbol": "sdk_multi_lfo_loop_pass2",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: audio loop track pass 4 (after voices)",
+      "address": "0x8d510c02",
+      "file_offset": "0x147e5e",
+      "length": 8,
+      "before": "010c061c00e23e0c",
+      "symbol": "sdk_multi_lfo_loop_pass4",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: audio loop selected-track fallback pass 3",
+      "address": "0x8d512404",
+      "file_offset": "0x149660",
+      "length": 8,
+      "before": "0410d3baffe24cf4",
+      "symbol": "sdk_multi_lfo_loop_pass3",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: audio loop restore of passes 2 and 3",
+      "address": "0x8d512360",
+      "file_offset": "0x1495bc",
+      "length": 4,
+      "before": "00e3eb34",
+      "symbol": "sdk_multi_lfo_restore_before",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: audio loop restore of pass 4",
+      "address": "0x8d512372",
+      "file_offset": "0x1495ce",
+      "length": 4,
+      "before": "00e3e234",
+      "symbol": "sdk_multi_lfo_restore_after",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: track LFO reset at note start",
+      "address": "0x8d50e8b6",
+      "file_offset": "0x145b12",
+      "length": 4,
+      "before": "ffe3a4af",
+      "symbol": "sdk_multi_lfo_reset",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: stock LFO knob telemetry stays stock LFO's",
+      "address": "0x11a04628",
+      "file_offset": "0x7cb8",
+      "length": 8,
+      "before": "00de4d8db8680000",
+      "symbol": "sdk_multi_lfo_telemetry",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "Page layers: instrument controller encoder turn entry",
+      "address": "0x8c0b12e4",
+      "file_offset": "0xe8520",
+      "length": 8,
+      "before": "00e81100e305666f",
+      "symbol": "sdk_page_turn",
+      "call": false,
+      "service": "multi_lfo"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

@@ -413,6 +413,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'voice_recount', 'audio_relief', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'dev_tools', 'stock_browser',
+             'multi_lfo_state', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
@@ -581,6 +582,7 @@ UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
+UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
 # machines loaded from files.
@@ -625,8 +627,11 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
 
         def cxx(path):
             return 'cxx', str(path), includes(), defines
-        if step == 'track_control' and 'tape' in services:
-            return 'cxx', TEMPLATES + 'track/TrackControl.cpp', includes(), (*defines, '-DOPXY_TAPE_HOST=1')
+        if step == 'track_control' and ('tape' in services or 'multi_lfo' in services):
+            flags = ('-DOPXY_TAPE_HOST=1',) if 'tape' in services else ()
+            if 'multi_lfo' in services and 'aux' in services:
+                flags += ('-DOPXY_MULTI_LFO',)
+            return 'cxx', TEMPLATES + 'track/TrackControl.cpp', includes(), (*defines, *flags)
         if step == 'track_hooks' and 'tape' in services:
             return 'as', TEMPLATES + 'track/track_hooks.s', ('--defsym', 'OPXY_TAPE_DRY=1')
         if step == 'track_call' and 'tape' in services:
@@ -642,6 +647,12 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/Protocol.cpp')
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
+        # Use L1 only alongside the reviewed data moves, and L2 only with
+        # the wide loader's data checks and allocator. Keep other builds unchanged.
+        fast_lfo = {'multi_lfo', 'fast_memory', l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= set(services)
+        fast_flags = ('-DOPXY_MULTI_LFO_FAST=1',) if fast_lfo else ()
+        if fast_lfo and step == 'multi_lfo_audio':
+            return 'cxx', TEMPLATES + platform_files.relative(step + '.cpp'), includes(), (*defines, *fast_flags, *data)
         if step == 'benchmark' and mix:
             return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services, engine_records)), includes(), (*defines, *data)
         if step == 'benchmark' and data:
@@ -663,6 +674,13 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
+        if 'multi_lfo' in services:
+            if step == 'extension_stock':
+                return 'cxx', TEMPLATES + 'extension/ExtensionStock.cpp', includes(), (*extension_defines, '-DOPXY_MULTI_LFO')
+            if step == 'project_companion':
+                return 'cxx', TEMPLATES + 'project/ProjectCompanion.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO')
+            if step == 'multi_lfo_audio_stock' and 'aux' in services:
+                return 'cxx', TEMPLATES + 'extension/MultiLfoAudioStock.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO_AUX')
         if step == 'extension_stock':
             return extension_cxx(TEMPLATES + 'extension/ExtensionStock.cpp')
         if step == 'extension_collection':
@@ -699,7 +717,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'cxx', TEMPLATES + 'player/lifecycle/PlayerProject.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
-                *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
+                *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data, *fast_flags)
         if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
             return 'cxx', TEMPLATES + 'runtime/L2Loader.cpp', includes(), (
                 *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),

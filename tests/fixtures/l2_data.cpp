@@ -158,6 +158,9 @@ void check_layout() {
         const dd::Region& r = s.data.region[k];
         if (r.state == dd::kFree) continue;
         require(r.base >= dd::kFloor && r.base + r.bytes <= dd::kTop, "a data region outside the data range");
+#ifdef OPXY_MULTI_LFO_FAST
+        if (s.data.lfo_reserved) require(r.base >= dd::kFloor + 24 * 1024, "effect overlaps LFO state");
+#endif
         require(r.base % 32 == 0, "a data region not on a cache line");
         for (u32 j = k + 1; j < dd::kRegions; ++j) {
             const dd::Region& o = s.data.region[j];
@@ -511,6 +514,9 @@ void random_cases() {
     for (u32 round = 0; round < 40; ++round) {
         make_table(10, round % 2 ? 40000 : 12000);
         reset_state(1);
+#ifdef OPXY_MULTI_LFO_FAST
+        require(dd::reserve_lfo(s.data), "no room at startup");
+#endif
         Object object[16] = {};
         u32 now = 0;
         for (u32 n = 0; n < 4000; ++n) {
@@ -624,6 +630,37 @@ int main() {
                 ll::startup_banks(0, 0, bit, true) == allowed, "inaccessible bank selected");
     }
     fixed_cases();
+#ifdef OPXY_MULTI_LFO_FAST
+    reset_state(2);
+    require(!dd::reserve_lfo(s.data), "refused board reserved L2");
+    reset_state(0);
+    require(!dd::reserve_lfo(s.data), "pending board reserved L2");
+    reset_state(1);
+    require(dd::reserve_lfo(s.data) && !dd::reserve_lfo(s.data), "reservation must occur once");
+    const u32 floor = dd::kFloor + 24 * 1024, available = 488 * 1024;
+    require(dd::buffer_floor(s.data) == floor && floor + available == dd::kTop, "reservation size");
+    u32 status = 0;
+    require(!ll::data_borrow(s, available + 4, &status) && status == 3, "oversize benchmark buffer");
+    require(ll::data_borrow(s, available, &status) == floor && status == 1, "exact benchmark buffer");
+    ll::data_give_back(s, floor);
+    require(!ll::data_file_take(s, 14, kMax, 524288), "oversize file buffer");
+    require(ll::data_file_take(s, 14, kSquare, 262144) == dd::kTop - 262144, "file placement");
+    ll::data_offer(s, kEffects, 15, kSquare, 0);
+    require(!ll::data_take(s, 15, kSquare), "too-large pair did not fall back");
+    ll::data_offer(s, kEffects, 15, kSmall, 0);
+    require(ll::data_take(s, 15, kSmall) >= floor, "small pair did not fit");
+    check_layout();
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kMax, 0);
+    require(!dd::reserve_lfo(s.data) && ll::data_take(s, 14, kMax) == dd::kFloor, "late reservation moved FX");
+    reset_state(1);
+    require(dd::reserve_lfo(s.data), "audio startup");
+    ll::data_offer(s, kEffects, 14, kPing, 0);
+    ll::data_offer(s, kEffects, 15, kSmall, 0);
+    require(ll::data_take(s, 14, kPing) >= floor && ll::data_take(s, 15, kSmall) >= floor, "Ping Pong pair");
+    check_layout();
+    std::printf("LFO reservation ok\n");
+#endif
     random_cases();
     file_cases();
     std::printf("ok\n");

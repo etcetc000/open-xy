@@ -1112,6 +1112,20 @@ applies none of its overlays and tells it (`Input.muted`).
 
 ### Aux tracks
 
+With the optional Four LFOs capability the Aux turn entry at `8c08fa0c`
+checks for the active controller and the shared LFO page (31). Other turns
+replay the prologue and continue through the usual Aux router. The audio loop
+gets each track's words at `8d5106e8` before testing the visible on flag.
+R7 points at its current phase in either memory layout. The three copies run
+through `8d50f3a4` with independent phases, reset alongside stock at
+`8d50f2f6`. The visible oscillator runs last. At `8d51072c` stock restores
+that slot, then the SDK unwinds just that track's three saves in reverse order.
+The telemetry call at `8d50f422` still animates only the visible slot.
+For a shared CV controller, id 25 instead carries the combined engine-control
+deltas. Its high nibble selects controls 0-3. The other bits store signed
+amounts in index order with 28, 14, 9 or 7 bits each for one to four changed
+controls. This packing affects only the GUI-side controller input.
+
 One controller object serves the aux tracks (method table `0803fb6c`, object
 `08014db4`). The selected track is the byte at `840a0534`; its page tab, M1..M4
 as 0..3, is the word at `0801eae4`, which `8c08f74c(controller, tab)` sets. Its

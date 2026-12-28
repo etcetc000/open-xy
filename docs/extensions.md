@@ -391,6 +391,51 @@ addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
+## Four LFOs (development builds)
+
+The `multi_lfo` settings extension enables four LFOs in total on each of the
+eight instrument tracks and on every Aux track with the stock LFO page,
+including FX I and FX II. Hold Shift and turn encoder 1 on that page to
+choose one. A popup identifies the number. Stock controls edit the selected
+LFO. A new slot starts switched off with a copy of the previous settings.
+The other three run in the background. Only the selected LFO animates knobs.
+
+The Aux roles use their own stock oscillator, rate, depth, group and target.
+A send retains its usual destinations, including the first four effect controls.
+Each Aux track keeps three phases and three parameter saves in ordinary memory.
+A controller that owns M4 keeps it. A controller that opts into the shared page
+receives the combined modulation on its first four controls.
+
+Fully muted instruments skip evaluation when no edits are pending. Tracks with
+only the selected LFO active skip the background slots.
+The audio role applies pending changes at the start of each track's block
+and skips copies whose destination cannot match the current render pass.
+With the CPU extension, the 96 parameter restores use 576 bytes
+of L1 data SRAM. The extra LFO states use [24 KiB of L2](cpu-capabilities.md#l2_data)
+when the build includes the L2 data allocator and the audio processor validates
+the pool at boot. Wide L2 alone keeps the extra states in DDR.
+B3 IDs 200–230 carry the copies and swaps. Other messages continue to the
+device identity, master bus or stock receiver as applicable. The SDK retries
+previously used slots in case the queue dropped a change. Each retry spans
+four idle ticks. Edits take priority and unchanged copies do not wake the
+audio handler.
+
+The project companion stores the selected number and three per-track copies
+in `open-xy.lfo-copies` version 3. Versions 1 and 2 restore instruments
+and clear the extra Aux slots. Version 1 loads with LFO 1 selected.
+Back up projects before downgrading. Older builds cannot read version 3.
+Only the selected LFO follows stock patterns, preset operations, pattern copy
+and step locks. Switching LFOs can interrupt an active lock. Starting a new
+project can retain copies until a project is loaded. Duck and Element behavior,
+CPU margin and simultaneous modulation need device testing.
+
+See the [hardware test collection](multi-lfo-hardware.json) and the test
+instructions in the matching core machines branch under `extensions/multi_lfo`.
+Use `--extension ../open-xy-core-machines/extensions/multi_lfo` in a native
+build or a [personal kit](builder.md#export-a-kit) with at least one machine.
+The extension is excluded from published browser kits and requires a build
+because its stock hooks and project storage are part of the firmware.
+
 ## Aux Brain
 
 The `aux_brain` build capability gives the MIDI aux track and the CV aux track the

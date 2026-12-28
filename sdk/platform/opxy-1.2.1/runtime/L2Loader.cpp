@@ -50,6 +50,9 @@ using ll::u16;
 
 extern "C" {
 void sdk_l2_startup() __asm__("sdk_l2_startup");
+#ifdef OPXY_MULTI_LFO_FAST
+void sdk_lfo_reserve(ll::data::Data*) __asm__("sdk_lfo_reserve");
+#endif
 void sdk_l2_request(u32 track, u32 number, u32 from) __asm__("sdk_l2_request");
 /// @param unused Required by the stock worker callback ABI. No payload is read.
 void sdk_l2_job(void* unused) __asm__("sdk_l2_job");
@@ -432,6 +435,9 @@ void sdk_l2_startup() {
     if (upper && (word(kL2Istat) & required) == required) {
         Masked m;
         data_check();
+#ifdef OPXY_MULTI_LFO_FAST
+        if (!opxy::platform::byte(kRole)) sdk_lfo_reserve(&sdk_l2_state.data);
+#endif
     }
 #endif
 #endif

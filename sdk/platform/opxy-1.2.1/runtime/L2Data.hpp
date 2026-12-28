@@ -1,13 +1,13 @@
 /// @file
 
 // The l2_data capability (experimental; docs/cpu-capabilities.md#l2_data): machine data in the spare on-chip L2 that
-// stock leaves unmapped, placed at run time. Step 1: send effects' buffers only. Its types; the planner is the end of
+// stock leaves unmapped, placed at run time. The planner for send buffers lives at the end of
 // L2Loader.hpp (it lives in the loader's state), the device side L2Loader.cpp. Free of stock addresses so a host
 // test drives it (tests/fixtures/l2_data.cpp).
 //
 // Code keeps 319 KiB, comprising the 63 KiB arena and the full 256 KiB wide page.
 // Send buffers grow down from the top of the two cached data pages (banks 4-7).
-// Their 512 KiB range is separate so neither placement needs the other's records.
+// An optional 24 KiB Multi LFO reservation raises the buffer floor on the DSP board only.
 //
 // A send's buffer. The hook on stock's engine-change function (message thread, before stock stores the number, so
 // before the audio task builds the effect) offers the send a region for the selected effect's declared bufferBytes:
@@ -122,6 +122,23 @@ struct Data {
     u32 asked[2];
     /// Number of elements accounted for by this operation.
     Counters count;
+#ifdef OPXY_MULTI_LFO_FAST
+    /// Only set once, on the audio board before the first offer.
+    bool lfo_reserved;
+#endif
 };
+
+#ifdef OPXY_MULTI_LFO_FAST
+const u32 kLfoBytes = 24 * 1024;
+/// Reserve the low end of the data pages without consuming an effect record.
+inline bool reserve_lfo(Data& d) {
+    if (d.ready != 1 || d.lfo_reserved) return false;
+    for (u32 i = 0; i < kRegions; ++i)
+        if (d.region[i].state != kFree) return false;
+    d.lfo_reserved = true;
+    return true;
+}
+inline u32 buffer_floor(const Data& d) { return kFloor + (d.lfo_reserved ? kLfoBytes : 0); }
+#endif
 
 }}}}

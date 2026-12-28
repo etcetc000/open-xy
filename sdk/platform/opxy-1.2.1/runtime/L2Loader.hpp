@@ -897,7 +897,7 @@ inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) 
 
 #ifdef OPXY_L2_DATA
 // ------------------------------------------------------------------------------------------------ l2_data (L2Data.hpp)
-// The 63 KiB arena and wide page are for code. The next 512 KiB [kFloor, kTop) are for the two sends.
+// The 63 KiB arena and wide page are for code. Sends use [buffer_floor, kTop) in the data pages.
 // Neither planner reads the other planner's records.
 //
 // One send, one object: stock keeps one effect object per send and builds a newly selected effect in that slot only
@@ -913,11 +913,15 @@ inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) 
 // overlaps the other send's regions, offered, taken or leaving. So switching a send from one large buffer to another
 // gets L2 at once, the old region's fade notwithstanding.
 //
-// The highest place of `bytes` in [kFloor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
+// The highest place of `bytes` in [buffer_floor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
 // every region of another track; 0: none. Region `self` is the one being placed (its track names its send).
 inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
     const u32 mine = s.data.region[self].track;
+#ifdef OPXY_MULTI_LFO_FAST
+    const u32 floor = data::buffer_floor(s.data);
+#else
     const u32 floor = data::kFloor;
+#endif
     if (!bytes || bytes > data::kTop - floor) return 0;
     u32 end = data::kTop;
     for (;;) {
@@ -1089,6 +1093,9 @@ inline u32 data_file_take(State& s, u32 track, u32 owner, u32 bytes) {
     data::Data& d = s.data;
     if (d.ready != 1 || (track != 14 && track != 15) || !owner ||
         !bytes || (bytes & 3) || bytes > data::kTop - data::kFloor) return 0;
+#ifdef OPXY_MULTI_LFO_FAST
+    if (bytes > data::kTop - data::buffer_floor(d)) return 0;
+#endif
     u32 slot = kNone;
     for (u32 k = 0; k < data::kRegions; ++k) {
         data::Region& r = d.region[k];
