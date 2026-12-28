@@ -2983,6 +2983,12 @@
       "keywords": [
         "chord"
       ]
+    },
+    {
+      "id": "warble",
+      "kind": "effect",
+      "maintainer": "iofthebehodler",
+      "status": "reserved"
     }
   ]
 }
