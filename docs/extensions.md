@@ -430,6 +430,14 @@ previously used slots in case the queue dropped a change. Each retry spans
 four idle ticks. Edits take priority and unchanged copies do not wake the
 audio handler.
 
+On a stock LFO page, the four markers at left run from LFO 1 at the top
+to LFO 4 at the bottom. The ring marks the slot being edited. A hollow
+marker means off. Enabled slots pulse with available waveform readings.
+The depth sets the maximum brightness. Without live feedback the marker
+shows the configured depth, with a dim fill at zero. Tremolo uses the larger
+of the pitch and volume depths. The GUI samples existing knob feedback,
+so fast changes can fall between frames.
+
 Each pattern keeps its four LFOs and the selected number. Sound link uses
 the linked pattern. New patterns inherit the current sound. Full pattern
 copy and paste carries all four within the instrument or Aux group.

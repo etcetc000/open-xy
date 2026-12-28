@@ -144,6 +144,7 @@ void sendFrame(const unsigned char* data, u32 bytes)
 }
 
 #include "MultiLfoPresets.hpp"
+#include "MultiLfoDots.hpp"
 
 unsigned char* patternData(u32 t, u32 index)
 {

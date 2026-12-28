@@ -21,6 +21,7 @@ PROFILE = config()
 # Each reviewed site: what stock does there and where the SDK takes it. The
 # stock calls kept by the SDK's stubs are named by their stock target.
 AUDIO_SITES = {
+    '0x8c0b590a': ('sdk_lfo_dots', 0x8d51e918),
     '0x8d593b2c': ('sdk_multi_lfo_alt_step', 0x8d5936c0),
     '0x8d581d7c': ('sdk_lfo_sound_copy', 0x40201c4),
     '0x8d581f02': ('sdk_lfo_sound_paste', 0x8d4dc794),
@@ -83,6 +84,13 @@ class MultiLfo(unittest.TestCase):
                 (folder / header).touch()
             (folder / 'TelemetryNative.cpp').write_bytes((transport / 'TelemetryNative.cpp').read_bytes())
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_display.cpp', folder, (transport,))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_dot_visibility_brightness_selection_and_frame_bounds(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-dots-') as tmp:
+            folder = Path(tmp)
+            map_stock(folder)
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_dots.cpp', folder)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_synth_preset_property_and_ordinary_preset_fallback(self):

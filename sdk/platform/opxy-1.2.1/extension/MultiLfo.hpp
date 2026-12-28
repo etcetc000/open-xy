@@ -232,6 +232,8 @@ inline i32 heldAmount(u32 packed, u32 index)
 // them with stock's selected oscillator only in the displayed-value getter.
 bool readAnimation(u32 track, u32* out) __asm__("sdk_multi_lfo_animation_read");
 void receiveAnimation(u32 track, const u32* values) __asm__("sdk_multi_lfo_animation_receive");
+// Last per-copy reading accepted by the GUI. Zero denotes no current sample.
+u32 dotReading(u32 track, u32 slot);
 i32 animationAmount(u32 track, u32 index, i32 stock) __asm__("sdk_multi_lfo_animation_amount");
 
 // Audio role only. The assembly gates read one row per stock track.

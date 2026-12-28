@@ -87,6 +87,7 @@ int main() {
     CHECK(service::receive(first.bytes, first.size)); // Stale.
     ml::tick();
     CHECK(ml::animationAmount(15, 1, 0) == -0x10000000);
+    CHECK(ml::dotReading(15, 0) && !ml::dotReading(0, 0) && !ml::dotReading(15, 3));
     CHECK(!service::current_inbox().write);
     wire::Packet machine = first;
     machine.bytes[8] = 9;

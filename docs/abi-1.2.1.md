@@ -1279,6 +1279,15 @@ adding one (`8d587d58`). The project (word `840a0524`) holds the current scene a
 from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
 +0xd7c + t * 0x53f44 + 0x53f40.
 
+Four LFOs wraps the display task's draw call at 8c0b590a. The original
+renderer runs first. Only stock LFO pages 26 through 31 on the matching
+instrument or Aux M4 page receive markers. The GUI task checks the current
+buffer against the display pair and writes the empty left margin before
+stock flushes the frame. It reads the selected destination LFO's stock
+telemetry pair and the background slots' existing animation reports.
+Expired readings fall back to the saved amounts without advancing LFOs,
+publishing messages or changing the audio processor's L1 and L2 allocations.
+
 Four LFOs reads the sound link mask at +0xc and source pattern indices
 at +0xe before consulting the scene. Its two full-pattern clipboard hooks
 replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original

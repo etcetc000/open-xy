@@ -6059,6 +6059,17 @@
     },
     {
       "kind": "hook",
+      "name": "LFO copies: draw slot indicators after the selected stock page",
+      "address": "0x8c0b590a",
+      "file_offset": "0xecb46",
+      "length": 8,
+      "before": "00de518d18e90000",
+      "symbol": "sdk_lfo_dots",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
       "name": "LFO copies: add the extra oscillators to a preset",
       "address": "0x8d4e5918",
       "file_offset": "0x11cb74",

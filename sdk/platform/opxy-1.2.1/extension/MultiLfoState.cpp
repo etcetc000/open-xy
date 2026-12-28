@@ -930,6 +930,18 @@ void receiveAnimation(u32 track, const u32* values)
     serial = serial + 1;
 }
 
+/// @param track Selected track.
+/// @param slot Physical background index.
+/// @return One coherent wave/depth word from the existing animation stream.
+u32 dotReading(u32 track, u32 slot)
+{
+    if (slot >= copies || track >= tracks || displayTrack != track) return 0;
+    const u32 stamp = seenSerial;
+    if (stamp != serial) return 0;
+    const u32 sample = incoming[slot];
+    return stamp == serial && (sample & 63u) ? sample : 0;
+}
+
 /// @param track Track whose page is being drawn.
 /// @param index Parameter being displayed.
 /// @param stock Offset for the oscillator in the stock editor.
