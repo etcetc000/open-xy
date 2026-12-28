@@ -44,6 +44,10 @@ With `"pageKeys": true` in `trackControl`, the machine's own page can take the k
 transport keys and the encoders' presses, and light the steps (`Input::keys`, `Overlay::own_keys` and the fields after
 them in `opxy/track_control/TrackControl.hpp`). What a page doesn't ask for stays with stock. Such a machine's file needs
 interface 1.3; every other file keeps the version it needed.
+
+`opxy::control::project_name(out, capacity)` copies the open project's name, and follows a rename. It answers 0 while a
+project loads. A machine file that calls it needs interface 1.4.
+
 None of these permissions writes sequencer notes. SDK 1.x Aux synths keep their
 existing access.
 

@@ -115,6 +115,20 @@ namespace {
 opxy::u32 stock_read(void*, const char*) { return save_result; }
 // Stock's two project clears, and its loading flag, which makes them do nothing.
 opxy::u32 loading, clears;
+// Stock's project name: a 28-byte string on the device, its text inline up to 15 characters.
+struct HostString {
+    opxy::u32 allocator;
+    union { char text[16]; char* allocated; };
+    opxy::u32 length, capacity;
+};
+const char* project_name = "";
+unsigned char gui_board = 1;
+void stock_name(HostString* to) {
+    to->length = static_cast<opxy::u32>(std::string(project_name).size());
+    to->capacity = to->length < 16 ? 15 : to->length;
+    char* const text = to->length < 16 ? to->text : (to->allocated = static_cast<char*>(host_heap::take(0, to->length + 1)));
+    for (opxy::u32 i = 0; i <= to->length; ++i) text[i] = project_name[i];
+}
 opxy::u32 stock_clear(opxy::u32, opxy::u32, opxy::u32) { if (!loading) ++clears; return 0; }
 }
 
@@ -137,15 +151,18 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d599b10: return reinterpret_cast<Address>(&stock_read);
     case 0x8d588114: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d588988: return reinterpret_cast<Address>(&stock_clear);
+    case 0x8d4e19d8: return reinterpret_cast<Address>(&stock_name);
+    case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
     if (const Address at = host_heap::at(address)) return at;
     std::abort();
 }
 
-// project_companion <path> <stock result> [read | clear | random | busy | again | next]: saves, or
+// project_companion <path> <stock result> [read | clear | random | busy | again | next | name]: saves, or
 // loads the project, starts a new one (clear or random), or tries to while a project
 // is loading (busy), and prints what the keeping machine got back as hex, or "none".
+// name prints the open project's name (<path>) three times, with less room each.
 // again loads the project and saves it; next loads it, starts a new one and saves that there. FULL: no room to hold.
 int main(int argc, char** argv) {
     if (argc != 3 && argc != 4 && argc != 5) return 2;
@@ -166,6 +183,27 @@ int main(int argc, char** argv) {
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";
+    if (mode == "name") {
+        // The open project's name: inline, in a block of its own (given back), cut to the room, none while loading.
+        project_name = saving;
+        for (const unsigned room : {32u, 13u, 1u}) {
+            char name[33];
+            for (char& c : name) c = '#';
+            const unsigned n = sdk_control_project_name(name, room);
+            if (n != std::string(name).size() || n >= room || name[room] != '#') return 1;
+            std::printf("%s|", name);
+        }
+        gui_board = 0;
+        char wrong[4];
+        if (sdk_control_project_name(wrong, 4)) return 1;   // the audio role: stock's string is the GUI's
+        gui_board = 1;
+        loading = 1;
+        char none[4] = "old";
+        if (sdk_control_project_name(none, 4) || none[0] || sdk_control_project_name(nullptr, 4) ||
+            sdk_control_project_name(none, 0)) return 1;
+        std::printf("%d\n", host_heap::blocks);
+        return 0;
+    }
     host_heap::full = std::getenv("FULL") != nullptr;
     if (mode == "again" || mode == "next") {
         sdk_control_kept_load(saving);
