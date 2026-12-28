@@ -21,7 +21,8 @@ struct alignas(16) AudioGate {
     u32 routes; // one bit per copy in each pass's nibble
 };
 static_assert(sizeof(AudioGate) == 16 && __builtin_offsetof(AudioGate, produced) == 4 &&
-                  __builtin_offsetof(AudioGate, consumed) == 8,
+                  __builtin_offsetof(AudioGate, consumed) == 8 &&
+                  __builtin_offsetof(AudioGate, routes) == 12,
               "multi_lfo_hooks.s gate layout");
 /// @return Gate array shared by the assembly entry points and the renderer.
 AudioGate gates[tracks] __asm__("sdk_multi_lfo_gates");

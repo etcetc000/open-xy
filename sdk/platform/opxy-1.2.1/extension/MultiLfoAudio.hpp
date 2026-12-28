@@ -43,10 +43,9 @@ enum Scope : u32 {
     TrackAfter = 2,
 };
 
-// The renderers' per-voice passes. Pass 0 returns nothing: both passes always
-// run, since copies may use either. Pass 1 returns whether the voice needs its
-// restore (stock's LFO applied, or a copy's words are to be put back).
-void voicePass0(Address state, u32 track, Address words);
+// Return 1 to skip the buffer pass and request restoration. Otherwise
+// pass 1 runs and returns the combined restore flag for both passes.
+u32 voicePass0(Address state, u32 track, Address words);
 u32 voicePass1(Address state, u32 track, Address words);
 // After the voice: stock's restore when its LFO applied, then the copies'.
 void voiceRestore(u32 track);
@@ -63,23 +62,23 @@ void telemetry(u32 track, u32 index, i32 wave, i32 amount);
 // Stock pass helpers (floor_hooks.s). Keep all possible engine-dependent
 // outcomes because an engine can change without a new LFO edit. Pass 3
 // always matches. A bit in each nibble lets apply() combine the three copies.
-inline u32 possiblePasses(const Settings& s)
+inline u32 possiblePasses(u32 type, const i32* controls)
 {
     const u32 any = 0x1000u;
-    if (s.type == 0 || s.type == 6) {
+    if (type == 0 || type == 6) {
         return any | 0x10u;
     }
     i32 range;
     bool voice;
-    if (s.type == 3) {
+    if (type == 3) {
         // Signed 9-bit extract at bit 21 after arithmetic shift right by 8.
-        voice = (s.words[0] >> 29) == 2;
-        range = s.words[2] >> 29;
+        voice = (controls[0] >> 29) == 2;
+        range = controls[2] >> 29;
         if (range == 3) {
-            range = (s.words[3] >> 29) + 3;
+            range = (controls[3] >> 29) + 3;
         }
     } else {
-        const i32 x = (s.words[2] >> 8) * 6;
+        const i32 x = (controls[2] >> 8) * 6;
         voice = !(x & 0x800000);
         range = x >> 24;
     }
@@ -87,7 +86,7 @@ inline u32 possiblePasses(const Settings& s)
         return any | 0x10u;
     }
     u32 bits = any | (voice ? 1u : 0x100u);
-    if (range == 0 && (s.words[s.type == 2 ? 7 : 3] >> 29) == 3) {
+    if (range == 0 && (controls[type == 2 ? 7 : 3] >> 29) == 3) {
         bits |= 0x100u;
     }
     if (range == 2) {
@@ -101,7 +100,7 @@ void auxRestore(u32 track);
 void auxReset(u32 track);
 namespace stock_lfo {
 void evaluateAux(u32* phase, u32 track, i32* params);
-u32 passBits(const Settings& s);
+u32 passBits(u32 type, const i32* controls);
 u32 evaluate(Address state, u32 track, Address words, u32 pass);
 void reset(Address state, u32 track, Address words);
 void restore(u32 track);

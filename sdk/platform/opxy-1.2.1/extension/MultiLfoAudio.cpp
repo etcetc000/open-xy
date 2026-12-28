@@ -185,49 +185,52 @@ u32 runningCopy;
 /// The bottom six bits hold the destination plus one. Zero denotes no report.
 volatile u32 readings[tracks][copies];
 
-// A copy's settings in stock's place (its type in the type table, its words
-// in the track's LFO words) for one call of stock's code, then stock's back.
-/// Temporarily present one background oscillator to the stock evaluator.
-struct Swap {
-    /// Track whose control table is borrowed.
-    u32 track;
-    /// Live parameter storage for that track.
-    i32* words;
-    /// Visible oscillator type to restore.
+/// Borrow the visible controls for a whole pass. Each copy replaces all
+/// eight words. Modulated destinations remain live until their own restore.
+struct PassControls {
+    /// Live control words for this track.
+    i32* controls;
+    /// Stock type table entry.
+    u32& type;
+    /// Stock enable flag.
+    unsigned char& on;
+    /// Type to restore before evaluating the visible oscillator.
     u32 stockType;
-    /// Visible enable flag to restore.
+    /// Enable flag to restore.
     unsigned char stockOn;
-    /// Visible oscillator controls to restore.
-    i32 stockWords[multi_lfo::words];
-    // The swap loop fills every word before use. A separate clear costs a pass per voice.
-    /// Install the copy for one evaluation.
-    /// @param t Track number.
-    /// @param trackWords Live parameter table address.
-    /// @param s Background settings.
+    /// Visible settings before the first background call.
+    i32 saved[words];
+
+    /// @param track Instrument track.
+    /// @param trackWords Live parameter table borrowed for this pass.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
-    Swap(u32 t, Address trackWords, const Settings& s)
-        : track(t), words(reinterpret_cast<i32*>(trackWords))
+    PassControls(u32 track, Address trackWords)
+        : controls(reinterpret_cast<i32*>(trackWords) + first_word), type(stock_lfo::type(track)),
+          on(stock_lfo::onFlag(track)), stockType(type), stockOn(on)
     {
-        u32& type = stock_lfo::type(track);
-        // An enabled copy must see its own on flag even if M4 muted the
-        // visible LFO. Restore the visible flag before evaluating stock.
-        stockOn = stock_lfo::onFlag(track);
-        stock_lfo::onFlag(track) = 1;
-        stockType = type;
-        type = s.type;
-        for (u32 i = 0; i < multi_lfo::words; ++i) {
-            stockWords[i] = words[first_word + i];
-            words[first_word + i] = s.words[i];
+        on = 1;
+        for (u32 i = 0; i < words; ++i) {
+            saved[i] = controls[i];
         }
     }
-    /// Restore the visible oscillator settings.
-    ~Swap()
+
+    /// @param s Complete settings of the next eligible oscillator.
+    void install(const Settings& s)
     {
-        for (u32 i = 0; i < multi_lfo::words; ++i) {
-            words[first_word + i] = stockWords[i];
+        type = s.type;
+        for (u32 i = 0; i < words; ++i) {
+            controls[i] = s.words[i];
         }
-        stock_lfo::type(track) = stockType;
-        stock_lfo::onFlag(track) = stockOn;
+    }
+
+    /// Return the type, flag and controls to the visible oscillator.
+    ~PassControls()
+    {
+        for (u32 i = 0; i < words; ++i) {
+            controls[i] = saved[i];
+        }
+        type = stockType;
+        on = stockOn;
     }
 };
 
@@ -251,23 +254,19 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
     // A page exchange must also know this voice's current owner.
     Owned* o = (mask || (all && (pass == 0 || pass == 2))) ? find(state, true, track) : nullptr;
     if (o && mask) {
+        PassControls controls(track, trackWords);
+        i32& slot = stock_lfo::slotIndex(track);
+        i32& original = stock_lfo::slotOriginal(track);
+        const i32 stockSlot = slot;
+        const i32 stockOriginal = original;
         for (u32 c = 0; c < copies; ++c) {
             if (!(mask & (1u << c))) {
                 continue;
             }
-            const Settings& s = audio(track, c);
-            const Address own = reinterpret_cast<Address>(o->state[c]);
-            i32& slot = stock_lfo::slotIndex(track);
-            i32& original = stock_lfo::slotOriginal(track);
-            const i32 stockSlot = slot;
-            const i32 stockOriginal = original;
+            controls.install(audio(track, c));
             slot = -1;
-            {
-                Swap swap(track, trackWords, s);
-                runningCopy = c + 1;
-                stock_lfo::evaluate(own, track, trackWords, pass);
-                runningCopy = 0;
-            }
+            runningCopy = c + 1;
+            stock_lfo::evaluate(reinterpret_cast<Address>(o->state[c]), track, trackWords, pass);
             if (static_cast<u32>(slot) < 58) {
                 if (saveWord(track, scope, static_cast<u32>(slot), original)) {
                     pushed = true;
@@ -275,15 +274,18 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
                     stock_lfo::words(track)[slot] = original;
                 }
             }
-            slot = stockSlot;
-            original = stockOriginal;
         }
+        runningCopy = 0;
+        slot = stockSlot;
+        original = stockOriginal;
     }
-    return stock_lfo::on(track) && stock_lfo::evaluate(state, track, trackWords, pass) != 0;
+    // A background buffer LFO may still need pass 1 after stock finished in pass 0.
+    return (pass != 1 || !stock_voice) && stock_lfo::on(track) &&
+           stock_lfo::evaluate(state, track, trackWords, pass) != 0;
 }
 } // namespace
 
-void voicePass0(Address state, u32 track, Address trackWords)
+u32 voicePass0(Address state, u32 track, Address trackWords)
 {
     // A voice whose restore never ran must not leave its words modulated.
     while (depth) {
@@ -296,6 +298,19 @@ void voicePass0(Address state, u32 track, Address trackWords)
     bool pushed = false;
     stock_voice = evaluate(state, track, trackWords, 0, VoiceScope, pushed);
     copies_voice = pushed;
+    // Stock uses a nonzero result both to skip pass 1 and to request restore.
+    // Never synthesize a restore for a voice that changed no words.
+    if ((!stock_voice && !pushed) || track >= instruments || (routes(track) & 0x70u)) {
+        return 0;
+    }
+    if (stock_voice || !stock_lfo::on(track)) {
+        return 1;
+    }
+    // The visible LFO can change with locks. Read its live destination only
+    // when a copy needs restoration and stock did not match the first pass.
+    const u32 type = stock_lfo::type(track);
+    const i32* live = reinterpret_cast<const i32*>(trackWords) + first_word;
+    return validType(type) && !(stock_lfo::passBits(type, live) & 0x10u);
 }
 
 u32 voicePass1(Address state, u32 track, Address trackWords)
@@ -308,9 +323,9 @@ u32 voicePass1(Address state, u32 track, Address trackWords)
 
 void voiceRestore(u32 track)
 {
-    // With no copies, the renderer itself gated this call on the stock
-    // result. The single-LFO pass never sets the SDK restore flags.
-    if (!hasCopies(track) || stock_voice) {
+    // When all copies run per track the assembly uses stock's voice path.
+    // That path calls restore only after a successful stock evaluation.
+    if (track >= instruments || !(routes(track) & 0x77u) || stock_voice) {
         stock_lfo::restore(track);
     }
     putBack(track, VoiceScope);
@@ -361,7 +376,7 @@ void apply(u32 track, u32* auxPhase)
         u32& mask = routes(track);
         mask &= ~(0x11111u << change.slot);
         if (track < instruments && change.next.on) {
-            mask |= stock_lfo::passBits(change.next) << change.slot;
+            mask |= stock_lfo::passBits(change.next.type, change.next.words) << change.slot;
         }
         if (!change.swap) {
             continue;
@@ -421,6 +436,10 @@ void auxPass(u32 track, u32* phase, i32* params)
     i32& original = stock_lfo::slotOriginal(track);
     const i32 previous = slot;
     const i32 previousValue = original;
+    i32 held[4];
+    for (u32 i = 0; i < 4; ++i) {
+        held[i] = params[first_word + i];
+    }
     for (u32 c = 0; c < copies; ++c) {
         const Settings& s = audio(track, c);
         if (!s.on || row.count == copies) {
@@ -431,22 +450,20 @@ void auxPass(u32 track, u32* phase, i32* params)
         if (s.words[0] < 0 || s.words[2] < 0 || s.words[3] < 0) {
             continue;
         }
-        i32 held[4];
         for (u32 i = 0; i < 4; ++i) {
-            held[i] = params[first_word + i];
             params[first_word + i] = s.words[i];
         }
         slot = -1;
         runningCopy = c + 1;
         stock_lfo::evaluateAux(&row.phase[c], track, params);
-        runningCopy = 0;
-        for (u32 i = 0; i < 4; ++i) {
-            params[first_word + i] = held[i];
-        }
         if (static_cast<u32>(slot) < 58) {
             row.index[row.count] = static_cast<unsigned char>(slot);
             row.original[row.count++] = original;
         }
+    }
+    runningCopy = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        params[first_word + i] = held[i];
     }
     slot = previous;
     original = previousValue;
@@ -505,13 +522,14 @@ void reset(Address state, u32 track, Address trackWords)
     if (!o || !active) {
         return;
     }
+    PassControls controls(track, trackWords);
     for (u32 c = 0; c < copies; ++c) {
         const Settings& s = audio(track, c);
         if (!s.on) {
             continue;
         }
         const Address own = reinterpret_cast<Address>(o->state[c]);
-        Swap swap(track, trackWords, s);
+        controls.install(s);
         stock_lfo::reset(own, track, trackWords);
     }
 }

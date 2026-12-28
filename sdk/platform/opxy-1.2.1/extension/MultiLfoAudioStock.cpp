@@ -23,9 +23,9 @@ void evaluateAux(u32* phase, u32 track, i32* params)
 {
     stock<void(u32*, u32, i32*)>(OPXY_STOCK(8d50f3a4))(phase, track, params);
 }
-u32 passBits(const Settings& s)
+u32 passBits(u32 type, const i32* controls)
 {
-    return possiblePasses(s);
+    return possiblePasses(type, controls);
 }
 u32 evaluate(Address state, u32 track, Address words, u32 pass)
 {
@@ -80,7 +80,7 @@ u32 sdkMultiLfoSingle(Address state, u32 track, Address words, u32 pass)
 {
     return multi_lfo::stock_lfo::evaluate(state, track, words, pass) != 0;
 }
-void sdkMultiLfoVoice0(Address, u32, Address) __asm__("sdk_multi_lfo_voice0");
+u32 sdkMultiLfoVoice0(Address, u32, Address) __asm__("sdk_multi_lfo_voice0");
 u32 sdkMultiLfoVoice1(Address, u32, Address) __asm__("sdk_multi_lfo_voice1");
 void sdkMultiLfoVoiceRestore(u32, u32) __asm__("sdk_multi_lfo_voice_restore");
 u32 sdkMultiLfoTrack2(Address, u32, Address) __asm__("sdk_multi_lfo_track2");
@@ -91,9 +91,9 @@ void sdkMultiLfoRestoreAfter(u32, u32) __asm__("sdk_multi_lfo_restore_after");
 void sdkMultiLfoReset(Address, u32, Address) __asm__("sdk_multi_lfo_reset");
 void sdkMultiLfoTelemetry(u32, u32, i32, i32) __asm__("sdk_multi_lfo_telemetry");
 }
-void sdkMultiLfoVoice0(Address state, u32 track, Address words)
+u32 sdkMultiLfoVoice0(Address state, u32 track, Address words)
 {
-    multi_lfo::voicePass0(state, track, words);
+    return multi_lfo::voicePass0(state, track, words);
 }
 u32 sdkMultiLfoVoice1(Address state, u32 track, Address words)
 {

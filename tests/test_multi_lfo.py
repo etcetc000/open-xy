@@ -202,6 +202,8 @@ class MultiLfo(unittest.TestCase):
 
     def test_muted_tracks_skip_the_hook_frame_but_pending_edits_wake_pass_two(self):
         source = (PLATFORM / 'multi_lfo_hooks.s').read_text(encoding='utf-8')
+        gate_body = source.split('.macro VOICE_GATE', 1)[1].split('.endm', 1)[0]
+        self.assertIn('R0 = B[P0 + 12] (Z);', gate_body)
         for name, _ in AUDIO_SITES.values():
             if '_pass' not in name:
                 continue
@@ -217,6 +219,10 @@ class MultiLfo(unittest.TestCase):
                 else:
                     voice = 'R6' if '_a_pass' in name else 'R5'
                     self.assertIn(f'SINGLE_VOICE {voice}, {name[-1]}', fast)
+                    if name.endswith('pass0'):
+                        result = body.split('CALL sdk_multi_lfo_voice0;', 1)[1].strip()
+                        expected = 'R7 = R0;\n    HOOK_RESTORE\n    SKIP 4' if '_a_' in name else 'R4 = R0;\n    HOOK_RESTORE'
+                        self.assertTrue(result.startswith(expected))
                     if name.endswith('a_pass0'):
                         self.assertIn('SKIP 4', fast)
                 if name.endswith('pass3'):
