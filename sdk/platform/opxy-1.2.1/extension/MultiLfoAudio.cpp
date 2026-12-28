@@ -159,13 +159,14 @@ bool saveWord(u32 track, u32 scope, u32 index, i32 original)
 void putBack(u32 track, u32 scope)
 {
     const u32 owner = (scope << 3) | track;
-    while (depth) {
-        const u32 tag = tagAt(depth - 1);
-        if ((tag & 31u) != owner) {
-            break;
-        }
-        stock_lfo::words(track)[tag >> 5] = originalAt(--depth);
+    if (!depth || (tagAt(depth - 1) & 31u) != owner) {
+        return;
     }
+    i32* params = stock_lfo::words(track);
+    do {
+        --depth;
+        params[tagAt(depth) >> 5] = originalAt(depth);
+    } while (depth && (tagAt(depth - 1) & 31u) == owner);
 }
 
 // Whether stock's LFO applied in the voice being rendered, and per track
@@ -234,21 +235,31 @@ struct PassControls {
     }
 };
 
-// Evaluate the copies that can match this pass, then stock's LFO when it is on.
-// Returns whether stock's LFO applied; `pushed` says whether a copy's words
-// went on the stack.
-/// Apply eligible copies followed by the visible oscillator.
+/// @param track Instrument track.
+/// @param trackWords Live parameter table, including locked values.
+/// @return Eligible voice passes for the visible LFO. Unknown types
+/// keep both stock checks. A page edit must not be required to reroute it.
+u32 visiblePasses(u32 track, Address trackWords)
+{
+    if (!stock_lfo::on(track)) {
+        return 0;
+    }
+    const u32 type = stock_lfo::type(track);
+    const i32* live = reinterpret_cast<const i32*>(trackWords) + first_word;
+    return validType(type) ? stock_lfo::passBits(type, live) : 0x11u;
+}
+
+/// Apply background oscillators before the visible one.
 /// @param state Stock oscillator state address.
 /// @param track Instrument track.
 /// @param trackWords Live parameter table address.
 /// @param pass Stock render pass.
 /// @param scope Lifetime of any saved parameters.
-/// @param[out] pushed Whether a copy saved a parameter.
-/// @return Whether the stock oscillator applied.
-bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope, bool& pushed)
+/// @param all Packed routes captured once for the entire pass.
+/// @return Whether a copy saved a parameter.
+bool evaluateCopies(Address state, u32 track, Address trackWords, u32 pass, u32 scope, u32 all)
 {
-    pushed = false;
-    const u32 all = track < instruments ? routes(track) : 0;
+    bool pushed = false;
     const u32 mask = (all >> (4 * pass)) & 7u;
     // Seed even a nonmatching first pass before stock can advance its phase.
     // A page exchange must also know this voice's current owner.
@@ -259,11 +270,12 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
         i32& original = stock_lfo::slotOriginal(track);
         const i32 stockSlot = slot;
         const i32 stockOriginal = original;
+        const Settings* row = audioRow(track);
         for (u32 c = 0; c < copies; ++c) {
             if (!(mask & (1u << c))) {
                 continue;
             }
-            controls.install(audio(track, c));
+            controls.install(row[c]);
             slot = -1;
             runningCopy = c + 1;
             stock_lfo::evaluate(reinterpret_cast<Address>(o->state[c]), track, trackWords, pass);
@@ -279,9 +291,7 @@ bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope,
         slot = stockSlot;
         original = stockOriginal;
     }
-    // A background buffer LFO may still need pass 1 after stock finished in pass 0.
-    return (pass != 1 || !stock_voice) && stock_lfo::on(track) &&
-           stock_lfo::evaluate(state, track, trackWords, pass) != 0;
+    return pushed;
 }
 } // namespace
 
@@ -295,29 +305,25 @@ u32 voicePass0(Address state, u32 track, Address trackWords)
         }
         stock_lfo::words(tag & 7u)[tag >> 5] = originalAt(--depth);
     }
-    bool pushed = false;
-    stock_voice = evaluate(state, track, trackWords, 0, VoiceScope, pushed);
-    copies_voice = pushed;
-    // Stock uses a nonzero result both to skip pass 1 and to request restore.
-    // Never synthesize a restore for a voice that changed no words.
-    if ((!stock_voice && !pushed) || track >= instruments || (routes(track) & 0x70u)) {
-        return 0;
-    }
-    if (stock_voice || !stock_lfo::on(track)) {
-        return 1;
-    }
-    // The visible LFO can change with locks. Read its live destination only
-    // when a copy needs restoration and stock did not match the first pass.
-    const u32 type = stock_lfo::type(track);
-    const i32* live = reinterpret_cast<const i32*>(trackWords) + first_word;
-    return validType(type) && !(stock_lfo::passBits(type, live) & 0x10u);
+    const u32 all = track < instruments ? routes(track) : 0;
+    copies_voice = evaluateCopies(state, track, trackWords, 0, VoiceScope, all);
+    const u32 visible = visiblePasses(track, trackWords);
+    stock_voice = (visible & 1u) && stock_lfo::evaluate(state, track, trackWords, 0);
+    // The renderer uses the same flag for skipping pass 1 and restoring.
+    // A successful stock call has already finished the visible oscillator.
+    return (stock_voice || copies_voice) && !(all & 0x70u) && (stock_voice || !(visible & 0x10u));
 }
 
 u32 voicePass1(Address state, u32 track, Address trackWords)
 {
-    bool pushed = false;
-    stock_voice = evaluate(state, track, trackWords, 1, VoiceScope, pushed) || stock_voice;
-    copies_voice = copies_voice || pushed;
+    const u32 all = track < instruments ? routes(track) : 0;
+    if (all & 0x70u) {
+        const bool pushed = evaluateCopies(state, track, trackWords, 1, VoiceScope, all);
+        copies_voice = copies_voice || pushed;
+    }
+    if (!stock_voice && (visiblePasses(track, trackWords) & 0x10u)) {
+        stock_voice = stock_lfo::evaluate(state, track, trackWords, 1) != 0;
+    }
     return stock_voice || copies_voice ? 1 : 0;
 }
 
@@ -490,8 +496,10 @@ u32 trackPass(Address state, u32 track, Address trackWords, u32 pass)
         apply(track);
     }
     const u32 scope = pass == 4 ? TrackAfter : TrackBefore;
-    bool pushed = false;
-    const bool applied = evaluate(state, track, trackWords, pass, scope, pushed);
+    const u32 all = track < instruments ? routes(track) : 0;
+    const bool pushed = all && evaluateCopies(state, track, trackWords, pass, scope, all);
+    const bool applied =
+        stock_lfo::on(track) && stock_lfo::evaluate(state, track, trackWords, pass);
     if (track < instruments) {
         bool& flag = scope == TrackAfter ? stock_after[track] : stock_before[track];
         flag = flag || applied;

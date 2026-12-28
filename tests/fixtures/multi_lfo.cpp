@@ -284,7 +284,12 @@ static int passCombinations() {
             restore = stockOn[t] && (ml::stock_lfo::evaluate(voice(), t, words(t), 0) ||
                                      ml::stock_lfo::evaluate(voice(), t, words(t), 1));
         }
-        if (visible == 1) CHECK(stock_evaluations == calls + 1);
+        if (voiceCopies) {
+            // The visible slot is evaluated only on its own voice pass.
+            CHECK(stock_evaluations == calls + (visible == 1 || visible == 2));
+        } else if (visible == 1) {
+            CHECK(stock_evaluations == calls + 1);
+        }
         i32 expected = 1000;
         for (i32 i = 0; i < counts[2]; ++i) expected += expected / 10;
         CHECK(buffer == expected && trackWords[t][3] == base + 7 * counts[1]);
@@ -298,6 +303,33 @@ static int passCombinations() {
         CHECK(trackWords[t][3] == 100 && slots[t] == -1 && ml::depth == 0);
         CHECK(stock_audio_is(t, modes[visible]));
     }
+    // Change only the live controls between notes, like a parameter lock.
+    // The visible slot moves from track to voice to buffer without a publish.
+    CHECK(ml::set(t, 0, modes[1]));
+    CHECK(ml::set(t, 1, modes[0]));
+    CHECK(ml::set(t, 2, modes[0]));
+    publish();
+    const u32 calls = stock_evaluations;
+    ml::loadStock(t, modes[3]);
+    CHECK(ml::voicePass0(voice(), t, words(t)) && trackWords[t][3] == 107);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls);
+    trackWords[t][ml::first_word + 2] = 0;
+    CHECK(ml::voicePass0(voice(), t, words(t)) && trackWords[t][3] == 114);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 1);
+    buffer = 1000;
+    ml::loadStock(t, modes[2]);
+    CHECK(!ml::voicePass0(voice(), t, words(t)) && buffer == 1000);
+    CHECK(ml::voicePass1(voice(), t, words(t)) && buffer == 1100);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 2 && trackWords[t][3] == 100);
+    // A stock type outside the known routing table must still reach stock.
+    types[t] = 99;
+    CHECK(!ml::voicePass0(voice(), t, words(t)));
+    CHECK(ml::voicePass1(voice(), t, words(t)));
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 4 && trackWords[t][3] == 100 && ml::depth == 0);
     return 0;
 }
 

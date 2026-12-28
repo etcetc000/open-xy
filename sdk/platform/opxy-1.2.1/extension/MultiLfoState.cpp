@@ -681,6 +681,12 @@ const Settings& audio(u32 track, u32 slot)
 {
     return inRange(track, slot) ? copies_audio[track][slot] : kOff;
 }
+/// @param track Validated track with at least one matching background LFO.
+/// @return All three settings in slot order, stable until the next block.
+const Settings* audioRow(u32 track)
+{
+    return copies_audio[track];
+}
 /// Receive a validated display packet on the GUI processor.
 /// @param track Track selected when the sample was taken.
 /// @param values Three packed oscillator readings in copy order.

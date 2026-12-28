@@ -65,6 +65,35 @@
     SINGLE_PASS \pass
 .endm
 
+/* When stock would call its evaluator, both renderers already allow
+ * the C ABI's scratch registers to change, just like SINGLE_VOICE.
+ * With the selected LFO off there is no such call. Preserve the full
+ * interrupted context in that case, including the hardware loops. */
+.macro VOICE_COPIES base, pass, result
+    R0 = B[P1] (Z);
+    CC = R0 == 0;
+    IF CC JUMP 1f;
+    LINK 12;
+    R0 = 0x98;
+    R0 = \base + R0;
+    CALL sdk_multi_lfo_voice\pass;
+    UNLINK;
+    \result = R0;
+    JUMP 2f;
+1:
+    HOOK_SAVE
+    R0 = 0x98;
+    R0 = \base + R0;
+    CALL sdk_multi_lfo_voice\pass;
+    .if \pass
+    HOOK_RESULT_R3 R0
+    .else
+    \result = R0;
+    .endif
+    HOOK_RESTORE
+2:
+.endm
+
 /* Stock passes 2 and 3 have the on flag in R0, pass 4 in R1. Reload the
  * track from the caller's frame. A pending change must wake pass 2 even if
  * the last block used stock. No other pass consults the producer. */
@@ -128,12 +157,7 @@ sdk_multi_lfo_a_pass0:
     SKIP 2
     RTS;
 .La0_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R6 + R0;
-    CALL sdk_multi_lfo_voice0;
-    R7 = R0;
-    HOOK_RESTORE
+    VOICE_COPIES R6, 0, R7
     SKIP 4
     RTS;
 .size sdk_multi_lfo_a_pass0, .-sdk_multi_lfo_a_pass0
@@ -156,12 +180,7 @@ sdk_multi_lfo_a_pass1:
     SKIP 2
     RTS;
 .La1_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R6 + R0;
-    CALL sdk_multi_lfo_voice1;
-    HOOK_RESULT_R3 R0
-    HOOK_RESTORE
+    VOICE_COPIES R6, 1, R3
     SKIP 2
     RTS;
 .size sdk_multi_lfo_a_pass1, .-sdk_multi_lfo_a_pass1
@@ -180,12 +199,7 @@ sdk_multi_lfo_b_pass0:
 .Lb0_off:
     RTS;
 .Lb0_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R5 + R0;
-    CALL sdk_multi_lfo_voice0;
-    R4 = R0;
-    HOOK_RESTORE
+    VOICE_COPIES R5, 0, R4
     RTS;
 .size sdk_multi_lfo_b_pass0, .-sdk_multi_lfo_b_pass0
 
@@ -203,12 +217,7 @@ sdk_multi_lfo_b_pass1:
 .Lb1_off:
     RTS;
 .Lb1_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R5 + R0;
-    CALL sdk_multi_lfo_voice1;
-    HOOK_RESULT_R3 R0
-    HOOK_RESTORE
+    VOICE_COPIES R5, 1, R3
     RTS;
 .size sdk_multi_lfo_b_pass1, .-sdk_multi_lfo_b_pass1
 

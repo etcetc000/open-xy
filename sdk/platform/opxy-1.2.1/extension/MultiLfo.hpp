@@ -121,6 +121,8 @@ bool take(u32 track, Change& out);
 void apply(u32 track, u32* auxPhase = nullptr);
 void exchangeStates(u32 track, u32 slot);
 const Settings& audio(u32 track, u32 slot);
+// Contiguous copies for an instrument with an eligible render mask.
+const Settings* audioRow(u32 track);
 // A shared-M4 controller on CV consumes GUI values. Reuse its single held
 // telemetry word (25). The top nibble names the affected engine controls.
 // Divide the remaining 28 bits among just those destinations, in slot order.
