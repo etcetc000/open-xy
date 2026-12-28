@@ -19,6 +19,7 @@ u32 types[16];
 i32 trackWords[16][58];
 i32 slots[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, originals[16];
 bool stockOn[16];
+bool useLateFilter = true;
 // A per-sample buffer that LFOs scale in place (buf *= 1 + lfo / 100).
 i32 buffer = 1000;
 u32 evaluations, stock_evaluations, restores, telemetry_calls, resets;
@@ -98,6 +99,7 @@ void deliver(u32 track) {
     for (u32 i = 0; i < words; ++i) trackWords[track][first_word + i] = undelivered[track].words[i];
 }
 namespace stock_lfo {
+bool lateFilterOn(u32) { return useLateFilter; }
 void evaluateAux(u32* phase, u32 track, i32* params) {
     ++*phase;
     const i32 dest = params[first_word];
@@ -420,6 +422,7 @@ int main() {
     trackWords[2][3] = 100;
     CHECK(ml::voicePass0(voice(), 2, words(2)) == 1);
     CHECK(trackWords[2][3] == 135 && buffer == 1500);
+    CHECK(ml::depth == 1); // both background writes share the first original
     // The swap put stock's own type and LFO words back.
     CHECK(types[2] == 1 && trackWords[2][24] == 3 && trackWords[2][25] == 5 && trackWords[2][26] == 0);
     // Stock's slot is stock's LFO's: index 3 with the copies' sum as its original.
@@ -439,6 +442,8 @@ int main() {
     const u32 stock_runs = stock_evaluations;
     CHECK(ml::voicePass0(voice(), 2, words(2)) == 1);
     CHECK(trackWords[2][3] == 130 && stock_evaluations == stock_runs);
+    CHECK(flagLookups == flags + 1 && slotLookups == saves + 1);
+    CHECK(!stockOn[2] && ml::depth == 1); // cached addresses, live enable flag
     ml::voiceRestore(2);
     CHECK(trackWords[2][3] == 100 && restores == 1);
     // A voice whose restore never ran is put back before the next voice.
@@ -456,6 +461,13 @@ int main() {
     const Address tracks = reinterpret_cast<Address>(track_state);
     trackWords[2][4] = 7;
     CHECK(ml::trackPass(tracks, 2, words(2), 2) == 1 && trackWords[2][3] == 110 && trackWords[2][4] == 7);
+    // A live engine change can suppress or enable the late filter pass
+    // without changing any slot. The rejected pass must not borrow controls.
+    useLateFilter = false;
+    const u32 priorCalls = evaluations;
+    CHECK(!ml::trackPass(tracks, 2, words(2), 4) && evaluations == priorCalls);
+    CHECK(trackWords[2][3] == 110 && trackWords[2][4] == 7);
+    useLateFilter = true;
     CHECK(ml::trackPass(tracks, 2, words(2), 4) == 1 && trackWords[2][4] == 27);
     ml::trackRestore(2, ml::TrackAfter);
     CHECK(trackWords[2][4] == 7 && trackWords[2][3] == 110 && restores == 1);
@@ -474,7 +486,7 @@ int main() {
     reset_count = 0;
     const u32 beforeReset = flagLookups;
     ml::reset(voice(), 2, words(2));
-    CHECK(flagLookups == beforeReset + 1);
+    CHECK(flagLookups == beforeReset); // stable addresses survive note starts
     CHECK(reset_count == 4 && reset_states[0] == voice());
     for (u32 i = 1; i < 4; ++i) CHECK(reset_states[i] != voice() && reset_states[i] != reset_states[i - 1]);
     CHECK(types[2] == 1 && trackWords[2][24] == 4);
@@ -790,6 +802,20 @@ int main() {
     ml::clear();
     publish();
     CHECK(!ml::any() && !ml::hasCopies(9));
+    // An Aux track with all slots muted must still wake for a pending edit.
+    CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9));
+    CHECK(ml::set(9, 1, lfo(0, 1, 13, 0)));
+    ml::tick();
+    CHECK(ml::pendingEdit(9) && !ml::hasCopies(9));
+    ml::auxPass(9, &phase[9], trackWords[9]);
+    CHECK(!ml::pendingEdit(9) && ml::hasCopies(9) && trackWords[9][1] == 113);
+    ml::auxRestore(9);
+    CHECK(trackWords[9][1] == 100);
+    CHECK(ml::set(9, 1, ml::Settings{}));
+    ml::tick();
+    CHECK(ml::pendingEdit(9) && ml::hasCopies(9));
+    ml::auxPass(9, &phase[9], trackWords[9]);
+    CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9) && trackWords[9][1] == 100);
     if (const int failure = passCombinations()) return failure;
     return cutoffEdges();
 }

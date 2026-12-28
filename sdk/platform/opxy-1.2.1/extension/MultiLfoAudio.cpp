@@ -159,14 +159,23 @@ bool saveWord(u32 track, u32 scope, u32 index, i32 original)
 void putBack(u32 track, u32 scope)
 {
     const u32 owner = (scope << 3) | track;
-    if (!depth || (tagAt(depth - 1) & 31u) != owner) {
+    u32 cursor = depth;
+    if (!cursor) {
+        return;
+    }
+    u32 tag = tagAt(cursor - 1);
+    if ((tag & 31u) != owner) {
         return;
     }
     i32* params = stock_lfo::words(track);
     do {
-        --depth;
-        params[tagAt(depth) >> 5] = originalAt(depth);
-    } while (depth && (tagAt(depth - 1) & 31u) == owner);
+        params[tag >> 5] = originalAt(--cursor);
+        if (!cursor) {
+            break;
+        }
+        tag = tagAt(cursor - 1);
+    } while ((tag & 31u) == owner);
+    depth = cursor;
 }
 
 // Whether stock's LFO applied in the voice being rendered, and per track
@@ -186,6 +195,37 @@ u32 runningCopy;
 /// The bottom six bits hold the destination plus one. Zero denotes no report.
 volatile u32 readings[tracks][copies];
 
+/// Stable addresses in the stock tables and the SDK's audio settings.
+/// No parameter values or caller-supplied word pointers survive a pass.
+struct Bindings {
+    /// Stock LFO type for this track.
+    u32* type;
+    /// Stock enable flag, null until first use.
+    unsigned char* on;
+    /// Destination and original saved by the stock evaluator.
+    i32* slot;
+    /// Parameter value before the last stock write.
+    i32* original;
+    /// Settings storage updated in place at block start.
+    const Settings* row;
+};
+
+/// @param track Valid instrument track.
+/// @return Audio-owned bindings for this track, initialized on its first use.
+inline const Bindings& bindings(u32 track)
+{
+    static Bindings table[instruments];
+    Bindings& b = table[track];
+    if (!b.on) {
+        b.type = &stock_lfo::type(track);
+        b.slot = &stock_lfo::slotIndex(track);
+        b.original = &stock_lfo::slotOriginal(track);
+        b.row = audioRow(track);
+        b.on = &stock_lfo::onFlag(track);
+    }
+    return b;
+}
+
 /// Borrow the visible controls for a whole pass. Each copy replaces all
 /// eight words. Modulated destinations remain live until their own restore.
 struct PassControls {
@@ -202,12 +242,12 @@ struct PassControls {
     /// Visible settings before the first background call.
     i32 saved[words];
 
-    /// @param track Instrument track.
+    /// @param b Stable addresses for this instrument.
     /// @param trackWords Live parameter table borrowed for this pass.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
-    PassControls(u32 track, Address trackWords)
-        : controls(reinterpret_cast<i32*>(trackWords) + first_word), type(stock_lfo::type(track)),
-          on(stock_lfo::onFlag(track)), stockType(type), stockOn(on)
+    PassControls(const Bindings& b, Address trackWords)
+        : controls(reinterpret_cast<i32*>(trackWords) + first_word), type(*b.type), on(*b.on),
+          stockType(type), stockOn(on)
     {
         on = 1;
         for (u32 i = 0; i < words; ++i) {
@@ -265,12 +305,14 @@ bool evaluateCopies(Address state, u32 track, Address trackWords, u32 pass, u32 
     // A page exchange must also know this voice's current owner.
     Owned* o = (mask || (all && (pass == 0 || pass == 2))) ? find(state, true, track) : nullptr;
     if (o && mask) {
-        PassControls controls(track, trackWords);
-        i32& slot = stock_lfo::slotIndex(track);
-        i32& original = stock_lfo::slotOriginal(track);
+        const Bindings& b = bindings(track);
+        PassControls controls(b, trackWords);
+        i32& slot = *b.slot;
+        i32& original = *b.original;
         const i32 stockSlot = slot;
         const i32 stockOriginal = original;
-        const Settings* row = audioRow(track);
+        const Settings* row = b.row;
+        i32 lastSaved = -1;
         for (u32 c = 0; c < copies; ++c) {
             if (!(mask & (1u << c))) {
                 continue;
@@ -279,8 +321,12 @@ bool evaluateCopies(Address state, u32 track, Address trackWords, u32 pass, u32 
             slot = -1;
             runningCopy = c + 1;
             stock_lfo::evaluate(reinterpret_cast<Address>(o->state[c]), track, trackWords, pass);
-            if (static_cast<u32>(slot) < 58) {
+            // Consecutive writes to one destination compose in place.
+            // Restore only the value from before the first write. Never
+            // merge saves across a pass, a track or a failed stack push.
+            if (static_cast<u32>(slot) < 58 && slot != lastSaved) {
                 if (saveWord(track, scope, static_cast<u32>(slot), original)) {
+                    lastSaved = slot;
                     pushed = true;
                 } else {
                     stock_lfo::words(track)[slot] = original;
@@ -433,7 +479,9 @@ void auxPass(u32 track, u32* phase, i32* params)
     if (track < instruments || track >= tracks) {
         return;
     }
-    apply(track, phase);
+    if (pendingEdit(track)) {
+        apply(track, phase);
+    }
     if (!hasCopies(track)) {
         return;
     }
@@ -492,12 +540,15 @@ u32 trackPass(Address state, u32 track, Address trackWords, u32 pass)
 {
     // Pass 2 is the first LFO site of a track's block: nothing of the track is
     // being evaluated or waits for its restore.
-    if (pass == 2) {
+    if (pass == 2 && track < tracks && pendingEdit(track)) {
         apply(track);
     }
     const u32 scope = pass == 4 ? TrackAfter : TrackBefore;
     const u32 all = track < instruments ? routes(track) : 0;
-    const bool pushed = all && evaluateCopies(state, track, trackWords, pass, scope, all);
+    // Only filter destinations can reach pass 4. Check once here, before
+    // looking up the state or installing controls. Never cache across edits.
+    const bool eligible = pass == 4 ? (all & 0x70000u) && stock_lfo::lateFilterOn(track) : all;
+    const bool pushed = eligible && evaluateCopies(state, track, trackWords, pass, scope, all);
     const bool applied =
         stock_lfo::on(track) && stock_lfo::evaluate(state, track, trackWords, pass);
     if (track < instruments) {
@@ -530,9 +581,13 @@ void reset(Address state, u32 track, Address trackWords)
     if (!o || !active) {
         return;
     }
-    PassControls controls(track, trackWords);
+    if (track >= instruments) {
+        return;
+    }
+    const Bindings& b = bindings(track);
+    PassControls controls(b, trackWords);
     for (u32 c = 0; c < copies; ++c) {
-        const Settings& s = audio(track, c);
+        const Settings& s = b.row[c];
         if (!s.on) {
             continue;
         }

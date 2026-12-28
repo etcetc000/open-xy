@@ -33,8 +33,12 @@ struct Settings {
     /// Eight instrument controls. Aux uses only the first four.
     i32 words[8];
 };
-// Stock's LFO types: 0 tremolo, 1 value, 2 random, 3 element, 6 duck.
-bool validType(u32 type);
+/// @param type Stock oscillator number (tremolo, value, random, element or duck).
+/// @return Whether the instrument oscillator is supported.
+inline bool validType(u32 type)
+{
+    return type == 0 || type == 1 || type == 2 || type == 3 || type == 6;
+}
 // Aux uses the shared four controls and its own waveform, never the instrument type selector.
 inline u32 settingWords(u32 track)
 {
@@ -176,10 +180,46 @@ bool readAnimation(u32 track, u32* out) __asm__("sdk_multi_lfo_animation_read");
 void receiveAnimation(u32 track, const u32* values) __asm__("sdk_multi_lfo_animation_receive");
 i32 animationAmount(u32 track, u32 index, i32 stock) __asm__("sdk_multi_lfo_animation_amount");
 
-/// True while the current audio block has at least one enabled background LFO.
-bool hasCopies(u32 track);
-// Renderer only, after checking the instrument track index.
-u32& routes(u32 track);
+// Audio role only. The assembly gates read one row per stock track.
+// Only the receiver advances
+// produced. Only the renderer changes active and consumed at block start.
+/// Per-track audio state shared by the message receiver and assembly gates.
+struct alignas(16) AudioGate {
+    /// Mask of copies enabled for the current audio block.
+    u32 active;
+    /// Number of complete updates published by the receiver.
+    volatile u32 produced;
+    /// Number of updates adopted by the renderer.
+    volatile u32 consumed;
+    /// Mask of eligible copies for each pass, four bits per pass.
+    u32 routes; // one bit per copy in each pass's nibble
+};
+static_assert(sizeof(AudioGate) == 16 && __builtin_offsetof(AudioGate, produced) == 4 &&
+                  __builtin_offsetof(AudioGate, consumed) == 8 &&
+                  __builtin_offsetof(AudioGate, routes) == 12,
+              "multi_lfo_hooks.s gate layout");
+/// Storage owned by the receiver and renderer, indexed by stock track.
+extern AudioGate gates[tracks] __asm__("sdk_multi_lfo_gates");
+
+/// @param track Valid stock track index, checked by the caller.
+/// @return Whether this block must adopt a queued edit before rendering.
+inline bool pendingEdit(u32 track)
+{
+    return gates[track].produced != gates[track].consumed;
+}
+
+/// @param track Track number.
+/// @return Whether any background oscillator is active.
+inline bool hasCopies(u32 track)
+{
+    return track < tracks && gates[track].active != 0;
+}
+/// @param track Track number.
+/// @return Packed per-pass masks for the renderer.
+inline u32& routes(u32 track)
+{
+    return gates[track].routes;
+}
 } // namespace multi_lfo
 } // namespace platform
 } // namespace opxy

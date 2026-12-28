@@ -24,6 +24,12 @@ Address host_stock_address(Address a) {
 // Independent arithmetic for the stock helpers: use the sign-extended top
 // byte of the product and its next bit. Cover every possible 24-bit input.
 static int check_routes() {
+    for (u32 engine = 0; engine < 64; ++engine) {
+        for (u32 filter = 0; filter <= 19; ++filter) {
+            CHECK(ml::stock_lfo::lateFilter(engine, filter) ==
+                  (engine == 3 || engine == 4 || filter == 18));
+        }
+    }
     ml::Settings s = {};
     for (u32 type : {0u, 6u}) {
         s.type = type;

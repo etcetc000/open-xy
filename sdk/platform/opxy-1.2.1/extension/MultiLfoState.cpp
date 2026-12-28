@@ -6,26 +6,8 @@
 namespace opxy {
 namespace platform {
 namespace multi_lfo {
-// Audio role only. The assembly gates read one row per stock track.
-// Only the receiver advances
-// produced. Only the renderer changes active and consumed at block start.
-/// Per-track audio state shared by the message receiver and assembly gates.
-struct alignas(16) AudioGate {
-    /// Mask of copies enabled for the current audio block.
-    u32 active;
-    /// Number of complete updates published by the receiver.
-    volatile u32 produced;
-    /// Number of updates adopted by the renderer.
-    volatile u32 consumed;
-    /// Mask of eligible copies for each pass, four bits per pass.
-    u32 routes; // one bit per copy in each pass's nibble
-};
-static_assert(sizeof(AudioGate) == 16 && __builtin_offsetof(AudioGate, produced) == 4 &&
-                  __builtin_offsetof(AudioGate, consumed) == 8 &&
-                  __builtin_offsetof(AudioGate, routes) == 12,
-              "multi_lfo_hooks.s gate layout");
-/// @return Gate array shared by the assembly entry points and the renderer.
-AudioGate gates[tracks] __asm__("sdk_multi_lfo_gates");
+/// Per-track storage shared by the assembly gates and the audio renderer.
+AudioGate gates[tracks];
 
 namespace {
 // GUI role.
@@ -333,13 +315,6 @@ bool validOrder(const unsigned char* p)
     return true;
 }
 } // namespace
-
-/// @param type Stock oscillator number.
-/// @return Whether the instrument oscillator is supported.
-bool validType(u32 type)
-{
-    return type == 0 || type == 1 || type == 2 || type == 3 || type == 6;
-}
 
 /// @param track Track number.
 /// @return Logical number of the visible LFO, starting at zero.
@@ -731,18 +706,6 @@ i32 animationAmount(u32 track, u32 index, i32 stock)
     return sum * 8 + (stock & 7);
 }
 
-/// @param track Track number.
-/// @return Whether any background oscillator is active.
-bool hasCopies(u32 track)
-{
-    return track < tracks && gates[track].active != 0;
-}
-/// @param track Track number.
-/// @return Packed per-pass masks for the renderer.
-u32& routes(u32 track)
-{
-    return gates[track].routes;
-}
 } // namespace multi_lfo
 } // namespace platform
 } // namespace opxy

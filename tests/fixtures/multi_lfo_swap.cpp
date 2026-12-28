@@ -108,6 +108,7 @@ void loadStock(u32 track, const Settings& s) {
     words_marked[track] = true;
 }
 namespace stock_lfo {
+bool lateFilterOn(u32) { return true; }
 void evaluateAux(u32*, u32, i32*) { __builtin_trap(); }
 // The double stores its requested pass directly in word 2.
 u32 passBits(u32, const i32* controls) {

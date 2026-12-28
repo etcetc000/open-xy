@@ -99,6 +99,17 @@ void auxPass(u32 track, u32* phase, i32* params);
 void auxRestore(u32 track);
 void auxReset(u32 track);
 namespace stock_lfo {
+/// @param engine Current audio engine number.
+/// @param filter Current track filter number.
+/// @return Whether stock routes filter destinations to its post-voice pass.
+/// See the OS 1.2.1 ABI, LFO pass check.
+inline bool lateFilter(u32 engine, u32 filter)
+{
+    return engine == 3 || engine == 4 || filter == 0x12;
+}
+/// @param track Valid instrument track.
+/// @return Live pass decision for filter destinations, including engine changes.
+bool lateFilterOn(u32 track);
 void evaluateAux(u32* phase, u32 track, i32* params);
 u32 passBits(u32 type, const i32* controls);
 u32 evaluate(Address state, u32 track, Address words, u32 pass);
