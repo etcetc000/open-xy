@@ -169,6 +169,15 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
+            if p['address'] == '0x8d50f422':
+                # The Aux report hook serves the shared CV page and Multi LFO.
+                self.assertEqual(p['service'], 'aux_lfo_report')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('multi_lfo', 'sdk_lfo_aux_report'), ('aux', 'sdk_lfo_aux_publish')])
+                self.assertEqual(hook_symbol(p, {'aux'}), 'sdk_lfo_aux_publish')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_lfo_aux_report')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_lfo_aux_report')
+                continue
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa', '0x8d4d247e'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
@@ -234,8 +243,8 @@ class TrackCall(unittest.TestCase):
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
         # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
         # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops).
-        self.assertEqual(len(edits), 11)
+        # handles and players' pattern loops), plus the Aux LFO telemetry call.
+        self.assertEqual(len(edits), 12)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
