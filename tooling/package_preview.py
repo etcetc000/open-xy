@@ -110,6 +110,12 @@ def write_grayscale(out, grey, preview_cxx):
     return dict(file=name, bytes=len(data), sha256=sha(data))
 
 
+def discard(out, machine_id):
+    """Remove a machine's preview files from `out`: one of a pair that failed lists neither."""
+    for name in (machine_id, machine_id + '.grayscale'):
+        (Path(out) / (name + SUFFIX)).unlink(missing_ok=True)
+
+
 def why_none(m):
     """Why a machine has no preview file by what it is, or None."""
     return ('an extension' if m.kind == 'extension' else 'on a stock page' if m.display == 'stock' else None)
@@ -142,6 +148,7 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
                     grey = native.grayscale_machine(m, Path(work) / m.id)
                     fields['grayscale'] = dict(row['grayscale'], preview=write_grayscale(out, grey, preview_cxx))
         except (ValueError, OSError, subprocess.SubprocessError) as error:  # its module fails to build: listed without
+            discard(out, row['id'])
             return row['id'], list_fields(m), str(error)
         return row['id'], fields, None if 'preview' in fields else why_none(m)
 

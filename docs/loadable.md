@@ -91,7 +91,8 @@ kernel heap when it shows the page (`parseSvg`); otherwise the device would show
 machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
 display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
 grayscale design with its own display code that lists no `grayscale` file: that machine stays in colour, as the page
-says. One that lists it installs that file as published, checked against its listing, and needs no preview for it.
+says. One that lists it installs that file as published, checked against its listing; its preview files need to be
+listed, as for any look, but not fetched. Packaging lists both previews of such a machine or neither.
 The original look installs the published bytes. A preview file the site doesn't have (a 4xx answer) or that isn't the
 one listed keeps its machine in colour, installed as published, as the page says. One that couldn't be fetched
 (offline, a timeout, a 5xx answer), like a machine file that couldn't be fetched, is tried again the next time; a

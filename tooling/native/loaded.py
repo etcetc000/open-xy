@@ -440,7 +440,11 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
                     grey = grayscale_machine(m, scratch / 'grayscale-machines' / m.id)
                     validate_panel(grey)
                     grey_work = scratch / 'grayscale' / m.id
-                    built[m.id + '.grayscale'] = (grey, grey_work, *build_file(grey, grey_work))
+                    try:
+                        built[m.id + '.grayscale'] = (grey, grey_work, *build_file(grey, grey_work))
+                    except part_link.OutsideExports as error:
+                        reason = str(error).replace(f'{m.id}: ', '')
+                        raise part_link.OutsideExports(f'{m.id}: its grayscale design: {reason}') from error
             except part_link.OutsideExports as error:
                 if refused is None:
                     raise
@@ -458,11 +462,13 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
             if preview_cxx is not None:
                 from .. import package_preview
                 try:
-                    record.update(package_preview.write(output, m, preview_cxx))
-                    if grey is not None and 'preview' in record:
+                    fields = package_preview.write(output, m, preview_cxx)
+                    if grey is not None and 'preview' in fields:  # both or neither: the page shows what it installs
                         record['grayscale']['preview'] = package_preview.write_grayscale(output, grey, preview_cxx)
+                    record.update(fields)
                     reason = None if 'preview' in record else package_preview.why_none(m)
                 except (ValueError, OSError, subprocess.SubprocessError) as error:  # never refused for want of a preview
+                    package_preview.discard(output, m.id)
                     record.update(package_preview.list_fields(m))
                     reason = str(error)
                 if reason is not None and no_preview is not None:

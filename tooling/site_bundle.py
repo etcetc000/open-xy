@@ -1447,6 +1447,11 @@ def grayscale_holes(machine, entry, data, rules, fields, record, own, notes):
                     for _at, _size, source, part in holes if source.get('field') == 'presets'),
                 f'{machine}: its grayscale design\'s file holds other presets than its own')
     seen = {json.dumps(source, sort_keys=True) for _at, _size, source, _part in holes}
+    # Too short to look for by its bytes, and not where the record says: it may still be there.
+    short = sorted(name for name, part in made.items() if len(part) < PREVIEW_MINIMUM and any(part) and
+                   name not in changed and json.dumps(dict(symbol=name), sort_keys=True) not in seen)
+    if short:
+        notes.append(f'{machine}: its grayscale design\'s file may keep parts too short to find: {", ".join(short)}')
     holes += [(at, len(part), source, part) for key, (source, part) in parts.items()
               if key not in seen and len(part) >= PREVIEW_MINIMUM and any(part) and (at := data.find(part)) >= 0]
     total = sum(len(part) for part in {part for _at, _size, _source, part in holes})

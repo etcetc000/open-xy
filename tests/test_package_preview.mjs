@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {allMachines, createFileLooks, graphicsForMachine, keepsColour, loadPackagePreview, lookedKit, packageMachine, pendingPreview, previewModule, previewMissing, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
+import {allMachines, createFileLooks, graphicsForMachine, keepsColour, loadPackagePreview, lookedKit, packageMachine, pendingPreview, previewModule, previewMissing, readPackagePreview, retryPackagePreview, sha256, xymodCrc32} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
-import {packagePreviews, showcaseFiles} from '../builder/showcase.mjs';
+import {packagePreviews, packageScreens, showcaseFiles} from '../builder/showcase.mjs';
 import {listedPackages} from '../tools/site_packages.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
@@ -112,7 +112,9 @@ test("in grayscale the page installs that design's own file, checked, whatever i
   const {own, grey, pkg} = await designed(), machine = packageMachine(pkg);
   const state = {bytes:grey.bytes, asked:[], mode:'grayscale'};
   const make = () => createFileLooks({machineFor:() => machine, modeFor:() => state.mode, loadPreview:() => assert.fail('no preview is needed'),
-    publishedBytes:async row => { state.asked.push([row.id, row.file, row.sha256]); if (!state.bytes) throw new Error('offline'); return state.bytes; }});
+    // As the page's: a file unlike its listing throws (app.mjs publishedBytes).
+    publishedBytes:async row => { state.asked.push([row.id, row.file, row.sha256]); if (!state.bytes) throw new Error('offline');
+      if (await sha256(state.bytes) !== row.sha256) throw new Error('SHA-256 mismatch'); return state.bytes; }});
   state.bytes = null;
   const looks = make();
   assert.deepEqual(await looks.look(pkg), {file:null, sure:false, refused:false, error:'offline'});
@@ -127,10 +129,16 @@ test("in grayscale the page installs that design's own file, checked, whatever i
   state.mode = 'colorful';
   assert.deepEqual(await looks.look(pkg), {file:null, sure:true, refused:false});
   assert.deepEqual(make().current([pkg]).get('coded').crcs, [pkg.grayscale.crc32]);
-  // Another machine's file, or one unlike its listing, is refused: the machine installs in colour and the page says so.
+  // A file unlike its listing stops the install, as a wrong machine file does: never colour in its place.
   state.mode = 'grayscale'; state.bytes = (await listed('other')).bytes;
-  const wrong = make(), outcome = await wrong.look(pkg);
-  assert.deepEqual([outcome.file, outcome.refused, wrong.refused(pkg)], [null, true, true]);
+  const wrong = make();
+  assert.deepEqual(await wrong.look(pkg), {file:null, sure:false, refused:false, error:'SHA-256 mismatch'});
+  assert.equal(wrong.refused(pkg), false);
+  // One listed so, but another machine's, is refused: the machine installs in colour and the page says so.
+  const listing = {bytes:state.bytes.length, sha256:await sha256(state.bytes), crc32:xymodCrc32(state.bytes)};
+  Object.assign(machine.grayscaleFile, listing);
+  const other = make(), outcome = await other.look(pkg);
+  assert.deepEqual([outcome.file, outcome.refused, other.refused(pkg)], [null, true, true]);
   assert.ok(own.bytes.length);
 });
 
@@ -221,6 +229,9 @@ test('the site publishes each listed preview file and leaves out one missing or 
       [pkg.grayscale.preview.file, grey.preview]]) writeFileSync(join(folder, name), bytes);
     assert.deepEqual(listedPackages(both, folder).map(f => f.fileName), ['packages/index.json', 'packages/coded.xymod',
       'packages/coded.preview.json', 'packages/coded.grayscale.xymod', 'packages/coded.grayscale.preview.json']);
+    // The site build reads its machines' screens from those files: the original's, one for each machine.
+    const screens = await packageScreens(listedPackages(both, folder));
+    assert.deepEqual(Object.keys(screens), ['coded']);
     writeFileSync(join(folder, pkg.grayscale.file), own.bytes.slice(1));
     assert.throws(() => listedPackages(both, folder), /coded\.grayscale\.xymod differs/);
     writeFileSync(join(folder, 'gem.preview.json'), gem.preview.slice(1));

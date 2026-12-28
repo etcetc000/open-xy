@@ -129,6 +129,18 @@ class GrayscaleFile(unittest.TestCase):
             # Previews added to a copy carry both files.
             index, left = package_preview.add_previews(out, temp / 'again', {'grayprobe': machine_at(temp / 'design')}, 'clang++')
             self.assertEqual((left, index['packages'][0]['grayscale']['preview']), ({}, grey['preview']))
+            # One preview failing lists neither, in both ways to make them: the page never shows another screen than it installs.
+            failing = mock.patch.object(package_preview, 'write_grayscale', side_effect=ValueError('no module'))
+            with failing:
+                index, left = package_preview.add_previews(out, temp / 'half', {'grayprobe': machine_at(temp / 'design')}, 'clang++')
+                missing = {}
+                packed = native.package_machines(temp / 'packed', *tools, [machine_at(temp / 'design')], preview_cxx='clang++',
+                                                 no_preview=missing)
+            self.assertEqual((left, missing), ({'grayprobe': 'no module'},) * 2)
+            for made, folder in ((index, temp / 'half'), (packed, temp / 'packed')):
+                self.assertNotIn('preview', made['packages'][0])
+                self.assertNotIn('preview', made['packages'][0]['grayscale'])
+                self.assertEqual(list(folder.glob('*.preview.json')), [])
             # A design of artwork alone needs no file: the page makes it from the machine's own.
             row, = native.package_machines(temp / 'plain', *tools, [machine_at(temp / 'art/machine')])['packages']
             self.assertNotIn('grayscale', row)
