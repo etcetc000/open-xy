@@ -253,11 +253,13 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
-        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops), plus Aux telemetry and displayed parameter amounts.
-        self.assertEqual(len(edits), 13)
+        # Pin every shared site, including both project initialization paths.
+        self.assertCountEqual([p['symbol'] for p in edits], [
+            'sdk_screen_advance', 'sdk_telemetry_tick', 'sdk_project_clear', 'sdk_project_clear_random',
+            'sdk_lfo_aux_publish', 'sdk_param_shown_hook', 'sdk_aux_shift_m1_hook', 'sdk_extensions_key_queue',
+            'sdk_aux_turn_hook', 'extensions_player_build', 'extensions_player_turn', 'sdk_master_receive',
+            'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step',
+        ])
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
