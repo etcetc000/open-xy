@@ -1,6 +1,6 @@
 # SDK changelog
 
-## 0.9 beta
+## 0.9.1 beta
 
 - Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
   transport keys and the encoders' presses.
@@ -11,11 +11,14 @@
 - Run a machine file's audio code from on-chip memory also where it divides 64-bit numbers, and package a machine whose
   compiled code only names an arithmetic helper without calling it. Before, the first ran from slower memory and the
   second could not be packaged.
-- Show machines that come as files by their names again, not their IDs, and so in the order they had.
-- Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
 - CPU enables the full 1 MiB L2 mapping on supported processors in native and browser builds.
   After an XY Forever warm start, each processor initializes unused L2 banks if needed.
   The loader keeps 319 KiB for code and the two send buffers share 512 KiB.
+
+## 0.9.0 beta
+
+- Show machines that come as files by their names again, not their IDs, and so in the order they had.
+- Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
 - The installer always opens at the first screen, also in a browser that has connected before, and Connect has
   **I don’t have XY Forever**, back to it.
 - The betas 2.0.0 and 2.0.1 are continued as 0.9.0: the number says how far Open-XY is, and 2.0 stays the SDK's.
