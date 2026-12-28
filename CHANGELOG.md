@@ -1,5 +1,11 @@
 # SDK changelog
 
+## 0.9.2 beta
+
+- Show a machine in grayscale on the device where its grayscale design has its own display code
+  (`graphics.grayscale.include`). Such a machine is packaged with a second file for that design, which the builder shows
+  and installs in grayscale. Before, a machine that came as a file stayed in colour.
+
 ## 0.9.1 beta
 
 - Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
