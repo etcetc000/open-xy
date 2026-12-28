@@ -72,6 +72,7 @@ def sample_row(m):
             if declared:
                 declarations.append(f'{result} {p}{suffix}({arguments}) __asm__("{p}{suffix}");')
             values.append(p + suffix if declared else 'nullptr')
+    values.extend([str(resources.get('extraShiftPresses', 0)), str(resources.get('padReleaseMask', 0))])
     return Row(tuple(declarations), '{' + ', '.join(values) + '}')
 
 

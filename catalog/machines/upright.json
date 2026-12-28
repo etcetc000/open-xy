@@ -1,0 +1,31 @@
+{
+  "id": "upright",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/found-motive-opxy-sdk2",
+  "tag": "v0.56.0-sdk2.1",
+  "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+  "path": "machines/upright",
+  "keywords": [
+    "bass",
+    "physical",
+    "pluck"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+    "firmware_sha256": "375c2fa8d0568b667dd12607f9e4867316198b9704a704aaddf32a5376350ddd",
+    "runs": 1,
+    "block_percent": 2.360571,
+    "peak_percent": 3.817807,
+    "midpoint_percent": 2.233921,
+    "combined_percent": 2.258335,
+    "worst_setting": {
+      "control": 4,
+      "label": "Mode",
+      "value": 1789569705,
+      "option": "minor"
+    }
+  }
+}

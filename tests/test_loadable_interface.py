@@ -69,10 +69,17 @@ class LowestVersion(unittest.TestCase):
 
     def test_a_file_with_nothing_new_loads_on_every_older_base(self):
         with next_version():
-            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind != 'synth')]
+            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind not in ('synth', 'sample'))]
         for data in files:
             self.assertEqual(minor_of(data), 0)
             self.assertEqual([refusal(data, minor) for minor in range(NEXT + 1)], [0] * (NEXT + 1))
+
+    def test_sample_encoder_options_need_the_longer_record(self):
+        sample = whole('sample')
+        self.assertEqual(minor_of(sample), 5)
+        self.assertEqual([refusal(sample, m) for m in range(6)], [7, 7, 7, 7, 7, 0])
+        self.assertEqual(interface.tables_minor('sample'), 5)
+        self.assertEqual(minor_of(whole('drum')), 0)
 
     def test_the_same_source_gives_the_same_bytes_in_the_next_version(self):
         now = [packed(synthetic_file()), whole('drum')]
@@ -83,7 +90,9 @@ class LowestVersion(unittest.TestCase):
         for minor, entry in enumerate(interface.MINORS):
             with self.subTest(minor=minor):
                 part = synthetic_part(imports=[0, entry['exports'] - 1], fixups=[])
-                self.assertEqual(minor_of(packed(synthetic_file(part))), minor)
+                # An interface revision can add fields without adding exports.
+                first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] == entry['exports'])
+                self.assertEqual(minor_of(packed(synthetic_file(part))), first)
 
     def test_companion_state_requires_a_base_with_the_mailbox(self):
         ordinal = xymod.EXPORT_NAMES.index('_opxy_companion_words')
@@ -131,7 +140,8 @@ class LowestVersion(unittest.TestCase):
             with self.subTest(table=table), next_version(longer(table)):
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
-                    self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else (0, 0), kind)
+                    self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
+                                     (5 if kind == 'sample' else 0, 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
