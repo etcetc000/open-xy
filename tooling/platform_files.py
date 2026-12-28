@@ -32,6 +32,7 @@ DOMAINS = {
         'LockHandles.hpp', 'LockPool.hpp', 'pad_assignment.s', 'PadAssignmentStock.cpp',
     ),
     'extension': (
+        'MultiLfo.hpp', 'MultiLfoAudio.cpp', 'MultiLfoAudio.hpp', 'MultiLfoAudioStock.cpp', 'MultiLfoControl.cpp', 'MultiLfoSend.cpp', 'MultiLfoState.cpp', 'multi_lfo_hooks.s', 'page_layer_hooks.s',
         'DevTools.cpp', 'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
         'live_input_hooks.s', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',

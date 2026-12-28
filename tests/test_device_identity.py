@@ -149,7 +149,8 @@ class Profile(unittest.TestCase):
         self.assertEqual((patch['kind'], patch['length'], patch['before'], patch['call'], patch['service'], patch['symbol']),
                          ('hook', 4, 'fae397eb', True, 'parameter_receive', 'sdk_master_receive'))
         # without the identity, the master bus's receiver: a master processor's or Sample Studio's
-        self.assertEqual(list(patch['symbols'].items()), [('device_identity', 'sdk_identity_receive'),
+        self.assertEqual(list(patch['symbols'].items()), [('multi_lfo', 'sdk_lfo_receive'),
+                                                          ('device_identity', 'sdk_identity_receive'),
                                                           ('master_bus', 'sdk_master_receive')])
         # The call it replaces is stock's setter, which the receiver calls without the master processor.
         self.assertEqual(decode_branch(int(RECEIVE_SITE, 16), bytes.fromhex(patch['before'])), (0x8d50eb8c, True))
@@ -158,7 +159,7 @@ class Profile(unittest.TestCase):
         self.assertIn('stock<Receiver>(kStockSet)(base, id, value);', unit)
         services = profile['services']
         self.assertEqual(services['device_identity'], ['deviceIdentity'])
-        self.assertEqual(set(services['parameter_receive']), set(services['master_bus']) | set(services['device_identity']))
+        self.assertEqual(set(services['parameter_receive']), set(services['master_bus']) | set(services['device_identity']) | {'multi_lfo'})
         self.assertLessEqual(set(services['master_filter']), set(services['master_bus']))
         check_patch_boundaries(profile, len(profile['patches']))
 

@@ -947,20 +947,27 @@ What it changes in stock: six 8-byte entries of the data page table (`840af338`.
 `080C0000` as 256 KB write-back L1-cacheable data pages; stock's last two entries move up one place with the end
 marker (14 entries; `cplb_init` clears all 16 registers before it installs the table). The instruction table is
 untouched: no code runs there (`tooling/l2_loader.py` `DATA_EDITS`, `tests/test_l2_data.py` against a stock image).
-Nothing is copied or zeroed at boot. The pages must be cached: the same buffers in uncached L2 measured far slower
+Effect buffers keep their contents at boot. The pages must be cached: the same buffers in uncached L2 measured far slower
 than DDR through the cache.
 
 The split is fixed. The loader has 319 KiB for instrument and effect code, comprising a 63 KiB arena inside
 stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 512 KiB for buffers. Neither
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
-A single buffer up to the 512 KiB API limit fits alone. Two 256 KiB buffers fit together with the second on
+In native development builds with [Four LFOs](extensions.md#four-lfos-development-builds)
+and fast memory, the audio processor can reserve the first 24 KiB of the data pool at boot.
+It does so only after the board checks pass and before any buffer is offered. The reservation
+lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
+buffers will put one send on ordinary scratch. Machine code keeps all 319 KiB, the GUI benchmark
+keeps its full pool and synth voices stay in DDR.
+
+Without the reservation, a single buffer up to the 512 KiB API limit fits alone. Two 256 KiB buffers fit together with the second on
 a line boundary. A 265 KiB buffer and a 256 KiB buffer exceed the space. The later request uses the send's
 ordinary scratch in DDR if the first is already in use. For simultaneous offers the larger buffer has priority.
 
 Built-in effects declare their sizes in the firmware. An effect loaded from a machine file supplies its
 size at initialization through the existing scratch import. The audio processor checks at most four
-region records and claims a free part of the same 512 KiB range. It never clears or copies the buffer.
+region records and claims a free part of the same buffer pool. It never clears or copies the buffer.
 The send object's method table identifies the owner during a fade, including while the requested and
 current effect numbers differ. The background tick waits for the owner to change and a block boundary
 before returning the region to the other send. A replacement on the same send can reuse it immediately

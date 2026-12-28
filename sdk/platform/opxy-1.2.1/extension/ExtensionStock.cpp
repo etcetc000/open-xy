@@ -8,6 +8,9 @@
 #include "Stock.hpp"
 #include "SynthControls.hpp"
 
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
@@ -208,6 +211,9 @@ using namespace opxy::platform;
 /// @param elapsed Time since the previous update.
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
+#ifdef OPXY_MULTI_LFO
+    multi_lfo::tick();
+#endif
     stock<void(u32, u32)>(OPXY_STOCK(8d5986b8))(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();

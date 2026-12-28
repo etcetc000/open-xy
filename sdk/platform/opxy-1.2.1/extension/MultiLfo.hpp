@@ -1,0 +1,183 @@
+// Four of stock's LFOs per stock LFO page (docs/extensions.md, multi_lfo).
+// Stock's own storage (the pattern's LFO type, on flag and track words 24-31)
+// holds the LFO its page shows; the other three are the SDK's copies, which
+// the audio role runs through stock's own LFO code beside it: every type,
+// every destination, every sample.
+//
+// GUI role: which LFO stock's storage holds, the three copies and which LFO
+// each copy slot holds, kept in the project companion (open-xy.lfo-copies) and
+// published to the audio role over B3 (state below). Showing another LFO swaps
+// it with stock's through stock's own setters, as stock's type list does.
+// Audio role: the received copies, their LFO state per stock LFO state, and the
+// evaluation around each of stock's LFO calls (MultiLfoAudio.cpp). Every
+// change reaches it as a pending change that the render takes at the start of
+// the track's next block, so a swap never restarts or doubles an LFO.
+#pragma once
+#include <opxy/types.hpp>
+
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
+const u32 instruments = 8, tracks = 16, copies = 3, words = 8, lfos = copies + 1;
+// Stock's LFO parameters are track words 24-31 (+0x60 of a track's words).
+const u32 first_word = 24;
+// Stock's LFO state, per voice and per track.
+const u32 state_bytes = 0x7c;
+
+/// One LFO snapshot in stock control units.
+struct Settings {
+    /// Enable flag.
+    u32 on;
+    /// Stock oscillator type.
+    u32 type;
+    /// Eight instrument controls. Aux uses only the first four.
+    i32 words[8];
+};
+// Stock's LFO types: 0 tremolo, 1 value, 2 random, 3 element, 6 duck.
+bool validType(u32 type);
+// Aux uses the shared four controls and its own waveform, never the instrument type selector.
+inline u32 settingWords(u32 track)
+{
+    return track < instruments ? words : 4;
+}
+
+// B3 virtual parameters, 200-230, clear of device identity and Sample Studio (through 160).
+// - A copy is a transaction: begin (track | slot << 4 | sequence << 6), flags
+//   (on | type << 1), its eight words, then commit (sequence).
+// - A swap is one too: begin (track | slot << 4 | sequence << 6); the slot's
+//   next settings (the LFO stock's storage held: flags, eight words); stock's
+//   next settings (the LFO the slot held: flags, eight words); commit.
+// An incomplete one changes nothing.
+const u32 message_begin = 200, message_flags = 201, message_word = 202, message_commit = 210;
+const u32 swap_begin = 211, swap_slot_flags = 212, swap_slot_word = 213, swap_stock_flags = 221,
+          swap_stock_word = 222, swap_commit = 230;
+
+// GUI role.
+// Which LFO (0-3) stock's storage holds, and which LFO copy slot `slot` holds.
+u32 shown(u32 track);
+u32 holder(u32 track, u32 slot);
+// A slot's settings, and setting them (false, changing nothing, for
+// out-of-range numbers or an unknown type).
+const Settings& get(u32 track, u32 slot);
+bool set(u32 track, u32 slot, const Settings& settings);
+// Show LFO `lfo` (0-3) in stock's storage: stock's settings go to the slot that
+// held it, and its settings load through stock's setters. An LFO shown for the
+// first time (all zero) starts as a copy of the one it replaces, off. False
+// for out-of-range numbers.
+bool show(u32 track, u32 lfo);
+// Every copy off and cleared, LFO 1 shown, and each copy to be published.
+void clear() __asm__("sdk_multi_lfo_clear");
+// A project load's companion section (open-xy.lfo-copies), byte by byte:
+// begin, then each byte, then the end: the section's version when it was read
+// whole (0 when not) and whether stock loaded the project. A load that failed
+// changes nothing.
+void loadBegin() __asm__("sdk_multi_lfo_load_begin");
+void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
+void loadEnd(u32 version, bool loaded) __asm__("sdk_multi_lfo_load_end");
+// The GUI tick: after a project load, take its copies (or clear them: one saved
+// without them), then publish up to two changed copies to the audio role. Every
+// four idle ticks revisit one slot (all 48 in turn). Retry slots used
+// since boot, including clears, because the audio role cannot acknowledge.
+void tick() __asm__("sdk_multi_lfo_tick");
+// Whether a save has anything to keep, and its bytes (save_bytes of them,
+// version save_version): per track, the LFO shown, then per slot the LFO it
+// holds, on, type and eight little-endian words.
+const u32 save_version = 3;
+const u32 track_bytes = 1 + copies * (3 + 4 * words);
+const u32 save_bytes = tracks * track_bytes;
+// Version 1 (multi-lfo-001): per track and slot on, type and eight words; LFO 1 shown.
+const u32 v2_bytes = instruments * track_bytes;
+const u32 v1_bytes = instruments * copies * (2 + 4 * words);
+bool enabled() __asm__("sdk_multi_lfo_enabled");
+bool any() __asm__("sdk_multi_lfo_any");
+void save(unsigned char* out) __asm__("sdk_multi_lfo_save");
+// The stock boundary: one B3 virtual parameter to the audio role, and stock's
+// own LFO storage on the track's current pattern: read it, and load it through
+// stock's setters (MultiLfoSend.cpp, or a test's doubles).
+void send(u32 id, i32 value);
+void readStock(u32 track, Settings& out);
+void loadStock(u32 track, const Settings& settings);
+
+// Audio role: a B3 message; true when it was one of ours. A complete
+// transaction becomes a pending change of its track.
+bool receive(u32 id, i32 value);
+/// Complete update ready for the start of a track block.
+struct Change {
+    /// True when the two oscillators must also exchange phase.
+    bool swap;
+    /// Background copy index on the receiving track.
+    u32 slot;
+    /// Settings the background copy will use.
+    Settings next; // the slot's next settings
+    /// Incoming visible settings for a page swap.
+    Settings stock; // a swap: stock's next settings
+};
+// The render takes its track's oldest pending change, which sets the slot's
+// copy; false when there is none.
+bool take(u32 track, Change& out);
+// The render, at the start of a track's block: its pending changes, in order.
+// A swap exchanges stock's LFO state with the slot's (exchangeStates,
+// MultiLfoAudio.cpp) and sets stock's audio-side LFO (stock_lfo below).
+void apply(u32 track, u32* auxPhase = nullptr);
+void exchangeStates(u32 track, u32 slot);
+const Settings& audio(u32 track, u32 slot);
+// A shared-M4 controller on CV consumes GUI values. Reuse its single held
+// telemetry word (25). The top nibble names the affected engine controls.
+// Divide the remaining 28 bits among just those destinations, in slot order.
+inline u32 heldWidth(u32 mask)
+{
+    const u32 count = (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
+    return count <= 1 ? 28 : count == 2 ? 14 : count == 3 ? 9 : 7;
+}
+inline u32 heldPack(const i32* before, const i32* after)
+{
+    u32 mask = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        if (before[i] != after[i]) {
+            mask |= 1u << i;
+        }
+    }
+    const u32 width = heldWidth(mask);
+    u32 result = mask << 28;
+    u32 shift = 0;
+    for (u32 i = 0; i < 4; ++i) {
+        if (!(mask & (1u << i))) {
+            continue;
+        }
+        // Stock engine words are nonnegative. Truncate magnitudes toward zero.
+        const i32 delta = after[i] - before[i];
+        const u32 magnitude = static_cast<u32>(delta < 0 ? -delta : delta) >> (32 - width);
+        result |= ((delta < 0 ? 0u - magnitude : magnitude) & ((1u << width) - 1)) << shift;
+        shift += width;
+    }
+    return result;
+}
+inline i32 heldAmount(u32 packed, u32 index)
+{
+    const u32 mask = packed >> 28;
+    if (index >= 4 || !(mask & (1u << index))) {
+        return 0;
+    }
+    const u32 width = heldWidth(mask);
+    u32 shift = 0;
+    for (u32 i = 0; i < index; ++i) {
+        if (mask & (1u << i)) {
+            shift += width;
+        }
+    }
+    return static_cast<i32>((packed >> shift) << (32 - width));
+}
+
+// The audio service reads three independent packed readings. The GUI combines
+// them with stock's selected oscillator only in the displayed-value getter.
+bool readAnimation(u32 track, u32* out) __asm__("sdk_multi_lfo_animation_read");
+void receiveAnimation(u32 track, const u32* values) __asm__("sdk_multi_lfo_animation_receive");
+i32 animationAmount(u32 track, u32 index, i32 stock) __asm__("sdk_multi_lfo_animation_amount");
+
+/// True while the current audio block has at least one enabled background LFO.
+bool hasCopies(u32 track);
+// Renderer only, after checking the instrument track index.
+u32& routes(u32 track);
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

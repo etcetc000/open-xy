@@ -70,6 +70,9 @@
 // Own turns: the turn hooks (SynthControls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "TrackControl.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 #include "Stock.hpp"
 #include "SynthControls.hpp"
 #include "Benchmark.hpp"
@@ -1199,9 +1202,18 @@ const u32 kTelemetry = 0x080376e4, /**< Stock address for telemetry in this firm
 /// @param stock_amount Original stock control value.
 /// @return Modulation applied to the displayed held parameter.
 extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
-    if (track != kHeldTrack || !hosts[track]) return stock_amount;
+    if (track != kHeldTrack || !hosts[track]) {
+#ifdef OPXY_MULTI_LFO
+        if (opxy::platform::multi_lfo::enabled())
+            return opxy::platform::multi_lfo::animationAmount(track, index, stock_amount);
+#endif
+        return stock_amount;
+    }
     if (!hosts[track]->shared_lfo) return 0;
     const u32 held = word(kTelemetry + kHeldId * 4);
+#ifdef OPXY_MULTI_LFO
+    if (opxy::platform::multi_lfo::enabled()) return opxy::platform::multi_lfo::heldAmount(held, index);
+#endif
     // Not published yet: stock's pair is this track's only while it is selected.
     if ((held & 0xff000000u) != kHeldTag) return selected_track() == track ? stock_amount : 0;
     if (!byte(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x24) || ((held >> 16) & 0xff) != index) return 0;

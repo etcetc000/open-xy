@@ -68,7 +68,7 @@ class OffUnlessAsked(unittest.TestCase):
             self.assertEqual([s for s in steps if s != NAME], [step for _n, _m, step in native.plan(without)])
 
     def test_no_published_kit_holds_it(self):
-        self.assertEqual(extensions.development_capabilities(), (NAME,))
+        self.assertEqual(extensions.development_capabilities(), (NAME, 'multi_lfo'))
         with tempfile.TemporaryDirectory() as folder:
             data = document(ROOT / 'extensions/dev/extension.json')
             (Path(folder) / 'extension.json').write_text(json.dumps(dict(data, id='mine')), encoding='utf-8')

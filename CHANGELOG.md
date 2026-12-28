@@ -2,6 +2,10 @@
 
 ## 0.9.1 beta
 
+- Add the experimental Four LFOs capability for every instrument and Aux LFO page, including both sends.
+  The renderer skips background LFOs on unrelated passes. With CPU enabled,
+  the restore stack uses L1 and the copies can use 24 KiB of L2.
+
 - Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
   transport keys and the encoders' presses.
 - Interface 1.4: an aux track machine can read the open project's name, which follows a rename

@@ -20,6 +20,9 @@
 #include "ProjectFiles.hpp"
 #include "ProjectCompanion.hpp"
 #include "TrackControl.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 #include "../runtime/CodeCache.hpp"
 
 extern "C" opxy::u32 sdk_control_kept_write(void* file) __asm__("sdk_control_kept_write");
@@ -521,6 +524,9 @@ void load_kept(const char* path) {
 /// @brief After a new project: every machine that keeps data gets nothing back, and every aux track has its
 ///     stock role.
 void forget_kept() {
+#ifdef OPXY_MULTI_LFO
+    opxy::platform::multi_lfo::clear();
+#endif
     sdk_control_forget();
     forget_held();
     sdk_control_stopping = hold_running;

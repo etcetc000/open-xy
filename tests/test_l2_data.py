@@ -24,12 +24,12 @@ HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else
 DEFINES = ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_DATA=1')
 
 
-def run_fixture(header_dir, wide_bytes=None):
+def run_fixture(header_dir, wide_bytes=None, extra=()):
     # The fixture's code range: tooling's, an l2_data build's second range (blob_limit(DATA)), unless a test stretches it.
     wide_bytes = l2_loader.blob_limit(l2_loader.DATA) if wide_bytes is None else wide_bytes
     with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
-        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, *extra, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
                    '-I' + str(header_dir),
                    *platform_files.FLAGS, str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
@@ -48,6 +48,13 @@ class Planner(unittest.TestCase):
                      'records ok', 'glue ok', 'reset ok', 'random ok:', 'file buffers ok'):
             self.assertIn(line, result.stdout)
         self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
+
+    def test_wide_code_and_send_buffers_with_multi_lfo(self):
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler')
+        result = run_fixture(PLATFORM, extra=('-DOPXY_MULTI_LFO_FAST=1',))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('LFO reservation ok', result.stdout)
+        self.assertIn('random ok:', result.stdout)
 
     def mutant(self, old, new, expect):
         """The fixture fails against L2Loader.hpp with `old` replaced by `new`, naming `expect`."""
@@ -241,6 +248,25 @@ class Build(unittest.TestCase):
         for services in ({'l2_data'}, {'l2_loader', 'l2_data'}):
             with self.assertRaisesRegex(ValueError, 'l2_data needs'):
                 native.check_l2_services(services)
+
+    def test_multi_lfo_l1_needs_fast_memory_and_wide_startup_but_l2_also_needs_data(self):
+        from tooling import native
+        m = self.effect()
+        full = {'fast_memory', 'multi_lfo', 'l2_data', 'l2_wide', 'l2_loader'}
+        with tempfile.TemporaryDirectory() as folder:
+            for off in (None, 'fast_memory', 'multi_lfo', 'l2_data', 'l2_wide'):
+                services = full - {off}
+                if off == 'l2_wide':
+                    services.discard('l2_data')
+                source = native.sdk_unit_source([m], (), (), services, '0.0.0')
+                for name in ('multi_lfo_audio', 'multi_lfo_state', 'multi_lfo_hooks', 'l2_loader'):
+                    with self.subTest(off=off, name=name):
+                        unit = str(source(folder, name))
+                        fast = (name == 'multi_lfo_audio' and off in (None, 'l2_data') or
+                                name == 'l2_loader' and off is None)
+                        self.assertEqual('OPXY_MULTI_LFO_FAST' in unit, fast)
+                        if name == 'multi_lfo_audio':
+                            self.assertEqual(native.L2_DATA_DEFINE in unit, off is None)
 
     def test_only_a_build_with_it_compiles_the_units_with_it(self):
         from tooling import native

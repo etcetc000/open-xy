@@ -1146,8 +1146,8 @@ class FirmwareWriter(unittest.TestCase):
         # fallback, which starts with every machine empty anyway.
         hooks = [(p['address'], p['before'], p['symbol'], p['call'], p.get('service')) for p in config()['patches']
                  if p.get('symbol') in ('sdk_project_clear', 'sdk_project_clear_random')]
-        self.assertEqual(hooks, [('0x8d572f70', '00e3d2a8', 'sdk_project_clear', True, 'control'),
-                                 ('0x8d572ff8', '00e3c8ac', 'sdk_project_clear_random', True, 'control')])
+        self.assertEqual(hooks, [('0x8d572f70', '00e3d2a8', 'sdk_project_clear', True, 'control_or_lfo'),
+                                 ('0x8d572ff8', '00e3c8ac', 'sdk_project_clear_random', True, 'control_or_lfo')])
 
     def test_mtp_shows_companions_beside_projects(self):
         import re

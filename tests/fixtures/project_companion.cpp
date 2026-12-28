@@ -5,6 +5,16 @@
 #include <cstdlib>
 #include <string>
 #include <ProjectCompanion.cpp>
+#ifdef OPXY_MULTI_LFO
+#include <MultiLfoState.cpp>
+// The copies' B3 transport: counted, not sent.
+namespace { opxy::u32 lfo_messages; }
+void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
+// Stock's LFO storage on track 3: a value LFO, which showing LFO 2 moves to a slot.
+void opxy::platform::multi_lfo::readStock(opxy::u32, Settings& out) { out = {1, 1, {11, 12, 13, 14, 15, 16, 17, 18}}; }
+void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) {}
+#endif
+
 #include "player_machines.hpp"
 #include "project_master.hpp"
 #include "host_heap.hpp"
@@ -12,10 +22,22 @@
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
-extern "C" opxy::u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }
+extern "C" opxy::u32 sdk_project_kept(void* file) {
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && sdk_companion_reserved != 2360) std::abort();
+#endif
+    return sdk_control_kept_write(file);
+}
 extern "C" void sdk_project_loaded(const char* path) { sdk_control_kept_load(path); }
 // What startup.cpp gives a build without the step-lock handles.
-extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
+extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && room + 2360 + kPartsRoom != locks_budget()) std::abort();
+#else
+    (void)room;
+#endif
+    return 0;
+}
 extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
@@ -180,6 +202,12 @@ int main(int argc, char** argv) {
     holding = std::getenv("HOLD") != nullptr;
     // The aux service, as its startup fills it in (unless NOAUX: a build without it).
     if (!std::getenv("NOAUX")) sdk_aux = opxy::platform::AuxService{nullptr, nullptr, aux_kept, aux_restore, aux_forget};
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO")) {
+        opxy::platform::multi_lfo::Settings copy = {1, 6, {100, -200, 300, 0, 5, 6, 7, -8}};
+        if (!opxy::platform::multi_lfo::set(2, 1, copy) || !opxy::platform::multi_lfo::show(2, 1)) return 3;
+    }
+#endif
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";
@@ -226,6 +254,9 @@ int main(int argc, char** argv) {
     } else {
         return 2;
     }
+#ifdef OPXY_MULTI_LFO
+    if (std::getenv("LFO") && opxy::platform::multi_lfo::any() != (mode == "busy")) return 4;
+#endif
     for (opxy::u32 r = 0; r < restored_count; ++r) {
         std::printf("aux %u %u", restored[r][0], restored[r][1]);
         for (opxy::u32 i = 0; i < 8; ++i) std::printf(" %d", restored_controls[r][i]);

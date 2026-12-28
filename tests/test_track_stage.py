@@ -169,6 +169,28 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
+            if p['address'] in ('0x8d572f70', '0x8d572ff8'):
+                suffix = '_random' if p['address'] == '0x8d572ff8' else ''
+                self.assertEqual(p['service'], 'control_or_lfo')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_clear_project' + suffix)
+                self.assertEqual(hook_symbol(p, everything), 'sdk_project_clear' + suffix)
+                continue
+            if p['address'] == '0x8d5aca48':
+                self.assertEqual(p['service'], 'control_or_lfo')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('control', 'sdk_param_shown_hook'), ('multi_lfo', 'sdk_multi_lfo_shown')])
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_shown')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_param_shown_hook')
+                continue
+            if p['address'] == '0x8d50f422':
+                # The Aux report hook serves the shared CV page and Multi LFO.
+                self.assertEqual(p['service'], 'aux_lfo_report')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('multi_lfo', 'sdk_lfo_aux_report'), ('aux', 'sdk_lfo_aux_publish')])
+                self.assertEqual(hook_symbol(p, {'aux'}), 'sdk_lfo_aux_publish')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_lfo_aux_report')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_lfo_aux_report')
+                continue
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa', '0x8d4d247e'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
@@ -231,11 +253,13 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
-        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops).
-        self.assertEqual(len(edits), 11)
+        # Pin every shared site, including both project initialization paths.
+        self.assertCountEqual([p['symbol'] for p in edits], [
+            'sdk_screen_advance', 'sdk_telemetry_tick', 'sdk_project_clear', 'sdk_project_clear_random',
+            'sdk_lfo_aux_publish', 'sdk_param_shown_hook', 'sdk_aux_shift_m1_hook', 'sdk_extensions_key_queue',
+            'sdk_aux_turn_hook', 'extensions_player_build', 'extensions_player_turn', 'sdk_master_receive',
+            'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step',
+        ])
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()

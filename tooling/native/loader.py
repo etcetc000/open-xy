@@ -246,6 +246,18 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         obj.write_bytes(normalize_object(read(obj)))
         wide_objects['sdk/l2_loader.o'] = read(obj)
         require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
+    # Never let a browser selection without CPU address the L1 restore
+    # intervals. Keep its normal-memory object as the default. The existing
+    # wide/data switches supply the fast unit only alongside fast_memory.
+    if wide and {'fast_memory', 'multi_lfo'} <= active:
+        name = 'sdk/multi_lfo_audio.o'
+        fast = data_objects if l2_loader.DATA_SERVICE in active else wide_objects
+        fast[name] = read(directory / name)
+        normal = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services, version, unit_sources(machines, profile))
+        obj = base / 'multi_lfo_audio.o'
+        build_sdk_unit(gcc, tools, normal(base, 'multi_lfo_audio'), obj)
+        plain[name] = normalize_object(read(obj))
     switches = {l2_loader.SERVICE: startup, l2_loader.WIDE_SERVICE: wide_objects,
                 l2_loader.DATA_SERVICE: data_objects}
     return objects, dict(plans=plans, left=left, verdicts=verdicts), plain, switches
