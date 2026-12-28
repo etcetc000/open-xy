@@ -108,10 +108,11 @@ void loadStock(u32 track, const Settings& s) {
     words_marked[track] = true;
 }
 namespace stock_lfo {
+bool lateFilterOn(u32) { return true; }
 void evaluateAux(u32*, u32, i32*) { __builtin_trap(); }
 // The double stores its requested pass directly in word 2.
-u32 passBits(const Settings& s) {
-    const u32 pass = static_cast<u32>(s.words[2]);
+u32 passBits(u32, const i32* controls) {
+    const u32 pass = static_cast<u32>(controls[2]);
     return 0x1000u | (pass < 5 ? 1u << (pass * 4) : 0u);
 }
 u32 evaluate(Address state, u32 track, Address words, u32 pass) { return evaluate_double(state, track, words, pass); }
@@ -142,8 +143,7 @@ void block() {
         const u32 before = ml::trackPass(track, t, words, 2);
         if (t == 0) {
             const Address voice = reinterpret_cast<Address>(voice_state);
-            ml::voicePass0(voice, t, words);
-            const u32 restore = ml::voicePass1(voice, t, words);
+            const bool restore = ml::voicePass0(voice, t, words) || ml::voicePass1(voice, t, words);
             heard1 = audio_words[0][1];
             heard2 = audio_words[0][2];
             heard3 = audio_words[0][3];

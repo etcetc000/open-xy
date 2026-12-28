@@ -19,13 +19,19 @@ const u32 kTypes = 0x11b01dd8; // u32 per track: the audio role's LFO type
 /// Stock audio enable flags indexed by track.
 const u32 kOn = 0x11b01e18; // byte per track: stock's LFO on
 } // namespace
+bool lateFilterOn(u32 track)
+{
+    // Read the same audio-side engine and filter as the stock pass helpers.
+    return lateFilter(word(OPXY_STOCK(11b01d48) + 4 * track),
+                      word(OPXY_STOCK(84042700) + 4 * track));
+}
 void evaluateAux(u32* phase, u32 track, i32* params)
 {
     stock<void(u32*, u32, i32*)>(OPXY_STOCK(8d50f3a4))(phase, track, params);
 }
-u32 passBits(const Settings& s)
+u32 passBits(u32 type, const i32* controls)
 {
-    return possiblePasses(s);
+    return possiblePasses(type, controls);
 }
 u32 evaluate(Address state, u32 track, Address words, u32 pass)
 {
@@ -80,7 +86,7 @@ u32 sdkMultiLfoSingle(Address state, u32 track, Address words, u32 pass)
 {
     return multi_lfo::stock_lfo::evaluate(state, track, words, pass) != 0;
 }
-void sdkMultiLfoVoice0(Address, u32, Address) __asm__("sdk_multi_lfo_voice0");
+u32 sdkMultiLfoVoice0(Address, u32, Address) __asm__("sdk_multi_lfo_voice0");
 u32 sdkMultiLfoVoice1(Address, u32, Address) __asm__("sdk_multi_lfo_voice1");
 void sdkMultiLfoVoiceRestore(u32, u32) __asm__("sdk_multi_lfo_voice_restore");
 u32 sdkMultiLfoTrack2(Address, u32, Address) __asm__("sdk_multi_lfo_track2");
@@ -91,9 +97,9 @@ void sdkMultiLfoRestoreAfter(u32, u32) __asm__("sdk_multi_lfo_restore_after");
 void sdkMultiLfoReset(Address, u32, Address) __asm__("sdk_multi_lfo_reset");
 void sdkMultiLfoTelemetry(u32, u32, i32, i32) __asm__("sdk_multi_lfo_telemetry");
 }
-void sdkMultiLfoVoice0(Address state, u32 track, Address words)
+u32 sdkMultiLfoVoice0(Address state, u32 track, Address words)
 {
-    multi_lfo::voicePass0(state, track, words);
+    return multi_lfo::voicePass0(state, track, words);
 }
 u32 sdkMultiLfoVoice1(Address state, u32 track, Address words)
 {
@@ -157,7 +163,12 @@ i32* sdkLfoAuxWords(Address base, u32 track, u32* phase)
         }
     }
 #endif
-    multi_lfo::auxPass(track, phase, params);
+    // Keep CV sampling above even on a quiet block. Pending swaps must wake
+    // the pass even when all three background slots were muted.
+    if (track >= multi_lfo::instruments && track < multi_lfo::tracks &&
+        (multi_lfo::hasCopies(track) || multi_lfo::pendingEdit(track))) {
+        multi_lfo::auxPass(track, phase, params);
+    }
     return params;
 }
 /// Restore the visible slot first, then that track's copies in reverse order.
@@ -169,7 +180,11 @@ void sdkLfoAuxRestore(Address, u32 track)
         stock<u32(u32, u32)>(OPXY_STOCK(8d4d666a))(25, packed);
     }
 #endif
-    multi_lfo::auxRestore(track);
+    if (multi_lfo::hasCopies(track)) {
+        multi_lfo::auxRestore(track);
+    } else {
+        multi_lfo::stock_lfo::restore(track);
+    }
 }
 /// Reset the three background phases alongside stock's Aux reset.
 void sdkLfoAuxReset(u32 track)

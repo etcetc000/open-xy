@@ -4,9 +4,9 @@
  *
  * The voice renderers test stock's LFO-on byte before each of their two LFO
  * calls and skip both calls when it is off; with stock's LFO on, a pass-0
- * result also skips pass 1. The gate stubs replace that test: when copies are
- * active both passes run and pass 1 reports the combined restore flag.
- * Otherwise retain stock's two tests and pass-0 short circuit.
+ * result also skips pass 1. Track-only copies use that same voice path.
+ * With voice copies, pass 0 returns a restore flag only when no oscillator
+ * needs the buffer pass. Otherwise pass 1 reports the combined flag.
  */
 .section .text
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"
@@ -32,13 +32,14 @@
 .endm
 
 /* Both renderers pass the track in R1. The displaced load overwrites R0.
- * Only copies require the full register frame and both passes. */
+ * The low byte of routes holds the copy masks for voice passes 0 and 1.
+ * Track-only copies need neither the hook frame nor the voice wrappers. */
 .macro VOICE_GATE active
     [--SP] = P0;
     [--SP] = P2;
     P2 = R1;
     GATE_ADDRESS
-    R0 = [P0];
+    R0 = B[P0 + 12] (Z);
     P2 = [SP++];
     P0 = [SP++];
     CC = R0 == 0;
@@ -62,6 +63,35 @@
     R0 = 0x98;
     R0 = \base + R0;
     SINGLE_PASS \pass
+.endm
+
+/* When stock would call its evaluator, both renderers already allow
+ * the C ABI's scratch registers to change, just like SINGLE_VOICE.
+ * With the selected LFO off there is no such call. Preserve the full
+ * interrupted context in that case, including the hardware loops. */
+.macro VOICE_COPIES base, pass, result
+    R0 = B[P1] (Z);
+    CC = R0 == 0;
+    IF CC JUMP 1f;
+    LINK 12;
+    R0 = 0x98;
+    R0 = \base + R0;
+    CALL sdk_multi_lfo_voice\pass;
+    UNLINK;
+    \result = R0;
+    JUMP 2f;
+1:
+    HOOK_SAVE
+    R0 = 0x98;
+    R0 = \base + R0;
+    CALL sdk_multi_lfo_voice\pass;
+    .if \pass
+    HOOK_RESULT_R3 R0
+    .else
+    \result = R0;
+    .endif
+    HOOK_RESTORE
+2:
 .endm
 
 /* Stock passes 2 and 3 have the on flag in R0, pass 4 in R1. Reload the
@@ -111,8 +141,8 @@
 
 /* 11a0953e (L1 renderer 11a09308): R7 = 1; R0 = B[P1]; CC = R0 == 0;
  * IF CC JUMP 11a09548. The voice is R6, its track R1, its words R2. Return
- * past the following JUMP.S to 11a09548 (R7 = 0) when off or with copies.
- * For stock alone, keep the result in R7 and resume just after that clear.
+ * past the following JUMP.S to 11a09548 (R7 = 0) when off. Otherwise
+ * keep the result in R7 and resume just after that clear.
  */
 .global sdk_multi_lfo_a_pass0
 .type sdk_multi_lfo_a_pass0, STT_FUNC
@@ -127,12 +157,8 @@ sdk_multi_lfo_a_pass0:
     SKIP 2
     RTS;
 .La0_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R6 + R0;
-    CALL sdk_multi_lfo_voice0;
-    HOOK_RESTORE
-    SKIP 2
+    VOICE_COPIES R6, 0, R7
+    SKIP 4
     RTS;
 .size sdk_multi_lfo_a_pass0, .-sdk_multi_lfo_a_pass0
 
@@ -154,19 +180,14 @@ sdk_multi_lfo_a_pass1:
     SKIP 2
     RTS;
 .La1_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R6 + R0;
-    CALL sdk_multi_lfo_voice1;
-    HOOK_RESULT_R3 R0
-    HOOK_RESTORE
+    VOICE_COPIES R6, 1, R3
     SKIP 2
     RTS;
 .size sdk_multi_lfo_a_pass1, .-sdk_multi_lfo_a_pass1
 
 /* 8d51b3d8 (renderer 8d51b274): R0 = B[P1]; CC = R0 == 0; IF CC JUMP
  * 8d51b3e0; JUMP.S 8d51bb70 (the pass-0 call block). The voice is R5, its
- * track R1, its words R2; R4 (the pass-0 result) stays 0, so pass 1 follows.
+ * track R1, its words R2. Stock tests R4 to skip pass 1 and restore.
  */
 .global sdk_multi_lfo_b_pass0
 .type sdk_multi_lfo_b_pass0, STT_FUNC
@@ -178,11 +199,7 @@ sdk_multi_lfo_b_pass0:
 .Lb0_off:
     RTS;
 .Lb0_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R5 + R0;
-    CALL sdk_multi_lfo_voice0;
-    HOOK_RESTORE
+    VOICE_COPIES R5, 0, R4
     RTS;
 .size sdk_multi_lfo_b_pass0, .-sdk_multi_lfo_b_pass0
 
@@ -200,12 +217,7 @@ sdk_multi_lfo_b_pass1:
 .Lb1_off:
     RTS;
 .Lb1_run:
-    HOOK_SAVE
-    R0 = 0x98;
-    R0 = R5 + R0;
-    CALL sdk_multi_lfo_voice1;
-    HOOK_RESULT_R3 R0
-    HOOK_RESTORE
+    VOICE_COPIES R5, 1, R3
     RTS;
 .size sdk_multi_lfo_b_pass1, .-sdk_multi_lfo_b_pass1
 

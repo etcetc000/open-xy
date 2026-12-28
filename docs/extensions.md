@@ -414,6 +414,12 @@ Fully muted instruments skip evaluation when no edits are pending. Tracks with
 only the selected LFO active skip the background slots.
 The audio role applies pending changes at the start of each track's block
 and skips copies whose destination cannot match the current render pass.
+Matching copies share one save and restore of the selected LFO's controls.
+Track-only copies leave voice processing to stock. The voice renderer can
+skip its second LFO pass when the first pass applied modulation and no
+enabled LFO needs the audio buffer. With per-note copies active, the
+renderer reads the selected LFO's live destination on each note so that
+step locks can change its routing without a page edit.
 With the CPU extension, the 96 parameter restores use 576 bytes
 of L1 data SRAM. The extra LFO states use [24 KiB of L2](cpu-capabilities.md#l2_data)
 when the build includes the L2 data allocator and the audio processor validates

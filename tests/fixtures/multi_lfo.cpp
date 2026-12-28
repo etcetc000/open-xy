@@ -19,10 +19,11 @@ u32 types[16];
 i32 trackWords[16][58];
 i32 slots[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}, originals[16];
 bool stockOn[16];
+bool useLateFilter = true;
 // A per-sample buffer that LFOs scale in place (buf *= 1 + lfo / 100).
 i32 buffer = 1000;
 u32 evaluations, stock_evaluations, restores, telemetry_calls, resets;
-u32 displayed_index;
+u32 displayed_index, flagLookups, slotLookups;
 i32 displayed_delta;
 Address reset_states[8];
 u32 reset_count;
@@ -98,6 +99,7 @@ void deliver(u32 track) {
     for (u32 i = 0; i < words; ++i) trackWords[track][first_word + i] = undelivered[track].words[i];
 }
 namespace stock_lfo {
+bool lateFilterOn(u32) { return useLateFilter; }
 void evaluateAux(u32* phase, u32 track, i32* params) {
     ++*phase;
     const i32 dest = params[first_word];
@@ -107,9 +109,9 @@ void evaluateAux(u32* phase, u32 track, i32* params) {
     ml::telemetry(track, dest, 0x40000000, 0x20000000);
 }
 // The double stores its requested pass directly in word 2.
-u32 passBits(const Settings& s) {
-    if (s.words[7] == kSquareProbe) return possiblePasses(s);
-    const u32 pass = static_cast<u32>(s.words[2]);
+u32 passBits(u32 type, const i32* controls) {
+    if (controls[7] == kSquareProbe) return possiblePasses(type, controls);
+    const u32 pass = static_cast<u32>(controls[2]);
     return 0x1000u | (pass < 5 ? 1u << (pass * 4) : 0u);
 }
 u32 evaluate(Address state, u32 track, Address words, u32 pass) {
@@ -133,10 +135,10 @@ void telemetry(u32, u32 index, i32, i32 delta) {
     displayed_delta = delta;
 }
 bool on(u32 track) { return stockOn[track]; }
-unsigned char& onFlag(u32 track) { return *reinterpret_cast<unsigned char*>(&stockOn[track]); }
+unsigned char& onFlag(u32 track) { ++flagLookups; return *reinterpret_cast<unsigned char*>(&stockOn[track]); }
 u32& type(u32 track) { return types[track]; }
 i32* words(u32 track) { return trackWords[track]; }
-i32& slotIndex(u32 track) { return slots[track]; }
+i32& slotIndex(u32 track) { ++slotLookups; return slots[track]; }
 i32& slotOriginal(u32 track) { return originals[track]; }
 }
 }}}
@@ -214,8 +216,7 @@ static int cutoffEdges() {
                 if (age < 0) continue;
                 const Address note = reinterpret_cast<Address>(voices[key]);
                 if (!age) ml::reset(note, t, words(t));
-                ml::voicePass0(note, t, words(t));
-                CHECK(ml::voicePass1(note, t, words(t)));
+                CHECK(ml::voicePass0(note, t, words(t)) || ml::voicePass1(note, t, words(t)));
                 const int clock = perTrack ? block : age;
                 const i32 expected = clock % (2 * half) < half ? 30 : -30;
                 CHECK(trackWords[t][16] == 100 + expected);
@@ -244,6 +245,93 @@ static int cutoffEdges() {
             CHECK(ml::depth == 0 && trackWords[t][16] == 100 && slots[t] == -1);
         }
     }
+    return 0;
+}
+
+// All 625 combinations of off, voice parameter, buffer, and the two track
+// passes. Every value LFO targets the same word, including across scopes.
+static int passCombinations() {
+    constexpr u32 t = 1;
+    const Address track = reinterpret_cast<Address>(track_state);
+    const ml::Settings modes[] = {{}, lfo(1, 3, 7, 0), lfo(6, 0, 10, 1),
+                                  lfo(1, 3, 7, 2), lfo(1, 3, 7, 4)};
+    stock_first = true;
+    ml::clear();
+    publish();
+    for (u32 row = 0; row < 625; ++row) {
+        const u32 visible = row % 5;
+        ml::loadStock(t, modes[visible]);
+        i32 counts[5] = {};
+        ++counts[visible];
+        u32 rest = row / 5;
+        for (u32 c = 0; c < ml::copies; ++c, rest /= 5) {
+            ++counts[rest % 5];
+            CHECK(ml::set(t, c, modes[rest % 5]));
+        }
+        publish();
+        trackWords[t][3] = 100;
+        buffer = 1000;
+        const bool before = ml::trackPass(track, t, words(t), 2);
+        const i32 base = 100 + 7 * counts[3];
+        CHECK(before == bool(counts[3]) && trackWords[t][3] == base);
+        const bool voiceCopies = counts[1] + counts[2] > (visible == 1 || visible == 2);
+        CHECK(bool(ml::routes(t) & 0xffu) == voiceCopies);
+        const u32 calls = stock_evaluations;
+        bool restore;
+        if (voiceCopies) {
+            const bool done = ml::voicePass0(voice(), t, words(t));
+            CHECK(done == (counts[1] && !counts[2]));
+            restore = done || ml::voicePass1(voice(), t, words(t));
+        } else {
+            restore = stockOn[t] && (ml::stock_lfo::evaluate(voice(), t, words(t), 0) ||
+                                     ml::stock_lfo::evaluate(voice(), t, words(t), 1));
+        }
+        if (voiceCopies) {
+            // The visible slot is evaluated only on its own voice pass.
+            CHECK(stock_evaluations == calls + (visible == 1 || visible == 2));
+        } else if (visible == 1) {
+            CHECK(stock_evaluations == calls + 1);
+        }
+        i32 expected = 1000;
+        for (i32 i = 0; i < counts[2]; ++i) expected += expected / 10;
+        CHECK(buffer == expected && trackWords[t][3] == base + 7 * counts[1]);
+        if (restore) ml::voiceRestore(t);
+        CHECK(trackWords[t][3] == base);
+        const bool after = ml::trackPass(track, t, words(t), 4);
+        CHECK(after == bool(counts[4]) && trackWords[t][3] == base + 7 * counts[4]);
+        if (after) ml::trackRestore(t, ml::TrackAfter);
+        CHECK(trackWords[t][3] == base);
+        if (before) ml::trackRestore(t, ml::TrackBefore);
+        CHECK(trackWords[t][3] == 100 && slots[t] == -1 && ml::depth == 0);
+        CHECK(stock_audio_is(t, modes[visible]));
+    }
+    // Change only the live controls between notes, like a parameter lock.
+    // The visible slot moves from track to voice to buffer without a publish.
+    CHECK(ml::set(t, 0, modes[1]));
+    CHECK(ml::set(t, 1, modes[0]));
+    CHECK(ml::set(t, 2, modes[0]));
+    publish();
+    const u32 calls = stock_evaluations;
+    ml::loadStock(t, modes[3]);
+    CHECK(ml::voicePass0(voice(), t, words(t)) && trackWords[t][3] == 107);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls);
+    trackWords[t][ml::first_word + 2] = 0;
+    CHECK(ml::voicePass0(voice(), t, words(t)) && trackWords[t][3] == 114);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 1);
+    buffer = 1000;
+    ml::loadStock(t, modes[2]);
+    CHECK(!ml::voicePass0(voice(), t, words(t)) && buffer == 1000);
+    CHECK(ml::voicePass1(voice(), t, words(t)) && buffer == 1100);
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 2 && trackWords[t][3] == 100);
+    // A stock type outside the known routing table must still reach stock.
+    types[t] = 99;
+    CHECK(!ml::voicePass0(voice(), t, words(t)));
+    CHECK(ml::voicePass1(voice(), t, words(t)));
+    ml::voiceRestore(t);
+    CHECK(stock_evaluations == calls + 4 && trackWords[t][3] == 100 && ml::depth == 0);
     return 0;
 }
 
@@ -325,35 +413,37 @@ int main() {
     blocks();
     CHECK(ml::audio(2, 1).words[1] == 20);
 
-    const u32 calls_before = evaluations;
+    const u32 calls_before = evaluations, flags = flagLookups, saves = slotLookups;
     // Audio: a voice on track 3 with stock's LFO on, adding 5 to word 3. Two
     // copies add 10 and 20 to the same word; the third ducks the buffer.
     stockOn[2] = true;
     types[2] = 1;
     stock_lfo_words(2, 3, 5, 0);
     trackWords[2][3] = 100;
-    ml::voicePass0(voice(), 2, words(2));
+    CHECK(ml::voicePass0(voice(), 2, words(2)) == 1);
     CHECK(trackWords[2][3] == 135 && buffer == 1500);
+    CHECK(ml::depth == 1); // both background writes share the first original
     // The swap put stock's own type and LFO words back.
     CHECK(types[2] == 1 && trackWords[2][24] == 3 && trackWords[2][25] == 5 && trackWords[2][26] == 0);
     // Stock's slot is stock's LFO's: index 3 with the copies' sum as its original.
     CHECK(slots[2] == 3 && originals[2] == 130);
     // Only stock's LFO reports telemetry; every copy kept its own state.
     CHECK(telemetry_calls == 1 && stock_evaluations == 1 && *reinterpret_cast<u32*>(voice_state) == 1);
-    // Pass 1: nothing is on pass 1, but the voice still needs its restore.
-    CHECK(ml::voicePass1(voice(), 2, words(2)) == 1);
+    // The nonzero result skips pass 1 and still requests a restore.
     ml::voiceRestore(2);
     CHECK(trackWords[2][3] == 100 && restores == 1 && slots[2] == -1);
 
-    // Three matching copies plus two calls for stock. No pass-1 copy calls.
-    CHECK(evaluations - calls_before == 5);
+    // Three matching copies plus a single stock evaluation.
+    CHECK(evaluations - calls_before == 4);
+    CHECK(flagLookups == flags + 1 && slotLookups == saves + 1);
 
     // Stock's LFO off: copies still run, and stock's restore does not.
     stockOn[2] = false;
     const u32 stock_runs = stock_evaluations;
-    ml::voicePass0(voice(), 2, words(2));
+    CHECK(ml::voicePass0(voice(), 2, words(2)) == 1);
     CHECK(trackWords[2][3] == 130 && stock_evaluations == stock_runs);
-    CHECK(ml::voicePass1(voice(), 2, words(2)) == 1);
+    CHECK(flagLookups == flags + 1 && slotLookups == saves + 1);
+    CHECK(!stockOn[2] && ml::depth == 1); // cached addresses, live enable flag
     ml::voiceRestore(2);
     CHECK(trackWords[2][3] == 100 && restores == 1);
     // A voice whose restore never ran is put back before the next voice.
@@ -371,6 +461,13 @@ int main() {
     const Address tracks = reinterpret_cast<Address>(track_state);
     trackWords[2][4] = 7;
     CHECK(ml::trackPass(tracks, 2, words(2), 2) == 1 && trackWords[2][3] == 110 && trackWords[2][4] == 7);
+    // A live engine change can suppress or enable the late filter pass
+    // without changing any slot. The rejected pass must not borrow controls.
+    useLateFilter = false;
+    const u32 priorCalls = evaluations;
+    CHECK(!ml::trackPass(tracks, 2, words(2), 4) && evaluations == priorCalls);
+    CHECK(trackWords[2][3] == 110 && trackWords[2][4] == 7);
+    useLateFilter = true;
     CHECK(ml::trackPass(tracks, 2, words(2), 4) == 1 && trackWords[2][4] == 27);
     ml::trackRestore(2, ml::TrackAfter);
     CHECK(trackWords[2][4] == 7 && trackWords[2][3] == 110 && restores == 1);
@@ -387,7 +484,9 @@ int main() {
 
     // A note start resets stock's state, then each copy's own state.
     reset_count = 0;
+    const u32 beforeReset = flagLookups;
     ml::reset(voice(), 2, words(2));
+    CHECK(flagLookups == beforeReset); // stable addresses survive note starts
     CHECK(reset_count == 4 && reset_states[0] == voice());
     for (u32 i = 1; i < 4; ++i) CHECK(reset_states[i] != voice() && reset_states[i] != reset_states[i - 1]);
     CHECK(types[2] == 1 && trackWords[2][24] == 4);
@@ -703,5 +802,20 @@ int main() {
     ml::clear();
     publish();
     CHECK(!ml::any() && !ml::hasCopies(9));
+    // An Aux track with all slots muted must still wake for a pending edit.
+    CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9));
+    CHECK(ml::set(9, 1, lfo(0, 1, 13, 0)));
+    ml::tick();
+    CHECK(ml::pendingEdit(9) && !ml::hasCopies(9));
+    ml::auxPass(9, &phase[9], trackWords[9]);
+    CHECK(!ml::pendingEdit(9) && ml::hasCopies(9) && trackWords[9][1] == 113);
+    ml::auxRestore(9);
+    CHECK(trackWords[9][1] == 100);
+    CHECK(ml::set(9, 1, ml::Settings{}));
+    ml::tick();
+    CHECK(ml::pendingEdit(9) && ml::hasCopies(9));
+    ml::auxPass(9, &phase[9], trackWords[9]);
+    CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9) && trackWords[9][1] == 100);
+    if (const int failure = passCombinations()) return failure;
     return cutoffEdges();
 }

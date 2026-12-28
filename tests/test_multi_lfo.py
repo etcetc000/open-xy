@@ -202,13 +202,26 @@ class MultiLfo(unittest.TestCase):
 
     def test_muted_tracks_skip_the_hook_frame_but_pending_edits_wake_pass_two(self):
         source = (PLATFORM / 'multi_lfo_hooks.s').read_text(encoding='utf-8')
+        gate_body = source.split('.macro VOICE_GATE', 1)[1].split('.endm', 1)[0]
+        self.assertIn('R0 = B[P0 + 12] (Z);', gate_body)
+        copies = source.split('.macro VOICE_COPIES', 1)[1].split('.endm', 1)[0]
+        enabled, muted = copies.split('1:\n', 1)
+        self.assertIn('R0 = B[P1] (Z);\n    CC = R0 == 0;\n    IF CC JUMP 1f;', enabled)
+        self.assertIn('LINK 12;', enabled)
+        self.assertNotIn('HOOK_SAVE', enabled)
+        self.assertIn(r'CALL sdk_multi_lfo_voice\pass;', enabled)
+        self.assertIn('UNLINK;\n    \\result = R0;\n    JUMP 2f;', enabled)
+        self.assertIn('HOOK_SAVE', muted)
+        self.assertIn(r'CALL sdk_multi_lfo_voice\pass;', muted)
+        self.assertIn('HOOK_RESULT_R3 R0', muted)
+        self.assertIn('HOOK_RESTORE', muted)
         for name, _ in AUDIO_SITES.values():
             if '_pass' not in name:
                 continue
             with self.subTest(name=name):
                 body = source.split(name + ':\n', 1)[1].split('.size', 1)[0]
                 track = '_loop_' in name
-                fast, _ = body.split('TRACK_PASS' if track else 'HOOK_SAVE', 1)
+                fast, active = body.split('TRACK_PASS' if track else 'VOICE_COPIES', 1)
                 gate = fast.strip().splitlines()[0]
                 self.assertIn('TRACK_GATE' if track else 'VOICE_GATE', gate)
                 if track:
@@ -217,6 +230,10 @@ class MultiLfo(unittest.TestCase):
                 else:
                     voice = 'R6' if '_a_pass' in name else 'R5'
                     self.assertIn(f'SINGLE_VOICE {voice}, {name[-1]}', fast)
+                    result = 'R3' if name.endswith('pass1') else ('R7' if '_a_' in name else 'R4')
+                    self.assertEqual(active.strip().splitlines()[0], f'{voice}, {name[-1]}, {result}')
+                    self.assertEqual('SKIP 4' in active, name.endswith('a_pass0'))
+                    self.assertEqual('SKIP 2' in active, name.endswith('a_pass1'))
                     if name.endswith('a_pass0'):
                         self.assertIn('SKIP 4', fast)
                 if name.endswith('pass3'):

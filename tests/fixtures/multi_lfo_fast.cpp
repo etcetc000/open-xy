@@ -24,10 +24,16 @@ Address host_stock_address(Address a) {
 // Independent arithmetic for the stock helpers: use the sign-extended top
 // byte of the product and its next bit. Cover every possible 24-bit input.
 static int check_routes() {
+    for (u32 engine = 0; engine < 64; ++engine) {
+        for (u32 filter = 0; filter <= 19; ++filter) {
+            CHECK(ml::stock_lfo::lateFilter(engine, filter) ==
+                  (engine == 3 || engine == 4 || filter == 18));
+        }
+    }
     ml::Settings s = {};
     for (u32 type : {0u, 6u}) {
         s.type = type;
-        CHECK(ml::possiblePasses(s) == 0x1010);
+        CHECK(ml::possiblePasses(s.type, s.words) == 0x1010);
     }
     for (u32 type : {1u, 2u}) {
         s.type = type;
@@ -38,9 +44,9 @@ static int check_routes() {
             const u32 base = r >= 3 ? 0x10 : (x & 0x800000) ? 0x100 : 1;
             const u32 expected = 0x1000 | base | (r == 2 ? 0x10000 : 0);
             s.words[3] = s.words[7] = 0;
-            CHECK(ml::possiblePasses(s) == expected);
+            CHECK(ml::possiblePasses(s.type, s.words) == expected);
             s.words[type == 2 ? 7 : 3] = 0x60000000;
-            CHECK(ml::possiblePasses(s) == (expected | (r == 0 ? 0x100u : 0u)));
+            CHECK(ml::possiblePasses(s.type, s.words) == (expected | (r == 0 ? 0x100u : 0u)));
         }
     }
     s.type = 3;
@@ -52,7 +58,7 @@ static int check_routes() {
         u32 expected = 0x1000 | (r >= 3 ? 0x10 : a == 2 ? 1 : 0x100);
         if (r == 0 && c == 3) expected |= 0x100;
         if (r == 2) expected |= 0x10000;
-        CHECK(ml::possiblePasses(s) == expected);
+        CHECK(ml::possiblePasses(s.type, s.words) == expected);
     }
     return 0;
 }
