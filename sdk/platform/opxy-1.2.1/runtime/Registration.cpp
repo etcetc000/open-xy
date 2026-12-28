@@ -4,6 +4,17 @@
 // Stock state is single-threaded on these paths. Stock calls may allocate, log
 // or fail without rolling back, so each result is checked again afterwards.
 #include "Registration.hpp"
+#include <opxy/detail/abi/Companion.hpp>
+
+// The native link treats writable definitions in different units as distinct.
+// Keep one owner here so either client can also be built on its own.
+/// @param channel Zero-based channel number.
+/// @param protocol Nonzero identifier shared by both clients.
+/// @return Board-local storage or null when unavailable.
+extern "C" opxy::u32* opxy_companion_words(opxy::u32 channel, opxy::u32 protocol) {
+    static opxy::detail::CompanionSlot slots[3]{};
+    return channel < 3 ? opxy::detail::bindCompanion(slots[channel], protocol) : nullptr;
+}
 
 namespace opxy { namespace platform { namespace registry {
 namespace {
