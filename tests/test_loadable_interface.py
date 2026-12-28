@@ -94,6 +94,16 @@ class LowestVersion(unittest.TestCase):
                 first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] == entry['exports'])
                 self.assertEqual(minor_of(packed(synthetic_file(part))), first)
 
+    def test_companion_state_requires_a_base_with_the_mailbox(self):
+        ordinal = xymod.EXPORT_NAMES.index('_opxy_companion_words')
+        first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] > ordinal)
+        part = synthetic_part(imports=[ordinal], fixups=[])
+        for kind in ('synth', 'extension'):
+            data = whole(kind, part)
+            self.assertEqual(minor_of(data), first)
+            self.assertEqual(refusal(data, first - 1), 7)
+            self.assertEqual(refusal(data, first), 0)
+
     def test_a_new_export_needs_the_version_that_added_it_in_every_part(self):
         new = synthetic_part(imports=[0, NEW_EXPORT], fixups=[])
         veneer = [*EXPORTS, 0x8d0e0000]
