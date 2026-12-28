@@ -749,6 +749,7 @@ class CatalogPackaging(unittest.TestCase):
         entries = [dict(PUBLISHED, id=f'synth{i}') for i in range(40)] + [
             dict(PUBLISHED, id='draft_synth', status='draft'),
             dict(PUBLISHED, id='retired_synth', status='retired'),
+            dict(PUBLISHED, id='aux_one', kind='controller'),  # packed as the synth it is built as
         ]
         listed = [dict(PUBLISHED, id='ext_one', kind='extension'),
                   dict(PUBLISHED, id='ext_old', kind='extension', status='retired')]
@@ -781,12 +782,12 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'out'), '--overwrite'])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'ext_one'])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'aux_one', 'ext_one'])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
                 self.assertEqual({e['updated'] for e in captured['entries'].values()}, {'2026-03-04'})
                 self.assertTrue(captured['overwrite'])
                 self.assertEqual(captured['preview_cxx'], 'clang++')  # each package with its browser preview file
-                self.assertIn('PASS: packaged 41 modules (format 4, interface 1.2)', out.getvalue())
+                self.assertIn('PASS: packaged 42 modules (format 4, interface 1.2)', out.getvalue())
 
                 # Filtering with --id selects only the named published machines; any other name fails.
                 out = io.StringIO()
@@ -807,9 +808,9 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'skip')])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'ext_one'])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'aux_one', 'ext_one'])
                 self.assertIn('SKIPPED: synth7: cannot be loadable: a track stage\n', out.getvalue())
-                self.assertIn('PASS: packaged 40 modules', out.getvalue())
+                self.assertIn('PASS: packaged 41 modules', out.getvalue())
 
                 # So is one that only its link shows the export table can't serve.
                 unlinkable['synth8'] = 'cannot be loadable: it calls sdk_other'
