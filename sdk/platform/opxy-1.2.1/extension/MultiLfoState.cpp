@@ -1,4 +1,5 @@
-/// @file Four LFOs on the GUI and audio roles, linked only with multi_lfo.
+/// @file
+/// Four LFOs on the GUI and audio roles, linked only with multi_lfo.
 #include "../runtime/Barrier.hpp"
 #include "MultiLfo.hpp"
 
@@ -8,82 +9,137 @@ namespace multi_lfo {
 // Audio role only. The assembly gates read one row per stock track.
 // Only the receiver advances
 // produced. Only the renderer changes active and consumed at block start.
+/// Per-track audio state shared by the message receiver and assembly gates.
 struct alignas(16) AudioGate {
+    /// Mask of copies enabled for the current audio block.
     u32 active;
+    /// Number of complete updates published by the receiver.
     volatile u32 produced;
+    /// Number of updates adopted by the renderer.
     volatile u32 consumed;
+    /// Mask of eligible copies for each pass, four bits per pass.
     u32 routes; // one bit per copy in each pass's nibble
 };
 static_assert(sizeof(AudioGate) == 16 && __builtin_offsetof(AudioGate, produced) == 4 &&
                   __builtin_offsetof(AudioGate, consumed) == 8,
               "multi_lfo_hooks.s gate layout");
+/// @return Gate array shared by the assembly entry points and the renderer.
 AudioGate gates[tracks] __asm__("sdk_multi_lfo_gates");
 
 namespace {
 // GUI role.
+/// Background settings for each track on the GUI processor.
 Settings slots_gui[tracks][copies];
 // The LFO stock's storage holds, and the LFO each slot holds.
+/// Logical LFO number occupying the stock page on each track.
 unsigned char visible[tracks];
+/// Initial logical numbers assigned to the three background copies.
 const unsigned char kHolders[copies] = {1, 2, 3};
+/// Logical LFO numbers currently held in the background.
 unsigned char holders[tracks][copies] = {
     {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3},
     {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3},
 };
 // One set per bank of eight. No 64-bit shifts or helper calls on the DSP.
+/// Bit set of copy indices across instrument and Aux tracks.
 struct Slots {
+    /// One 24-bit mask per group of eight tracks.
     u32 bank[2];
+    /// Mark a copy for publication.
+    /// @param t Track number.
+    /// @param c Background copy index.
     void mark(u32 t, u32 c)
     {
         bank[t / 8] |= 1u << ((t % 8) * copies + c);
     }
+    /// @param i Flat copy index.
+    /// @return Whether the copy is marked.
     bool has(u32 i) const
     {
         return bank[i / 24] & (1u << (i % 24));
     }
+    /// @return Whether either bank contains a marked copy.
     bool any() const
     {
         return bank[0] || bank[1];
     }
+    /// Clear a published copy.
+    /// @param i Flat copy index.
     void remove(u32 i)
     {
         bank[i / 24] &= ~(1u << (i % 24));
     }
 };
+/// Pending GUI edits for the next tick.
 Slots dirty;
+/// Most recent outgoing transaction identifier.
 u32 sequence;
 // Both roles start with zero copies. Once a slot has carried settings, keep
 // retrying it even after a mute or project clear: the last edit can be lost.
 // Never-used slots need no idle traffic. Each slot still gets its turn within
 // tracks * copies * kRefreshTicks idle ticks.
+/// Copies that have been used and need periodic retransmission.
 Slots refresh_mask;
+/// Idle ticks between retry opportunities.
 const u32 kRefreshTicks = 4;
-u32 idle_ticks, refresh_next;
+/// Ticks since the previous idle retry.
+u32 idle_ticks;
+/// Flat copy index for the next idle refresh.
+u32 refresh_next;
 // The last load's section. Stock loads every project into one buffer, so a
 // load is told apart by its count, not by the project's address.
+/// Bounded project section buffer for the current and previous formats.
 unsigned char loaded_bytes[save_bytes > v1_bytes ? save_bytes : v1_bytes];
-u32 loaded_count, loaded_version;
+/// Number of companion bytes received.
+u32 loaded_count;
+/// Companion version supplied at the end of a load.
+u32 loaded_version;
+/// True between the first and last project load callbacks.
 bool loading;
-u32 loads, adopted;
+/// Number of completed project loads.
+u32 loads;
+/// Last load adopted by the GUI thread.
+u32 adopted;
 
 // Audio role: the copies the render runs, and each track's pending changes.
 // The B3 receiver (the audio role's message task) adds them, the render takes
 // them: one writer and one reader per ring.
+/// Settings in use by the audio block.
 Settings copies_audio[tracks][copies];
 // Receiver only. The last successful enqueue is also the eventual value
 // after the FIFO drains. Never inspect the renderer's live copy here.
+/// Latest accepted updates used by the receiver to suppress duplicate messages.
 Settings queued[tracks][copies];
+/// Maximum queued updates for one track.
 const u32 kPending = 8;
+/// Single producer and single consumer queue per track.
 Change pending[tracks][kPending];
 // The transaction being received.
+/// Transaction under construction in the message receiver.
 Change staged;
-u32 staged_track, staged_sequence, staged_mask, staged_full;
+/// Destination track for the incoming transaction.
+u32 staged_track;
+/// Identifier for the pending commit.
+u32 staged_sequence;
+/// Fields already received.
+u32 staged_mask;
+/// All fields required for this transaction.
+u32 staged_full;
+/// True while accepting fields for a transaction.
 bool staging;
 
+/// Empty settings for invalid requests and cleared copies.
 const Settings kOff = {};
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @return Whether both indices are valid.
 bool inRange(u32 track, u32 slot)
 {
     return track < tracks && slot < copies;
 }
+/// @param a First snapshot.
+/// @param b Second snapshot.
+/// @return Whether every stored field agrees.
 bool same(const Settings& a, const Settings& b)
 {
     if (a.on != b.on || a.type != b.type) {
@@ -96,11 +152,17 @@ bool same(const Settings& a, const Settings& b)
     }
     return true;
 }
+/// @param p Start of a little-endian control word.
+/// @return Unsigned control bits.
 u32 readWord(const unsigned char* p)
 {
     return static_cast<u32>(p[0]) | static_cast<u32>(p[1]) << 8 | static_cast<u32>(p[2]) << 16 |
            static_cast<u32>(p[3]) << 24;
 }
+/// Decode one saved slot.
+/// @param p Start of the stored enable flag.
+/// @param[out] s Decoded settings.
+/// @return First byte after the snapshot.
 const unsigned char* readSettings(const unsigned char* p, Settings& s)
 {
     s.on = p[0] ? 1 : 0;
@@ -110,10 +172,13 @@ const unsigned char* readSettings(const unsigned char* p, Settings& s)
     }
     return p + 2 + sizeof(i32) * words;
 }
+/// @param s Settings to send.
+/// @return Packed enable bit and oscillator type.
 u32 flags(const Settings& s)
 {
     return (s.on ? 1u : 0u) | s.type << 1;
 }
+/// @return Next transaction identifier within the audio message field.
 u32 nextSequence()
 {
     return sequence = (sequence + 1) & 0x1fffffu;
@@ -121,6 +186,11 @@ u32 nextSequence()
 // Edits send all words immediately. For retries, keep a single transaction
 // open across quiet ticks. Any edit or swap starts a new transaction, so
 // the receiver discards the unfinished one and never applies a partial copy.
+/// Publish a whole copy or one contiguous part of an idle retry.
+/// @param track Destination track.
+/// @param slot Copy to send.
+/// @param first First control to include.
+/// @param end Exclusive upper control index.
 void publish(u32 track, u32 slot, u32 first = 0, u32 end = words)
 {
     const Settings& s = slots_gui[track][slot];
@@ -139,6 +209,11 @@ void publish(u32 track, u32 slot, u32 first = 0, u32 end = words)
         send(message_commit, static_cast<i32>(sequence));
     }
 }
+/// Send both halves of a page swap in one transaction.
+/// @param track Destination track.
+/// @param slot Copy exchanging places with the stock page.
+/// @param next Settings leaving the page.
+/// @param stock Settings arriving on the page.
 void publishSwap(u32 track, u32 slot, const Settings& next, const Settings& stock)
 {
     refresh_mask.mark(track, slot);
@@ -154,10 +229,14 @@ void publishSwap(u32 track, u32 slot, const Settings& next, const Settings& stoc
     }
     send(swap_commit, static_cast<i32>(n));
 }
+/// @param s Background snapshot.
+/// @return Whether the snapshot matches an unused slot.
 bool pristine(const Settings& s)
 {
     return same(s, kOff);
 }
+/// Clear the copies and restore the original logical order.
+/// @param t Track number.
 void resetTrack(u32 t)
 {
     for (u32 c = 0; c < copies; ++c) {
@@ -167,6 +246,8 @@ void resetTrack(u32 t)
     visible[t] = 0;
 }
 // A version-2 track: the LFO shown and the three slots' LFOs, each once.
+/// @param p Start of one track in the companion.
+/// @return Whether each logical LFO occurs exactly once.
 bool validOrder(const unsigned char* p)
 {
     if (p[0] >= lfos) {
@@ -184,24 +265,38 @@ bool validOrder(const unsigned char* p)
 }
 } // namespace
 
+/// @param type Stock oscillator number.
+/// @return Whether the instrument oscillator is supported.
 bool validType(u32 type)
 {
     return type == 0 || type == 1 || type == 2 || type == 3 || type == 6;
 }
 
+/// @param track Track number.
+/// @return Logical number of the visible LFO, starting at zero.
 u32 shown(u32 track)
 {
     return track < tracks ? visible[track] : 0;
 }
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @return Logical number assigned to the copy.
 u32 holder(u32 track, u32 slot)
 {
     return inRange(track, slot) ? holders[track][slot] : 0;
 }
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @return GUI settings, or an empty snapshot for invalid indices.
 const Settings& get(u32 track, u32 slot)
 {
     return inRange(track, slot) ? slots_gui[track][slot] : kOff;
 }
 
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @param settings New background controls.
+/// @return Whether the settings and indices are valid.
 bool set(u32 track, u32 slot, const Settings& settings)
 {
     if (!inRange(track, slot) || !validType(settings.type)) {
@@ -218,6 +313,9 @@ bool set(u32 track, u32 slot, const Settings& settings)
     return true;
 }
 
+/// @param track Track number.
+/// @param lfo Logical number to load into the stock page.
+/// @return Whether the requested oscillator is now visible.
 bool show(u32 track, u32 lfo)
 {
     if (track >= tracks || lfo >= lfos) {
@@ -261,6 +359,7 @@ bool show(u32 track, u32 lfo)
     return true;
 }
 
+/// Reset every slot and schedule the changes for publication.
 void clear()
 {
     for (u32 t = 0; t < tracks; ++t) {
@@ -271,11 +370,13 @@ void clear()
     dirty = refresh_mask;
 }
 
+/// Begin collecting the next project companion section.
 void loadBegin()
 {
     loading = true;
     loaded_count = 0;
 }
+/// @param byte Next byte of the project companion section.
 void loadByte(u32 byte)
 {
     if (!loading) {
@@ -286,6 +387,8 @@ void loadByte(u32 byte)
     }
     ++loaded_count;
 }
+/// @param version Format number, or zero for a missing section.
+/// @param loaded Whether stock completed the project load.
 void loadEnd(u32 version, bool loaded)
 {
     if (!loading) {
@@ -303,6 +406,7 @@ void loadEnd(u32 version, bool loaded)
     ++loads;
 }
 
+/// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
 {
     if (adopted != loads) {
@@ -367,11 +471,13 @@ void tick()
     refresh_next = (refresh_next + 1) % (tracks * copies);
 }
 
+/// @return True for a linked Four LFOs implementation.
 bool enabled()
 {
     return true;
 }
 
+/// @return Whether the project needs a companion section for its LFOs.
 bool any()
 {
     for (u32 t = 0; t < tracks; ++t) {
@@ -387,6 +493,7 @@ bool any()
     return false;
 }
 
+/// @param[out] out Destination buffer with room for save_bytes bytes.
 void save(unsigned char* out)
 {
     for (u32 t = 0; t < tracks; ++t) {
@@ -406,6 +513,9 @@ void save(unsigned char* out)
     }
 }
 
+/// @param id Virtual parameter number.
+/// @param value Encoded field.
+/// @return Whether this receiver owns the message.
 bool receive(u32 id, i32 value)
 {
     if (id < message_begin || id > swap_commit) {
@@ -469,6 +579,9 @@ bool receive(u32 id, i32 value)
     return true;
 }
 
+/// @param track Track number.
+/// @param[out] out Complete change on success.
+/// @return Whether the renderer consumed a pending update.
 bool take(u32 track, Change& out)
 {
     if (track >= tracks) {
@@ -489,14 +602,21 @@ bool take(u32 track, Change& out)
     return true;
 }
 
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @return Settings used by the renderer for this block.
 const Settings& audio(u32 track, u32 slot)
 {
     return inRange(track, slot) ? copies_audio[track][slot] : kOff;
 }
+/// @param track Track number.
+/// @return Whether any background oscillator is active.
 bool hasCopies(u32 track)
 {
     return track < tracks && gates[track].active != 0;
 }
+/// @param track Track number.
+/// @return Packed per-pass masks for the renderer.
 u32& routes(u32 track)
 {
     return gates[track].routes;

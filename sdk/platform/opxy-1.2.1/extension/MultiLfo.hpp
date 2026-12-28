@@ -24,8 +24,13 @@ const u32 first_word = 24;
 // Stock's LFO state, per voice and per track.
 const u32 state_bytes = 0x7c;
 
+/// One LFO snapshot in stock control units.
 struct Settings {
-    u32 on, type;
+    /// Enable flag.
+    u32 on;
+    /// Stock oscillator type.
+    u32 type;
+    /// Eight instrument controls. Aux uses only the first four.
     i32 words[8];
 };
 // Stock's LFO types: 0 tremolo, 1 value, 2 random, 3 element, 6 duck.
@@ -96,10 +101,15 @@ void loadStock(u32 track, const Settings& settings);
 // Audio role: a B3 message; true when it was one of ours. A complete
 // transaction becomes a pending change of its track.
 bool receive(u32 id, i32 value);
+/// Complete update ready for the start of a track block.
 struct Change {
+    /// True when the two oscillators must also exchange phase.
     bool swap;
+    /// Background copy index on the receiving track.
     u32 slot;
-    Settings next;  // the slot's next settings
+    /// Settings the background copy will use.
+    Settings next; // the slot's next settings
+    /// Incoming visible settings for a page swap.
     Settings stock; // a swap: stock's next settings
 };
 // The render takes its track's oldest pending change, which sets the slot's

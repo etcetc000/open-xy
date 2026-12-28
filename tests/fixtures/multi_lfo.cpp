@@ -22,6 +22,8 @@ bool stockOn[16];
 // A per-sample buffer that LFOs scale in place (buf *= 1 + lfo / 100).
 i32 buffer = 1000;
 u32 evaluations, stock_evaluations, restores, telemetry_calls, resets;
+u32 displayed_index;
+i32 displayed_delta;
 Address reset_states[8];
 u32 reset_count;
 u32 messages;
@@ -42,20 +44,29 @@ alignas(4) unsigned char track_state[ml::state_bytes];
 // Stock's evaluator, in miniature: type 1 (value) adds word 25 to the word that word 24
 // names (a word destination, through the one save slot); type 6 (duck) scales
 // the buffer by word 25 percent. Pass 0 for voices, 2 for tracks; 3 any.
+// The cutoff probe supplies edges in block units. Its phase advances only
+// when the voice actually runs, so missed passes shift the next edge.
+constexpr i32 kSquareProbe = 0x534751;
+constexpr i32 kFilterVoice = 0x60000000;
+constexpr i32 kFilterTrack = 0x78000000;
 u32 evaluate_double(Address state, u32 track, Address words, u32 pass) {
     ++evaluations;
     i32* w = reinterpret_cast<i32*>(words);
     u32& runs = *reinterpret_cast<u32*>(state);
-    const u32 own_pass = w[ml::first_word + 2];
+    const bool square = w[ml::first_word + 7] == kSquareProbe;
+    const u32 own_pass = square ? (w[ml::first_word + 2] == kFilterVoice ? 0 : 2)
+                                : w[ml::first_word + 2];
     if (pass != own_pass && pass != 3) return 0;
     ++runs;
     // Stock calls its telemetry from inside the evaluator: the SDK hooks that call.
-    ml::telemetry(track, 0, static_cast<i32>(runs), w[ml::first_word + 1]);
+    const i32 sign = square && ((runs - 1) / w[ml::first_word + 4]) % 2 ? -1 : 1;
+    const i32 delta = sign * w[ml::first_word + 1];
+    ml::telemetry(track, w[ml::first_word], static_cast<i32>(runs), delta);
     if (types[track] == 1) {
         const i32 index = w[ml::first_word];
         slots[track] = index;
         originals[track] = w[index];
-        w[index] += w[ml::first_word + 1];
+        w[index] += delta;
     } else if (types[track] == 6) {
         buffer += buffer * w[ml::first_word + 1] / 100;
     }
@@ -97,6 +108,7 @@ void evaluateAux(u32* phase, u32 track, i32* params) {
 }
 // The double stores its requested pass directly in word 2.
 u32 passBits(const Settings& s) {
+    if (s.words[7] == kSquareProbe) return possiblePasses(s);
     const u32 pass = static_cast<u32>(s.words[2]);
     return 0x1000u | (pass < 5 ? 1u << (pass * 4) : 0u);
 }
@@ -115,7 +127,11 @@ void restore(u32 track) {
     if (slots[track] >= 0) trackWords[track][slots[track]] = originals[track];
     slots[track] = -1;
 }
-void telemetry(u32, u32, i32, i32) { ++telemetry_calls; }
+void telemetry(u32, u32 index, i32, i32 delta) {
+    ++telemetry_calls;
+    displayed_index = index;
+    displayed_delta = delta;
+}
 bool on(u32 track) { return stockOn[track]; }
 unsigned char& onFlag(u32 track) { return *reinterpret_cast<unsigned char*>(&stockOn[track]); }
 u32& type(u32 track) { return types[track]; }
@@ -162,6 +178,59 @@ bool stock_audio_is(u32 track, const ml::Settings& s) {
         if (trackWords[track][ml::first_word + i] != s.words[i]) return false;
     return true;
 }
+}
+
+// Compare each note against its own block clock, including notes struck
+// half a cycle apart. The synth and the oscillator itself are test doubles.
+static int cutoffEdges() {
+    constexpr u32 t = 1;
+    alignas(4) static u32 voices[4][ml::state_bytes / 4];
+    alignas(4) static u32 shared[ml::state_bytes / 4];
+    const Address track = reinterpret_cast<Address>(shared);
+    const i32 rates[] = {1, 2, 7, 31, 127};
+    stock_first = true;
+    for (i32 half : rates) for (int perTrack = 0; perTrack < 2; ++perTrack) {
+        ml::clear();
+        publish();
+        ml::loadStock(t, lfo(1, 3, 5, 0));
+        ml::Settings square = lfo(1, 16, 30, perTrack ? kFilterTrack : kFilterVoice);
+        square.words[4] = half;
+        square.words[7] = kSquareProbe;
+        CHECK(ml::set(t, 0, lfo(1, 5, 7, 0)));
+        CHECK(ml::set(t, 1, square)); // LFO 3
+        CHECK(ml::set(t, 2, lfo(1, 6, 8, 0)));
+        publish();
+        ml::reset(track, t, words(t));
+        trackWords[t][16] = 100;
+        const int starts[] = {0, half, half + 1, 2 * half + 3};
+        for (int block = 0; block < 8 * half + 9; ++block) {
+            if (block % 7 == 3) CHECK(ml::show(t, ml::shown(t) == 2 ? 0 : 2));
+            ml::tick();
+            const bool before = ml::trackPass(track, t, words(t), 2);
+            CHECK(before == bool(perTrack));
+            for (int key = 0; key < 4; ++key) {
+                const int age = block - starts[key];
+                if (age < 0) continue;
+                const Address note = reinterpret_cast<Address>(voices[key]);
+                if (!age) ml::reset(note, t, words(t));
+                ml::voicePass0(note, t, words(t));
+                CHECK(ml::voicePass1(note, t, words(t)));
+                const int clock = perTrack ? block : age;
+                const i32 expected = clock % (2 * half) < half ? 30 : -30;
+                CHECK(trackWords[t][16] == 100 + expected);
+                // 008 sends one selected destination even when another is moving.
+                const bool selected = ml::shown(t) == 2;
+                CHECK(displayed_index == (selected ? 16u : 3u));
+                CHECK(displayed_delta == (selected ? expected : 5));
+                ml::voiceRestore(t);
+                if (!perTrack) CHECK(trackWords[t][16] == 100);
+            }
+            CHECK(!ml::trackPass(track, t, words(t), 4));
+            if (before) ml::trackRestore(t, ml::TrackBefore);
+            CHECK(ml::depth == 0 && trackWords[t][16] == 100 && slots[t] == -1);
+        }
+    }
+    return 0;
 }
 
 int main() {
@@ -543,5 +612,5 @@ int main() {
     ml::loadEnd(2, true);
     publish();
     CHECK(!ml::shown(15) && !ml::hasCopies(15) && !ml::get(8, 0).on);
-    return 0;
+    return cutoffEdges();
 }

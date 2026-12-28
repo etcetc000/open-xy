@@ -33,7 +33,9 @@ namespace {
 // then resets it as stock resets its own. Voices and tracks are fixed stock
 // objects, so their states keep their addresses. Each remembers the track it
 // last ran for: a swap exchanges the states of that track only.
+/// Fixed capacity for voice and track state addresses.
 const u32 kStates = 64;
+/// One stock oscillator state preserved byte for byte.
 using Copy = unsigned char[state_bytes];
 #if defined(OPXY_MULTI_LFO_FAST) && defined(OPXY_L2_DATA)
 // Keys and ownership stay in ordinary BSS, so stale L2 data is never
@@ -44,17 +46,26 @@ struct alignas(4) Row {
 Row fallback[kStates];
 static_assert(sizeof(fallback) <= l2_loader::data::kLfoBytes, "LFO state exceeds L2 reservation");
 #endif
+/// Background states belonging to one stable stock state address.
 struct Owned {
+    /// Stock voice or track state address, zero for an unused row.
     Address key;
+    /// Track that last rendered or reset the state.
     u32 track;
 #if defined(OPXY_MULTI_LFO_FAST) && defined(OPXY_L2_DATA)
     Copy* state;
 #else
+    /// One oscillator state per background copy.
     alignas(4) Copy state[copies];
 #endif
 };
+/// Fixed table keyed by stock oscillator address.
 Owned owned[kStates];
 
+/// Look up background state for a stock oscillator.
+/// @param stockState Address of the stock oscillator.
+/// @param create Seed all copies from stock on first use.
+/// @return Matching row, or null if absent or full.
 Owned* find(Address stockState, bool create)
 {
     u32 at = static_cast<u32>(static_cast<u32>(stockState >> 2) * 2654435761u) >> 26;
@@ -86,6 +97,7 @@ Owned* find(Address stockState, bool create)
 
 // Same 96 saves, with a 16-bit tag for the track, scope and word.
 // Only written entries below depth are ever read, including on warm boot.
+/// Maximum simultaneous saves across nested instrument passes.
 const u32 kDepth = 96;
 static_assert(instruments == 8 && TrackAfter < 4 && sizeof(unsigned short) == 2,
               "restore tag layout");
@@ -100,19 +112,32 @@ inline unsigned short& tagAt(u32 n)
     return at<unsigned short>(0x11907ec0)[n];
 }
 #else
+/// Original parameter values when fast memory is disabled.
 i32 savedOriginals[kDepth];
+/// Packed parameter indices, render scopes and tracks for the saved values.
 unsigned short tags[kDepth];
+/// @param n Stack index.
+/// @return Original parameter at that index.
 inline i32& originalAt(u32 n)
 {
     return savedOriginals[n];
 }
+/// @param n Stack index.
+/// @return Owner and destination tag at that index.
 inline unsigned short& tagAt(u32 n)
 {
     return tags[n];
 }
 #endif
+/// Number of outstanding parameter restores.
 u32 depth;
 
+/// Save a parameter before the next oscillator modifies it.
+/// @param track Owning track.
+/// @param scope Render scope responsible for restoration.
+/// @param index Destination parameter index.
+/// @param original Value before modulation.
+/// @return False when the bounded stack is full.
 bool saveWord(u32 track, u32 scope, u32 index, i32 original)
 {
     if (depth == kDepth) {
@@ -123,6 +148,9 @@ bool saveWord(u32 track, u32 scope, u32 index, i32 original)
     return true;
 }
 
+/// Undo consecutive writes for a single owner in reverse order.
+/// @param track Owning track.
+/// @param scope Completed render scope.
 void putBack(u32 track, u32 scope)
 {
     const u32 owner = (scope << 3) | track;
@@ -137,22 +165,38 @@ void putBack(u32 track, u32 scope)
 
 // Whether stock's LFO applied in the voice being rendered, and per track
 // before and after its voices: only then does its own restore run.
+/// Whether stock modulation ran for this voice.
 bool stock_voice;
-bool stock_before[instruments], stock_after[instruments];
+/// Stock restore flags for passes before voice rendering.
+bool stock_before[instruments];
+/// Stock restore flags for the pass following voice rendering.
+bool stock_after[instruments];
 // The voice being rendered pushed copies' words.
+/// Whether this voice has outstanding background parameter writes.
 bool copies_voice;
 // Set while a copy runs: its telemetry is not stock's LFO's.
+/// Suppress knob feedback from background oscillators.
 bool running_copy;
 
 // A copy's settings in stock's place (its type in the type table, its words
 // in the track's LFO words) for one call of stock's code, then stock's back.
+/// Temporarily present one background oscillator to the stock evaluator.
 struct Swap {
+    /// Track whose control table is borrowed.
     u32 track;
+    /// Live parameter storage for that track.
     i32* words;
+    /// Visible oscillator type to restore.
     u32 stockType;
+    /// Visible enable flag to restore.
     unsigned char stockOn;
+    /// Visible oscillator controls to restore.
     i32 stockWords[multi_lfo::words];
     // The swap loop fills every word before use. A separate clear costs a pass per voice.
+    /// Install the copy for one evaluation.
+    /// @param t Track number.
+    /// @param trackWords Live parameter table address.
+    /// @param s Background settings.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     Swap(u32 t, Address trackWords, const Settings& s)
         : track(t), words(reinterpret_cast<i32*>(trackWords))
@@ -169,6 +213,7 @@ struct Swap {
             words[first_word + i] = s.words[i];
         }
     }
+    /// Restore the visible oscillator settings.
     ~Swap()
     {
         for (u32 i = 0; i < multi_lfo::words; ++i) {
@@ -182,6 +227,14 @@ struct Swap {
 // Evaluate the copies that can match this pass, then stock's LFO when it is on.
 // Returns whether stock's LFO applied; `pushed` says whether a copy's words
 // went on the stack.
+/// Apply eligible copies followed by the visible oscillator.
+/// @param state Stock oscillator state address.
+/// @param track Instrument track.
+/// @param trackWords Live parameter table address.
+/// @param pass Stock render pass.
+/// @param scope Lifetime of any saved parameters.
+/// @param[out] pushed Whether a copy saved a parameter.
+/// @return Whether the stock oscillator applied.
 bool evaluate(Address state, u32 track, Address trackWords, u32 pass, u32 scope, bool& pushed)
 {
     pushed = false;
@@ -281,10 +334,16 @@ void exchangeStates(u32 track, u32 slot)
 
 // Aux tracks run together before the instrument passes and restore in ascending
 // order. Each needs its own small stack, independent of the 96 instrument saves.
+/// One Aux track with separate phases and a local restore stack.
 struct AuxState {
+    /// Oscillator phase per background copy.
     u32 phase[copies];
+    /// Original values in evaluation order.
     i32 original[copies];
-    unsigned char index[copies], count;
+    /// Saved destination indices.
+    unsigned char index[copies];
+    /// Pending restores on this Aux track.
+    unsigned char count;
 };
 static AuxState aux[tracks - instruments];
 

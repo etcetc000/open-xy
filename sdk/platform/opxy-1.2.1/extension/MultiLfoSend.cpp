@@ -20,8 +20,9 @@ namespace opxy {
 namespace platform {
 namespace multi_lfo {
 namespace {
+/// Stock GUI parameter table for the selected pattern.
 OPXY_STOCK_AT(kGuiWords, 86bd027c);
-}
+} // namespace
 void send(u32 id, i32 value)
 {
     stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(id, value);

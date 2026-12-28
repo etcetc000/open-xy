@@ -12,9 +12,12 @@ namespace stock_lfo {
 namespace {
 // The audio role's track words (58 per track, 0xe8 bytes apart); stock's one
 // LFO save slot per track follows them (8d518ec4, 8d518d36).
+/// Base of the audio parameter table for all tracks.
 OPXY_STOCK_AT(kTrackWords, 84eab39c);
+/// Stock audio oscillator types indexed by track.
 const u32 kTypes = 0x11b01dd8; // u32 per track: the audio role's LFO type
-const u32 kOn = 0x11b01e18;    // byte per track: stock's LFO on
+/// Stock audio enable flags indexed by track.
+const u32 kOn = 0x11b01e18; // byte per track: stock's LFO on
 } // namespace
 void evaluateAux(u32* phase, u32 track, i32* params)
 {
