@@ -8,11 +8,13 @@ import {decode64, interfaceRefusal, readObject, requireThat, sha256} from './cor
 // accepted unlock file (tooling.site_bundle.wrap); the second sealed it under the unlock file's key itself.
 // The fourth carries machine files (loadable packages) in place of objects (tooling.site_bundle.seal_packages): after
 // unlock they are the site's own packages, their bytes held in this page (bundledFile), never fetched. The fifth adds
-// their browser preview files, held the same way (bundledPreview).
+// their browser preview files, held the same way (bundledPreview). The sixth adds, for a machine whose grayscale design has
+// its own display code, that design's own file and preview file (`grayscale`), installed in place of its own in grayscale.
 export const BUNDLE_FORMAT = 'opxy-site-bundle/3';
 export const PACKAGES_FORMAT = 'opxy-site-bundle/4';
 export const PREVIEWS_FORMAT = 'opxy-site-bundle/5';
-const FILE_FORMATS = [PACKAGES_FORMAT, PREVIEWS_FORMAT];
+export const GRAYSCALE_FORMAT = 'opxy-site-bundle/6';
+const FILE_FORMATS = [PACKAGES_FORMAT, PREVIEWS_FORMAT, GRAYSCALE_FORMAT];
 const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT, ...FILE_FORMATS];
 // The key's HKDF info (tooling.site_bundle.KEY_INFO), unchanged since the first format, so a kept key still opens a
 // bundle sealed again with its salt and file.
@@ -421,6 +423,19 @@ function manifestOf(data) {
   throw new Error('Unsupported site bundle');
 }
 
+// The files a payload of packages holds: each package's own and, where it has one, its grayscale design's (`look`), by the
+// key its generated places name them by (tooling.site_bundle.sealed_files).
+const GRAYSCALE_LOOK = 'grayscale';
+const fileKey = e => e.look === undefined ? e.machine : e.machine + '\u0000look ' + e.look;
+const filesOf = packages => packages.flatMap(p => [{machine: p.entry.id, p},
+  ...(p.grayscale ? [{machine: p.entry.id, look: GRAYSCALE_LOOK, p: p.grayscale}] : [])].map(f => ({...f, key: fileKey(f)})));
+// The packages with each of those files as `work(file, key)` gives it.
+const eachFile = (packages, work) => Promise.all(packages.map(async p => {
+  const {grayscale, ...own} = p, machine = p.entry.id;
+  return {...await work(own, fileKey({machine})),
+    ...(grayscale ? {grayscale: await work(grayscale, fileKey({machine, look: GRAYSCALE_LOOK}))} : {})};
+}));
+
 // A package whose file is whole: checked against its entry's SHA-256, its entry given the file's content list and
 // CRC-32 (the sealed entry leaves them out, as they tell of left-out content; tooling.site_bundle.file_fields).
 async function finishedPackage(entry, data) {
@@ -524,32 +539,41 @@ async function openPackages(bundle, payload) {
   check(plainObject(payload) && Object.keys(payload).every(k => ['packages', 'generated'].includes(k)) &&
     Array.isArray(payload.packages) && payload.packages.length === machines.length &&
     (payload.generated === undefined || bundle.listing.unlock.folder !== undefined), 'Unsupported site bundle');
-  const previews = bundle.listing.format === PREVIEWS_FORMAT;
-  const packages = payload.packages.map((p, i) => {
-    const listed = machines[i];
+  const grayscale = bundle.listing.format === GRAYSCALE_FORMAT;
+  const previews = grayscale || bundle.listing.format === PREVIEWS_FORMAT;
+  // One file and its preview file as sealed, `stem` their names before their suffixes.
+  const sealed = (p, stem) => {
     check((keysAre(p, 'bytes,entry') || previews && keysAre(p, 'bytes,entry,preview')) && plainObject(p.entry) &&
-      ['content', 'crc32', 'source', 'origin'].every(k => !own(p.entry, k)) && typeof p.bytes === 'string' &&
-      ['id', 'name', 'kind', 'description', 'title'].every(k => p.entry[k] === listed[k]) && p.entry.file === p.entry.id + '.xymod' &&
-      Number.isSafeInteger(p.entry.bytes) && digest(p.entry.sha256), 'Unsupported site bundle');
+      ['content', 'crc32', 'source', 'origin', 'grayscale'].every(k => !own(p.entry, k)) && typeof p.bytes === 'string' &&
+      p.entry.file === stem + '.xymod' && Number.isSafeInteger(p.entry.bytes) && digest(p.entry.sha256), 'Unsupported site bundle');
     // A preview listing without the file in the bundle would send the page to the site for it: it is dropped.
     const {preview: listing, ...rest} = p.entry, e = p.preview === undefined ? rest : p.entry;
     let data, preview;
     try { data = decode64(p.bytes); if (p.preview !== undefined) preview = decode64(p.preview); } catch { throw new Error('Unsupported site bundle'); }
     check(data.length === e.bytes, 'Unsupported site bundle');
     if (preview !== undefined)
-      check(plainObject(listing) && keysAre(listing, 'bytes,file,sha256') && listing.file === e.id + '.preview.json' &&
+      check(plainObject(listing) && keysAre(listing, 'bytes,file,sha256') && listing.file === stem + '.preview.json' &&
         Number.isSafeInteger(listing.bytes) && listing.bytes === preview.length && digest(listing.sha256), 'Unsupported site bundle');
     return {entry: e, data, ...(preview !== undefined ? {preview} : {})};
+  };
+  const packages = payload.packages.map((p, i) => {
+    const listed = machines[i];
+    check(plainObject(p) && plainObject(p.entry) &&
+      ['id', 'name', 'kind', 'description', 'title'].every(k => p.entry[k] === listed[k]), 'Unsupported site bundle');
+    const {grayscale: design, ...rest} = p, id = p.entry.id;
+    check(design === undefined || grayscale && plainObject(design) && plainObject(design.entry) &&
+      !own(design.entry, 'id') && plainObject(design.entry.memory), 'Unsupported site bundle');
+    return {...sealed(rest, id), ...(design === undefined ? {} : {grayscale: sealed(design, id + '.grayscale')})};
   });
   check(payload.generated === undefined || validPlaces(payload.generated, packages), 'Unsupported site bundle');
   const places = payload.generated?.places ?? [];
-  const holed = new Set(places.filter(e => e.file === undefined).map(e => e.machine));
-  const shown = new Set(places.filter(e => e.file !== undefined).map(e => e.machine));
-  return {packages: await Promise.all(packages.map(async p => {
-      const whole = holed.has(p.entry.id) ? p : await finishedPackage(p.entry, p.data);
-      return p.preview === undefined || shown.has(p.entry.id) ? {...whole, ...(p.preview ? {preview: p.preview} : {})} :
+  const holed = new Set(places.filter(e => e.file === undefined).map(fileKey));
+  const shown = new Set(places.filter(e => e.file !== undefined).map(fileKey));
+  return {packages: await eachFile(packages, async (p, key) => {
+      const whole = holed.has(key) ? p : await finishedPackage(p.entry, p.data);
+      return p.preview === undefined || shown.has(key) ? {...whole, ...(p.preview ? {preview: p.preview} : {})} :
         {...whole, preview: await finishedPreview(p.entry, p.preview)};
-    })),
+    }),
     ...(payload.generated === undefined ? {} : {generated: payload.generated})};
 }
 
@@ -565,23 +589,24 @@ function splicePackages(kit, payload) {
   check(index.packages.every(p => !ids.has(p.id)), 'A bundle machine is already one of this site\'s loadable synths.');
   check(payload.packages.every(p => Array.isArray(p.entry.content)), 'Unsupported site bundle');
   // A preview listed is marked as the bundle's (core.packageMachine): the builder takes it from here, never the site.
-  const entries = payload.packages.map(p => p.entry.preview ? {...p.entry, preview: {...p.entry.preview, bundled: true}} : p.entry);
+  const entryOf = p => p.entry.preview ? {...p.entry, preview: {...p.entry.preview, bundled: true}} : p.entry;
+  const entries = payload.packages.map(p => p.grayscale ? {...entryOf(p), grayscale: entryOf(p.grayscale)} : entryOf(p));
   return {...kit, packages: {...index, packages: [...index.packages, ...entries]}};
 }
 
 // The bytes of a site package an unlocked bundle holds (its file, by ID and SHA-256), else null: where the builder
-// takes a package's bytes before fetching packages/<file>.
+// takes a package's bytes before fetching packages/<file>. `pkg` may be the machine's row, or its grayscale design's file.
 export function bundledFile(bundles, pkg) {
-  for (const b of bundles) for (const p of b.payload?.packages ?? [])
-    if (p.entry.id === pkg.id && p.entry.sha256 === pkg.sha256) return p.data;
+  for (const b of bundles) for (const {machine, p} of filesOf(b.payload?.packages ?? []))
+    if (machine === pkg.id && p.entry.sha256 === pkg.sha256) return p.data;
   return null;
 }
 
 // A bundle machine's preview file (by ID and its file's SHA-256): its bytes, or null for one without; undefined for a
 // machine no unlocked bundle holds, whose preview the site serves. A bundle machine's never comes from the site.
 export function bundledPreview(bundles, pkg) {
-  for (const b of bundles) for (const p of b.payload?.packages ?? [])
-    if (p.entry.id === pkg.id && p.entry.sha256 === pkg.sha256)
+  for (const b of bundles) for (const {machine, p} of filesOf(b.payload?.packages ?? []))
+    if (machine === pkg.id && p.entry.sha256 === pkg.sha256)
       return p.preview && p.entry.preview?.sha256 === pkg.previewFile?.sha256 ? p.preview : null;
   return undefined;
 }
@@ -723,24 +748,25 @@ function validGenerated(payload) {
 }
 
 // A format-4 payload's generated content (tooling.site_bundle.leave_out_packages): places of its files, in order and
-// apart, each a data symbol's bytes, the artwork's fragment, or a preset's file, name or the default's parameters.
+// apart, a grayscale design's own file's naming its `look`, each a data symbol's bytes, the artwork's fragment, or a preset's file, name or the default's parameters.
 // A format-5 payload's may be in a machine's preview file too (`file` 'preview', its text) or its module ('preview.wasm',
 // offsets in the module), each a part's bytes again, or the module's or artwork's SHA-256 in the text.
 function validPlaces(g, packages) {
   const sizes = new Map();
-  for (const p of packages) {
-    sizes.set(p.entry.id, p.data.length);
+  for (const {key, p} of filesOf(packages)) {
+    sizes.set(key, p.data.length);
     if (p.preview === undefined) continue;
-    sizes.set(p.entry.id + '\u0000preview', p.preview.length);
+    sizes.set(key + '\u0000preview', p.preview.length);
     const module = previewWasm(p.preview);
     // A module's bytes, from its base64's length and padding.
-    if (module) sizes.set(p.entry.id + '\u0000preview.wasm', (module[1] - module[0]) / 4 * 3 -
+    if (module) sizes.set(key + '\u0000preview.wasm', (module[1] - module[0]) / 4 * 3 -
       (p.preview[module[1] - 1] === 0x3d) - (p.preview[module[1] - 2] === 0x3d));
   }
   const end = new Map();
   return keysAre(g, 'files,generator,places') && validSources(g) && Array.isArray(g.places) && g.places.every(e => {
-    if (!plainObject(e) || !(e.file === undefined || ['preview', 'preview.wasm'].includes(e.file))) return false;
-    const {file, ...place} = e, where = file === undefined ? e.machine : e.machine + '\u0000' + file;
+    if (!plainObject(e) || !(e.file === undefined || ['preview', 'preview.wasm'].includes(e.file)) ||
+      own(e, 'look') && e.look !== GRAYSCALE_LOOK) return false;
+    const {file, look, ...place} = e, where = file === undefined ? fileKey(e) : fileKey(e) + '\u0000' + file;
     const ok = sizes.has(where) && count(e.offset) && count(e.size) && e.size > 0 &&
       e.offset + e.size <= sizes.get(where) && e.offset >= (end.get(where) ?? 0) && (
       keysAre(place, 'machine,offset,size,symbol') && typeof e.symbol === 'string' ||
@@ -800,8 +826,8 @@ export const fieldDigest = value => sha256(utf8.encode(canonicalValue(value)));
 // Every SHA-256 a payload's generated content needs: what a kept unlock looks up in this browser's store.
 // A format-4 payload's are those of the files it leaves parts of out: each is kept whole once made.
 export const generatedDigests = payload => payload.generated === undefined ? [] : payload.packages !== undefined ? [
-  ...payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id && e.file === undefined)).map(p => p.entry.sha256),
-  ...payload.packages.filter(p => payload.generated.places.some(e => e.machine === p.entry.id && e.file !== undefined)).map(p => p.entry.preview.sha256)] :
+  ...filesOf(payload.packages).filter(({key}) => payload.generated.places.some(e => fileKey(e) === key && e.file === undefined)).map(({p}) => p.entry.sha256),
+  ...filesOf(payload.packages).filter(({key}) => payload.generated.places.some(e => fileKey(e) === key && e.file !== undefined)).map(({p}) => p.entry.preview.sha256)] :
   [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
@@ -1000,7 +1026,8 @@ export async function makeGenerated(payload, files, options = {}) {
   check(!changed.length, `${changed.join(', ')} in this folder ${changed.length === 1 ? 'is not the file' : 'are not the files'} ` +
     'these machines were made from. Update the device to the version the label names, then copy the folders again.');
   const symbols = new Map(), fields = new Map();
-  for (const e of payload.packages ? g.places.filter(e => e.symbol !== undefined) : [...g.data, ...g.previews])
+  // A grayscale design's own file leaves out only parts its machine's own file does, so none is wanted by look there.
+  for (const e of payload.packages ? g.places.filter(e => e.symbol !== undefined).map(({look, ...e}) => e) : [...g.data, ...g.previews])
     symbols.set([lookOf(e) ?? '', e.machine, e.symbol].join('\u0000'),
       {machine: e.machine, symbol: e.symbol, size: e.size, ...(lookOf(e) ? {look: lookOf(e)} : {})});
   for (const {machine, field} of payload.packages ? g.places.filter(e => e.field !== undefined) : g.fields)
@@ -1017,16 +1044,15 @@ export async function makeGenerated(payload, files, options = {}) {
       return shown ? jsonText(new TextDecoder('utf-8', {fatal: true}).decode(value)) : value;
     } catch { return null; }
   };
-  for (const p of payload.packages ?? []) {
-    const shown = g.places.filter(e => e.machine === p.entry.id && e.file !== undefined);
+  for (const {machine, key, p} of filesOf(payload.packages ?? [])) {
+    const shown = g.places.filter(e => fileKey(e) === key && e.file !== undefined);
     if (!shown.length) continue;
-    const preview = await fillPreview(p.entry.id, p.preview, shown,
-      (e, asText) => partOf({machine: p.entry.id, ...e}, asText));
+    const preview = await fillPreview(machine, p.preview, shown, (e, asText) => partOf({machine, ...e}, asText));
     if (preview && await sha256(preview) === p.entry.preview.sha256) content.set(p.entry.preview.sha256, preview);
-    else wrong.push(p.entry.id);
+    else wrong.push(machine);
   }
-  for (const p of payload.packages ?? []) {
-    const mine = g.places.filter(e => e.machine === p.entry.id && e.file === undefined);
+  for (const {machine, key, p} of filesOf(payload.packages ?? [])) {
+    const mine = g.places.filter(e => fileKey(e) === key && e.file === undefined);
     if (!mine.length) continue;
     const bytes = p.data.slice();
     let ok = true;
@@ -1039,7 +1065,7 @@ export async function makeGenerated(payload, files, options = {}) {
       bytes.set(part, e.offset);
     }
     if (ok) fillChecksums(bytes, mine.filter(e => e.checksum !== undefined));
-    if (ok && await sha256(bytes) === p.entry.sha256) content.set(p.entry.sha256, bytes); else wrong.push(p.entry.id);
+    if (ok && await sha256(bytes) === p.entry.sha256) content.set(p.entry.sha256, bytes); else wrong.push(machine);
   }
   if (payload.packages) {
     check(!wrong.length, 'This folder’s files did not make what these machines were sealed with (' +
@@ -1074,7 +1100,7 @@ export async function fillGenerated(payload, content) {
   if (lacking.length) throw Object.assign(new Error('This browser does not have the content made for these machines.'), {missing: true});
   if (payload.packages !== undefined) {
     const made = new Set(generatedDigests(payload));
-    return {packages: await Promise.all(payload.packages.map(async p => {
+    return {packages: await eachFile(payload.packages, async p => {
       let out = p;
       if (made.has(p.entry.sha256) && p.entry.content === undefined) {
         const v = content.get(p.entry.sha256);
@@ -1087,7 +1113,7 @@ export async function fillGenerated(payload, content) {
         out = {...out, preview: await finishedPreview(p.entry, v.slice())};
       }
       return out;
-    }))};
+    })};
   }
   const piece = async d => {
     const v = content.get(d);

@@ -528,9 +528,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     return new Uint8Array(await response.arrayBuffer());
   };
   // A bundle machine's comes from the unlocked bundle (Bundles.bundledPreview), never from the site, even once forgotten.
-  const previewBytes = m => async url => {
-    if (!m.previewFile?.bundled) return fetchBytes(url);
-    const bundled = Bundles.bundledPreview(unlockedBundles, m);
+  // `row`: the machine, or its grayscale design's own file (core.loadPackagePreview).
+  const previewBytes = m => async (url, row = m) => {
+    if (!row.previewFile?.bundled) return fetchBytes(url);
+    const bundled = Bundles.bundledPreview(unlockedBundles, row);
     core.requireThat(bundled instanceof Uint8Array, `${m.id}: no unlocked bundle holds its preview`);
     return bundled;
   };
@@ -588,10 +589,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const memoryFact = () => !expandedKit && !fullKit ? {} : {Memory: fullMemory() ? 'Shared RAM, ' + fullTotalSize() + ' (experimental)'
     : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'};
   const GRAPHICS_NOTE = $('graphics-note').textContent;
-  // The selected machine files whose grayscale design has its own display code: a file can't swap it, so they stay in
-  // colour (core.graphicsForMachine).
+  // The selected machine files whose grayscale design has its own display code and no file of its own: a file can't swap
+  // it, so they stay in colour (core.keepsColour).
   // So are those whose file can't be rewritten exactly (FileLooks.refused), once tried.
-  const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && (m.grayscaleCode === true || refusedLook(m)));
+  const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && (core.keepsColour(m) || refusedLook(m)));
   // The look a machine is installed in, as the summary says it and its card and side panel show it.
   const installedLook = m => refusedLook(m) ? 'colorful' : graphicsConfiguration.modeFor(m);
   // What a build does to machine screens, from the looks of the selected machines with screens (`modes`), as the summary
@@ -609,7 +610,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('graphics-extension').className = 'machine graphics-extension' + (grayscale ? ' selected' : '');
     const kept = grayscale ? filesKeptInColour() : [];
     $('graphics-note').textContent = GRAPHICS_NOTE + (kept.length
-      ? ' ' + kept.map(core.machineTitle).join(', ') + ' stay in colour: ' + (kept.every(m => m.grayscaleCode === true)
+      ? ' ' + kept.map(core.machineTitle).join(', ') + ' stay in colour: ' + (kept.every(core.keepsColour)
         ? 'a machine file can’t change the display code of its grayscale design.' : 'their files can’t be recoloured here, so they install as published.') : '');
     if (!kit) return;
     const enabled = chosenExtensions().length + Number(grayscale);

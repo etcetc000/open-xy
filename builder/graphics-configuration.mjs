@@ -1,12 +1,12 @@
-import {graphicsForMachine, hasScreen} from './core.mjs';
+import {graphicsForMachine, hasScreen, keepsColour} from './core.mjs';
 
 const valid = mode => mode === 'grayscale' || mode === 'colorful';
 // A machine whose own look can be set: its own screen, linked into the OS or in its file (its preview fetched), but for
-// a file's grayscale design with its own display code, which stays in colour (core.graphicsForMachine).
-const custom = machine => Boolean(machine.artwork) && !(machine.loadable && machine.grayscaleCode === true);
+// a file that stays in colour (core.keepsColour).
+const custom = machine => Boolean(machine.artwork) && !keepsColour(machine);
 
 // A machine counts for the look chosen for all while it has a screen of its own, even one in a file not fetched yet.
-const counted = machine => hasScreen(machine) && !(machine.loadable && machine.grayscaleCode === true);
+const counted = machine => hasScreen(machine) && !keepsColour(machine);
 // Appearance choices outlive the current selection; only selected custom screens
 // contribute to the checkbox, summary and packaged overrides.
 export function createGraphicsConfiguration() {

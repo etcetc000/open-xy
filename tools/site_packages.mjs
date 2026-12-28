@@ -18,7 +18,8 @@ export function listedPackages(kit, folder, kitPath = null, warn = message => co
   if (!sourceDir || !existsSync(sourceDir))
     throw new Error('This kit lists loadable packages: set OPEN_XY_PACKAGES to the folder holding them.');
   const files = [{fileName: 'packages/index.json', source: readFileSync(resolve(sourceDir, 'index.json'))}];
-  for (const pkg of index.packages) {
+  // Each machine's own file, then its grayscale design's own (tooling/native/loaded.py grayscale_record), where listed.
+  for (const pkg of index.packages.flatMap(row => [row, ...(row.grayscale ? [{id: row.id, ...row.grayscale}] : [])])) {
     const source = readFileSync(resolve(sourceDir, basename(pkg.file)));
     if (source.length !== pkg.bytes || createHash('sha256').update(source).digest('hex') !== pkg.sha256)
       throw new Error(`packages/${pkg.file} differs from the kit's listing.`);

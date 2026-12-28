@@ -18,6 +18,7 @@ from .compile import (
     adapter_source, check_sources, compile_cxx, compile_machine_cxx, compiler_paths, finish_machine_object
 )
 from .jobs import in_parallel
+from .layout import grayscale_machine
 from .objects import (
     audio_stack_bounds, check_native_object, native_entries, no_truncated_relocations, normalize_object, object_memory,
     runtime_objects
@@ -313,6 +314,20 @@ def package_record(m, data, verified, entry):
     return record
 
 
+# What a machine's file in its grayscale design shares with its own file: the page installs either under the same row.
+SHARED_FIELDS = ('id', 'name', 'kind', 'imports', 'needs', 'version', 'sdk', 'own_page', 'player', 'licence')
+
+
+def grayscale_record(m, data, verified, own):
+    """The `grayscale` listing of a machine's index row: the file of its grayscale design with its own display headers
+    (layout.grayscale_machine), whose code a page cannot make from the machine's own file `own`."""
+    head, base = (container.unpack(d)['manifest'] for d in (data, own))
+    for key in SHARED_FIELDS:
+        require(head.get(key) == base.get(key), f"{m.id}: its grayscale design's file has another {key} than its own")
+    return dict(file=m.id + xymod.GRAYSCALE, **{key: verified[key] for key in ('bytes', 'sha256', 'crc32')},
+                memory=head['memory'])
+
+
 def package_refusal(m):
     """Why a machine or extension cannot be a `.xymod` file, from what it declares, or None. Anything else that stops
     package_machines is a failure."""
@@ -371,8 +386,9 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
     table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID.
     With `preview_cxx` (Clang++ with wasm32), each machine's browser preview file is written beside its package and
     listed in its row (tooling/package_preview.py); one without is listed without, and why noted in `no_preview` (a
-    dict) by ID. With `places`, each machine's seal_places is written beside its file as `<id>.places.json`, its
-    file unchanged."""
+    dict) by ID. A machine whose grayscale design has its own display headers gets a second file, built with them,
+    listed in its row's `grayscale`, with a preview file of its own. With `places`, each file's seal_places is written
+    beside it as `<id>.places.json` (`<id>.grayscale.places.json`), the file unchanged."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -398,9 +414,9 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
         scratch = Path(temporary).resolve()
         exports_elf, exports = part_link.write_exports_object(scratch, tools, execute)
 
-        def build_one(m):
-            work = scratch / m.id
-            work.mkdir()
+        def build_file(m, work):
+            """One file of machine `m` built in `work`: its bytes and what verifying it says."""
+            work.mkdir(parents=True)
             units = (extension_units(m) if m.kind == 'extension' else
                      [unit for unit in plan([m], profile) if unit[1] is m])
             compiled = {name: compile_unit(work, gcc, tools, name, m, step) for name, _m, step in units}
@@ -411,25 +427,40 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
                 licence=packing.machine_licence(m),
                 description=m.description,
             )
+            parts = machine_parts(work, gcc, tools, units, m, compiled)
+            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
+            data = packing.with_content(data, machine_content(m, profile))
+            return data, verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
+
+        def build_one(m):
+            work, grey, built = scratch / m.id, None, {}
             try:
-                parts = machine_parts(work, gcc, tools, units, m, compiled)
+                built[m.id] = (m, work, *build_file(m, work))
+                if getattr(m, 'grayscale_include', None) and m.display != 'stock':
+                    grey = grayscale_machine(m, scratch / 'grayscale-machines' / m.id)
+                    validate_panel(grey)
+                    grey_work = scratch / 'grayscale' / m.id
+                    built[m.id + '.grayscale'] = (grey, grey_work, *build_file(grey, grey_work))
             except part_link.OutsideExports as error:
                 if refused is None:
                     raise
                 with lock:
                     refused[m.id] = str(error).replace(f'{m.id}: ', '')
                 return
-            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
-            data = packing.with_content(data, machine_content(m, profile))
-            verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
-            (output / (m.id + xymod.EXTENSION)).write_bytes(data)
-            if places and m.kind != 'extension':
-                save_json(output / f'{m.id}.places.json', seal_places(work, m, data))
-            record = package_record(m, data, verified, entry)
+            for stem, (of, folder, data, _verified) in built.items():
+                (output / (stem + xymod.EXTENSION)).write_bytes(data)
+                if places and m.kind != 'extension':
+                    save_json(output / f'{stem}.places.json', seal_places(folder, of, data))
+            _m, _work, data, verified = built[m.id]
+            record = package_record(m, data, verified, catalog_by_id.get(m.id))
+            if grey is not None:
+                record['grayscale'] = grayscale_record(m, *built[m.id + '.grayscale'][2:], data)
             if preview_cxx is not None:
                 from .. import package_preview
                 try:
                     record.update(package_preview.write(output, m, preview_cxx))
+                    if grey is not None and 'preview' in record:
+                        record['grayscale']['preview'] = package_preview.write_grayscale(output, grey, preview_cxx)
                     reason = None if 'preview' in record else package_preview.why_none(m)
                 except (ValueError, OSError, subprocess.SubprocessError) as error:  # never refused for want of a preview
                     record.update(package_preview.list_fields(m))

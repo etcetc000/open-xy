@@ -1,4 +1,5 @@
 import {selectArtwork} from '../sdk/browser/graphics.mjs';
+import {keepsColour} from './core.mjs';
 
 const STAYS = 'Stays in colour: its file can’t be recoloured';
 
@@ -75,9 +76,9 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
         screen.append(node('p', stays ? 'Its screen isn’t available in the browser.' : 'This machine uses a stock screen. A browser preview is not available.'));
         continue;
       }
-      // A file's grayscale design with its own display code stays in colour, as does a file that can't be recoloured:
+      // A file that keepsColour stays in colour, as does a file that can't be recoloured:
       // nothing to choose.
-      if (!(m.loadable && m.grayscaleCode === true) && !stays) {
+      if (!keepsColour(m) && !stays) {
         const control = createGraphicsOverride(m, updatePreviews);
         figure.append(control); controls.push({machine:m, select:control.children[1]});
       }
@@ -101,7 +102,7 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
         try {
           const effective = stays ? 'colorful' : configuration.modeFor(m);
           const artwork = selectArtwork(m, effective);
-          caption.textContent = stays ? STAYS : m.loadable && m.grayscaleCode === true
+          caption.textContent = stays ? STAYS : keepsColour(m)
             ? 'Kept in colour · its grayscale design needs its own display code, which a machine file can’t change'
             : effective === 'colorful' ? 'Original design' : artwork === m.artwork
             ? 'Grayscale by design · kept intact' : m.grayscaleArtwork !== undefined

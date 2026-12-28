@@ -105,6 +105,8 @@ CONTROL_ENTRIES = ('control_reset', 'control', 'control_save', 'control_load')
 DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-state', 5: 'no-artwork', 13: 'bad-part',
                    14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed', 32: 'missing-export'}
 EXTENSION = '.xymod'
+# The file of a machine's grayscale design with its own display headers, beside its own.
+GRAYSCALE = '.grayscale' + EXTENSION
 # The most mods one start plans (LoadSlots.hpp kSlots): one entry point of each kind per
 # slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
 # empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
