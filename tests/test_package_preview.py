@@ -12,7 +12,7 @@ from unittest import mock
 
 from tooling import browser_kit, package_preview
 from tooling.formats import sha
-from tooling.loadable import verifier
+from tooling.loadable import container, verifier
 from tooling.machines import machine_at
 from tooling.pipeline import ROOT, config, resolve_toolchain
 from test_divide import blackfin_compiler
@@ -93,6 +93,45 @@ class FailedPreviewBuild(unittest.TestCase):
             self.assertEqual(row['controls'], [p['label'] for p in m.definition['parameters']])
             self.assertEqual(list(no_preview), ['probesynth'])
             self.assertEqual(sorted(p.name for p in (Path(folder) / 'out').iterdir()), ['index.json', 'probesynth.xymod'])
+
+
+class GrayscaleFile(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler() and shutil.which('clang++'), 'Needs the Blackfin compiler and Clang++ with wasm32')
+    def test_a_design_with_its_own_display_code_gets_a_file_and_a_preview_of_its_own(self):
+        from test_grayscale_headers import scaffold
+        from tooling import native
+        tools = resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1])
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp).resolve()
+            scaffold(temp / 'design')
+            scaffold(temp / 'art/machine', include=False)
+            out = temp / 'out'
+            row, = native.package_machines(out, *tools, [machine_at(temp / 'design')], preview_cxx='clang++', places=True)['packages']
+            grey = row['grayscale']
+            self.assertEqual((grey['file'], grey['preview']['file']), ('grayprobe.grayscale.xymod', 'grayprobe.grayscale.preview.json'))
+            self.assertEqual(sorted(p.name for p in out.iterdir()), sorted(
+                ['index.json', 'grayprobe.places.json', 'grayprobe.grayscale.places.json', *package_preview.listed_files(row)]))
+            own, design = ((out / name).read_bytes() for name in (row['file'], grey['file']))
+            self.assertIn(b'#ff0000', own)
+            self.assertNotIn(b'#ff0000', design)
+            self.assertIn(b'#bbbbbb', design)
+            # Its display code is the design's: another row, so other code or data in its GUI part.
+            parts = [dict(container.section_bytes(data)) for data in (own, design)]
+            self.assertNotEqual(parts[0][b'GUIP'], parts[1][b'GUIP'])
+            self.assertEqual(parts[0][b'AUDP'], parts[1][b'AUDP'])
+            # Its preview file is the design's, plain: that artwork and the module of that code.
+            shown, record = (json.loads((out / listing['file']).read_bytes()) for listing in (row['preview'], grey['preview']))
+            self.assertTrue(shown['grayscaleCode'])
+            self.assertIn('#bbbbbb', record['artwork'])
+            self.assertNotIn('grayscaleCode', record)
+            self.assertNotEqual(shown['preview']['sha256'], record['preview']['sha256'])
+            verifier.verify_package_index(out)
+            # Previews added to a copy carry both files.
+            index, left = package_preview.add_previews(out, temp / 'again', {'grayprobe': machine_at(temp / 'design')}, 'clang++')
+            self.assertEqual((left, index['packages'][0]['grayscale']['preview']), ({}, grey['preview']))
+            # A design of artwork alone needs no file: the page makes it from the machine's own.
+            row, = native.package_machines(temp / 'plain', *tools, [machine_at(temp / 'art/machine')])['packages']
+            self.assertNotIn('grayscale', row)
 
 
 def write_index(folder, rows):

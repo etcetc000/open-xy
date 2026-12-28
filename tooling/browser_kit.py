@@ -23,7 +23,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import checks, extensions, full_memory, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, full_memory, hot_code, kit_reuse, l2_loader, native, package_preview, preview, rom_float, screen, voice_heap
 from .loadable import budgets, loader_source, verifier, xymod
 
 
@@ -564,8 +564,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         dest_packages.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(packages_path / 'index.json', dest_packages / 'index.json')
         for pkg in package_index['packages']:
-            # Each package, and its browser preview file where it lists one (tooling/package_preview.py).
-            for name in (pkg['file'], *([pkg['preview']['file']] if 'preview' in pkg else [])):
+            # Each package, its browser preview file and its grayscale design's, where it lists them.
+            for name in package_preview.listed_files(pkg):
                 shutil.copyfile(packages_path / name, dest_packages / name)
         kit['packages'] = package_index
     list_bundles(kit, personal)
@@ -618,7 +618,7 @@ def write_builder(kit, output):
                'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine loadPackagePreview retryPackagePreview previewMissing pendingPreview allMachines loadableExtensions partitionSelection offeredLoadableCapabilities unmetLoadableNeeds interfaceRefusal checkLoadableSelection validateLoadableSelection planLoadableBuild '
                'packageAudioBytes packageGuiBytes '
                'parseSettings mergeSettings decodeCont readXymod lookedXymod lookedKit xymodCrc32 createFileLooks inTurns transferBuild '
-               'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine hasScreen buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings ownPages extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine hasScreen keepsColour buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseKind browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
     # The page's Core is this closed list: a name app.mjs uses outside it would fail only in the delivered page.
@@ -669,16 +669,16 @@ def write_builder(kit, output):
     bundled += ('const Bundles = (() => {\nconst {decode64, interfaceRefusal, readObject, requireThat, sha256} = Core;\n' +
                 bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
-        ('graphics-configuration.mjs', "import {graphicsForMachine, hasScreen} from './core.mjs';\n",
-         'const {graphicsForMachine, hasScreen} = Core;', 'createGraphicsConfiguration'),
+        ('graphics-configuration.mjs', "import {graphicsForMachine, hasScreen, keepsColour} from './core.mjs';\n",
+         'const {graphicsForMachine, hasScreen, keepsColour} = Core;', 'createGraphicsConfiguration'),
         ('machine-snapshots.mjs', "import {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
          "from './core.mjs';\n"
          "import * as Retained from '../sdk/browser/display.mjs';\n"
          "import {HARDWARE, shownControls} from '../sdk/browser/controls.mjs';\n",
          'const {browseKind, decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} = Core;',
          'createSnapshotService'),
-        ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\n",
-         'const {selectArtwork} = Graphics;', 'createGraphicsDialog'),
+        ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\nimport {keepsColour} from './core.mjs';\n",
+         'const {selectArtwork} = Graphics, {keepsColour} = Core;', 'createGraphicsDialog'),
         ('browse-controls.mjs', "import {MACHINE_KEYWORDS, browseKind, keywordsByUse} from './core.mjs';\n",
          'const {MACHINE_KEYWORDS, browseKind, keywordsByUse} = Core;', 'createBrowseControls'),
     ]

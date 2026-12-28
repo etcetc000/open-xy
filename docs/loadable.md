@@ -68,6 +68,16 @@ grayscale design without its own display code (`grayscaleArtwork`), and marks on
 `sdk.py catalog previews --packages <folder> --out <new folder>` copies a packages folder with the preview files
 added, each built from the catalog release its package was packaged from (a package from another release gets none).
 
+### A grayscale design with its own display code
+
+A page can recolour a file's artwork, not its code. So `catalog package` builds a machine whose grayscale design
+[carries its own display headers](display.md#a-grayscale-design-with-its-own-display-headers) twice: `<id>.xymod` as
+ever, and `<id>.grayscale.xymod` with the design's headers and artwork in place of the machine's, and a preview file of
+that (`<id>.grayscale.preview.json`). Its index row lists them as `grayscale` (`file`, `bytes`, `sha256`, `crc32`,
+`memory`, `preview`). Both files are the same machine to the device: the same ID, name, version, needs and imports. The
+builder shows the second preview and installs the second file, as `modules/<id>.xymod`, while the machine is set to
+grayscale. A design of artwork alone has no second file.
+
 ### Looks
 
 The builder installs a machine file in the look chosen for its machine, as it does a linked machine: in grayscale,
@@ -80,7 +90,8 @@ room and has no more `<text>` elements than the published page, as the device ch
 kernel heap when it shows the page (`parseSvg`); otherwise the device would show the generic page. It needs the
 machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
 display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
-grayscale design with its own display code, which a file cannot swap: that machine stays in colour, as the page says.
+grayscale design with its own display code that lists no `grayscale` file: that machine stays in colour, as the page
+says. One that lists it installs that file as published, checked against its listing, and needs no preview for it.
 The original look installs the published bytes. A preview file the site doesn't have (a 4xx answer) or that isn't the
 one listed keeps its machine in colour, installed as published, as the page says. One that couldn't be fetched
 (offline, a timeout, a 5xx answer), like a machine file that couldn't be fetched, is tried again the next time; a

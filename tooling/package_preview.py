@@ -30,6 +30,12 @@ def preview_name(machine_id):
     return machine_id + SUFFIX
 
 
+def listed_files(row):
+    """The names of the files an index row lists: its package, its preview file, and those of its grayscale design."""
+    return [part['file'] for own in (row, row.get('grayscale') or {}) for part in (own, own.get('preview') or {})
+            if 'file' in part]
+
+
 def document(m, work, preview_cxx):
     """The preview file's contents for machine `m` (compact JSON bytes), its module built below `work`; None for a
     machine without one: an extension, or a machine on a stock page."""
@@ -47,7 +53,8 @@ def document(m, work, preview_cxx):
     # own display code is left out with that code: the preview converts its artwork instead.
     if m.grayscale and not m.grayscale_include:
         record['grayscaleArtwork'] = (m.root / m.grayscale).read_text(encoding='utf-8')
-    # One with its own code: the builder keeps the file in colour (core.graphicsForMachine).
+    # One with its own code has a file and a preview file of its own (write_grayscale), which the row lists. Without
+    # those the builder keeps the machine in colour (core.keepsColour).
     if m.grayscale_include:
         record['grayscaleCode'] = True
     # A whole-screen canvas draws no stock header (builder/machine-snapshots.mjs).
@@ -92,6 +99,17 @@ def write(out, m, preview_cxx):
     return row_fields(m, data)
 
 
+def write_grayscale(out, grey, preview_cxx):
+    """Write the preview file of a machine's grayscale design with its own display headers (`grey`, native's
+    grayscale_machine) into `out`: a preview file as any other, the design's artwork and module in it. Returns its
+    listing, the `preview` of the row's `grayscale`."""
+    with tempfile.TemporaryDirectory(prefix='opxy-package-preview-') as work:
+        data = document(grey, work, preview_cxx)
+    name = grey.id + '.grayscale' + SUFFIX
+    (Path(out) / name).write_bytes(data)
+    return dict(file=name, bytes=len(data), sha256=sha(data))
+
+
 def why_none(m):
     """Why a machine has no preview file by what it is, or None."""
     return ('an extension' if m.kind == 'extension' else 'on a stock page' if m.display == 'stock' else None)
@@ -102,6 +120,7 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
     (by ID: the machine each package was built from) that has one, listed in its index; with `only` (a set of IDs),
     for those alone, the others listed with their controls. Returns the new index and {ID: why it has no preview} for
     each package asked for left without one."""
+    from . import native
     from .loadable import verifier
     packages = Path(packages)
     index, _verified = verifier.verify_package_index(packages)
@@ -118,6 +137,10 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
             return row['id'], list_fields(m), None
         try:
             fields = write(out, m, preview_cxx)
+            if row.get('grayscale') and 'preview' in fields:
+                with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
+                    grey = native.grayscale_machine(m, Path(work) / m.id)
+                    fields['grayscale'] = dict(row['grayscale'], preview=write_grayscale(out, grey, preview_cxx))
         except (ValueError, OSError, subprocess.SubprocessError) as error:  # its module fails to build: listed without
             return row['id'], list_fields(m), str(error)
         return row['id'], fields, None if 'preview' in fields else why_none(m)
@@ -129,6 +152,9 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
         shutil.copyfile(packages / row['file'], out / row['file'])
         fields, reason = results[row['id']]
         row = {key: value for key, value in row.items() if key not in ('controls', 'icon', 'preview')}
+        if row.get('grayscale'):
+            shutil.copyfile(packages / row['grayscale']['file'], out / row['grayscale']['file'])
+            row['grayscale'] = {key: value for key, value in row['grayscale'].items() if key != 'preview'}
         rows.append({**row, **fields})
         if reason is not None and (only is None or row['id'] in only):
             left[row['id']] = reason

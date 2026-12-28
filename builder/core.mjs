@@ -2349,11 +2349,23 @@ export const PACKAGE_PREVIEW_MOST = 4 * 1024 * 1024;
 // A package row's preview file listing (tooling/package_preview.py row_fields), or null for none or one not well formed:
 // a machine without a preview shows its icon, whatever its row says. `bundled`: an unlocked bundle holds the file
 // (builder/site-bundle.mjs splicePackages), which the site does not serve.
-function previewListing(pkg) {
+function previewListing(pkg, stem = pkg.id) {
   const p = pkg.preview;
-  return p && typeof p === 'object' && p.file === pkg.id + '.preview.json' && Number.isInteger(p.bytes) && p.bytes > 0 &&
+  return p && typeof p === 'object' && p.file === stem + '.preview.json' && Number.isInteger(p.bytes) && p.bytes > 0 &&
     p.bytes <= PACKAGE_PREVIEW_MOST && typeof p.sha256 === 'string' && /^[0-9a-f]{64}$/.test(p.sha256)
     ? {file: p.file, bytes: p.bytes, sha256: p.sha256, ...(p.bundled === true ? {bundled: true} : {})} : null;
+}
+
+// A package row's listing of its grayscale design's own file (tooling/native/loaded.py grayscale_record): the design's
+// display code and artwork, installed in place of the row's file in grayscale. Null for none or one not well formed: the
+// machine then stays in colour (keepsColour).
+function grayscaleListing(pkg) {
+  const g = pkg.grayscale, hash = (v, length) => typeof v === 'string' && v.length === length && /^[0-9a-f]+$/.test(v);
+  if (!g || typeof g !== 'object' || g.file !== pkg.id + '.grayscale.xymod' || !Number.isInteger(g.bytes) || g.bytes <= 0 ||
+    g.bytes > XYMD_FILE_LIMIT || !hash(g.sha256, 64) || !hash(g.crc32, 8) || !isPlainObject(g.memory)) return null;
+  const listing = previewListing({id: pkg.id, preview: g.preview}, pkg.id + '.grayscale');
+  return {id: pkg.id, file: g.file, bytes: g.bytes, sha256: g.sha256, crc32: g.crc32, memory: g.memory,
+    ...(listing ? {previewFile: listing} : {})};
 }
 
 // The fields a package's preview file (`bytes`) gives its machine (packageMachine): its artwork, controls' layout and
@@ -2381,7 +2393,8 @@ export async function readPackagePreview(machine, bytes) {
     ...(preview ? {preview} : {})};
 }
 
-// Fetches a listed machine's preview file once (`fetchBytes(url)` resolves to its bytes) and gives the machine what it
+// Fetches a listed machine's preview file once (`fetchBytes(url, row)` resolves to its bytes, `row` the machine or its
+// grayscaleFile) and gives the machine what it
 // holds (readPackagePreview). Resolves to whether the machine now has it: a machine whose file is missing or fails its
 // checks keeps its icon, and is fetched again only when asked to (retryPackagePreview).
 // A preview that failed for good (missingPreviews): the site answered that it has none (a 4xx status, `status` on the
@@ -2396,9 +2409,21 @@ export function loadPackagePreview(machine, fetchBytes) {
   if (!load) {
     load = (async () => {
       let bytes;
-      try { bytes = await fetchBytes('packages/' + machine.previewFile.file); }
-      catch (error) { if (definitely(error?.status)) missingPreviews.add(machine); throw error; }
-      try { Object.assign(machine, await readPackagePreview(machine, bytes)); }
+      // Its grayscale design's own file has a preview file too: the design's artwork and module, as a linked machine's kit
+      // entry holds them (grayscaleArtwork, preview.grayscale).
+      const grey = machine.grayscaleFile?.previewFile ? machine.grayscaleFile : null;
+      let greyBytes = null;
+      try {
+        [bytes, greyBytes] = await Promise.all([fetchBytes('packages/' + machine.previewFile.file, machine),
+          grey && fetchBytes('packages/' + grey.previewFile.file, grey)]);
+      } catch (error) { if (definitely(error?.status)) missingPreviews.add(machine); throw error; }
+      try {
+        const shown = await readPackagePreview(machine, bytes);
+        const design = grey && await readPackagePreview(grey, greyBytes);
+        Object.assign(machine, shown, design ? {grayscaleArtwork: design.artwork, grayscaleCode: true,
+          ...(shown.preview && design.preview ? {preview: {...shown.preview,
+            grayscale: {wasm: design.preview.wasm, sha256: design.preview.sha256}}} : {})} : {});
+      }
       catch (error) { missingPreviews.add(machine); throw error; }
       return true;
     })().catch(() => { packagePreviews.delete(machine); failedPreviews.add(machine); return false; });
@@ -2416,7 +2441,7 @@ export const pendingPreview = machine => Boolean(machine?.previewFile && !machin
 
 // Convert a kit.packages catalog entry into the shape used by gallery, browsing, and selection helpers.
 export function packageMachine(pkg) {
-  const listing = previewListing(pkg);
+  const listing = previewListing(pkg), grey = grayscaleListing(pkg);
   return {
     id: pkg.id,
     name: pkg.title ?? pkg.name ?? pkg.id,
@@ -2428,6 +2453,7 @@ export function packageMachine(pkg) {
     controls: Array.isArray(pkg.controls) ? [...pkg.controls] : [],
     ...(typeof pkg.icon === 'string' && pkg.icon ? {icon: pkg.icon} : {}),
     ...(listing ? {previewFile: listing} : {}),
+    ...(grey ? {grayscaleFile: grey} : {}),
     identity: {},
     loadable: true,
     file: pkg.file,
@@ -3427,10 +3453,12 @@ export const kitHeader = (names, controls, shown) =>
 export function graphicsForMachine(machine, {graphics = 'colorful', graphicsOverrides = {}} = {}) {
   const mode = machine.artwork && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
   check(['colorful', 'grayscale'].includes(mode), 'Invalid machine graphics setting');
-  // A machine in its own file is installed in its look too (lookedXymod), but for a grayscale design with its own display
-  // code, which a file can't swap: it stays in colour.
-  return hasScreen(machine) && !(machine.loadable && machine.grayscaleCode === true) ? mode : 'colorful';
+  // A machine in its own file is installed in its look too (createFileLooks), but for one that keepsColour.
+  return hasScreen(machine) && !keepsColour(machine) ? mode : 'colorful';
 }
+// Whether a machine in its own file stays in colour: its grayscale design has its own display code, which its file can't
+// swap, and its row lists no file of that design (grayscaleFile).
+export const keepsColour = machine => Boolean(machine.loadable && machine.grayscaleCode === true && !machine.grayscaleFile);
 // Whether a machine has its own screen: its artwork, or a preview file that holds it (loadPackagePreview), even before
 // it is fetched.
 export const hasScreen = machine => Boolean(machine.artwork || machine.previewFile);
@@ -4086,7 +4114,8 @@ export function lookedKit(kit, looked) {
     const entry = looked.get(pkg.id);
     if (!entry || entry.from !== pkg.sha256) return pkg;
     const {file, crcs = []} = entry;
-    return {...pkg, ...(file ? {bytes: file.bytes.length, sha256: file.sha256, crc32: file.crc32} : {}),
+    return {...pkg, ...(file ? {bytes: file.bytes.length, sha256: file.sha256, crc32: file.crc32,
+      ...(file.memory ? {memory: file.memory} : {})} : {}),
       looks: [...new Set([pkg.crc32, ...crcs, ...(file ? [file.crc32] : [])])]};
   });
   const result = {...kit, packages: {...kit.packages, packages}};
@@ -4111,7 +4140,8 @@ export async function inTurns(items, most, work, done = () => {}) {
 
 // The machine files this page installs, each in a look (lookedXymod). `machineFor(pkg)` is its machine, `modeFor(machine)`
 // its look now, `loadPreview(machine)` fetches its preview (loadPackagePreview), `publishedBytes(pkg)` its published file,
-// checked. `look(pkg, look)` gives {file: {bytes, sha256, crc32} or null for the published file, sure, refused, error}.
+// checked. In grayscale a machine whose design has its own display code is that design's own file (grayscaleFile), as
+// published. `look(pkg, look)` gives {file: {bytes, sha256, crc32} or null for the published file, sure, refused, error}.
 // Only what will be the same next time is kept: the file in that look, a look that is the published file, or a refusal
 // of these bytes with this artwork. A preview or file that couldn't be fetched is fetched again by the next look, `sure`
 // false meanwhile: the published file is not that look. Outcomes are kept by published file and look, so lookups in
@@ -4122,7 +4152,7 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
   // A package without a machine here (an extension) is installed as published.
   const modeOf = pkg => { const m = machineFor(pkg); return m ? modeFor(m) : 'colorful'; };
   // Whether the look of this machine is the published file whatever its artwork: nothing to fetch.
-  const published = (m, look) => look === 'colorful' || !m || !hasScreen(m) || (m.loadable && m.grayscaleCode === true);
+  const published = (m, look) => look === 'colorful' || !m || !hasScreen(m) || keepsColour(m);
   async function look(pkg, look = modeOf(pkg)) {
     const m = machineFor(pkg);
     if (published(m, look)) return {file: null, sure: true, refused: false};
@@ -4130,6 +4160,20 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
     if (kept.has(key)) return kept.get(key);
     if (!running.has(key)) {
       running.set(key, (async () => {
+        if (m.grayscaleFile) {
+          let bytes;
+          try { bytes = await publishedBytes(m.grayscaleFile); }
+          catch (error) { return {file: null, sure: false, refused: false, error: error?.message || String(error)}; }
+          let outcome;
+          try {
+            const {sha256: hash, crc32: crc, memory} = m.grayscaleFile;
+            await readXymod(bytes, {expectedId: m.id, expectedBytes: m.grayscaleFile.bytes, expectedSha256: hash, expectedCrc32: crc});
+            outcome = {file: {bytes, sha256: hash, crc32: crc, memory}, sure: true, refused: false};
+          } catch (error) { outcome = {file: null, sure: true, refused: true, error: error?.message || String(error)}; }
+          kept.set(key, outcome);
+          onSettled(pkg, look, outcome);
+          return outcome;
+        }
         if (!m.artwork) { retryPackagePreview(m); await loadPreview(m); }
         if (!m.artwork && !previewMissing(m)) return {file: null, sure: false, refused: false, error: 'its screen could not be fetched'};
         let bytes;
@@ -4155,7 +4199,7 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
     known: (pkg, look = modeOf(pkg)) => published(machineFor(pkg), look) || kept.has(keyOf(pkg, look)),
     // Whether this machine's file is known to install as published though its look is another (a refusal).
     refused: (pkg, look = modeOf(pkg)) => !published(machineFor(pkg), look) &&
-      (previewMissing(machineFor(pkg)) || kept.get(keyOf(pkg, look))?.refused === true),
+      (previewMissing(machineFor(pkg)) && !machineFor(pkg).grayscaleFile || kept.get(keyOf(pkg, look))?.refused === true),
     // For lookedKit: each of these packages' file in its look now, and every other look's known here.
     current(packages) {
       const looked = new Map();
@@ -4163,7 +4207,7 @@ export function createFileLooks({machineFor, modeFor, loadPreview, publishedByte
         const m = machineFor(pkg);
         if (!m) continue;
         const mode = modeFor(m), mine = published(m, mode) ? null : kept.get(keyOf(pkg, mode))?.file ?? null;
-        const crcs = ['grayscale'].map(other => kept.get(keyOf(pkg, other))?.file?.crc32).filter(Boolean);
+        const crcs = ['grayscale'].map(other => m.grayscaleFile?.crc32 ?? kept.get(keyOf(pkg, other))?.file?.crc32).filter(Boolean);
         if (mine || crcs.length) looked.set(pkg.id, {from: pkg.sha256, file: mine, crcs});
       }
       return looked;

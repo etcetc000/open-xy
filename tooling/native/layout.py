@@ -1,5 +1,6 @@
 """Open-XY native / layout."""
 import dataclasses
+import json
 import os
 import re
 import shutil
@@ -67,6 +68,19 @@ def machine_copy(m, root, grayscale):
         for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
             shutil.copyfile(path, child(root, relative))
     return dataclasses.replace(m, root=Path(root))
+
+
+def grayscale_machine(m, root):
+    """Machine `m` as its grayscale design with its own display headers builds it, for a file of its own
+    (loaded.package_machines): a copy of its folder at `root` with the design's headers and artwork in place of its own,
+    and no other design."""
+    design = read(child(m.root, m.grayscale))
+    copy = machine_copy(m, root, True)
+    child(copy.root, 'panel.svg.fragment').write_bytes(design)
+    record = json.loads(read(child(copy.root, 'machine.json')))
+    record.pop('graphics')
+    child(copy.root, 'machine.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    return dataclasses.replace(copy, grayscale=None, grayscale_include=None)
 
 
 def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
