@@ -2,8 +2,29 @@
   "id": "loopview",
   "kind": "synth",
   "maintainer": "FoundMotive",
-  "status": "reserved",
+  "status": "draft",
+  "repository": "https://github.com/etcetc000/found-motive-opxy-sdk2",
+  "tag": "v0.56.0-sdk2.1",
+  "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+  "path": "machines/loopview",
   "keywords": [
     "experimental"
-  ]
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+    "firmware_sha256": "375c2fa8d0568b667dd12607f9e4867316198b9704a704aaddf32a5376350ddd",
+    "runs": 1,
+    "block_percent": 0.914015,
+    "peak_percent": 8.343633,
+    "midpoint_percent": 0.900282,
+    "combined_percent": 0.914015,
+    "worst_setting": {
+      "control": 0,
+      "label": "Loop",
+      "value": 1073741823
+    },
+    "stage_percent": 0.032044,
+    "stage_peak_percent": 0.094606
+  }
 }
