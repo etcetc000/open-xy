@@ -2,6 +2,16 @@
 namespace opxy { namespace platform { namespace multi_lfo {
 PatternView testView = {nullptr, {}, {}, {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}};
 bool testLoading, testLinked;
+bool testGate = true, testPlaying = true;
+bool playing() { return testPlaying; }
+bool stepAllowed(u32, u32) { return testGate; }
+u32 frameCount;
+void sendFrame(const unsigned char* data, u32 bytes) {
+    ++frameCount;
+    receiveFrame(data, bytes);
+}
+unsigned char testPattern[tracks][0x53f4];
+unsigned char* patternData(u32 t, u32) { return testPattern[t]; }
 bool patternView(PatternView& out)
 {
     out = testView;

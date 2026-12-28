@@ -639,7 +639,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const u32 saved = multi_lfo::enabled() ? multi_lfo::save(copies) : 0;
     // Preserve the v3 share of the original 64 KiB. Extra pattern rows
     // have dedicated space and never displace drum locks or player data.
-    static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 <= 36 * 1024,
+    static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 <= 80 * 1024,
                   "pattern companion allowance");
     const u32 charged = saved < multi_lfo::v3_bytes ? saved : multi_lfo::v3_bytes;
     const u32 lfoBytes = saved ? ((charged + 2) / 3) * 4 + 96 : 0;
@@ -678,7 +678,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
         w.put("    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
         w.base64(copies, saved);
         w.put("\",\n      \"version\": ");
-        w.number(multi_lfo::save_version);
+        w.number(multi_lfo::bankVersion(copies, saved));
         w.put("\n    },\n");
         w.flush();
     }
@@ -744,10 +744,10 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
 }
 
 // Reading, as tooling/projects.py parse() and translation() do. The document streams
-// through read_chunk, so a companion of up to 100 KiB needs no buffer of its size. A
+// through read_chunk, so a companion of up to 144 KiB needs no buffer of its size. A
 // repeated key counts once, its last value deciding, as Python's json reads it.
 /// Reading, as tooling/projects.py parse() and translation() do.
-const u32 kCompanionLimit = 100 * 1024;
+const u32 kCompanionLimit = 144 * 1024;
 /// The relocated engine and effect records (docs/abi-1.2.1.md, tooling/stock_tables.py): no registered
 ///     engine or effect number lies outside its table.
 const u32 kNumbers = 256;
@@ -807,7 +807,7 @@ public:
     /// @param file Live file used by project companion serialization.
     /// @param limit Exclusive upper bound.
     Source(File* file, u32 limit) : file_(file), limit_(limit) {}
-    // The next byte, or -1 at the end or past the 100 KiB limit.
+    // The next byte, or -1 at the end or past the 144 KiB limit.
     /// @brief Inspect the next character without consuming it.
     /// @return Next byte without advancing, negative at end of input.
     int peek() {
@@ -1538,7 +1538,7 @@ NamedPlayer named_players[kPlayerTracks];
 /// The master processor's choice in the companion file, and whether it has a valid one.
 master_processor::Saved master_saved;
 #ifdef OPXY_MULTI_LFO
-// open-xy.lfo-copies: like open-xy.locks, the bytes of versions 1-4 go one by
+// open-xy.lfo-copies: like open-xy.locks, the bytes of versions 1-5 go one by
 // one to the LFOs' staged section; lfo_ok says it was read whole, lfo_version
 // which version it is.
 bool lfo_ok, lfo_applies;

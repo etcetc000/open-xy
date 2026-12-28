@@ -430,6 +430,12 @@ void apply(u32 track, u32* auxPhase)
         if (track < instruments && change.next.on) {
             mask |= stock_lfo::passBits(change.next.type, change.next.words) << change.slot;
         }
+        if (change.boundary) {
+            if (track < instruments) stock_lfo::type(track) = change.stock.type;
+            stock_lfo::onFlag(track) = change.stock.on ? 1 : 0;
+            i32* target = stock_lfo::words(track) + first_word;
+            for (u32 i = 0; i < settingWords(track); ++i) target[i] = change.stock.words[i];
+        }
         if (!change.swap) {
             continue;
         }

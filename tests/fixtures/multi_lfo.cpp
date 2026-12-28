@@ -336,6 +336,99 @@ static int passCombinations() {
     return 0;
 }
 
+static int automationCases() {
+    ml::clear();
+    publish();
+    auto* p = ml::testPattern[2];
+    auto putLock = [&](u32 k, u32 word, u32 value) {
+        ml::lockMask(p,k) |= 1u << word;
+        p[0x305b] |= 1u << word;
+        ml::writeHalf(ml::lockWord(p,k,word), value);
+    };
+    stock_gui[2] = lfo(1, 2, 17, 0);
+    p[0x305c] = 32;
+    p[0x2c58 + 4] = 32;
+    for (u32 i = 0; i < 4; ++i) {
+        if (i) CHECK(ml::show(2, i));
+        stock_gui[2] = lfo(1, 2, 17 + i, 0);
+        putLock(0, 1, 40 + i);
+        putLock(127, 1, 100 + i);
+        publish();
+    }
+    CHECK(ml::automation.size() == 6 && ml::shown(2) == 3);
+    CHECK(ml::half(ml::lockWord(p, 0, 1)) == 43 && p[0x305c] == 32 && p[0x2c58 + 4] == 32);
+    u32 prior = ml::frameCount;
+    ml::step(2, 0);
+    CHECK(ml::frameCount == prior + 1 && ml::pendingEdit(2));
+    blocks();
+    for (u32 c=0;c<3;++c) CHECK(ml::audio(2,c).words[1] == static_cast<i32>((40 + ml::holder(2,c)) << 16));
+    ml::step(2, 480);
+    blocks();
+    for (u32 c=0;c<3;++c) CHECK(ml::audio(2,c).words[1] == static_cast<i32>(17 + ml::holder(2,c)));
+    ml::testGate = false;
+    ml::step(2, 0);
+    CHECK(!ml::pendingEdit(2));
+    ml::testGate = true;
+    ml::step(2, 127 * 480);
+    blocks();
+    CHECK(ml::audio(2,0).words[1] == static_cast<i32>((100 + ml::holder(2,0)) << 16));
+    ml::testPlaying = false;
+    publish();
+    CHECK(ml::audio(2,0).words[1] == static_cast<i32>(17 + ml::holder(2,0)));
+    ml::testPlaying = true;
+    unsigned char preset[ml::track_bytes] = {};
+    ml::exportSound(2, preset);
+    ml::soundClipboard(2, 0, false);
+    ml::soundClipboard(3, 0, true);
+    CHECK(ml::shown(3) == 3 && !ml::automation.count(3 * 16));
+    ml::importSound(3, nullptr);
+    CHECK(!ml::shown(3) && !ml::get(3, 0).on);
+    ml::importSound(3, preset);
+    CHECK(ml::shown(3) == 3);
+    for (u32 c=0;c<3;++c) CHECK(ml::get(3,c).words[1] == static_cast<i32>(17 + ml::holder(3,c)));
+    ml::patternClipboard(2,0,false);
+    ml::patternClipboard(4,0,true);
+    CHECK(ml::automation.count(4 * 16) == 6);
+    static ml::Snapshot snap;
+    CHECK(ml::capture(snap) && ml::completeBank(snap.data, snap.size, 5));
+    CHECK(ml::bankVersion(snap.data, snap.size) == 5);
+    CHECK(!ml::completeBank(snap.data, snap.size - 1, 5));
+    CHECK(!ml::completeBank(snap.data, snap.size, 4));
+    u32 masks[16] = {};
+    masks[2] = 1;
+    CHECK(ml::compare(snap,masks));
+    CHECK(ml::set(2,0,ml::Settings{}));
+    CHECK(ml::set(4,0,ml::Settings{}));
+    CHECK(!ml::compare(snap,masks) && ml::canRestore(snap,masks));
+    ml::recall(snap,masks);
+    CHECK(ml::compare(snap,masks) && ml::get(2,0).on && !ml::get(4,0).on);
+    ml::clear();
+    publish();
+    ml::loadBegin();
+    for (u32 i = 0; i < snap.size; ++i) ml::loadByte(snap.data[i]);
+    ml::loadEnd(5, true);
+    publish();
+    CHECK(ml::automation.size() == 12 && ml::shown(2) == 3);
+    CHECK(ml::show(2,0));
+    CHECK(ml::half(ml::lockWord(p,0,1)) == 40 && ml::half(ml::lockWord(p,127,1)) == 100);
+    publish();
+    // One atomic commit can wake a muted track. Truncation and invalid types
+    // must leave the queue and prior settings untouched.
+    unsigned char packet[ml::kFrame] = {'L',1,5,1};
+    for (u32 i=0;i<4;++i) packet[4+i*ml::kUnit]=3;
+    CHECK(!ml::receiveFrame(packet, sizeof(packet)-1));
+    packet[4+3*ml::kUnit]=255;
+    CHECK(!ml::receiveFrame(packet,sizeof(packet)) && !ml::pendingEdit(5));
+    packet[4+3*ml::kUnit]=3;
+    CHECK(ml::receiveFrame(packet,sizeof(packet)) && ml::pendingEdit(5));
+    CHECK(!ml::hasCopies(5));
+    blocks();
+    CHECK(ml::gates[5].active==7 && stockOn[5] && types[5]==1);
+    ml::clear();
+    publish();
+    return 0;
+}
+
 static int patternCases() {
     ml::clear();
     auto& v = ml::testView;
@@ -438,8 +531,8 @@ static int patternCases() {
             CHECK(ml::set(t, 0, lfo(0, 1, 1 + i * 16 + t, 0)));
         }
     }
-    CHECK(ml::save(bank) == sizeof(bank));
-    load(bank, sizeof(bank), 4);
+    CHECK(ml::save(bank) == ml::bank_bytes);
+    load(bank, ml::bank_bytes, 4);
     publish();
     for (u32 i = 0; i < ml::patterns; ++i) {
         for (auto& index : v.current) index = i;
@@ -940,5 +1033,6 @@ int main() {
     CHECK(!ml::pendingEdit(9) && !ml::hasCopies(9) && trackWords[9][1] == 100);
     if (const int failure = passCombinations()) return failure;
     if (const int failure = cutoffEdges()) return failure;
-    return patternCases();
+    if (const int failure = patternCases()) return failure;
+    return automationCases();
 }

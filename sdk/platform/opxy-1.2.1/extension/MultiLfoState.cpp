@@ -58,12 +58,26 @@ struct PatternRow {
     /// The same representation is used in memory and on disk.
     unsigned char data[track_bytes];
 };
+#include "MultiLfoLocks.hpp"
+/// Rows awaiting one indivisible board packet.
+u32 boundaries;
+/// Pattern switches whose native controls can be read on the GUI tick.
+u32 switched;
+/// Tracks whose background controls currently have step overrides.
+u32 locked;
+/// Latest step settings, used for the same loss recovery as manual edits.
+Settings effective[tracks][copies];
 /// Snapshots for inactive patterns. The GUI arrays own each active row.
 PatternRow rows[tracks][patterns];
 /// Last snapshot synchronized with the GUI.
 PatternView view;
 /// Mirrors the full-pattern clipboard independently of subsequent edits.
 PatternRow clipboard;
+/// Sound clipboard excludes step locks.
+PatternRow sound;
+/// Source track group, invalid until the first sound copy.
+u32 soundSource = tracks;
+
 /// Pending GUI edits for the next tick.
 Slots dirty;
 /// Most recent outgoing transaction identifier.
@@ -91,6 +105,8 @@ u32 completed;
 const void* loaded_project;
 /// Number of companion bytes received.
 u32 loaded_count;
+/// Size of the last successfully completed load.
+u32 completed_count;
 /// Companion version supplied at the end of a load.
 u32 loaded_version;
 /// True between the first and last project load callbacks.
@@ -260,7 +276,7 @@ u32 nextSequence()
 /// @param end Exclusive upper control index.
 void publish(u32 track, u32 slot, u32 first = 0, u32 end = words)
 {
-    const Settings& s = slots_gui[track][slot];
+    const Settings& s = (locked & (1u << track)) ? effective[track][slot] : slots_gui[track][slot];
     if (first == 0) {
         if (!same(s, kOff)) {
             refresh_mask.mark(track, slot);
@@ -376,26 +392,20 @@ void remember(u32 t)
 void restore(u32 t, const unsigned char* p)
 {
     const bool valid = validOrder(p);
+    if (locked & (1u << t)) {
+        locked &= ~(1u << t);
+        boundaries |= 1u << t;
+    }
     visible[t] = valid ? *p : 0;
     ++p;
     for (u32 c = 0; c < copies; ++c) {
         Settings s = {};
         holders[t][c] = valid ? *p : kHolders[c];
         p = readSettings(p + 1, s);
-        set(t, c, valid && validSettings(t, s) ? s : kOff);
+        const Settings& next = valid && validSettings(t, s) ? s : kOff;
+        if (!same(slots_gui[t][c], next)) boundaries |= 1u << t;
+        set(t, c, next);
     }
-}
-
-/// @return Whether the mask describes exactly the bytes received.
-bool completeBank()
-{
-    u32 size = mask_bytes;
-    for (u32 i = 0; i < mask_bytes; ++i) {
-        for (u32 bits = sections[1 - completed][i]; bits; bits &= bits - 1) {
-            size += track_bytes;
-        }
-    }
-    return size == loaded_count;
 }
 
 /// Import an entire project only once stock has switched its active buffer.
@@ -406,7 +416,7 @@ void adopt(const PatternView& next)
     view = next;
     const unsigned char* loaded_bytes = sections[completed];
     const unsigned char* p = loaded_bytes;
-    if (loaded_version == save_version) {
+    if (loaded_version >= 4) {
         p += mask_bytes;
         for (u32 t = 0; t < tracks; ++t) {
             for (u32 i = 0; i < patterns; ++i) {
@@ -421,6 +431,15 @@ void adopt(const PatternView& next)
                 }
             }
             restore(t, rows[t][view.current[t]].data);
+        }
+        while (p < loaded_bytes + completed_count) {
+            const u32 id = *p++, n = half(p);
+            p += 2;
+            if (id % patterns < view.count[id / patterns]) {
+                decodeFields(p, n);
+                automation.replace(id, scratch, n);
+            }
+            p += n * 4;
         }
     } else if (loaded_version) {
         // Older projects shared one row across every pattern on the track.
@@ -462,6 +481,10 @@ bool synchronize()
     for (u32 t = 0; t < tracks; ++t) {
         const u32 old = view.current[t];
         const u32 count = view.count[t];
+        if (view.selected[t] != next.selected[t] && (locked & (1u << t))) {
+            locked &= ~(1u << t);
+            boundaries |= 1u << t;
+        }
         if (old == next.current[t] && count == next.count[t]) {
             continue;
         }
@@ -470,20 +493,29 @@ bool synchronize()
         const u32 selected = view.selected[t];
         for (u32 i = count; count && i < next.count[t]; ++i) {
             rows[t][i] = rows[t][selected];
+            // New patterns inherit the sound but start without sequencer events.
+            automation.replace(rowId(t, i), nullptr, 0);
         }
         if (next.count[t] < count) {
             // Stock compacts later records over the deleted scene pattern.
             const u32 removed = count - next.count[t];
             for (u32 i = selected; i < next.count[t]; ++i) {
                 rows[t][i] = rows[t][i + removed];
+                const u32 from = rowId(t, i + removed);
+                const u32 n = automation.count(from);
+                for (u32 j = 0; j < n; ++j) scratch[j] = automation.fields[automation.base[from] + j];
+                automation.replace(from, nullptr, 0);
+                automation.replace(rowId(t, i), scratch, n);
             }
         }
         for (u32 i = next.count[t]; i < count; ++i) {
             rows[t][i] = PatternRow{};
+            automation.replace(rowId(t, i), nullptr, 0);
         }
         if (old != next.current[t] || next.count[t] < count) {
             forgetDisplay();
             restore(t, rows[t][next.current[t]].data);
+            switched |= boundaries & (1u << t);
         }
     }
     view = next;
@@ -563,6 +595,11 @@ bool show(u32 track, u32 lfo)
         target = leaving;
         target.on = 0;
     }
+    if (!exchangeLocks(track, view.current[track], slot)) return false;
+    if (locked & (1u << track)) {
+        locked &= ~(1u << track);
+        boundaries |= 1u << track;
+    }
     // The swap goes first: stock's messages for the target follow it in the
     // same queue, and the audio role sets each value only once.
     forgetDisplay();
@@ -588,13 +625,16 @@ bool show(u32 track, u32 lfo)
 void patternClipboard(u32 track, u32 pattern, bool paste)
 {
     if (!paste) {
+        copiedCount = 0;
         clipboard = PatternRow{};
     }
     if (track >= tracks || !synchronize() || pattern >= view.count[track]) {
         return;
     }
     PatternRow& row = rows[track][pattern];
+    const u32 id = rowId(track, pattern);
     if (paste) {
+        if (!automation.replace(id, copiedFields, copiedCount)) automation.replace(id, nullptr, 0);
         row = clipboard;
         if (pattern == view.current[track]) {
             forgetDisplay();
@@ -603,6 +643,8 @@ void patternClipboard(u32 track, u32 pattern, bool paste)
     } else {
         remember(track);
         clipboard = row;
+        copiedCount = automation.count(id);
+        for (u32 i = 0; i < copiedCount; ++i) copiedFields[i] = automation.fields[automation.base[id] + i];
     }
 }
 
@@ -610,11 +652,15 @@ void patternClipboard(u32 track, u32 pattern, bool paste)
 void clear()
 {
     // A new project supersedes a completed load still waiting for a GUI tick.
+    locked = boundaries = switched = 0;
     adopted = loads;
     loading = false;
     forgetDisplay();
     idle_ticks = 0;
     clipboard = PatternRow{};
+    for (u32& offset : automation.base) offset = 0;
+    copiedCount = 0;
+    soundSource = tracks;
     view = PatternView{};
     for (u32 t = 0; t < tracks; ++t) {
         for (PatternRow& row : rows[t]) {
@@ -660,12 +706,16 @@ void loadEnd(u32 version, bool loaded, const void* project)
     loaded_version = (version == 1 && loaded_count == v1_bytes) ||
                              (version == 2 && loaded_count == v2_bytes) ||
                              (version == 3 && loaded_count == v3_bytes) ||
-                             (version == save_version && loaded_count >= mask_bytes && completeBank())
+                             ((version == 4 || version == save_version) &&
+                              completeBank(sections[1 - completed], loaded_count, version))
                          ? version
                          : 0;
+    completed_count = loaded_count;
     completed = 1 - completed;
     ++loads;
 }
+
+#include "MultiLfoFrame.hpp"
 
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
@@ -674,6 +724,16 @@ void tick()
         return;
     }
     refreshDisplay();
+    if (locked && !playing()) {
+        boundaries |= locked;
+        locked = 0;
+    }
+    if (boundaries) {
+        for (u32 t = 0; t < tracks; ++t) {
+            if (boundaries & (1u << t)) dispatchRow(t, view.count[t] && (switched & (1u << t)));
+        }
+        return;
+    }
     if (dirty.any()) {
         idle_ticks = 0;
         for (u32 sent = 0; dirty.any() && sent < 2; ++sent) {
@@ -727,12 +787,14 @@ u32 save(unsigned char* out)
             }
         }
     }
+    size = writeFields(out, size);
     return size == mask_bytes ? 0 : size;
 }
 
 /// @return Whether any active or inactive pattern has extra settings.
 bool any()
 {
+    if (automation.size()) return true;
     for (u32 t = 0; t < tracks; ++t) {
         if (used(t)) {
             return true;
@@ -745,6 +807,8 @@ bool any()
     }
     return false;
 }
+
+#include "MultiLfoRecall.hpp"
 
 /// @param id Virtual parameter number.
 /// @param value Encoded field.

@@ -344,3 +344,24 @@ sdk_multi_lfo_shown:
 .Lmulti_base:
     JUMP.L stock_8d5aca80;
 .size sdk_multi_lfo_shown, .-sdk_multi_lfo_shown
+
+/* The stock preset writer keeps the source track in R5 at the type lookup.
+ * Tail calls preserve the original argument registers and return address. */
+.section .text
+.align 2
+.global sdk_lfo_export_hook
+.type sdk_lfo_export_hook, STT_FUNC
+sdk_lfo_export_hook:
+    R2 = R5;
+    P0.H = sdk_lfo_export; P0.L = sdk_lfo_export;
+    JUMP (P0);
+.size sdk_lfo_export_hook, .-sdk_lfo_export_hook
+
+/* P5 still addresses the same tick position passed to the stock lock pass. */
+.global sdk_lfo_step_hook
+.type sdk_lfo_step_hook, STT_FUNC
+sdk_lfo_step_hook:
+    R1 = [P5];
+    P0.H = sdk_multi_lfo_note_step; P0.L = sdk_multi_lfo_note_step;
+    JUMP (P0);
+.size sdk_lfo_step_hook, .-sdk_lfo_step_hook

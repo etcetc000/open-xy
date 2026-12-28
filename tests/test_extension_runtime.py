@@ -91,6 +91,7 @@ class Runtime(unittest.TestCase):
             (folder / 'Stock.hpp').write_text(stock)
             (folder / 'Checkpoint.cpp').write_text((PLATFORM / 'project/Checkpoint.cpp').read_text())
         self.run_fixture('checkpoint', prepare)
+        self.run_fixture('checkpoint_lfo', prepare)
 
     def test_extension_observers_order_and_write_ownership(self):
         self.run_fixture('extension_runtime')

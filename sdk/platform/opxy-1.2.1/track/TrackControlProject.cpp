@@ -46,7 +46,7 @@ using opxy::platform::stock;
 OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
-const u32 kReadBytes = 100 * 1024;
+const u32 kReadBytes = 144 * 1024;
 /// Extra pattern rows have their own allowance outside the normal write budget.
 const u32 kWriteBytes = 64 * 1024;
 /// One more, to tell a longer file.

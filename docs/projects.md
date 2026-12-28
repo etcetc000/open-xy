@@ -88,7 +88,7 @@ saved, as it would without a companion.
 | `project` | The [binding](#binding) |
 | `sections` | Objects by name, each with a positive integer `version` |
 
-A companion is UTF-8 JSON of at most 100 KiB. Readers ignore fields they do not
+A companion is UTF-8 JSON of at most 144 KiB. Readers ignore fields they do not
 know. A file that is not valid JSON, has another `format` or a newer `version`,
 or has an invalid binding or section, is ignored whole.
 
@@ -113,7 +113,8 @@ when a track control machine keeps anything, `open-xy.control`; and when a step
 holds SDK locks, `open-xy.locks`; in a build with players, `open-xy.player-types`;
 and when a track's note player keeps state with the project, `open-xy.players`.
 
-Four LFOs uses `open-xy.lfo-copies` version 4. Its base64 payload starts
+Four LFOs uses `open-xy.lfo-copies` version 4 without hidden locks and version 5
+with them. The shared base64 payload starts
 with sixteen little-endian 16-bit masks, one per track. Each set bit adds
 one 106-byte row in track then pattern order, starting at bit zero. The row
 holds the selected slot number, then three background copies. Each copy
@@ -123,8 +124,17 @@ An omitted row selects the first slot and clears the others. Versions 1
 through 3 apply each track's settings to every existing pattern. Versions
 1 and 2 cover instruments only. Version 1 selects the first slot.
 
+Version 5 appends rows in increasing order, omitting empty rows. A byte
+identifies the track times 16 plus the pattern, both zero-based. A little-endian
+16-bit count precedes that many pairs of little-endian 16-bit words. The
+first packs step, background slot and control as (step * 32 + slot * 8 + control)
+in increasing order. The second holds the native locked value. The project
+limit is 8,192 pairs. Readers reject duplicate or out-of-range entries,
+truncation and trailing data.
+
 The normal write budget stays at 64 KiB. Additional LFO pattern rows can
-use another 36 KiB. Older readers ignore a companion over 64 KiB in full.
+use another 80 KiB. Older readers may ignore the entire companion above
+their size limit. Back up the project and companion before downgrading.
 
 ### Canonical form
 
@@ -139,7 +149,7 @@ JSON. A key given twice in one object counts once, its last value deciding.
 The firmware reader streams the file and keeps no document, so a companion it
 reads stays within these limits; one beyond them is ignored whole:
 
-- at most 100 KiB;
+- at most 144 KiB;
 - a value it skips (an unknown field, or another owner's section) nested at
   most 8 objects or arrays deep;
 - section names at most 64 bytes;

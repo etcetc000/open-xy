@@ -433,16 +433,21 @@ audio handler.
 Each pattern keeps its four LFOs and the selected number. Sound link uses
 the linked pattern. New patterns inherit the current sound. Full pattern
 copy and paste carries all four within the instrument or Aux group.
-The GUI publishes up to two changed background slots per tick, so a scene
-change can take several frames to reach every track.
+Each changed track travels in one packet. The renderer takes the whole
+row at a block boundary. Different tracks can reach different blocks.
 
-Stock saves the selected oscillator in the pattern. Keep the matching
-`.oxy` project companion for the selection and background settings
-([format](projects.md#sections)). Older firmware cannot read the new
-section. Back up both files before downgrading.
-Presets, sound-only paste and step locks follow the selected slot.
-Changing slots can interrupt an active lock. Checkpoint undo does not
-capture the background slots. New or randomized projects clear them.
+Hold a step and turn a control on the selected LFO. Switching pages exchanges
+that slot's locks with the native editor. Up to 8,192 hidden control values
+fit in a project. A page switch that would exceed this limit is refused.
+Full pattern copies include locks. Synth presets and sound-only copies
+carry all four settings and keep the destination sequence. Plain presets
+clear background settings. Scene checkpoint recall and undo include the
+background slots and locks when a checkpoint controller is enabled.
+
+Stock saves the selected oscillator and its locks. Keep the matching
+`.oxy` project companion for the selection, background settings and locks
+([format](projects.md#sections)). Back up both files before downgrading.
+New and randomized projects clear the extra slots.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test
 instructions in the matching core machines branch under `extensions/multi_lfo`.

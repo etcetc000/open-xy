@@ -21,6 +21,13 @@ PROFILE = config()
 # Each reviewed site: what stock does there and where the SDK takes it. The
 # stock calls kept by the SDK's stubs are named by their stock target.
 AUDIO_SITES = {
+    '0x8d593b2c': ('sdk_multi_lfo_alt_step', 0x8d5936c0),
+    '0x8d581d7c': ('sdk_lfo_sound_copy', 0x40201c4),
+    '0x8d581f02': ('sdk_lfo_sound_paste', 0x8d4dc794),
+    '0x8d4e5918': ('sdk_lfo_export_hook', 0x8c05589c),
+    '0x8d4e35bc': ('sdk_lfo_import', 0x8d4e22d4),
+    '0x8d5939b0': ('sdk_lfo_step_hook', 0x8d58781c),
+    '0x8d597682': ('sdk_lfo_refresh', 0x8d4dc794),
     '0x8d581a5e': ('sdk_multi_lfo_pattern', 0x040201c4),
     '0x8d581ad8': ('sdk_multi_lfo_pattern', 0x040201c4),
     '0x8d5106e8': ('sdk_multi_lfo_aux_words', 0x8d518d94),
@@ -76,6 +83,13 @@ class MultiLfo(unittest.TestCase):
                 (folder / header).touch()
             (folder / 'TelemetryNative.cpp').write_bytes((transport / 'TelemetryNative.cpp').read_bytes())
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_display.cpp', folder, (transport,))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_synth_preset_property_and_ordinary_preset_fallback(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-presets-') as tmp:
+            folder = Path(tmp)
+            map_stock(folder)
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_presets.cpp', folder)
 
     def test_fast_storage_is_outside_all_reviewed_data_moves(self):
         from tooling import data_moves
@@ -138,7 +152,11 @@ class MultiLfo(unittest.TestCase):
             # also checks the parser consumes inactive rows in track order.
             dense = json.loads(companion.read_bytes())
             rows = bytes([255] * 32) + data[32:] * 256
-            dense['sections']['open-xy.lfo-copies']['copies'] = base64.b64encode(rows).decode()
+            # Maximal hidden-lock pool spread over all 256 patterns.
+            fields = b''.join(((k // 3 << 5) | ((k % 3) << 3)).to_bytes(2, 'little') + b'\x01\x00'
+                              for k in range(32))
+            tail = b''.join(bytes((i, 32, 0)) + fields for i in range(256))
+            dense['sections']['open-xy.lfo-copies'] = dict(version=5, copies=base64.b64encode(rows + tail).decode())
             dense['padding'] = 'x' * (60 * 1024)
             companion.write_text(json.dumps(dense), encoding='utf-8')
             self.assertGreater(companion.stat().st_size, 64 * 1024)

@@ -1,0 +1,11 @@
+// Exercise the actual store, restore and recovery transaction with Four LFOs.
+#define OPXY_MULTI_LFO 1
+#include <MultiLfoState.cpp>
+#include "multi_lfo_patterns.hpp"
+namespace opxy { namespace platform { namespace multi_lfo {
+void send(u32, i32) {}
+void readStock(u32, Settings& out) { out = {}; }
+void loadStock(u32, const Settings&) {}
+}}}
+namespace ml = opxy::platform::multi_lfo;
+#include "checkpoint.cpp"

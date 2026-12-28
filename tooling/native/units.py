@@ -678,6 +678,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if 'multi_lfo' in services:
+            if step == 'checkpoint':
+                return 'cxx', TEMPLATES + 'project/Checkpoint.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO')
             if step == 'extension_stock':
                 return 'cxx', TEMPLATES + 'extension/ExtensionStock.cpp', includes(), (*extension_defines, '-DOPXY_MULTI_LFO')
             if step == 'track_control_project':
@@ -715,6 +717,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         checkpoint='checkpoint' in services, loadable='loadable' in services,
                                         l2=l2_loader.SERVICE in services))
         if step == 'loadable':
+            if 'multi_lfo' in services:
+                return 'cxx', str(loader_source.generate(folder)), includes(), (*defines, '-DOPXY_MULTI_LFO')
             return cxx(loader_source.generate(folder))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'runtime/OutputSlack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)

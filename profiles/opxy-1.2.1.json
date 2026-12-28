@@ -463,6 +463,10 @@
     ],
     "tape": [
       "tape"
+    ],
+    "lfo_board": [
+      "multi_lfo",
+      "loadable"
     ]
   },
   "patches": [
@@ -1384,8 +1388,12 @@
       "length": 4,
       "before": "ffe34ae9",
       "symbol": "sdk_loader_board",
-      "service": "loadable",
-      "call": true
+      "service": "lfo_board",
+      "call": true,
+      "symbols": {
+        "loadable": "sdk_loader_board",
+        "multi_lfo": "sdk_lfo_board"
+      }
     },
     {
       "kind": "hook",
@@ -6025,6 +6033,83 @@
       "before": "00e80c00e305866f",
       "symbol": "sdk_page_aux_turn",
       "call": false,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: copy background sound settings",
+      "address": "0x8d581d7c",
+      "file_offset": "0x1b8fd8",
+      "length": 8,
+      "before": "00de0204c4010000",
+      "symbol": "sdk_lfo_sound_copy",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: restore the sound clipboard after stock has pasted",
+      "address": "0x8d581f02",
+      "file_offset": "0x1b915e",
+      "length": 4,
+      "before": "fae349d4",
+      "symbol": "sdk_lfo_sound_paste",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: add the extra oscillators to a preset",
+      "address": "0x8d4e5918",
+      "file_offset": "0x11cb74",
+      "length": 8,
+      "before": "00de058c9c580000",
+      "symbol": "sdk_lfo_export_hook",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: restore the preset applied by the events task",
+      "address": "0x8d4e35bc",
+      "file_offset": "0x11a818",
+      "length": 4,
+      "before": "ffe38cf6",
+      "symbol": "sdk_lfo_import",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: follow the alternate lock pass",
+      "address": "0x8d593b2c",
+      "file_offset": "0x1cad88",
+      "length": 4,
+      "before": "ffe3cafd",
+      "symbol": "sdk_multi_lfo_alt_step",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: publish background locks between the stock pass and note start",
+      "address": "0x8d5939b0",
+      "file_offset": "0x1cac0c",
+      "length": 4,
+      "before": "ffe3369f",
+      "symbol": "sdk_lfo_step_hook",
+      "call": true,
+      "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO copies: publish one oscillator row during sound refresh",
+      "address": "0x8d597682",
+      "file_offset": "0x1ce8de",
+      "length": 4,
+      "before": "fae38928",
+      "symbol": "sdk_lfo_refresh",
+      "call": true,
       "service": "multi_lfo"
     },
     {

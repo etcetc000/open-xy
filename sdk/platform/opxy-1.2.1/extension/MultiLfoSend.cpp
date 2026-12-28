@@ -54,11 +54,12 @@ bool patternView(PatternView& out)
 // Stock's complete pattern clipboard copies. Decode the actual pointer,
 // since the selected scene and a track override may address different rows.
 extern "C" void* sdkMultiLfoPattern(void*, const void*, u32) __asm__("sdk_multi_lfo_pattern");
+/// @param sound True for a sound-only copy.
 /// @param dst Stock pattern or clipboard.
 /// @param src Stock clipboard or pattern.
 /// @param size Whole record size.
 /// @return The destination, just like the replaced ROM copy.
-extern "C" void* sdkMultiLfoPattern(void* dst, const void* src, u32 size)
+static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
 {
     void* result = __builtin_memcpy(dst, src, size);
     const u32 project = word(OPXY_STOCK(840a0524));
@@ -69,10 +70,86 @@ extern "C" void* sdkMultiLfoPattern(void* dst, const void* src, u32 size)
         const u32 track = offset / 0x53f44;
         const u32 within = offset % 0x53f44;
         if (track < tracks && within % 0x53f4 == 0) {
-            patternClipboard(track, within / 0x53f4, paste);
+            if (sound) soundClipboard(track, within / 0x53f4, false);
+            else patternClipboard(track, within / 0x53f4, paste);
         }
     }
     return result;
+}
+
+extern "C" void* sdkMultiLfoPattern(void* dst, const void* src, u32 size)
+{
+    return mirrorPattern(dst, src, size, false);
+}
+
+extern "C" void* sdkLfoCopy(void*, const void*, u32) __asm__("sdk_lfo_sound_copy");
+extern "C" u32 sdkLfoPaste(u32, u32, u32) __asm__("sdk_lfo_sound_paste");
+extern "C" u32 sdkLfoRefresh(u32, u32, u32) __asm__("sdk_lfo_refresh");
+extern "C" u32 sdkLfoStep(u32, u32) __asm__("sdk_multi_lfo_note_step");
+extern "C" u32 sdkLfoBoard(void*, const unsigned char*) __asm__("sdk_lfo_board");
+
+/// Preserve the native sound copy and capture its three background slots.
+extern "C" void* sdkLfoCopy(void* dst, const void* src, u32 size)
+{
+    return mirrorPattern(dst, src, size, true);
+}
+/// Stock has copied the destination controls and is publishing the oscillator.
+extern "C" u32 sdkLfoPaste(u32 t, u32 type, u32 on)
+{
+    soundClipboard(t, 0, true);
+    return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(t, type, on);
+}
+/// Keep stock's change cache in sync, then publish the matching row.
+extern "C" u32 sdkLfoRefresh(u32 t, u32 type, u32 on)
+{
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(t, type, on);
+    refreshTrack(t);
+    return result;
+}
+/// The note has passed stock's lock pass and has not yet started.
+extern "C" u32 sdkLfoStep(u32 t, u32 position)
+{
+    step(t, position);
+    return stock<u32(u32)>(OPXY_STOCK(8d58781c))(t);
+}
+extern "C" u32 sdkLfoAltStep(u32, u32, u32) __asm__("sdk_multi_lfo_alt_step");
+/// Stock's other lock pass runs outside the note-start path.
+extern "C" u32 sdkLfoAltStep(u32 controller, u32 t, u32 position)
+{
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5936c0))(controller, t, position);
+    step(t, position);
+    return result;
+}
+/// Only the processor link's default dispatch is extended. USB is untouched.
+extern "C" u32 sdkLfoBoard(void* board, const unsigned char* message)
+{
+    if (message && message[2] == frame_type) {
+        receiveFrame(message + 4, message[3]);
+        return 0;
+    }
+    return stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message);
+}
+
+bool stepAllowed(u32 t, u32 index)
+{
+    return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d58393c))(
+        word(OPXY_STOCK(840a04ec)), t, index) != 0;
+}
+bool playing() { return byte(kPlaying) || byte(kPlaying + 1); }
+
+void sendFrame(const unsigned char* data, u32 bytes)
+{
+    using Send = u32(u32, u32, const void*, u32, u32, u32, u32);
+    stock_whole<Send, 0x11a00ec0>()(OPXY_STOCK(841460b4), frame_type, data, bytes, 0, 255, 255);
+}
+
+#include "MultiLfoPresets.hpp"
+
+unsigned char* patternData(u32 t, u32 index)
+{
+    const u32 project = word(OPXY_STOCK(840a0524));
+    if (!project || t >= tracks || index >= patterns || word(OPXY_STOCK(840a0528))) return nullptr;
+    return at<unsigned char>(project + 0xd7c + t * 0x53f44 + index * 0x53f4);
 }
 
 void send(u32 id, i32 value)

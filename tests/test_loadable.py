@@ -892,7 +892,10 @@ class Glue(unittest.TestCase):
         from tooling.firmware import active_services, hook_symbol
         from tooling.pipeline import config
         profile = config()
-        own = [p for p in profile['patches'] if p.get('service') == 'loadable']
+        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board')]
+        board = next(p for p in own if p['address'] == '0x8d5b18c4')
+        self.assertEqual(hook_symbol(board, {'multi_lfo'}), 'sdk_lfo_board')
+        self.assertEqual(hook_symbol(board, {'loadable', 'multi_lfo'}), 'sdk_loader_board')
         self.assertEqual([(p['address'], p['symbol']) for p in own], [
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
