@@ -23,7 +23,9 @@ using platform::stock;
 /// Local name for `u32` in binding the visible machine page.
 typedef u32 __attribute__((may_alias)) word;
 
-/// Vtable of a stock SVG path leaf.
+/// Stock SVG group type.
+OPXY_STOCK_AT(kGroup, 840c34d0);
+/// Type tag of a retained path leaf.
 OPXY_STOCK_AT(kPathLeaf, 840c4d74);
 /// Vtable stored by the stock text constructor 0x8d600e20.
 OPXY_STOCK_AT(kTextLeaf, 840c5158);
@@ -153,6 +155,11 @@ inline void update_controls(Base* o, u32 track, const Parameters* p) {
 /// @param track Zero-based stock track index.
 /// @return Note serial in the representation used by binding the visible machine page.
 inline u32 note_serial(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d4d6c08))(track); }
+/// The last loop re-hit stock's drumline voice posted to the GUI's slot 30
+/// (8d4d666a): its count << 16 | track << 8 | key (render 11a07612). Only a voice
+/// whose track is the selected one posts.
+/// @return Latest re-hit notification.
+inline u32 loop_hit() { return *platform::at<const volatile u32>(OPXY_STOCK(0803775c)); }
 /// @brief Set matrix during binding the visible machine page.
 /// @param node Live leaf used by binding the visible machine page.
 /// @param matrix Borrowed matrix for this call.
@@ -194,6 +201,28 @@ inline PathNode* path_node(void* node) {
 /// @return Pointer into the storage used for binding the visible machine page.
 inline Leaf* text_node(void* node) {
     return node && static_cast<Leaf*>(node)->vtable == kTextLeaf ? static_cast<Leaf*>(node) : 0;
+}
+/// A node stock artwork binds: a path leaf, or a group, which stock moves through
+/// the same matrix setter. A group is held as a path pointer for its leading leaf
+/// only: paint and outlines check for a path leaf again before use.
+/// @param node Artwork node.
+/// @return Transformable path or group, or null.
+inline PathNode* transform_node(void* node) {
+    if (PathNode* path = path_node(node)) return path;
+    return node && static_cast<Leaf*>(node)->vtable == kGroup ? static_cast<PathNode*>(node) : 0;
+}
+
+/// Child i of a stock group, or 0: groups hold their children as a pointer vector
+/// at +0x48 (begin) and +0x4c (end).
+/// @param node Artwork node.
+/// @param i Zero-based child position.
+/// @return Child element, or null when missing.
+inline void* child(void* node, u32 i) {
+    if (!node || static_cast<Leaf*>(node)->vtable != kGroup) return 0;
+    const word* group = static_cast<const word*>(node);
+    const u32 begin = group[0x48 / 4], end = group[0x4c / 4];
+    if (!begin || begin & 3 || end < begin || i >= (end - begin) / 4) return 0;
+    return reinterpret_cast<void*>(reinterpret_cast<const word*>(begin)[i]);
 }
 
 // A donor path's positive fill/stroke selectors, packed fill | stroke << 16, or

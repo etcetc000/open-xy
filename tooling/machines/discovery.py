@@ -190,6 +190,11 @@ def machine_at(root, identity=None):
                   check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1))
     from .features import machine_features
     experimental = machine_features(value, version, definition, timed_step)
+    if 'stockVoice' in definition['resources']:
+        require(version[0] == 2 and definition['schema'] == 2, 'stockVoice requires SDK 2 and schema 2')
+        if 'envelopeDisplay' in definition['resources']:
+            for name in ('envelope.h', 'envelope.cpp', 'envelope.svg.fragment'):
+                require((root / name).is_file(), 'Missing envelopeDisplay file: ' + name)
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")

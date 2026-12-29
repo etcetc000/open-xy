@@ -6,7 +6,8 @@ namespace opxy {
 namespace screen {
 namespace {
 /// Last applied geometry and paint, used to skip unchanged display work.
-template <class Frame> struct RetainedDrawing {
+// open_lines (experimental stockVoice: stock artwork and M2 pages) also accepts open paths in geometry().
+template <class Frame, bool open_lines = false> struct RetainedDrawing {
     /// Select the @230242053105331021252170025220014322155024165005 policy for retained artwork rendering.
     enum {
         path_count = Frame::path_count, /**< Number of mutable outlines reserved by the definition. */
@@ -46,13 +47,14 @@ template <class Frame> struct RetainedDrawing {
         const Vector &v = node->commands;
         if (!v.begin || v.begin & 3 || v.end < v.begin || v.capacity < v.end)
             return 0;
-        if (v.end - v.begin != 32 * (point_count + 1) || v.capacity - v.begin > 4096)
+        const bool open = open_lines && v.end - v.begin == 32 * point_count;
+        if ((!open && v.end - v.begin != 32 * (point_count + 1)) || v.capacity - v.begin > 4096)
             return 0;
         const Command *command = reinterpret_cast<const Command *>(v.begin);
         for (u32 i = 0; i < point_count; ++i)
             if (command[i].type != (i ? 2 : 1))
                 return 0;
-        return command[point_count].type == 5 ? v.begin : 0;
+        return open || command[point_count].type == 5 ? v.begin : 0;
     }
 
     /// @brief Copies a changed path's coordinates only while its topology is still the one validated at
@@ -115,22 +117,96 @@ template <class Frame> struct RetainedDrawing {
         set_text(leaf, shown);
     }
 
+    /// The element an ID names: `name`, or for stock artwork `name/i[/j...]`, child
+    /// i of the group found by name, and so on. 0 when any step is missing.
+    /// @param o Current display object.
+    /// @param id Stock element name and optional child path.
+    /// @return Matching element or null.
+    static void *element(Object *o, const char *id) { return element(&o->base, id); }
+    /// Resolve a stock element and optional child indices.
+    /// @param base Loaded artwork owner.
+    /// @param id Stock element name and optional child path.
+    /// @return Matching element or null.
+    static void *element(Base *base, const char *id) {
+        char name[64];
+        u32 n = 0;
+        for (; id[n] && id[n] != '/'; ++n) {
+            if (n + 1 >= sizeof(name))
+                return 0;
+            name[n] = id[n];
+        }
+        name[n] = 0;
+        void *node = find(base, name);
+        while (id[n] == '/') {
+            u32 i = 0;
+            for (++n; id[n] >= '0' && id[n] <= '9'; ++n)
+                i = i * 10 + static_cast<u32>(id[n] - '0');
+            node = child(node, i);
+        }
+        return node;
+    }
+
     /// @brief Bind the current record for retained artwork rendering.
     /// @param o Live object used by retained artwork rendering.
     /// @param ids Byte range for ids.
-    static void bind(Object *o, const char *const *ids) {
-        for (u32 i = 0; i < node_count; ++i)
-            o->nodes[i] = path_node(find(&o->base, ids[i]));
+    /// @param groups Allow group transforms and nested IDs on stock artwork.
+    static void bind(Object *o, const char *const *ids, bool groups = false) {
+        for (u32 i = 0; i < node_count; ++i) {
+            void *node = groups ? element(o, ids[i]) : find(&o->base, ids[i]);
+            o->nodes[i] = groups ? transform_node(node) : path_node(node);
+        }
         for (u32 i = 0; i < text_count; ++i) {
-            o->texts[i] = text_node(find(&o->base, ids[node_count + i]));
+            o->texts[i] = text_node(groups ? element(o, ids[node_count + i]) : find(&o->base, ids[node_count + i]));
             o->shown[i][0] = 1;
         }
-        for (u32 i = 0; i < palette_count; ++i)
-            o->palette[i] = palette_ids(find(&o->base, ids[node_count + text_count + i]), o->base.svg);
+        for (u32 i = 0; i < palette_count; ++i) {
+            const char *id = ids[node_count + text_count + i];
+            o->palette[i] = palette_ids(groups ? element(o, id) : find(&o->base, id), o->base.svg);
+        }
         for (u32 i = 0; i < path_count; ++i) {
             o->geometry[i] = geometry(o->nodes[i]);
             o->keys[i] = 0;
         }
+    }
+    /// Copies a loaded stock path's commands, whole 32-byte records, into a bound
+    /// path leaf whose command vector has room, and ends that vector after them:
+    /// the outline is the stock asset's, read from the device, with the leaf's own
+    /// paint and transform. False, changing nothing, when either is unusable.
+    /// Each record holds three points (x, y) at +0, +8 and +16, its type at +24
+    /// (stock's parser, 8d5f96dc): a move, line or close (1, 2, 5) uses the first,
+    /// a curve (3, 4) all three. Each point used is moved by (-x, -y), Q10.
+    /// @param o Current display object.
+    /// @param node Destination slot.
+    /// @param donor Source path on the loaded stock screen.
+    /// @param x Horizontal origin in Q10.
+    /// @param y Vertical origin in Q10.
+    /// @return True when the outline fits and has been copied.
+    static bool borrow(Object *o, u32 node, const void *donor, i32 x = 0, i32 y = 0) {
+        PathNode *to = node < node_count ? o->nodes[node] : 0;
+        const PathNode *from = path_node(const_cast<void *>(donor));
+        if (!to || !from || !ordered(to->commands) || !ordered(from->commands))
+            return false;
+        const Vector &f = from->commands;
+        Vector &t = to->commands;
+        const u32 bytes = f.end - f.begin;
+        if ((t.begin | f.begin) & 3 || !bytes || bytes % 32 || bytes > 4096 || bytes > t.capacity - t.begin)
+            return false;
+        const u32 *source = reinterpret_cast<const u32 *>(f.begin);
+        u32 *target = reinterpret_cast<u32 *>(t.begin);
+        for (u32 i = 0; i < bytes / 4; ++i)
+            target[i] = source[i];
+        for (u32 r = 0; r < bytes / 32; ++r) {
+            u32 *record = target + r * 8;
+            const unsigned char type = reinterpret_cast<const unsigned char *>(record)[24];
+            const u32 points = type == 3 || type == 4 ? 3 : 1;
+            for (u32 p = 0; p < points; ++p) {
+                record[2 * p] = static_cast<u32>(static_cast<i32>(record[2 * p]) - x);
+                record[2 * p + 1] = static_cast<u32>(static_cast<i32>(record[2 * p + 1]) - y);
+            }
+        }
+        t.end = t.begin + bytes;
+        invalidate(to);
+        return true;
     }
     /// @brief Advance retained artwork rendering for one service pass.
     /// @param o Live object used by retained artwork rendering.

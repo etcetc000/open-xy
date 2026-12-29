@@ -53,8 +53,8 @@ def label(value):
 
 def control_label(value):
     # The stock parameter page shows control names in lower case, at most eight characters.
-    require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 ]{0,7}', value),
-            'Control labels are at most eight letters, digits or spaces')
+    require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 +]{0,7}', value),
+            'Control labels are at most eight letters, digits, spaces or plus signs')
 
 
 # A synth's own screen: one drawing contract (opxy/draw.hpp); the machine
@@ -268,6 +268,17 @@ DEVICE_IDENTITY_SDK = (1, 30)
 ROM_FLOAT_SDK = (1, 34)
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (DrumStorage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
+# Experimental SDK 2 binding to the stock Drumline renderer.
+STOCK_VOICES_BOUND = ('drumline',)
+# A stock-voice synth's own M2 page (envelopeDisplay, envelope.cpp and
+# envelope.svg.fragment): a display like resources.display on artwork of its own,
+# whose nodes may borrow a stock element's outline from these loaded assets on the
+# user's device, so the build ships none of it.
+BORROW_ASSETS = ('dbox', 'dbox_t2')
+# Stock display assets a synth's screen may bind by their own element IDs
+# instead of its own artwork: the user's device draws them.
+STOCK_ARTWORK = ('dbox',)
+ARTWORK_ID = re.compile(r'[A-Za-z][A-Za-z0-9_]{0,62}(/[0-9]{1,3}){0,4}')
 EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
@@ -354,7 +365,7 @@ def validate_legacy(value, kind, *, sdk=None):
     label(value['name'])
     resources = value['resources']
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
-                                                                   'tailFrames', 'trackStage', 'shiftButtons', 'outputGainDb')),
+                                                                   'tailFrames', 'trackStage', 'shiftButtons', 'outputGainDb', 'stockVoice', 'envelopeDisplay')),
             'Numeric resource requirements must be integers')
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
@@ -518,6 +529,26 @@ def validate_legacy(value, kind, *, sdk=None):
     if kind == 'drum':
         require(sorted(p['control'] for p in parameters[4:]) == [0, 1, 2, 3],
                 'A drum kit has one alternate per encoder')
+    if any('pressStep' in p or 'toggle' in p for p in parameters) or 'artwork' in resources.get('display', {}):
+        require('stockVoice' in resources, 'Stock artwork and press controls require stockVoice')
+    if 'stockVoice' in resources:
+        require(resources.get('releaseCallback') == 1 and not resources.get('stereoOutput'),
+                'stockVoice needs a mono synth with releaseCallback')
+        require(not value.get('shift') and 'outputGainDb' not in resources and not resources.get('trackStage'),
+                'stockVoice uses the envelope words and the stock engine level, without Shift controls or a track stage')
+        require(len(value['id']) <= 11 or 'envelopeDisplay' not in resources, 'Leave room for the _env asset suffix')
+    # A toggle flips by press and holds no turn; it comes last, so no LFO reaches it.
+    toggles = [i for i, p in enumerate(parameters) if isinstance(p, dict) and p.get('toggle')]
+    require(not toggles or (kind == 'synth' and 'press' not in value and
+                            toggles == list(range(len(parameters) - len(toggles), len(parameters))) and
+                            all(sum(p.get('control') == parameters[i]['control'] for p in parameters[SYNTH_POSITIONS:]) == 1
+                                for i in toggles)),
+            'A toggle belongs to a four-control synth, last in its parameters, one per position')
+    # A press step moves its own position's enum: no alternate or toggle shares that press.
+    stepped = [i for i, p in enumerate(parameters[:SYNTH_POSITIONS]) if isinstance(p, dict) and 'pressStep' in p]
+    require(not stepped or (kind == 'synth' and 'press' not in value and
+                            not any(isinstance(p, dict) and p.get('control') in stepped for p in parameters[SYNTH_POSITIONS:])),
+            "A press step belongs to a four-control synth's position with no alternate")
     # Two pages share positions with no alternate; no duplicate saved parameters.
     require(paged(value) or not any(p.get('absent') and 'control' in p for p in parameters),
             'Only a paged synth puts an absent slot on a position')
@@ -702,6 +733,11 @@ def validate_synth_resources(resources):
     require(0 <= resources['sharedBytes'] and resources['sharedBytes'] % 4 == 0,
             'Shared state must occupy whole words')
     require(0 < resources['outputPeakQ31'] <= 0x7fffffff, 'Invalid oscillator output headroom')
+    require(resources.get('stockVoice', STOCK_VOICES_BOUND[0]) in STOCK_VOICES_BOUND,
+            'stockVoice names a stock engine the SDK binds: ' + ', '.join(STOCK_VOICES_BOUND))
+    if 'envelopeDisplay' in resources:
+        require('stockVoice' in resources, 'envelopeDisplay is the M2 page of a synth running stock voices (stockVoice)')
+        validate_envelope_display(resources['envelopeDisplay'])
     if 'trackControl' in resources:
         control = resources['trackControl']
         present = tuple(k for k in CONTROL_OPTIONS if isinstance(control, dict) and k in control)
@@ -753,13 +789,15 @@ def validate_display(display, kind=None):
     require(not (isinstance(display, dict) and 'kind' in display),
             'This display uses a contract from before SDK 1.0: see docs/migration/v1-to-v2.md')
     optional = tuple(k for k in EXTENDED_KEYS if isinstance(display, dict) and k in display)
-    keys(display, (*DISPLAY_FIELDS, *optional), 'display')
+    artwork = ('artwork',) if kind == 'synth' and isinstance(display, dict) and 'artwork' in display else ()
+    keys(display, (*DISPLAY_FIELDS, *optional, *artwork), 'display')
     for name in optional:
         high = EXTENDED_RANGES.get(name, 1)
         require(type(display[name]) is int and 0 <= display[name] <= high, 'Display %s must be 0..%d' % (name, high))
     extended = extended_display(display)
     require(not extended or (kind in roles.KINDS and roles.ROLES[kind].extended),
             'Extended drawing is for synth, controller, effect, drum kit and note player screens')
+    require(not (extended and artwork), 'Stock artwork (display.artwork) draws with the plain renderer, not extended drawing')
     for name, (low, high) in DISPLAY_LIMITS.items():
         high = EXTENDED_LIMITS.get(name, high) if extended else high
         low = 0 if name == 'palette' and display.get('affine') else low
@@ -775,6 +813,44 @@ def validate_display(display, kind=None):
             4 <= display['stateBytes'] and display['stateAlignment'] in (4, 8, 16) and
             display['stateBytes'] % display['stateAlignment'] == 0,
             'Display state must occupy aligned whole words')
+    if 'artwork' in display:
+        artwork = display['artwork']
+        keys(artwork, ('stock', 'ids'), 'display artwork')
+        require(artwork['stock'] in STOCK_ARTWORK, 'artwork.stock names a stock display asset: ' +
+                ', '.join(STOCK_ARTWORK))
+        ids = artwork['ids']
+        require(isinstance(ids, list) and len(ids) == display['nodes'] + display['texts'] + display['palette'] and
+                all(isinstance(i, str) and ARTWORK_ID.fullmatch(i) for i in ids) and len(set(ids)) == len(ids),
+                'artwork.ids names the stock elements of every node, text slot and palette entry, once each')
+        require(display['paths'] == 0, 'Stock artwork outlines are not reshaped: declare 0 paths')
+
+
+def validate_envelope_display(display):
+    """A display on the machine's own artwork, whose `borrow` entries copy a stock
+    element's outline into a node at run time: {"node", "from", "id"}, and an optional
+    "origin": [x, y], the point of the stock element's coordinates that becomes the
+    node's origin."""
+    require(isinstance(display, dict) and 'artwork' not in display, 'envelopeDisplay draws on its own artwork')
+    borrow = display.get('borrow', [])
+    validate_display({k: v for k, v in display.items() if k != 'borrow'}, 'synth')
+    require(not extended_display(display), 'envelopeDisplay draws with the plain renderer, not extended drawing')
+    require(isinstance(borrow, list) and len(borrow) <= min(32, display['nodes']), 'envelopeDisplay borrow is a list of nodes')
+    nodes = []
+    for entry in borrow:
+        require(isinstance(entry, dict), "Expected an envelopeDisplay borrow object")
+        keys(entry, ('node', 'from', 'id', *(('origin',) if 'origin' in entry else ())), 'envelopeDisplay borrow entry')
+        if 'origin' in entry:
+            origin = entry['origin']
+            require(isinstance(origin, list) and len(origin) == 2 and
+                    all(type(v) in (int, float) and not isinstance(v, bool) and -480 <= v <= 480 for v in origin),
+                    'borrow.origin is [x, y] in the stock element\'s coordinates, each -480..480')
+        require(type(entry['node']) is int and display['paths'] <= entry['node'] < display['nodes'],
+                'A borrowed outline goes to a node after the mutable paths')
+        require(entry['from'] in BORROW_ASSETS, 'borrow.from names a stock display asset: ' + ', '.join(BORROW_ASSETS))
+        require(isinstance(entry['id'], str) and ARTWORK_ID.fullmatch(entry['id']) is not None,
+                'borrow.id names a stock element, as artwork.ids do')
+        nodes.append(entry['node'])
+    require(len(set(nodes)) == len(nodes), 'Each node borrows one outline')
 
 
 def validate_extended(display, kind):
@@ -851,7 +927,19 @@ def validate_parameter(parameter, alternate=False, required=True):
     # A synth's or effect's parameters after the first four are alternates of one
     # control position, which a synth's must name.
     named = alternate and (required or 'control' in parameter)
-    keys(parameter, ('id', 'label', 'default', 'mapping', 'display', *(('control',) if named else ())), 'parameter')
+    toggle = alternate and named and 'toggle' in parameter
+    press_step = not alternate and required and 'pressStep' in parameter
+    keys(parameter, ('id', 'label', 'default', 'mapping', 'display', *(('control',) if named else ()),
+                     *(('toggle',) if toggle else ()), *(('pressStep',) if press_step else ())), 'parameter')
+    if press_step:
+        labels = parameter['mapping'].get('labels', ())
+        require(parameter['display'] == 'enum' and type(parameter['pressStep']) is int and
+                1 <= parameter['pressStep'] < len(labels) <= 255,
+                'A press step is {"pressStep": n} on an enum, n from 1 to its choices less one')
+    if toggle:
+        require(parameter['toggle'] is True and parameter['display'] == 'enum' and
+                len(parameter['mapping'].get('labels', ())) == 2 and parameter['default'] in (0, 1),
+                'A toggle is {"toggle": true} on a two-choice enum defaulting to 0 or 1')
     if named:
         require(type(parameter['control']) is int and 0 <= parameter['control'] < SYNTH_POSITIONS,
                 'An alternate parameter names its control position 0..3')

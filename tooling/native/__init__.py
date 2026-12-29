@@ -107,7 +107,7 @@ from .loader import (
 )
 from .artwork import (
     check_bindings, check_extended_outlines, check_glyphs, check_outlines, check_palette,
-    check_rgba, display_ids, extend_catalog, glyph_commands, glyph_ids, header_ids, page_artwork,
+    check_rgba, display_ids, own_artwork, extend_catalog, glyph_commands, glyph_ids, header_ids, page_artwork,
     panel_root, player_header_ids, player_page_ids, prepare_assets, validate_panel
 )
 from .loaded import (

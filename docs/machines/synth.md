@@ -9,6 +9,50 @@ A voice holds per-note state. `Shared` lives across voices. Use the generated
 allocation, initialization and reset out of the sample loop. Check
 [release behavior](synth-release.md) before implementing a custom tail.
 
+### Stock voices
+
+An experimental built-in synth can play OS 1.2.1 Drumline models through
+the synth pitch path. Use SDK 2 with definition schema 2. Include
+`"experimental": ["stockVoice"]` in `machine.json` and set
+`"stockVoice": "drumline"` and `"releaseCallback": 1` in `resources`.
+Use mono output, the stock level and the normal four controls. The binding
+owns the envelope words, so omit the Shift row, track stage and output trim.
+
+Include `<opxy/synth/StockDrumline.hpp>`. Give each voice its own
+`opxy::stock_drumline::Voice` in zeroed storage. On the audio thread call
+`construct` from initialize, `start` at note-on, `noteOff` from release and
+`end` from destroy. In render supply a `Patch` and the original output, parameter
+and pitch buffers. Controls and random use nonnegative Q31. Tuning uses Q30
+with unity at `1 << 30`. At unity, C4 plays the model at its own pitch.
+Words 8 through 11 control one-shot / loop / sync, attack, gate and length.
+Setting gate to zero lets a hit ring out. A gated release keeps the latest
+released voice active for up to 861 blocks with a quiet alternating signal
+to reduce output shutdown clicks. Account for this tail when testing polyphony.
+
+On the GUI thread implement `const char* parameter_title(opxy::u32 index)`.
+Return `nullptr` for the declared label, or use `selectedWord` and
+`controlName` for a model-specific label. A primary enum may set
+`pressStep` to a positive integer smaller than its number of choices
+(up to 255 choices). Pressing advances by that many choices and wraps.
+A final two-choice alternate with `toggle: true` uses its encoder press
+and leaves turns on the primary control. Each of these actions needs its
+own position. The toggle is saved and excluded from modulation.
+
+For the device's Drumline artwork, set `display.artwork.stock` to `dbox`,
+set `paths` to zero and list `artwork.ids` in node, text, then palette order.
+Append slash-separated child indices to address nested elements. The optional
+`resources.envelopeDisplay` uses a plain display with `envelope.h`,
+`envelope.cpp` and `envelope.svg.fragment`. Its `borrow` list can bind up to
+32 static path slots to device outlines, for example
+`{"node": 6, "from": "dbox_t2", "id": "asdot", "origin": [0, 0]}`.
+Use `dbox` or `dbox_t2` as the source. The authored path remains visible
+when the source is unavailable or the outline exceeds its capacity.
+
+Use a [native build](../build.md) and [measure on hardware](../profiling.md).
+Host tests and previews are silent and substitute placeholders for device
+artwork. Browser kits and standalone loadable files reject this feature.
+See [firmware integration](../abi-1.2.1.md#stock-voices) for hook ownership.
+
 ### Project clock
 
 In SDK 2, set `"transport": 1` in `resources` and include

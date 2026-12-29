@@ -25,9 +25,17 @@ def player_header_ids(identity):
     return [f'{identity}_node_{i}' for i in range(8)] + [f'{identity}_text_{i}' for i in range(16)]
 
 
+def own_artwork(m):
+    """Whether a machine draws on artwork of its own (panel.svg.fragment), not on a
+    stock asset it names (resources.display.artwork) or a stock page."""
+    return m.display != 'stock' and 'artwork' not in m.definition['resources'].get('display', {})
+
+
 def display_ids(prefix, display):
     """Artwork IDs of a display: its nodes (the first are the mutable paths), its
-    text slots, then its palette entries."""
+    text slots, then its palette entries. Stock artwork names its own."""
+    if 'artwork' in display:
+        return list(display['artwork']['ids'])
     return ([f'{prefix}_node_{i}' for i in range(display['nodes'])] +
             [f'{prefix}_text_{i}' for i in range(display['texts'])] +
             [f'{prefix}_palette_{i}' for i in range(display['palette'])])
@@ -148,8 +156,9 @@ def check_rgba(by_id, prefix, display):
                         'RGBA paint starts visible, its opacity above 0: ' + name)
 
 
-def check_outlines(by_id, prefix, display):
-    """Drawing paths are the first nodes: exactly M, (points - 1) L and Z; filled paths must enclose area."""
+def check_outlines(by_id, prefix, display, open_lines=False):
+    """Drawing paths are the first nodes: exactly M, (points - 1) L and Z; filled paths must enclose area.
+    An M2 page's (open_lines) may instead be open, M and (points - 1) L, stroked only, as stock draws a line."""
     if extended_display(display):
         return check_extended_outlines(by_id, prefix, display)
     points = display['points']
@@ -157,7 +166,9 @@ def check_outlines(by_id, prefix, display):
         node = by_id.get(name)
         commands = re.findall(r'[A-Za-z]', node.get('d', '')) if node is not None else []
         coordinates = re.findall(NUMBER, node.get('d', '')) if node is not None else []
-        require(node is not None and node.tag == 'path' and commands == ['M'] + ['L'] * (points - 1) + ['Z'] and
+        shape = ['M'] + ['L'] * (points - 1)
+        opened = open_lines and node is not None and commands == shape and node.get('fill') == 'none'
+        require(node is not None and node.tag == 'path' and (commands == shape + ['Z'] or opened) and
                 len(coordinates) == 2 * points,
                 'Mutable outline must contain exactly M, %d L and Z: %s' % (points - 1, name))
         # The stock parser merges repeated points, leaving fewer than the frame
@@ -166,7 +177,7 @@ def check_outlines(by_id, prefix, display):
         pairs = [(round(float(x) * 1024), round(float(y) * 1024)) for x, y in zip(coordinates[::2], coordinates[1::2])]
         require(len(set(pairs)) == points,
                 'Mutable outline repeats a point; the device merges repeated points, so keep each distinct: ' + name)
-        if node.get('fill') != 'none':
+        if node.get('fill') != 'none' and not opened:
             require(re.fullmatch(r'#[0-9A-Fa-f]{6}', node.get('fill', '')),
                     'Filled mutable paths need an explicit #RRGGBB fill: ' + name)
             area = sum(x * pairs[(i + 1) % points][1] - pairs[(i + 1) % points][0] * y
@@ -174,14 +185,14 @@ def check_outlines(by_id, prefix, display):
             require(area != 0, 'Filled mutable paths must enclose area: ' + name)
 
 
-def check_bindings(by_id, prefix, display):
+def check_bindings(by_id, prefix, display, open_lines=False):
     """The display's nodes, text slots and outlines in the artwork; returns its palette IDs.
     Every frame sets a bound element's whole transform, so the authored one is a
     plain translation or none: the pose before the first frame."""
     ids = display_ids(prefix, display)
     count = display['nodes'] + display['texts']
     bound, texts, palette = ids[:display['nodes']], ids[display['nodes']:count], ids[count:]
-    check_outlines(by_id, prefix, display)
+    check_outlines(by_id, prefix, display, open_lines)
     check_glyphs(by_id, prefix, display)
     if display.get('rgba'):
         check_rgba(by_id, prefix, display)
@@ -217,9 +228,10 @@ def check_palette(by_id, palette):
 def validate_panel(m, fragment=None):
     """The authored SVG subset plus the display contract's required node bindings."""
     check_variant = fragment is None and getattr(m, 'grayscale', None)
-    fragment = read(m.root / 'panel.svg.fragment') if fragment is None else fragment
-    require(len(fragment) <= ARTWORK_LIMIT, f'Artwork over {ARTWORK_LIMIT // 1024} KiB: ' + m.source('panel.svg.fragment'))
-    nodes = list(panel_root(fragment, m.source('panel.svg.fragment')).iter())
+    name = getattr(m, 'fragment', 'panel.svg.fragment')   # an EnvelopeView's is envelope.svg.fragment
+    fragment = read(m.root / name) if fragment is None else fragment
+    require(len(fragment) <= ARTWORK_LIMIT, f'Artwork over {ARTWORK_LIMIT // 1024} KiB: ' + m.source(name))
+    nodes = list(panel_root(fragment, m.source(name)).iter())
     ids = [node.get('id') for node in nodes if node.get('id')]
     require(len(ids) == len(set(ids)), 'Duplicate authored SVG ID')
     by_id = {node.get('id'): node for node in nodes if node.get('id')}
@@ -246,7 +258,13 @@ def validate_panel(m, fragment=None):
         require(line is not None and line.tag == 'text' and re.fullmatch(translate, line.get('transform', '')),
                 'Player page line must be a text node with transform="matrix(1 0 0 1 x y)"')
     else:
-        check_palette(by_id, check_bindings(by_id, m.prefix, m.definition['resources']['display']))
+        check_palette(by_id, check_bindings(by_id, m.prefix, m.definition['resources']['display'],
+                                           open_lines=getattr(m, 'fragment', None) == 'envelope.svg.fragment'))
+    # A node that borrows a stock outline at run time is a path leaf, whose authored
+    # commands stand in until (or unless) the stock asset is loaded.
+    for entry in m.definition['resources'].get('display', {}).get('borrow', ()):
+        node = by_id.get(f'{m.prefix}_node_{entry["node"]}')
+        require(node is not None and node.tag == 'path', f'A node that borrows an outline is a path: {m.prefix}_node_{entry["node"]}')
     validate_nodes(nodes)
     if check_variant:
         from ..graphics import validate_grayscale
@@ -291,6 +309,7 @@ def prepare_assets(catalog, profile, machines):
     """The files below content/ a build installs: stock's catalog with the built-in machines' entries, and their
     artwork and presets. A synth loaded from its own file adds none: its .xymod carries them (loadable_files), and the
     base serves them from there, the generic page's artwork included."""
+    from ..adapters.display import envelope_view
     from . import extend_catalog
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     loader = has_loader(machines)
@@ -298,10 +317,15 @@ def prepare_assets(catalog, profile, machines):
     outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
-        if m.display != 'stock':
+        # Stock artwork is the device's own file; only a machine's own is installed.
+        if own_artwork(m):
             outputs[f'content/display/{m.native_name}.svg'] = screen.compose(
                 page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
                 kit=m.kind == 'drum')
+        # A stock-voice synth's own M2 page; outlines it borrows come from the device's assets.
+        if view := envelope_view(m):
+            require(all(view.native_name != other.native_name for other in machines), 'Envelope asset collision')
+            outputs[f'content/display/{view.native_name}.svg'] = screen.compose(validate_panel(view))
         for path, preset in preset_files(m).items():
             outputs[path] = (json.dumps(preset, indent=2) + '\n').encode('utf-8')
         # A sample engine's own samples (SDK 1.10), installed as they are.

@@ -85,6 +85,7 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
+            ['stockVoice' for m in machines if m.definition['resources'].get('stockVoice')] +
             ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +
@@ -154,7 +155,7 @@ def stock_imports(name, step, symbols, extensions=()):
     imports = {symbol for symbol in symbols if STOCK_SYMBOL.fullmatch(symbol)}
     if imports:
         platform = name.startswith('sdk/') and step in SDK_UNITS
-        adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
+        adapter = step in ('voice', 'display', 'screen', 'envelope_screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
         # generate_processor_panel compiles the SDK display adapter into the extension's object, a build's or a file's.
         panel = any(e.master_processor is not None and (step, name) in (

@@ -1028,9 +1028,9 @@ class DeviceCompile(unittest.TestCase):
             track, amp = reports['track'], reports['amp']
             self.assertIn('sdk/drum_track_envelope.o', track['objects'])
             self.assertIn('track_envelope', track['services'])
-            hooks = sorted((p['address'], p['symbol']) for p in track['patches'] if p.get('service') == 'track_envelope')
+            hooks = sorted((p['address'], p['symbol']) for p in track['patches'] if p.get('service') in ('track_envelope', 'drum_envelope'))
             self.assertEqual(hooks, [('0x8c0b127c', 'sdk_track_envelope_drum'), ('0x8d529384', 'sdk_track_envelope_drum')])
-            self.assertTrue(all(p['after'] != p['before'] for p in track['patches'] if p.get('service') == 'track_envelope'))
+            self.assertTrue(all(p['after'] != p['before'] for p in track['patches'] if p.get('service') in ('track_envelope', 'drum_envelope')))
             self.assertIn('amp_envelope', track['services'])   # the note-off hook it shares
             self.assertNotIn('sdk/drum_track_envelope.o', amp['objects'])
             self.assertNotIn('track_envelope', amp['services'])
@@ -1075,7 +1075,7 @@ class Services(unittest.TestCase):
         self.assertEqual(UNIT_SERVICES['drum_track_envelope'], 'track_envelope')
         pages = [p for p in profile['patches'] if p.get('symbol') == 'sdk_track_envelope_drum']
         self.assertEqual([(p['address'], p['length'], p['service'], p['call']) for p in pages],
-                         [('0x8c0b127c', 8, 'track_envelope', True), ('0x8d529384', 4, 'track_envelope', True)])
+                         [('0x8c0b127c', 8, 'track_envelope', True), ('0x8d529384', 4, 'drum_envelope', True)])
         track = SimpleNamespace(**vars(new))
         track.definition = copy.deepcopy(new.definition)
         resources = track.definition['resources']

@@ -10,7 +10,7 @@ from ..stock_tables import REGISTRATION as RELOCATED
 from ..voice_heap import STANDARD, on_heap
 from .common import DEFAULT_PRESET_TEMPLATE
 from .controls import track_control
-from .display import screen_bytes
+from .display import envelope_view, screen_bytes
 from .player import PLAYER_CATALOG_OFFSET
 
 
@@ -44,6 +44,27 @@ def generate_registration(directory, m, memory=STANDARD):
         else:
             screen = '&screen'
             entries[p + '_screen_register()'] = 'sdk_register_screen(&record, &screen)'
+    view = envelope_view(m) if m.kind == 'synth' else None
+    functions = []
+    if view:
+        # The M2 page's screen takes the highest free page slot when it registers,
+        # after every other screen (startup); its page is never saved.
+        e = view.prefix
+        declarations += [f'extern char {e}_screen_state[] __asm__("{e}_screen_state");',
+                         *(f'extern const char {e}_screen_{part}[] __asm__("{e}_screen_{part}");'
+                           for part in ('vtable', 'asset')),
+                         f'char* {e}_screen_ctor(char*, opxy::u32) __asm__("{e}_screen_ctor");',
+                         'opxy::u32 sdk_free_page() __asm__("sdk_free_page");',
+                         f'opxy::u32 {e}_page() __asm__("{e}_page");']
+        objects += [f'opxy::platform::Record envelope_record = {{{", ".join(addresses[:4])}, nullptr, 0}};',
+                    f'const opxy::platform::Screen envelope_screen = {{{e}_screen_state, {screen_bytes(view)}, '
+                    f'{e}_screen_vtable, {e}_screen_asset, {e}_screen_ctor}};',
+                    'opxy::u32 envelope_page;']
+        entries[e + '_screen_register()'] = '(envelope_page = envelope_page ? envelope_page : sdk_free_page(), ' \
+            'envelope_record.page = reinterpret_cast<const char*>(envelope_page), ' \
+            'envelope_page ? sdk_register_screen(&envelope_record, &envelope_screen) : 0)'
+        functions.append(f'opxy::u32 {e}_page() {{ return envelope_page && '
+                         'sdk_screen_ready(&envelope_record, &envelope_screen) == 1 ? envelope_page : 0; }')
     if effect:
         entries[p + '_fx_register()'] = 'sdk_register_effect(&record)'
         entries[p + '_ready()'] = f'sdk_effect_ready(&record, {screen})'
@@ -64,7 +85,7 @@ def generate_registration(directory, m, memory=STANDARD):
     declarations += [f'int {signature} __asm__("{signature.split("(")[0]}");' for signature in entries]
     lines = [f"// Generated: {m.id}'s stock identity for the SDK's checked registration.",
              '#include "Registration.hpp"', 'extern "C" {', *declarations, '}', 'namespace {', *objects, '}',
-             *(f'int {signature} {{ return {call}; }}' for signature, call in entries.items())]
+             *(f'int {signature} {{ return {call}; }}' for signature, call in entries.items()), *functions]
     destination = Path(directory) / 'Registration.cpp'
     destination.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
     return destination

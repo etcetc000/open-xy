@@ -1,5 +1,11 @@
 # SDK changelog
 
+## Unreleased
+
+- Add experimental `stockVoice` support for built-in SDK 2 synths on OS 1.2.1.
+  A synth can play Drumline models chromatically and use the device's own
+  model controls and artwork. See [stock voices](docs/machines/synth.md#stock-voices).
+
 ## 0.9.2 beta
 
 - Show a machine in grayscale on the device where its grayscale design has its own display code

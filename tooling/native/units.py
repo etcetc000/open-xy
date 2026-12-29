@@ -313,7 +313,9 @@ def own_unit_defines(m):
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
     without a modelEdit kit, but a loader base, which may load one."""
-    return ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
+    stock = any(m.definition['resources'].get('stockVoice') for m in built_in(machines))
+    extra = ('-DOPXY_SYNTH_EXTRAS=1',) if stock else ()
+    return extra + ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
             'model_edit' in site_features() else ())
 
 
@@ -365,7 +367,9 @@ def plan(machines, profile=None):
             steps = ('voice', *('source:' + s for s in m.sources), *(('display',) if eligible.draws_part(m) else ()),
                      *(('control',) if track_control(m) else ()))
         elif m.kind in ('synth', 'drum'):
-            steps = ('voice', *('source:' + s for s in m.sources), 'display', 'screen', 'registration',
+            steps = ('voice', *('source:' + s for s in m.sources), 'display', 'screen',
+                     *(('envelope_display', 'envelope_screen') if 'envelopeDisplay' in m.definition['resources'] else ()),
+                     'registration',
                      *(('control',) if track_control(m) else ()))
         elif m.kind == 'player':
             steps = ('player_object',)
@@ -428,6 +432,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
+             'stock_drumline', 'stock_drumline_page', 'stock_drumline_hooks', 'stock_synth_controls',
              rom_float.UNIT, 'loadable', 'tape_host',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
              'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
@@ -475,6 +480,7 @@ UNIT_SERVICES['drum_trigger'] = 'played_pad'
 # kit; a trackEnvelope kit's M2 page (the synth ADSR page) only with one.
 UNIT_SERVICES['drum_kit_controls'] = 'kit_controls'
 UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
+UNIT_SERVICES.update(dict.fromkeys(('stock_drumline', 'stock_drumline_page', 'stock_drumline_hooks', 'stock_synth_controls'), 'stock_voices'))
 UNIT_SERVICES['drum_track_envelope'] = 'track_envelope'
 # A note player's track instrument (SDK 1.31, TrackInstrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
@@ -709,13 +715,16 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', rom_float.SOURCE
         if step == 'startup_label':
             return 'as', startup_label.generate(folder, version)
+        if step == 'stock_synth_controls':
+            from ..adapters.controls import generate_stock_controls
+            return cxx(generate_stock_controls(folder, built_in(machines)))
         if step == 'startup':
             return cxx(generate_startup(folder, control='control' in services, aux='aux' in services,
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services, loadable='loadable' in services,
-                                        l2=l2_loader.SERVICE in services))
+                                        l2=l2_loader.SERVICE in services, stock_voices='stock_voices' in services))
         if step == 'loadable':
             if 'multi_lfo' in services:
                 return 'cxx', str(loader_source.generate(folder)), includes(), (*defines, '-DOPXY_MULTI_LFO')

@@ -53,9 +53,9 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
                         '// engine, its voices render with these controls instead of their track\'s.\n'
                         'extern const opxy::i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters");\n'
                         'extern const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine");\n')
-        controls = (f'        const opxy::i32* swept = sdk_benchmark_engine == {m.prefix}_engine_id ? '
-                    'sdk_benchmark_parameters : nullptr;\n'
-                    '        const opxy::i32* controls = swept ? swept : parameters;\n')
+        sweep_source = (f'        const opxy::i32* swept = sdk_benchmark_engine == {m.prefix}_engine_id ? '
+                         'sdk_benchmark_parameters : nullptr;\n')
+        controls = sweep_source + '        const opxy::i32* controls = swept ? swept : parameters;\n'
     else:
         declarations, controls = '', '        const opxy::i32* controls = parameters;\n'
     shift_row = ''
@@ -103,6 +103,26 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
                 '            ? clock.read() : opxy::platform::audio_transport();\n')
         values['AUDIO_ARGUMENT'] = ', time' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
+    if m.kind == 'synth':
+        values.update(STOCK_CALLER='', PARAMETER_TITLE='')
+        if m.definition['resources'].get('stockVoice') == 'drumline':
+            values['SWEEP_DECLARATIONS'] += (
+                'opxy::i32 sdk_drumline_level(const void*) __asm__("sdk_drumline_level");\n'
+                'void sdk_drumline_caller(const void*, const void*) __asm__("sdk_drumline_caller");\n')
+            values['LEVEL_METHOD'] = 'reinterpret_cast<const void*>(&sdk_drumline_level)'
+            values['STOCK_CALLER'] = '    sdk_drumline_caller(self, __builtin_frame_address(0));\n'
+            values['PARAMETER_TITLE'] = (
+                f'    if (const char* title = {m.definition["id"]}::parameter_title(index)) return title;\n')
+            if sweep:
+                # The benchmark only supplies the eight oscillator controls. Keep the
+                # real envelope, including the mode, in the adjacent four words.
+                values['SWEEP_CONTROLS'] = sweep_source + (
+                    '        opxy::i32 snapshot[12];\n'
+                    '        if (swept) {\n'
+                    '            for (unsigned i = 0; i < 8; ++i) snapshot[i] = swept[i];\n'
+                    '            for (unsigned i = 8; i < 12; ++i) snapshot[i] = parameters[i];\n'
+                    '        }\n'
+                    '        const opxy::i32* controls = swept ? snapshot : parameters;\n')
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
         values['CHOKE'] = 'true' if m.definition['resources'].get('chokeSameKey', 0) else 'false'

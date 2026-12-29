@@ -267,6 +267,13 @@
       "ampEnvelope",
       "trackEnvelope"
     ],
+    "stock_voices": [
+      "stockVoice"
+    ],
+    "drum_envelope": [
+      "trackEnvelope",
+      "stockVoice"
+    ],
     "track_envelope": [
       "trackEnvelope"
     ],
@@ -1022,6 +1029,16 @@
       "before": "00de518d84f10000",
       "symbol": "sdk_sample_page_shift",
       "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "address": "0x8c0b1266",
+      "file_offset": "0xe84a2",
+      "length": 8,
+      "before": "08080a1069a0010c",
+      "symbol": "extensions_drumline_page",
+      "service": "stock_voices",
       "call": true
     },
     {
@@ -2209,8 +2226,12 @@
       "length": 4,
       "before": "04e33673",
       "symbol": "sdk_track_envelope_drum",
-      "service": "track_envelope",
-      "call": true
+      "service": "drum_envelope",
+      "call": true,
+      "symbols": {
+        "stock_voices": "extensions_drumline_envelope_classify",
+        "track_envelope": "sdk_track_envelope_drum"
+      }
     },
     {
       "kind": "hook",

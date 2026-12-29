@@ -34,6 +34,7 @@ Use distinct names and include only features the code actually needs.
 | `step` | Timed step callback |
 | `globalState` | Player storage shared across projects |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
+| `stockVoice` | [Built-in Drumline voices](machines/synth.md#stock-voices) and optional M2 page |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
 

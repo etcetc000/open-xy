@@ -132,6 +132,8 @@ def disqualified(m):
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
+    if definition['resources'].get('stockVoice'):
+        return 'stockVoice requires a built-in synth'
     refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
     if m.kind == 'player' and refused:
         return refused[0]
