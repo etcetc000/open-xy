@@ -289,7 +289,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // Connect mode builds in step 4; the guide opens it with a finished build.
     document.querySelector('.steps [data-step="4"]').disabled = connecting ? !!reason : !built;
     $('expert-mode').disabled = builderPreview || !acknowledged || !kit;
-    $('just-browsing').hidden = builderPreview;
+    $('just-browsing').hidden = builderPreview || !!stock;
     $('expert-build').disabled = !!reason || building;
     $('expert-run').disabled = !!reason || building || !wizard.supportsQuickInstall();
     $('expert-save').disabled = !kit || builderPreview;

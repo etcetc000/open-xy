@@ -17,7 +17,8 @@ on the risk notice or at the top of the builder (not while an OP-XY is connected
 in audition preview at `#preview/machines`: you can search, filter and play the
 machines, but not build or install. **Go to OS setup** or the **OS** button
 returns to the normal builder. Until an OS is loaded, **Machines** and
-**Extensions** in the sidebar open this preview again.
+**Extensions** in the sidebar open this preview again. Once an OS is loaded,
+the **Just browsing** button is hidden and they open the normal builder.
 
 ## With XY Forever
 
