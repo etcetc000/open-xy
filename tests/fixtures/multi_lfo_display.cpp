@@ -87,34 +87,43 @@ int main() {
     CHECK(service::receive(first.bytes, first.size)); // Stale.
     ml::tick();
     CHECK(ml::animationAmount(15, 1, 0) == -0x10000000);
-    CHECK(ml::dotReading(15, 0) && !ml::dotReading(0, 0) && !ml::dotReading(15, 3));
     CHECK(!service::current_inbox().write);
     // An interrupt between tick and draw must not blank any of the three
-    // background dots or mix two packets during one draw.
+    // background knob offsets or mix two packets during one draw.
+    const auto matches = [](u32 track, const u32* frame) {
+        if (ml::displayTrack != track) return false;
+        for (u32 c = 0; c < ml::copies; ++c) {
+            const i32 wave = static_cast<i32>(frame[c]) >> 19;
+            const i32 depth = static_cast<i32>(frame[c] << 13) >> 19;
+            if (ml::destinations[c] != (frame[c] & 63u) - 1 ||
+                ml::offsets[c] != wave * depth * 16) return false;
+        }
+        return true;
+    };
     const u32 a[] = {0x12340001, 0x80020002, 0x11110003};
     const u32 b[] = {0x56780001, 0, 0x33330003};
     ml::receiveAnimation(15, a);
     ml::tick();
-    CHECK(ml::dotReading(15, 0) == a[0]);
+    CHECK(matches(15, a));
     ml::receiveAnimation(15, b);
-    for (u32 i = 0; i < 3; ++i) CHECK(ml::dotReading(15, i) == a[i]);
+    CHECK(matches(15, a));
     ml::tick();
-    for (u32 i = 0; i < 3; ++i) CHECK(ml::dotReading(15, i) == b[i]);
+    CHECK(matches(15, b));
     ml::testMillis = 0xfffffff0u;
     ml::receiveAnimation(7, a);
-    CHECK(!ml::dotReading(7, 0) && ml::dotReading(15, 0) == b[0]);
+    CHECK(matches(15, b));
     ml::tick();
-    CHECK(!ml::dotReading(15, 0) && ml::dotReading(7, 0) == a[0]);
-    // Fast controller ticks must not age out valid dots ahead of the next
+    CHECK(matches(7, a));
+    // Fast controller ticks must not expire knob offsets before the next
     // 32 ms packet, even across clock wrap or with dropped packets.
     for (u32 ms = 1; ms < 96; ++ms) {
         ++ml::testMillis;
         for (u32 i = 0; i < 8; ++i) ml::tick();
-        for (u32 i = 0; i < 3; ++i) CHECK(ml::dotReading(7, i) == a[i]);
+        CHECK(matches(7, a));
     }
     ++ml::testMillis;
     for (u32 i = 0; i < 8; ++i) ml::tick();
-    CHECK(!ml::dotReading(7, 0));
+    CHECK(ml::displayTrack == ml::tracks);
     wire::Packet machine = first;
     machine.bytes[8] = 9;
     machine.bytes[9] = 0;

@@ -1127,7 +1127,8 @@ every 32 ms the audio service takes the selected track's three readings,
 clears them and tries one 42-byte B5 snapshot after machine telemetry.
 An empty set sends nothing. Service key `0x4002` uses wire track zero and
 the actual track plus one as generation. The GUI discards old sequences,
-multiplies the signed fractions and expires a frame after eight GUI ticks.
+multiplies the signed fractions and checks for stale knob readings every
+eight GUI ticks. Readings expire after 96 ms without a new frame.
 At `8d5aca48` it sums matching enabled slots with the visible amount and
 saturates before the stock base or live addition. A controller on the shared
 CV page bypasses this sum to avoid counting its modulation twice.
@@ -1283,10 +1284,10 @@ Four LFOs wraps the display task's draw call at 8c0b590a. The original
 renderer runs first. Only stock LFO pages 26 through 31 on the matching
 instrument or Aux M4 page receive markers. The GUI task checks the current
 buffer against the display pair and writes the empty left margin before
-stock flushes the frame. It reads the selected destination LFO's stock
-telemetry pair and the background slots' existing animation reports.
-Expired readings fall back to the saved amounts without advancing LFOs,
-publishing messages or changing the audio processor's L1 and L2 allocations.
+stock flushes the frame. The selected slot uses the stock pattern's enable
+flag. The other three use their GUI enable flags. The display task caches
+four shapes for the on/off and selected/unselected combinations. Knob
+animation continues to use the modulation reports independently.
 
 Four LFOs reads the sound link mask at +0xc and source pattern indices
 at +0xe before consulting the scene. Its two full-pattern clipboard hooks

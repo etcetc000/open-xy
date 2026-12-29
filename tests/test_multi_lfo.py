@@ -86,7 +86,7 @@ class MultiLfo(unittest.TestCase):
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_display.cpp', folder, (transport,))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_dot_visibility_brightness_selection_and_frame_bounds(self):
+    def test_binary_dots_all_types_selections_enable_masks_and_frame_bounds(self):
         with tempfile.TemporaryDirectory(prefix='lfo-dots-') as tmp:
             folder = Path(tmp)
             map_stock(folder)
