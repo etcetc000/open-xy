@@ -110,10 +110,16 @@ void sdkLoaderEvent(u32 kind)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderCatalog(const void* name, u32 id)
 {
+    const auto is = [&](u32 k) {
+        return slots[k].pool == contract::Engines && slots[k].registered &&
+               sdk_name_matches(&slots[k].record, name);
+    };
+    if (const u32 k = slotNumbered(contract::Engines, id); k < slot_count && is(k)) {
+        return readyOf(k) == 1 ? 1 : -1;
+    }
     for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines && slots[k].registered &&
-            sdk_name_matches(&slots[k].record, name)) {
-            return id == slots[k].number && readyOf(k) == 1 ? 1 : -1;
+        if (is(k)) {
+            return -1;
         }
     }
     return 0;
@@ -229,7 +235,9 @@ int sdkLoaderInstalled(const void* name)
         }
         record(EventPresets, slot_count | registered << 16);
     }
-    for (u32 k = 0; k < slot_count; ++k) {
+    static u32 found; // the scan goes by folder, and most follow the slots' order: look on from the last one
+    for (u32 i = 0; i < slot_count; ++i, found = found + 1 < slot_count ? found + 1 : 0) {
+        const u32 k = found;
         if (slots[k].off || slots[k].pool != contract::Engines) {
             continue; // a machine turned off hides its presets
         }
@@ -309,10 +317,7 @@ void sdkLoaderProject(void* project)
 {
     u32 count = 0;
     for (u32 k = 0; k < slot_count; ++k) {
-        slots[k].named = false;
-    }
-    for (u32 k = 0; k < slot_count; ++k) {
-        slots[k].ran = false;
+        slots[k].named = slots[k].ran = false;
     }
     eachPattern(project, [&](u32 track, const u32* block) {
         eachNamed(track, block, [&](u32 k) {
@@ -340,19 +345,28 @@ void sdkLoaderProject(void* project)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
+    const auto say = [&](const Slot& s) -> u32 {
         const bool runs = s.active && !s.away;
-        if ((number && s.number != number) || !sameText(s.id, id)) {
-            continue;
+        if (orderOf(s.id, id, ~0u)) { // its NUL ends it
+            return 0;
         }
         if (runs || s.ran) {
             *name = s.name;
             *version = s.version[0] ? s.version : nullptr;
             return runs ? 1 : 2;
         }
+        return 0;
+    };
+    if (number) {
+        const u32 k = number - opxy::platform::kFirstModNumber;
+        return k < slot_count ? say(slots[k]) : 0;
     }
-    return 0;
+    const u32 planned = slotPlanned(id, ~0u);
+    u32 said = planned < planned_count ? say(slots[planned]) : 0;
+    for (u32 k = planned_count; !said && k < slot_count; ++k) {
+        said = say(slots[k]);
+    }
+    return said;
 }
 // END mod name
 

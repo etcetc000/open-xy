@@ -64,6 +64,7 @@ void frame(u32 selected) {
 extern "C" {
 static const platform::PlayerEntry sdk_players_rows[]={{nullptr}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
+const platform::Player* sdk_loader_player(u32) { return nullptr; }
 u32 sdk_player_count =0;
 u32 (*sdk_screen_substitute)(u32) __asm__("sdk_screen_substitute")=nullptr;
 void (*sdk_player_press)(u32) __asm__("sdk_player_press")=nullptr;

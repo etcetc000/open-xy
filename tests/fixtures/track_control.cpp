@@ -349,6 +349,11 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 3;
+// The mods' rows: 0x10000 and up, the last one a machine like 42.
+static opxy::platform::ControlMachine mod_rows[3000];
+const opxy::platform::ControlMachine* sdk_loader_control(opxy::u32 engine) {
+    return engine - 0x10000 < 3000 ? &mod_rows[engine - 0x10000] : nullptr;
+}
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
@@ -895,6 +900,26 @@ int main() {
     aux_engines[11] = 40;
     tick(0, "Nothing to write");
     require(resets == load_resets + 2, "Arriving machine not reset");
+
+    // With 3,000 mods a tick looks at no row but the one on the track. A look at another one ends the test.
+    static opxy::platform::ControlMachine with_mods[3 + 3000];
+    for (u32 i = 0; i < 3; ++i) with_mods[i] = sdk_control_machines_rows[i];
+    for (u32 i = 0; i < 3000; ++i) {
+        with_mods[3 + i].id = reinterpret_cast<const char*>(static_cast<opxy::platform::Address>(i ? 0x10000 + 2999 : 0x10000));
+        with_mods[3 + i].ready = [] { std::puts("a tick went over the mods' rows"); std::exit(1); return 0; };
+    }
+    mod_rows[2999] = sdk_control_machines_rows[2];
+    mod_rows[2999].id = reinterpret_cast<const char*>(0x10000 + 2999);
+    sdk_control_machines = with_mods, sdk_control_machine_count = 3 + 3000;
+    aux_engines[11] = 0x10000 + 2999;
+    engines[1] = 0x10000 + 2999;  // an aux machine, so not one here
+    const u32 mod_runs = runs;
+    tick(0, "Nothing to write");
+    require(hosts[11] == &mod_rows[2999] && runs == mod_runs + 1, "The last mod's machine did not run");
+    require(opxy::platform::control_engine(1) == 0, "A mod's aux machine ran on an instrument track");
+    engines[1] = 0, aux_engines[11] = 40;
+    sdk_control_machines = sdk_control_machines_rows, sdk_control_machine_count = 3;
+    tick(0, "Nothing to write");
 
     // A track moved to another pattern while stock left the overlay playing gets
     // the new pattern's own value.

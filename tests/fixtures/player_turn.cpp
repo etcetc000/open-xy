@@ -49,6 +49,7 @@ void* build(u32 track,u32 type,u32 flag) { require(track==fake_track && type==4 
 extern "C" {
 static const platform::PlayerEntry sdk_players_rows[]={{enums},{linear},{absent},{pages}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
+const platform::Player* sdk_loader_player(u32) { return nullptr; }
 u32 sdk_player_count =4;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;

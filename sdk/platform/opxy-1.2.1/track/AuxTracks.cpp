@@ -216,11 +216,8 @@ u32 current_pattern(u32 track) { return (current_block(track) - pattern_block(tr
 /// @param engine Firmware engine assigned by this layout.
 /// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* machine_for(u32 track, u32 engine) {
-    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-        const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine && (m.aux >> track & 1) && m.page && opxy::platform::control_ready(m)) return &m;
-    }
-    return nullptr;
+    const ControlMachine* const m = control_machine(engine);
+    return m && (m->aux >> track & 1) && m->page && opxy::platform::control_ready(*m) ? m : nullptr;
 }
 /// @brief Whether a machine can be chosen: one that runs, or a loadable one that is only not loaded.
 /// @param m Its row.
@@ -230,12 +227,8 @@ bool offered(const ControlMachine& m) { return m.ready() == 1 || sdk_engine_wait
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* named(u32 track) {
-    const u32 engine = takeable(track) ? word(current_block(track) + 0x18) : 0;
-    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i) {
-        const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine && (m.aux >> track & 1) && m.page) return &m;
-    }
-    return nullptr;
+    const ControlMachine* const m = takeable(track) ? control_machine(word(current_block(track) + 0x18)) : nullptr;
+    return m && (m->aux >> track & 1) && m->page ? m : nullptr;
 }
 /// @brief The machine the current pattern of track holds, or null for the stock role.
 /// @param track Zero-based stock track index.

@@ -68,14 +68,8 @@ void sdk_player_loop_note(u32 track, u32 position) {
     if (track >= kTracks) return;
     const u32 begun = player_loops::begins(track, position, word(kTicks96));
     if (!begun) return;
-    for (u32 i = 0; i < sdk_player_count; ++i) {
-        const Player* p = sdk_players[i].player();
-        if (!p || !p->loop) continue;
-        if (void* object = player_object(track, p->vtable)) {
-            p->loop(object, begun == 2);
-            return;
-        }
-    }
+    void* object;
+    if (const Player* p = player_on(track, object); p && p->loop) p->loop(object, begun == 2);
 }
 
 /// @brief Detect pattern wraps and transport starts for player subscribers.

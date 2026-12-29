@@ -117,6 +117,8 @@ struct Slot {
     /// @var Slot::page
     /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
+    /// GUI: its row in the track control table (putControl), or null when it never had one.
+    opxy::platform::ControlMachine* control;
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 reason; // why it can't run this session: found at the start, or by both processors'
                 // comparison

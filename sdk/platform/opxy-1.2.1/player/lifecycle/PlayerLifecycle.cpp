@@ -173,17 +173,6 @@ char* kept_area(void* object, u32 area) { return static_cast<char*>(object) + kK
 opxy::i32* kept_word(void* object, u32 area, u32 k) {
     return reinterpret_cast<opxy::i32*>(kept_area(object, area) + opxy::player::state_bytes + sizeof(PlayerInput)) + k;
 }
-/// @brief Resolve owned for player activation and reset.
-/// @param type Firmware type discriminator.
-/// @return Borrowed pointer, null if no matching record is available.
-const Player* owned(u32 type) {
-    sdk_machine_tables();
-    for (u32 i = 0; i < sdk_player_count; ++i) {
-        const Player* p = sdk_players[i].player();
-        if (p && p->type() == type) return p;
-    }
-    return nullptr;
-}
 }
 
 /// @brief Check the player kept condition for player activation and reset.
@@ -214,7 +203,7 @@ u32 player_kept_type(u32 track, u32 area) {
 /// @param type Firmware type discriminator.
 /// @return Borrowed pointer, null if no matching record is available.
 void* player_kept_install(u32 track, u32 type) {
-    const Player* p = owned(type);
+    const Player* p = player_owned(type);
     const u32 at = p ? area_of(track, type, true) : kKeptPlayers;
     if (at == kKeptPlayers) return nullptr;
     char* slot = slot_base(track);
@@ -365,13 +354,10 @@ u32 sdk_life_project() {
     sdk_project_players_publish(project);
     u32 removed = 0;
     for (u32 track = 0; track < kPlayerSlots; ++track) {
-        for (u32 i = 0; i < sdk_player_count; ++i) {
-            const Player* p = sdk_players[i].player();
-            if (p && player_object(track, p->vtable)) {
-                stock<void(u32)>(kRemove)(track);
-                removed |= 1u << track;
-                break;
-            }
+        void* object;
+        if (player_on(track, object)) {
+            stock<void(u32)>(kRemove)(track);
+            removed |= 1u << track;
         }
         kept[track] = kept_words[track] = 0;
         for (u32& type : kept_type[track]) type = 0;
@@ -396,7 +382,7 @@ u32 sdk_life_project() {
 u32 sdk_life_turn(u32 index, const opxy::i32* event) {
     if (index < 8 && event && shift_held()) {
         const u32 track = selected_track();
-        const Player* p = owned(stock<u32()>(kSelectedType)());
+        const Player* p = player_owned(stock<u32()>(kSelectedType)());
         void* object = p && p->shift && track < kTracks ? player_object(track, p->vtable) : nullptr;
         if (object && p->vtable[3] == reinterpret_cast<const void*>(&sdk_life_routing)) {
             const u32 k = index & 3;

@@ -196,8 +196,11 @@ void* player_state(void* object);
 volatile PlayerInput* player_input(void* object);
 // The track's player object when it has this method table, else null.
 void* player_object(u32 track, const void* const* vtable);
-// The linked player of this stock type, else null (building the machine tables first).
+// The linked player of this stock type, else null (building the machine tables first). A mod's is its slot's, at once.
 const Player* player_owned(u32 type);
+// The linked player whose object the track holds, and that object; else null. It goes over no table: the object tells
+// its type.
+const Player* player_on(u32 track, void*& object);
 // The controls Players.cpp builds for every player (Controls up to clicks, without
 // SDK 1.31's instrument and SDK 1.39's shift_presses), written to the first bytes of
 // *into, which a declaring player's larger Controls extends.
@@ -505,6 +508,10 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
 /// @param type The player's type.
 /// @return The slot's machine ID, or null.
 const char* sdk_loader_player_id(opxy::u32 type) __asm__("sdk_loader_player_id");
+/// @brief The player a mod's slot stands for now, by its number.
+/// @param type A player's type.
+/// @return It, or null when it is no mod's here.
+const opxy::platform::Player* sdk_loader_player(opxy::u32 type) __asm__("sdk_loader_player");
 /// @brief The bytes a project gave track's player of `type`, or (`kept`) the track's kept copy of it, that went to a
 ///     spilled block and not to a State (the slot had no room then), for the player's own load when its slot is
 ///     activated; null for none.

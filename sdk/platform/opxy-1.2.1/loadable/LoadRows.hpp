@@ -594,25 +594,13 @@ int controlOff()
 {
     return 0;
 }
-/// Finds a slot's row in the track control table.
-/// @param k The slot.
-/// @return The row, or null when it never had one.
-ControlMachine* controlRow(u32 k)
-{
-    for (u32 i = 0; runtime_rows && i < sdk_control_machine_count; ++i) {
-        if (runtime_control[i].name == slots[k].id) {
-            return &runtime_control[i];
-        }
-    }
-    return nullptr;
-}
 /// Writes a slot's row in the track control table, in the place it had, else at the end. Its ready
 /// callback is set last.
 /// @param k The slot.
 /// @param row The row; its name and callbacks are filled in here.
 void putControl(u32 k, ControlMachine row)
 {
-    ControlMachine* to = controlRow(k);
+    ControlMachine* to = slots[k].control;
     const bool added = !to;
     if (added && sdk_control_machine_count >= runtime_rows) {
         return;
@@ -629,6 +617,7 @@ void putControl(u32 k, ControlMachine row)
     *to = row;
     opxy::platform::barrier();
     if (added) {
+        slots[k].control = to;
         ++sdk_control_machine_count;
     }
     if (sdk_control_starting) {
@@ -697,7 +686,7 @@ void addControl(u32 k, const Placed& o)
 /// @param k The slot.
 void stopControl(u32 k)
 {
-    ControlMachine* const row = controlRow(k);
+    ControlMachine* const row = slots[k].control;
     if (!row || row->ready == &controlOff) {
         return;
     }

@@ -260,6 +260,11 @@ const Player* player_owned(u32 type) {
         if (sdk_players[i].player()->type() == type) return sdk_players[i].player();
     return nullptr;
 }
+const Player* player_on(u32 track, void*& object) {
+    for (u32 i = 0; i < sdk_player_count; ++i)
+        if ((object = player_object(track, sdk_players[i].player()->vtable))) return sdk_players[i].player();
+    return nullptr;
+}
 bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *state = track < kTracks && kept_bits[track] >> type & 1 ? kept_area(track, type) : nullptr;
     *words = track < kTracks && kept_word_bits[track] >> type & 1 ? kept_words_of(track, type) : nullptr;

@@ -70,6 +70,7 @@
 // Own turns: the turn hooks (SynthControls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "TrackControl.hpp"
+#include "ModNumbers.hpp"
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
@@ -582,6 +583,16 @@ void player_key(const u32* event) {
 /// Retained SDK aux for auxiliary controller overlays and note routing.
 opxy::platform::AuxService sdk_aux;
 
+const ControlMachine* opxy::platform::control_machine(u32 engine) {
+    if (engine >= kFirstModNumber) return sdk_loader_control(engine);
+    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i) {
+        const ControlMachine& m = sdk_control_machines[i];
+        if (m.engine() == engine) return &m;
+        if (m.engine() >= kFirstModNumber) break;  // the mods' come last
+    }
+    return nullptr;
+}
+
 // A machine that takes over aux tracks runs there only: on tracks 1-8 (from a
 // project or preset that names its engine) it is not a control machine and does
 // not count as a copy.
@@ -636,9 +647,8 @@ u32 opxy::platform::track_block(u32 track) {
 u32 opxy::platform::control_engine(u32 track) {
     if (track >= control::tracks) return sdk_aux.engine ? sdk_aux.engine(track) : 0;
     const u32 engine = instrument_engine(track);
-    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
-        if (sdk_control_machines[i].aux && sdk_control_machines[i].engine() == engine) return 0;
-    return engine;
+    const ControlMachine* const m = control_machine(engine);
+    return m && m->aux ? 0 : engine;
 }
 
 namespace {
@@ -646,23 +656,11 @@ namespace {
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* owner(u32 track) {
-    const u32 engine = control_engine(track);
-    if (!engine) return nullptr;
-    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-        const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine) {
-            if (!control_ready(m) || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
-            return &m;
-        }
-    }
-    return nullptr;
+    const ControlMachine* const m = opxy::platform::control_machine(control_engine(track));
+    return m && control_ready(*m) && (!m->unique || sdk_control_copies(track) <= 1) ? m : nullptr;
 }
 bool plain_instrument(u32 track) {
-    if (track >= control::tracks) return false;
-    const u32 engine = control_engine(track);
-    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
-        if (sdk_control_machines[i].engine() == engine) return false;   // a copy too (two of a unique machine)
-    return true;
+    return track < control::tracks && !opxy::platform::control_machine(control_engine(track));  // no copy either (two of a unique machine)
 }
 /// @brief Drop pending input after delivery or a change of owner.
 void clear_input_notes() {

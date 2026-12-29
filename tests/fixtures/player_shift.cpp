@@ -35,8 +35,10 @@ void edit_continuous(u32,u32,const i32*) { ++continuous_edits; }
 void* factory(u32 track,u32 type,u32 flag) { require(track==0 && type==4 && flag==0); return slot; }
 int placed=1;
 int page_ready() { return placed; }
-const void* const shifted_vtable[16]={};
-const void* const plain_vtable[16]={};
+// Each player's method that tells its type.
+template<u32 T> u32 type_of(void*) { return T; }
+const void* const shifted_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<6>)};
+const void* const plain_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<7>)};
 const platform::PlayerShift row={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* shifted() {
     static const platform::Player player={reinterpret_cast<const char*>(6),"shifted",shifted_vtable,nullptr,nullptr,{4,0,0,0},false,false,0,&row};
@@ -49,7 +51,7 @@ const platform::Player* plain() {
 // A player whose second main slot is absent, with a four-control shift row, built
 // over bytes of 1: whatever follows steps[] reads as an absent slot to code that
 // indexes steps[] past its entries.
-const void* const gapped_vtable[16]={};
+const void* const gapped_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<8>)};
 const platform::PlayerShift row4={4,{3,3,3,3},{centre(0,3),centre(0,3),centre(0,3),centre(0,3)}};
 alignas(platform::Player) unsigned char gapped_bytes[sizeof(platform::Player)];
 const platform::Player* gapped() {
@@ -65,7 +67,7 @@ const platform::Player* gapped() {
     return player;
 }
 // A paged player with a row of eight: entries 0..3 under the first page, 4..7 under the second.
-const void* const paged_vtable[16]={};
+const void* const paged_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<9>)};
 const platform::PlayerShift row8={8,{2,3,4,5,6,7,8,9},
     {centre(0,2),centre(0,3),centre(0,4),centre(0,5),centre(5,6),centre(0,7),centre(0,8),centre(8,9)}};
 const platform::Player* paged8() {
@@ -75,7 +77,7 @@ const platform::Player* paged8() {
 }
 // A player of one page whose presses are its own clicks ("press": "click"): four
 // enums, the fourth a two-choice switch it toggles on encoder 4's click, and a shift row.
-const void* const clicker_vtable[16]={};
+const void* const clicker_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<10>)};
 const platform::PlayerShift row2={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* clicker() {
     static const platform::Player player={reinterpret_cast<const char*>(10),"clicker",clicker_vtable,nullptr,nullptr,
@@ -86,7 +88,7 @@ const platform::Player* clicker() {
 // `only` is what it answers, from its State (the first word, as a player's own would), and
 // encoder 1 as well while its Shift-row entry 1 is past its first choice (a mode its tick
 // enters), read from the input a Shift turn has just written, before any tick.
-const void* const jogger_vtable[16]={};
+const void* const jogger_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<11>)};
 u32 turns_only_calls=0;
 u32 jogger_only(void* object) {
     ++turns_only_calls;
@@ -94,7 +96,7 @@ u32 jogger_only(void* object) {
 }
 // The same on two pages, every slot continuous (stock edits them by motion): bits 4..7 are
 // the second page's encoders.
-const void* const pagedjog_vtable[16]={};
+const void* const pagedjog_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&type_of<12>)};
 const platform::Player* pagedjog() {
     static const platform::Player player={reinterpret_cast<const char*>(12),"pagedjog",pagedjog_vtable,nullptr,&page_ready,
                                           {0,0,0,0,0,0,0,0},true,false,0,nullptr,nullptr,nullptr,nullptr,&jogger_only};
@@ -106,9 +108,22 @@ const platform::Player* jogger() {
     return &player;
 }
 }
+// Many mods, each a player with a page. asked counts what looks at one.
+const u32 kMods=3000;
+u32 asked=0, mod_type=0x10000;
+u32 mod_object_type(void*) { return mod_type; }
+const void* const mod_vtable[16]={nullptr,nullptr,reinterpret_cast<const void*>(&mod_object_type)};
+const platform::Player* mod(u32 type) {
+    static platform::Player player={nullptr,"mod",mod_vtable,reinterpret_cast<const char*>(77),&page_ready};
+    ++asked;
+    player.type_id=reinterpret_cast<const char*>(static_cast<__UINTPTR_TYPE__>(type));
+    return &player;
+}
+const platform::Player* row_of_mods() { static u32 at=0; return mod(0x10000+at++%kMods); }
 extern "C" {
 static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker},{jogger},{pagedjog}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
+const platform::Player* sdk_loader_player(u32 type) { return type-0x10000<kMods ? mod(type) : nullptr; }
 u32 sdk_player_count =7;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
@@ -409,6 +424,24 @@ int main() {
         *only=0;
         sdk_player_press(3);
         require(sdk_player_turn(2,still)==1 && continuous_edits==edits+3);                   // released
+    }
+    // With 3,000 mods a frame, a turn and a click look at no more players than with one, whichever is on the track.
+    {
+        static platform::PlayerEntry many[7+kMods];
+        std::memcpy(many,sdk_players_rows,sizeof sdk_players_rows);
+        for(u32 i=0;i<kMods;++i) many[7+i].player=row_of_mods;
+        sdk_players=many; sdk_player_count=7+kMods;
+        const i32 one[3]={0x7fffffff,1,100};
+        for(u32 type : {0x10000u, 0x10000u+kMods-1, 6u, 2u, 0x10000u+kMods}) {
+            selected=mod_type=type;
+            *reinterpret_cast<const void* const**>(slot)=mod_vtable;
+            asked=0;
+            const bool has=type-0x10000<kMods;
+            require(sdk_player_ui_type()==(has || type==6 ? 4u : 2u));
+            require(sdk_player_substitute(46)==(has ? 77u : 0u));
+            sdk_player_turn(0,one); sdk_player_click(); sdk_player_press(3);
+            require(asked<=16);
+        }
     }
     std::puts("player shift row, Shift turn sums, published Shift, clicks and pages passed");
     return 0;

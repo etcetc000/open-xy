@@ -407,13 +407,8 @@ bool copy_state(u32 track, const void* const* vtable, void* object) {
 /// @param object Borrowed object supplied by the current stock callback.
 /// @return Borrowed pointer, null if no matching record is available.
 const Player* saved_player(u32 track, void** object) {
-    for (u32 i = 0; i < sdk_player_count; ++i) {
-        const Player* p = sdk_players[i].player();
-        if (!p || !p->saved) continue;
-        void* o = player_object(track, p->vtable);
-        if (o) { *object = o; return p; }
-    }
-    return nullptr;
+    const Player* p = player_on(track, *object);
+    return p && p->saved ? p : nullptr;
 }
 
 /// The keys of the instrument tracks.
@@ -1121,10 +1116,12 @@ void sdk_player_project_install() {
             record.type = 0;
         }
 #endif
-#ifdef OPXY_PLAYER_PROJECT_LOADED
-        pp::each_loaded([track](const pp::Sized* sized) { pp::install_big(sized, track); });
-#endif
     }
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    pp::each_loaded([](const pp::Sized* sized) {
+        for (u32 track = 0; track < kTracks; ++track) pp::install_big(sized, track);
+    });
+#endif
 }
 
 #ifdef OPXY_PLAYER_PROJECT_LOADED

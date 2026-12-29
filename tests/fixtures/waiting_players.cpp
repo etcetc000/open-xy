@@ -234,6 +234,11 @@ const Player* player_owned(u32 type) {
         if (sdk_players[i].player() && sdk_players[i].player()->type() == type) return sdk_players[i].player();
     return nullptr;
 }
+const Player* player_on(u32 track, void*& object) {
+    for (u32 i = 0; i < sdk_player_count; ++i)
+        if ((object = player_object(track, sdk_players[i].player()->vtable))) return sdk_players[i].player();
+    return nullptr;
+}
 }}
 // Players.cpp's build of an owned type: a stock Maestro in the track's slot that takes the player's methods.
 extern "C" void* sdk_player_build(u32 track, u32 type, u32) {
@@ -260,6 +265,7 @@ namespace {
 using opxy::platform::MachineRecord;
 const u32 kSlots = 512;
 struct Slot {
+    const opxy::platform::ControlMachine* control;
     char id[opxy::platform::kModIdBytes + 1], name[16];
     u32 number, page, pool, off, reason, playerRoom, playerExtra;
     bool running, placed, playerKnown, effect;

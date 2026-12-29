@@ -34,14 +34,15 @@ class PresetHoldTests(unittest.TestCase):
         effect with the same ID."""
         source = """#include <cstdio>
 #include <cstring>
+#include <initializer_list>
 typedef unsigned u32;
-struct Slot { char id[20], name[16], version[24]; bool active, away, ran; u32 number; };
+struct Slot { char id[20], name[16], version[24]; bool active, away, ran; u32 pool; };
 Slot slots[6] = {{"karplus", "Karplus", "1.2.0", true, false}, {"keeper", "Keeper", "", true, false},
                  {"off", "Off", "1.0.0", true, true}, {"past", "Past", "3.0.0", false, false, true},
-                 {"twin", "Twin Synth", "0.1", true, false, false, 7}, {"twin", "Twin FX", "0.2", true, false, false, 8}};
-const u32 slot_count = 6;
-bool sameText(const char* a, const char* b) { return !std::strcmp(a, b); }
-""" + loadable_source.piece('mod name') + """
+                 {"twin", "Twin Synth", "0.1", true}, {"twin", "Twin FX", "0.2", true}};
+const u32 slot_count = 6, planned_count = 4;
+namespace opxy { namespace platform { const u32 kFirstModNumber = 0x10000; }}
+""" + loadable_source.piece('slot names') + loadable_source.piece('mod name') + """
 int main() {
     const char ids[] = "karplus\\0Text of another mod\\0keeper\\0More text than an ID has\\0off\\0past\\0More\\0kar";
     for (const char* id = ids; id < ids + sizeof ids; id += std::strlen(id) + 1) {
@@ -49,7 +50,7 @@ int main() {
         const u32 found = sdkLoaderMod(0, id, &name, &version);
         std::printf("%u:%s:%s ", found, name, version ? version : "none");
     }
-    for (u32 number = 6; number < 9; ++number) {
+    for (const u32 number : {0x10003u, 0x10004u, 0x10005u, 0x10006u, 7u, 0u}) {
         const char *name = "", *version = "";
         const u32 found = sdkLoaderMod(number, "twin", &name, &version);
         std::printf("%u:%.4s%s:%s ", found, name, *name ? name + 5 : "", version);
@@ -60,10 +61,10 @@ int main() {
             root = Path(folder)
             program = root / ('mod_name.exe' if os.name == 'nt' else 'mod_name')
             (root / 'mod_name.cpp').write_text(source, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-o', str(program), str(root / 'mod_name.cpp')], check=True, timeout=60)
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wno-unused-function', '-o', str(program), str(root / 'mod_name.cpp')], check=True, timeout=60)
             said = subprocess.run([str(program)], capture_output=True, text=True, timeout=10, check=True).stdout
         self.assertEqual(said.split(), ['1:Karplus:1.2.0', '0::', '1:Keeper:none', '0::', '0::', '2:Past:3.0.0', '0::', '0::',
-                                       '0::', '1:TwinSynth:0.1', '1:TwinFX:0.2'])
+                                       '0::', '1:TwinSynth:0.1', '1:TwinFX:0.2', '0::', '0::', '1:TwinSynth:0.1'])
 
 
 if __name__ == '__main__':

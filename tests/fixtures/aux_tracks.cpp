@@ -60,6 +60,11 @@ u32 sdk_loader_content_read(const char*, void*, u32) { return ~0u; }
 }
 bool opxy::platform::control_ready(const ControlMachine& m) { return m.ready() == 1; }
 u32 opxy::platform::track_block(u32 track) { return opxy::platform::stock<u32(u32)>(OPXY_STOCK(8d587708))(track); }
+const ControlMachine* opxy::platform::control_machine(u32 engine) {
+    for (u32 i = 0; i < sdk_control_machine_count; ++i)
+        if (sdk_control_machines[i].engine() == engine) return &sdk_control_machines[i];
+    return nullptr;
+}
 namespace opxy { namespace platform { namespace stock_browser { namespace detail {
 bool open(Session&, Row*, u32, const char*, const char* const*, u32, Callbacks, i32) { return false; }
 bool open_rows(Session&, Row*, u32, const char*, u32, Callbacks, i32, bool) { return false; }

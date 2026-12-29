@@ -25,8 +25,7 @@ const opxy::platform::Player* first() { return &saved; }
 const opxy::platform::Player* second() { return &plain; }
 const opxy::platform::PlayerEntry entries[2]={{first},{second}};
 }
-const opxy::platform::PlayerEntry* sdk_players=entries;
-u32 sdk_player_count=2;
+// No sdk_players: the service goes over no table of players.
 void sdk_machine_tables() {}
 u32 fake_track=1;
 bool fake_shift=false;
@@ -59,6 +58,12 @@ volatile PlayerInput* player_input(void* object) {
 const void* const* tables[2];
 void* player_object(u32 track, const void* const* vtable) {
     return track<2 && tables[track]==vtable ? slot(track) : nullptr;
+}
+const Player* player_owned(u32 type) { return type==7 ? &saved : type==8 ? &plain : nullptr; }
+const Player* player_on(u32 track, void*& object) {
+    for(const PlayerEntry& row : entries)
+        if((object=player_object(track,row.player()->vtable))) return row.player();
+    return nullptr;
 }
 }}
 // Players.cpp's build of an owned type (6..31 here): State zeroed, the input at its
