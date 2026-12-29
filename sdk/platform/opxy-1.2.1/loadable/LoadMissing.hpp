@@ -36,8 +36,8 @@ u32 textLength(const char* text)
 /// Why a machine has no slot.
 /// @param id Its ID. A mod the start left out is no longer listed as that: the status file has its
 /// slot from here on.
-/// @return 19 or 17 when the start left it out, 22 when its file is here but not enabled, 1 without
-/// a file.
+/// @return The start's reason when it left it out (startSlots), 22 when its file is here but not
+/// enabled, 1 without a file.
 u32 whyMissing(const char* id)
 {
     for (u32 i = 0; i < left_count; ++i) {

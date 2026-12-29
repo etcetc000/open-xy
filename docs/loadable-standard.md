@@ -47,8 +47,7 @@ options aren't restored.
 
 A package copied by hand stays off until its ID has `enabled: true`. A manager
 enables what it installs and preserves the device's other module entries and options.
-Settings can enable any number of IDs, as far as memory goes; a loader up to 0.9.5 plans the first 144, and one up to 0.9.8
-reads settings that enable more than 256 as damaged.
+Settings can enable any number of IDs from interface version 1.9 on, as far as memory goes.
 Missing, invalid or newer settings enable nothing.
 Changes apply on the next start.
 
@@ -227,6 +226,13 @@ The interface's version decides, not the stock OS: a package names no OS, and on
 interface, whichever OS that base is built on ([what it may rely on](#what-a-package-may-rely-on)). Only a package that
 truly depends on one OS states `os`, a list of versions (`["1.2.1"]`): a base on another refuses it as `for another OS`.
 The packer writes none.
+
+A manager can tell from the interface version whether the base has limits on enabled modules: from 1.9 on only memory
+limits them. A base leaves out those its memory has no room for, with `does not fit in memory` as their reason in the
+status files. An older base takes settings that enable more than 256 IDs or are past 32 KiB or 2,048 JSON values as
+damaged, plans only the first 144 IDs up to 0.9.5, and shares a small set of effect and player numbers from `state.json`.
+The version is the base's `open-xy` import in `logs/status-*.json` (`imports`), and `loader.interface` in the
+builder's kit (`abi` as numbers). Take one that isn't known as older.
 
 A minor version only adds, so what was built for an older one keeps working:
 

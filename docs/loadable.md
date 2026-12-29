@@ -936,7 +936,7 @@ pages read the same synth controls without writing stock header text.
 Loader reasons: 1 no file, 2 bad header, 3 bad length, 4 CRC mismatch, 5 standard
 version, 6 interface major differs, 7 interface minor above this base's, 8 other device, 9 other stock OS, 10 kind,
 11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
-16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
+16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot (up to 0.9.8),
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
 disagree, 24 skipped after a crash, 25 modules off this start, 26 no number (up to 0.9.8),
 27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
