@@ -85,7 +85,7 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
-            ['drumSynth' for e in extensions_of(machines) if e.instrument is not None] +
+            ['drumSynth' for e in extensions_of(machines) if getattr(e, 'instrument', None) is not None] +
             ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +
