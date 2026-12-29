@@ -859,9 +859,17 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   let redraws = 0;
   const machinesList = $('machines'), draw = machinesList.replaceChildren;
   machinesList.replaceChildren = function (...c) { redraws++; return draw.apply(this, c); };
-  await $('build').onclick(); wizardInst.capture();
-  await new Promise(resolve => setTimeout(resolve, 5));
-  machinesList.replaceChildren = draw;
+  // Hold the redraw timer until both file checks settle. Real digest timings
+  // can put the two results in different timer turns on a busy host.
+  t.mock.timers.enable({apis: ['setTimeout']});
+  try {
+    await $('build').onclick(); wizardInst.capture();
+    assert.equal(redraws, 0);
+    t.mock.timers.tick(0);
+  } finally {
+    t.mock.timers.reset();
+    machinesList.replaceChildren = draw;
+  }
   assert.equal(redraws, 1);
   assert.match($('graphics-note').textContent, /Dim, Dusk stay in colour/);
   assert.deepEqual(lastWizardFiles['open-xy/modules/dusk.xymod'], dusk.bytes);
