@@ -10,7 +10,8 @@
   hold: extra LFOs, players' state, machines' own data.
 - A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
   it keeps outside the project.
-- When the disk has no room for a project's companion, the screen says "disk full, save again".
+- When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
+  "disk full, copy failed".
 - Interface 1.8: `project_copied`.
 - Interface 1.7: an extension's file can turn Four LFOs on.
 - Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor

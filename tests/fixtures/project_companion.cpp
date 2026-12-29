@@ -183,7 +183,6 @@ opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
 }
 opxy::u32 stock_rename(const char* from, const char* to) { std::remove(to); return std::rename(from, to) == 0; }
 opxy::i32 stock_unlink(const char* path) { return std::remove(path); }
-opxy::u32 stock_save_as(const char* path) { return sdk_project_save(nullptr, path); }
 }
 
 static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
@@ -211,7 +210,6 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
     case 0x8c040c78: return reinterpret_cast<Address>(&stock_rename);
     case 0x8c0bd666: return reinterpret_cast<Address>(&stock_unlink);
-    case 0x8d585e98: return reinterpret_cast<Address>(&stock_save_as);
     case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
@@ -282,9 +280,12 @@ int main(int argc, char** argv) {
     if (mode == "copy" || mode == "rename" || mode == "as") {
         // <path> to TO: stock's duplicate of a project that isn't open, its rename, its save as.
         const char* const to = std::getenv("TO");
-        if (mode == "as") sdk_control_kept_load(saving), loaded = 99, copied = 0;
+        // CLEAR: a new project is made in between.
+        if (mode == "as") sdk_control_kept_load(saving);
+        if (std::getenv("CLEAR")) sdk_project_clear(0, 0, 0);
+        loaded = 99, copied = 0;
         const opxy::u32 done = mode == "copy" ? sdk_project_copy(saving, to, 0)
-                               : mode == "rename" ? sdk_project_rename(saving, to) : sdk_project_save_as(to);
+                               : mode == "rename" ? sdk_project_rename(saving, to) : sdk_project_save(nullptr, to);
         std::printf("%d\n", loaded == 99 ? -1 : copied != 0);
         if (notice) std::printf("%s\n", notice);
         forget_kept();

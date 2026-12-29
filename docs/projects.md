@@ -260,11 +260,14 @@ With `machines`, `home` is the path the project was saved for, as base64, and
 `home-stamp` a number of that save (`"%08x"`). A project opened under another
 path is a copy while the one at `home` still has its file, and was renamed or
 moved otherwise. The device's rename writes the new path, and its duplicate a
-stamp of its own. Each machine hears of a copy with its data
+stamp of its own, with the path when the original's companion has none. The open
+project saved under a name of its own is a copy as well, unless the one it was
+is gone. Each machine hears of a copy with its data
 ([project_copied](machines/track-control.md)); `copies` lists, by machine ID,
 the number of each one that had not heard when the project was saved, because it
 was not running. A backup or an autosave is never a copy. A companion without
-these fields, from an earlier version, is no copy's.
+these fields, from an earlier version, is no copy's: a project copied on a
+computer before this version has saved it shares what its machines keep elsewhere.
 
 ## `open-xy.locks`
 

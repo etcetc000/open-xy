@@ -22,6 +22,7 @@ using opxy::platform::ControlMachine;
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const ControlMachine&) {}
 opxy::platform::AuxService sdk_aux;
+extern "C" { const char* sdk_project_saving; }
 namespace opxy { namespace platform { void barrier() {} } }
 
 namespace {

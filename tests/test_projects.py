@@ -121,6 +121,13 @@ class Companions(unittest.TestCase):
 
 
 
+def own_home(raw, project):
+    """What companion() takes as home for one the firmware wrote: this project's path, and the stamp it drew."""
+    section = parse(raw)['sections']['open-xy.control']
+    assert base64.b64decode(section['home']).decode() == str(project)
+    return str(project), int(section['home-stamp'], 16)
+
+
 def host_writer(folder, fixture='project_companion.cpp', flags=()):
     """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
     from test_sample_services import HOST_CXX
@@ -1000,8 +1007,8 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
             # The fixture's table: what its numbers mean, a kit machine left out omitted, and
             # what its track control machine keeps.
-            self.assertEqual((folder / 'song.oxy').read_bytes(),
-                             companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}))
+            raw = (folder / 'song.oxy').read_bytes()
+            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
 
     def test_track_control_keeps_its_bytes_with_the_project(self):
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
@@ -1014,7 +1021,7 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(run('1', 'read').stdout, '/0\n')
             self.assertEqual(run('1').returncode, 0)
             raw = (folder / 'song.oxy').read_bytes()
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}))
+            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
             self.assertEqual(kept_data(parse(raw), project.read_bytes()), {'morph': b'stat\xff'})
             self.assertEqual(run('1', 'read').stdout, '73746174ff/5\n')
             # A new project, clean or random, gives the machine nothing; nor does a new
@@ -1152,6 +1159,11 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(base64.b64decode(section('later')['home']).decode(), name('later'))
             self.assertEqual(heard('later'), none)
             self.assertEqual(run('gone', 'as', TO=name('fresh')), '-1')
+            # A new project made while this one was open is no copy of it; neither is this one's backup or working copy.
+            self.assertEqual(run('moved', 'as', CLEAR=1, TO=name('new')), '-1')
+            self.assertEqual(heard('new'), none)
+            self.assertEqual(run('moved', 'as', TO=name('backups/moved')), '-1')
+            self.assertEqual(base64.b64decode(section('backups/moved')['home']).decode(), name('moved'))
             # A machine that is off then hears it later.
             self.assertEqual(run('moved', 'as', OFF=1, TO=name('off')), '-1')
             self.assertNotEqual(heard('off'), none)
@@ -1159,13 +1171,26 @@ class FirmwareWriter(unittest.TestCase):
             # On a full card the copy says so, and a rename keeps the companion there is.
             size = (folder / 'later.oxy').stat().st_size
             for room in (0, 9, size - 1):
-                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\ndisk full, not copied')
+                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\ndisk full, copy failed')
             self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=size), '-1')
             before = (folder / 'later.oxy').read_bytes()
             run('later', 'rename', TO=name('cramped'), ROOM=9)
             self.assertEqual((folder / 'cramped.oxy').read_bytes(), before)
             self.assertFalse((folder / 'later.oxy').exists())
             self.assertEqual(heard('cramped'), none)
+
+            # A project an earlier Open-XY saved doesn't say which one it is: its copy does.
+            for kept in ({'morph': b'stat\xff'}, {}):
+                (folder / 'early.xy').write_bytes(data)
+                (folder / 'early.oxy').write_bytes(companion(data, SAVED, kept=kept))
+                run('early', 'copy', TO=name('early 1'), TIME=7)
+                copy = (folder / 'early 1.oxy').read_bytes()
+                if not kept:
+                    self.assertEqual(copy, (folder / 'early.oxy').read_bytes())
+                    continue
+                self.assertEqual(copy, companion(data, SAVED, kept=kept, home=(name('early'), int(section('early 1')['home-stamp'], 16))))
+                self.assertRegex(heard('early 1'), '^(?!0{8})[0-9a-f]{8}/5$')
+                self.assertEqual(heard('early'), none)
 
             # A project without a companion copies and renames as before.
             (folder / 'bare.xy').write_bytes(b'xy')
@@ -1200,7 +1225,8 @@ class FirmwareWriter(unittest.TestCase):
             raw = (folder / 'song.oxy').read_bytes()
             kept = {11: {0: [1, 2, 3, -4, 0x7fffffff, 6, 7, 8], 10: [9, 0, 0, 0, 0, 0, 0, -1]}}
             # The reference writer's bytes: aux patterns sort as strings, before what machines keep.
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, aux=kept))
+            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, aux=kept,
+                                            home=own_home(raw, project)))
             self.assertEqual(aux_kept(parse(raw), project.read_bytes()), kept)
             # Loading gives back each pattern's role controls, after what the machine
             # kept; with no pattern held, nothing is restored.
@@ -1233,7 +1259,7 @@ class FirmwareWriter(unittest.TestCase):
             written = (folder / 'song.oxy').read_bytes()
             self.assertGreater(len(written), 8 * 1024)  # several writer buffers
             # With what the fixture's track control machine keeps, written between them.
-            self.assertEqual(written, companion(project.read_bytes(), layout, kept={'morph': b'stat\xff'}))
+            self.assertEqual(written, companion(project.read_bytes(), layout, kept={'morph': b'stat\xff'}, home=own_home(written, project)))
 
     def test_a_failed_save_or_other_name_writes_nothing(self):
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
@@ -1243,13 +1269,12 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(subprocess.run([str(writer), str(folder / 'song.bin'), '1'], timeout=30).returncode, 0)
             self.assertEqual(sorted(p.name for p in folder.glob('song*')), ['song.bin'])
 
-    def test_a_copy_a_rename_and_a_save_as_reach_the_companion_through_reviewed_calls(self):
-        # Stock's file copy in its duplicate, its rename of the open project and its save under a new name.
+    def test_a_copy_and_a_rename_reach_the_companion_through_reviewed_calls(self):
+        # Stock's file copy in its duplicate and its rename of the open project.
         hooks = {p['symbol']: (p['address'], p['file_offset'], p['before'], p['call'], p.get('service'))
-                 for p in config()['patches'] if p.get('symbol') in ('sdk_project_copy', 'sdk_project_rename', 'sdk_project_save_as')}
+                 for p in config()['patches'] if p.get('symbol') in ('sdk_project_copy', 'sdk_project_rename')}
         self.assertEqual(hooks, {'sdk_project_copy': ('0x8d56e4a6', '0x1a5702', '00de048c6c0a0000', True, None),
-                                 'sdk_project_rename': ('0x8d572966', '0x1a9bc2', '00de048c780c0000', True, None),
-                                 'sdk_project_save_as': ('0x8d573f12', '0x1ab16e', '00e3c38f', True, 'control')})
+                                 'sdk_project_rename': ('0x8d572966', '0x1a9bc2', '00de048c780c0000', True, None)})
 
     def test_every_save_reaches_the_writer_through_one_reviewed_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_project_save']

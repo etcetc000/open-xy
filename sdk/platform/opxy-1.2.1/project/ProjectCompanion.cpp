@@ -610,7 +610,7 @@ const char kOtherPlayersLost[] = "players overwritten";
 /// The companion didn't all reach the card: the project would open without what is in it. It is all still there to save.
 const char kDiskFull[] = "disk full, save again";
 /// Likewise a copied project's.
-const char kDiskFullCopy[] = "disk full, not copied";
+const char kDiskFullCopy[] = "disk full, copy failed";
 /// No longer than stock's longest popup text (tests/test_projects.py).
 const char* volatile notice;
 /// Delay before displaying the project status.
@@ -2150,11 +2150,17 @@ bool companion_whole(const char* path) {
 }
 }
 
+extern "C" {
+/// The project being saved, for the sections that say which one it is; null outside a save.
+const char* sdk_project_saving;
+}
+
 /// @brief Write the companion for the current stock project.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
 /// @return Value of `saved` on completion.
 u32 sdk_project_save(void* project, const char* path) {
+    sdk_project_saving = path;
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
     u32 bytes, crc;
@@ -2174,6 +2180,7 @@ u32 sdk_project_save(void* project, const char* path) {
         if (takes_part) notice = kOtherPlayersLost;
         if (!companion_whole(companion)) notice = kDiskFull;
     }
+    sdk_project_saving = nullptr;
     return saved;
 }
 
@@ -2189,6 +2196,36 @@ public:
     /// @param stamp The copy's own stamp, or 0 to leave the one there.
     /// @param home The project it now is of, or null to leave the one there.
     Moved(File* out, u32 stamp, const char* home) : out_(out), stamp_(stamp), home_(home) {}
+    /// @brief Where a companion from before "home" would have it, which an earlier Open-XY wrote.
+    /// @param in The companion, read from its start.
+    /// @return Bytes before the line it goes in front of, or 0: it has one, or no machine keeps anything.
+    static u32 homeless(File* in) {
+        u32 at_control = 0, at_home = 0, at_machines = 0, at_end = 0, read = 0;
+        bool inside = false;
+        for (u32 count; (count = file_read(chunk, 1, kChunkBytes, in)) != 0;)
+            for (u32 i = 0; i < count; ++i) {
+                const char c = static_cast<char>(chunk[i]);
+                ++read;
+                if (!inside) {
+                    inside = match("\n    \"open-xy.control\": {", c, at_control);
+                    continue;
+                }
+                if (match(kHomeLine, c, at_home) || match("\n    }", c, at_end)) return 0;
+                if (match(kMachinesLine, c, at_machines)) return read - (sizeof kMachinesLine - 1);
+            }
+        return 0;
+    }
+    /// @brief Adds the lines such a companion lacks.
+    /// @param project The project it is of.
+    void add_home(const char* project) {
+        puts(kHomeLine);
+        base64(project);
+        puts("\",");
+        puts(kStampLine);
+        for (u32 k = 8; k--;) put(kHex[stamp_ >> (4 * k) & 15]);
+        puts("\",");
+        stamp_ = 0;
+    }
     /// @brief One byte of the old companion.
     /// @param c The byte.
     void take(char c) {
@@ -2200,7 +2237,7 @@ public:
         put(c);
         if (stamp_ && match(kStampLine, c, at_stamp_)) digits_ = 8;
         if (home_ && match(kHomeLine, c, at_home_)) {
-            base64();
+            base64(home_);
             skipping_ = true;
         }
     }
@@ -2216,6 +2253,7 @@ private:
     static constexpr char kHex[] = "0123456789abcdef"; ///< Digits.
     static constexpr char kStampLine[] = "\n      \"home-stamp\": \""; ///< As the canonical form has it, up to the value.
     static constexpr char kHomeLine[] = "\n      \"home\": \"";        ///< Likewise.
+    static constexpr char kMachinesLine[] = "\n      \"machines\": {";  ///< Likewise.
     /// @brief Follows the text for a line.
     /// @param line The line, which begins with its only line end.
     /// @param c The next byte.
@@ -2233,10 +2271,14 @@ private:
         text[count_++] = c;
         if (count_ == kTextBytes) end();
     }
-    /// @brief The new project's path.
-    void base64() {
+    /// @brief Some text.
+    /// @param s It.
+    void puts(const char* s) { while (*s) put(*s++); }
+    /// @brief A project's path.
+    /// @param project It.
+    void base64(const char* project) {
         static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for (const char* p = home_; *p;) {
+        for (const char* p = project; *p;) {
             u32 v = 0, n = 0;
             for (u32 i = 0; i < 3; ++i) {
                 v <<= 8;
@@ -2261,26 +2303,45 @@ private:
 constexpr char Moved::kHex[];
 constexpr char Moved::kStampLine[];
 constexpr char Moved::kHomeLine[];
+constexpr char Moved::kMachinesLine[];
 /// @brief Writes a companion under another name.
 /// @param from The companion there is; without one nothing is done.
 /// @param to The new one, replaced.
 /// @param stamp As Moved.
 /// @param home As Moved.
+/// @param was The project the old one is of, for a copy of one that doesn't say; or null.
 /// @return Whether the new one is whole. A reader refuses one that isn't, as on a full card.
-bool move_companion(const char* from, const char* to, u32 stamp, const char* home) {
-    File* const in = file_open(from, "rb");
+bool move_companion(const char* from, const char* to, u32 stamp, const char* home, const char* was) {
+    File* in = file_open(from, "rb");
     if (!in) return false;
+    u32 add = 0, at = 0;
+    if (was) {
+        add = Moved::homeless(in);
+        file_close(in);
+        in = file_open(from, "rb");
+        if (!in) return false;
+    }
     File* const out = file_open(to, "wb");
     bool whole = false;
     if (out) {
         Moved moved(out, stamp, home);
         for (u32 count; (count = file_read(chunk, 1, kChunkBytes, in)) != 0;)
-            for (u32 i = 0; i < count; ++i) moved.take(static_cast<char>(chunk[i]));
+            for (u32 i = 0; i < count; ++i) {
+                if (add && at++ == add) moved.add_home(was);
+                moved.take(static_cast<char>(chunk[i]));
+            }
         whole = moved.end();
         file_close(out);
     }
     file_close(in);
-    return whole;
+    return whole && companion_whole(to);  // what the last write held back may not have fitted
+}
+/// @brief Whether two files hold the same.
+/// @param a,b The files.
+/// @return False as well when one doesn't open.
+bool same_files(const char* a, const char* b) {
+    u32 bytes = 0, crc = 0, other_bytes = 0, other_crc = 0;
+    return measure(a, chunk, bytes, crc) && measure(b, chunk, other_bytes, other_crc) && bytes == other_bytes && crc == other_crc;
 }
 }
 
@@ -2297,11 +2358,14 @@ u32 sdk_project_copy(const char* from, const char* to, u32 over) {
     u32 stamp = static_cast<u32>(stock<__UINT64_TYPE__(u32, u32)>(OPXY_STOCK(8d5be290))(0, 0)) * 2654435761u;
     for (const char* c = to; *c; ++c) stamp = (stamp ^ static_cast<unsigned char>(*c)) * 16777619u;
     notice = nullptr;
-    if (companion_path(from, companion) && companion_path(to, other_companion) &&
-        !move_companion(companion, other_companion, stamp | 1, nullptr) && exists(companion))
+    // Stock's copy doesn't look at whether its writes went through.
+    if (!same_files(from, to)) notice = kDiskFullCopy;
+    if (companion_path(from, companion) && companion_path(to, other_companion) && exists(companion) &&
+        !move_companion(companion, other_companion, stamp | 1, nullptr, from))
         notice = kDiskFullCopy;
-    if (part_path(from, companion) && part_path(to, other_companion) &&
-        !move_companion(companion, other_companion, 0, nullptr) && exists(companion))
+    if (part_path(from, companion) && part_path(to, other_companion) && exists(companion) &&
+        !(stock<u32(const char*, const char*, u32)>(OPXY_STOCK(8c040a6c))(companion, other_companion, 1) &&
+          same_files(companion, other_companion)))
         notice = kDiskFullCopy;
     return copied;
 }
@@ -2316,7 +2380,7 @@ u32 sdk_project_rename(const char* from, const char* to) {
     if (!renamed) return renamed;
     // It says the new name, so a project that takes the old one later doesn't make this one a copy of it.
     if (companion_path(from, companion) && companion_path(to, other_companion) && exists(companion)) {
-        if (move_companion(companion, other_companion, 0, to)) opxy::platform::delete_file(companion);
+        if (move_companion(companion, other_companion, 0, to, nullptr)) opxy::platform::delete_file(companion);
         else rename(companion, other_companion);  // no room for a second one: as it is
     }
     if (part_path(from, companion) && part_path(to, other_companion) && exists(companion)) rename(companion, other_companion);

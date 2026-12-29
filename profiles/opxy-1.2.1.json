@@ -1668,16 +1668,6 @@
     },
     {
       "kind": "hook",
-      "address": "0x8d573f12",
-      "file_offset": "0x1ab16e",
-      "length": 4,
-      "before": "00e3c38f",
-      "symbol": "sdk_project_save_as",
-      "call": true,
-      "service": "control"
-    },
-    {
-      "kind": "hook",
       "address": "0x8d572f70",
       "file_offset": "0x1aa1cc",
       "length": 4,

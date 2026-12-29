@@ -33,7 +33,8 @@ extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__(
 /// @brief Reset per-key randomization during project initialization.
 /// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
-extern "C" opxy::u32 sdk_project_save_as(const char* path) __asm__("sdk_project_save_as");
+/// The project a save is writing (ProjectCompanion.cpp).
+extern "C" const char* sdk_project_saving;
 
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
@@ -115,8 +116,8 @@ const char kWorkspace[] = "/fat32/projects/workspace.xy";
 char opened[kProjectPathBytes];
 /// The path in the companion being read.
 char home[kProjectPathBytes];
-/// The new project of a save as, while stock saves it: stock's settings name it only afterwards.
-const char* saved_as;
+/// The project whose data the machines have: the one opened or saved last, or an empty text for a new one.
+char current[kProjectPathBytes];
 /// What sdk_control_project_copied answers.
 u32 given_copy;
 /// The last stamp.
@@ -157,6 +158,15 @@ bool project_exists(const char* path) {
     kept_files::File* const file = kept_files::file_open(path, "rb");
     if (file) kept_files::file_close(file);
     return file != nullptr;
+}
+
+/// @brief Says which project the machines have the data of.
+/// @param path The project, or null for a new one.
+void now_current(const char* path) {
+    u32 n = 0;
+    if (path && !older_version(path))
+        for (; path[n] && n + 1 < kProjectPathBytes; ++n) current[n] = path[n];
+    current[n] = 0;
 }
 
 /// Characters of a machine ID, at most (docs/projects.md).
@@ -629,6 +639,7 @@ void load_kept(const char* path) {
     forget_held();
     sdk_control_stopping = hold_running;
     sdk_control_starting = give_held;
+    now_current(!same(path, kWorkspace) ? path : stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes) ? opened : nullptr);
     u32 length = 0, at = 0, to = 0;
     bool found = false;
     if (kept_files::companion_path(path)) {
@@ -688,6 +699,24 @@ void load_kept(const char* path) {
     }
 }
 
+/// @brief The open project is saved under a name of its own while the one it was still has its file, by whichever of
+///     stock's ways: it goes on as a copy. The machines hear it now, before they say what they keep.
+/// @param path The new project.
+void copied_open(const char* path) {
+    const u32 key = name_key(path, next_stamp());
+    for (Held* h = held_values; h; h = h->next) h->copy = key;
+    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+        const opxy::platform::ControlMachine& m = sdk_control_machines[i];
+        if (!keeps(m) || !m.load) continue;
+        const u32 count = m.save(kept);
+        if (!count || count > m.saved_bytes) continue;
+        opxy::platform::control_loaded(m);
+        given_copy = key;
+        m.load(kept, count);
+        given_copy = 0;
+    }
+}
+
 /// @brief After a new project: every machine that keeps data gets nothing back, and every aux track has its
 ///     stock role.
 void forget_kept() {
@@ -696,6 +725,7 @@ void forget_kept() {
 #endif
     sdk_control_forget();
     forget_held();
+    now_current(nullptr);
     sdk_control_stopping = hold_running;
     sdk_control_starting = give_held;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
@@ -747,6 +777,15 @@ static void begin_machines(Stream& out, bool held, const char* path) {
 /// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
     Stream out(static_cast<kept_files::File*>(file));
+    // The working copy, a backup and an autosave are of the project stock's settings name.
+    const char* path = sdk_project_saving;
+    if (!path || same(path, kWorkspace) || older_version(path)) {
+        stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes);
+        path = opened;
+    } else {
+        if (*current && !same(path, current) && project_exists(current)) copied_open(path);
+        now_current(path);
+    }
     u32 held = 0, listed = 0;
     for (u32 t : kKeyOrder) {
         u32 patterns = 0;
@@ -770,11 +809,9 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         }
     }
     if (held) out.put("\n        }\n      },\n");
-    if (!saved_as) stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes);
-    const char* const path = saved_as ? saved_as : opened;
-    // begin_machines' text: 28 and the ID for a machine that has yet to hear, and the path.
+    // begin_machines' text: 40 and the ID for a machine that has yet to hear, 10 to close them, and the path.
     u32 first = *path ? 4 * ((length_of(path) + 2) / 3) + 60 : 0;
-    for (Held* c = held_values; c; c = c->next) first += c->copy ? 28 + kIdBytes : 0;
+    for (Held* c = held_values; c; c = c->next) first += c->copy ? 50 + kIdBytes : 0;
     // Machines by ID, as the canonical form sorts keys: what each running one keeps, and what
     // the project holds for the others.
     for (const char* last = nullptr;;) {
@@ -831,32 +868,6 @@ u32 sdk_control_project_name(char* out, u32 capacity) {
 /// @brief Whether the project a machine is being given its data for is a copy of another one.
 /// @return 0 outside a machine's load and for a project that is no copy, else a number that is this copy's.
 u32 sdk_control_project_copied() { return given_copy; }
-
-/// @brief Stock's save as, from the project screen: the project goes on under another name, and nothing is loaded.
-///     When the project it was still has its file, the machines hear that this one is a copy, before the save.
-/// @param path The new project.
-/// @return Stock's answer.
-u32 sdk_project_save_as(const char* path) {
-    if (path && stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes) && !same(opened, path) && !older_version(opened) &&
-        project_exists(opened)) {
-        const u32 key = name_key(path, next_stamp());
-        for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-            const opxy::platform::ControlMachine& m = sdk_control_machines[i];
-            if (!keeps(m) || !m.load) continue;
-            const u32 count = m.save(kept);
-            if (!count || count > m.saved_bytes) continue;
-            opxy::platform::control_loaded(m);
-            given_copy = key;
-            m.load(kept, count);
-            given_copy = 0;
-        }
-        for (Held* h = held_values; h; h = h->next) h->copy = key;
-    }
-    saved_as = path;
-    const u32 saved = stock<u32(const char*)>(OPXY_STOCK(8d585e98))(path);
-    saved_as = nullptr;
-    return saved;
-}
 
 /// @brief Clear retained machine assignments before initializing a new project.
 /// @param a Left operand.
