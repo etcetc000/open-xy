@@ -3,10 +3,10 @@
 ## 0.9.3 beta
 
 - Offer Four LFOs (experimental) as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
-  including both sends. Every base has its hooks, which do nothing until the file is on. Saving a project while it is off
-  keeps only the selected LFO of each pattern. A project with many LFO patterns has a companion that 0.9.2 and older
+  including both sends. Every base has its hooks, which do nothing until the file is on. A project
+  saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
   ignore whole, its machine numbers included: back up both files before going back.
-- Interface 1.7: an extension's file can bring the memory Four LFOs needs.
+- Interface 1.7: an extension's file can turn Four LFOs on.
 - Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor
   shares (`<opxy/ui/Companion.hpp>`).
 - Interface 1.5: a sample machine can take presses of encoders 1 and 4 with Shift, and single pad clicks on release

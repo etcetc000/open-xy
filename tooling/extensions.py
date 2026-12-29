@@ -191,9 +191,17 @@ def switch_capabilities():
 # The capabilities an extension's file can turn on, in bit order (ExtensionRecord::sites): each only replaces whole
 # instructions of stock's code, which the startup loader does on the device (tooling/loadable/loader_source.py site_table).
 SITES = ('aux_brain', 'long_samples')
-# The capabilities a loader base always has, off until an extension's file brings the memory it works in, with its field of
-# the record: (the constant of its bytes, ExtensionRecord.hpp). The file states it in `uses` (loadable/interface.py).
+# The capabilities a loader base always has, off until an extension's file turns them on (ExtensionRecord::lfos): the bytes
+# the GUI processor's loader then takes for each (the constant's name, ExtensionRecord.hpp). The file states it in `uses`
+# (loadable/interface.py). A base with one built in as well is refused (native/compile.py).
 ROOMS = {'multi_lfo': 'lfo_room_bytes'}
+
+
+def room_bytes(capabilities):
+    """The memory the GUI processor's loader takes for an extension's file with these beside its part (ROOMS)."""
+    text = (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').read_text(encoding='utf-8')
+    return sum(int(a) * int(b) for name, constant in ROOMS.items() if name in capabilities
+               for a, b in [re.search(rf'const u32 {constant} = (\d+) \* (\d+);', text).groups()])
 
 
 def active_capabilities(extension):
@@ -652,9 +660,7 @@ def generate_extension(folder, extension):
                         'OPXY_MASTER_ASSET' if master else f'"{SAMPLE_STUDIO_ARTWORK}"' if extension.sample_studio else 'nullptr',
                         '&sdk_drumline_page_table' if page else 'nullptr',
                         *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
-                        *(('lfo_room', 'sizeof lfo_room') if 'multi_lfo' in extension.capabilities else ())])
-    if 'multi_lfo' in extension.capabilities:
-        page += ('namespace { alignas(4) unsigned char lfo_room[opxy::platform::' + ROOMS['multi_lfo'] + ']; }\n')
+                        *(('1',) if 'multi_lfo' in extension.capabilities else ())])
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'

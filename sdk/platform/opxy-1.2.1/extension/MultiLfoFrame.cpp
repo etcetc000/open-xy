@@ -97,7 +97,7 @@ void writeRow(u32 t, u32 at, const Settings* row, bool front, bool replace)
 /// @return Whether every entry was valid. No partial row can be consumed.
 bool receiveFrame(const unsigned char* data, u32 bytes)
 {
-    if (!room || !data || bytes < kHead || data[0] != 'L' || data[1] != 1 || data[2] >= tracks ||
+    if (!on || !data || bytes < kHead || data[0] != 'L' || data[1] != 1 || data[2] >= tracks ||
         data[3] > 1 || bytes != kHead + (copies + data[3]) * kUnit) {
         return false;
     }
@@ -140,8 +140,19 @@ void refreshTrack(u32 t)
     if (!room || t >= tracks) {
         return;
     }
-    const Turn turn(false); // else the tick sends it: its boundary stays marked
-    if (!turn || !synchronize()) {
+    const Turn turn(false);
+    if (turn) {
+        refreshNow(t);
+        return;
+    }
+    const InterruptsMasked masked; // as a step below
+    lateRefresh = lateRefresh | (1u << t);
+}
+
+/// The same, for a caller that has the state.
+void refreshNow(u32 t)
+{
+    if (!synchronize()) {
         return;
     }
     if (boundaries & (1u << t)) {

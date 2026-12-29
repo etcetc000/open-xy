@@ -397,7 +397,7 @@ The `multi_lfo` settings extension enables four LFOs in total on each of the
 eight instrument tracks and on every Aux track with the stock LFO page,
 including FX I and FX II. The site offers it as a file, which a base of
 interface 1.7 or later loads ([how](loadable.md#four-lfos)). While it is off the
-LFO page is stock's, and saving a project then drops its other three LFOs
+LFO page is stock's, and a project keeps its other three LFOs unchanged
 ([companions](projects.md#sections)). Hold Shift and turn encoder 1 on that page to
 choose one. A popup identifies the number. Stock controls edit the selected
 LFO. A new slot starts switched off with a copy of the previous settings.

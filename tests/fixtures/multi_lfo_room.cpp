@@ -1,6 +1,7 @@
 // Four LFOs without memory of its own, as a loader base has it: off until an extension's file
-// brings some. And one task at a time has the state, the sequencer without waiting.
+// turns it on. And one task at a time has the state, the sequencer without waiting.
 #include <cstdlib>
+#include <cstring>
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
 namespace ml = opxy::platform::multi_lfo;
@@ -8,8 +9,11 @@ using namespace opxy;
 using namespace opxy::platform;
 namespace {
 ml::Settings front;
-u32 sent, reads;
+u32 sent, reads, blocks;
+bool heapFull;
 }
+void* ml::keepBlock(u32 bytes) { return heapFull ? nullptr : (++blocks, std::malloc(bytes)); }
+void ml::giveBlock(void* block) { --blocks; std::free(block); }
 void ml::send(u32, i32) { ++sent; }
 void ml::readStock(u32, Settings& out) { ++reads; out = front; }
 void ml::readAudioFront(u32, Settings& out) { out = front; }
@@ -35,12 +39,44 @@ int main() {
     CHECK(!ml::patternClipboard(2, 0, false) && !ml::show(2, 1) && !ml::shown(2));
     CHECK(!ml::receive(ml::message_begin, 0) && !ml::receiveFrame(row, sizeof row));
     CHECK(!sent && !reads && !ml::frameCount && !ml::gates[2].produced && ml::patternView(seen));
-    // The memory must be whole and aligned, and is one extension's.
-    unsigned char* const at = static_cast<unsigned char*>(std::calloc(2, lfo_room_bytes));
-    CHECK(!ml::bring(at, sizeof(ml::Room) - 1, nullptr) && !ml::bring(at + 1, lfo_room_bytes, nullptr) && !ml::enabled());
-    CHECK(ml::bring(at, lfo_room_bytes, nullptr) && ml::enabled());
-    CHECK(!ml::bring(at + lfo_room_bytes, lfo_room_bytes, nullptr));
-    ml::bring(nullptr, 0, at + lfo_room_bytes);  // another's never turns it off
+    // It keeps a project's section as it was read, for the next save, when that is whole.
+    unsigned char bankBytes[ml::mask_bytes + ml::track_bytes] = {4};
+    const auto read = [&](u32 bytes, u32 version, bool loaded) {
+        ml::loadBegin();
+        for (u32 i = 0; i < bytes; ++i) ml::loadByte(i < sizeof bankBytes ? bankBytes[i] : 0);
+        ml::loadEnd(version, loaded, &project);
+    };
+    unsigned char* const rowBytes = bankBytes + ml::mask_bytes;
+    rowBytes[0] = 1;
+    rowBytes[1] = 0, rowBytes[1 + 34] = 2, rowBytes[1 + 68] = 3;
+    read(sizeof bankBytes, 4, true);
+    CHECK(blocks == 1 && ml::any() && ml::saveBuffer() && ml::save(ml::saveBuffer()) == sizeof bankBytes);
+    CHECK(!std::memcmp(ml::saveBuffer(), bankBytes, sizeof bankBytes) && ml::sectionVersion(ml::saveBuffer(), sizeof bankBytes) == 4);
+    read(sizeof bankBytes, 4, false);  // a load that failed: the open project keeps its own
+    CHECK(blocks == 1 && ml::save(ml::saveBuffer()) == sizeof bankBytes);
+    read(ml::v1_bytes, 1, true);
+    CHECK(blocks == 1 && ml::save(ml::saveBuffer()) == ml::v1_bytes && ml::sectionVersion(ml::saveBuffer(), ml::v1_bytes) == 1);
+    read(sizeof bankBytes - 1, 4, true);  // not whole, and one without a section
+    CHECK(!blocks && !ml::any());
+    read(sizeof bankBytes, 4, true);
+    read(0, 0, true);
+    CHECK(!blocks && !ml::saveBuffer());
+    read(sizeof bankBytes, 4, true);
+    ml::clear();  // a new project
+    CHECK(!blocks && !ml::any());
+    heapFull = true;
+    read(sizeof bankBytes, 4, true);
+    CHECK(!blocks && !ml::any());
+    heapFull = false;
+    CHECK(!ml::room && !ml::enabled());
+    // The audio processor has it on without memory.
+    CHECK(ml::turnOn(&sent, nullptr) && ml::enabled() && !ml::checkpoint(0));
+    CHECK(!ml::receiveFrame(row, sizeof row));
+    ml::turnOff(&sent);
+    // Only one extension turns it on, and only that one off.
+    unsigned char* const at = static_cast<unsigned char*>(std::calloc(1, lfo_room_bytes));
+    CHECK(!ml::enabled() && ml::turnOn(&sent, at) && ml::enabled() && !ml::turnOn(&reads, at));
+    ml::turnOff(&reads);
     CHECK(ml::enabled() && ml::checkpoint(2) && !ml::checkpoint(3));
     ml::tick();
     CHECK(ml::show(2, 1) && ml::shown(2) == 1);
@@ -71,13 +107,22 @@ int main() {
     ml::testSleep = [] { if (ml::testSleeps == 3) ml::endTurn(); };
     static unsigned char bank[ml::save_bytes];
     CHECK(ml::save(bank) && ml::testSleeps == 3);
-    CHECK(ml::takeTurn());
     ml::testSleep = nullptr;
-    CHECK(!ml::save(bank) && ml::testSleeps == 3 + ml::Turn::longest);
+    // A pattern change the sequencer brings meanwhile is sent as the state is given back.
+    ml::testView.count[2] = 2;
+    ml::testView.current[2] = 0;
+    ml::tick();
+    ml::tick();
+    const ml::Settings running = {1, 0, {9}};
+    CHECK(ml::show(2, 2) && ml::set(2, 0, running) && ml::takeTurn());
+    ml::testView.current[2] = 1;
+    const u32 before = ml::frameCount;
+    ml::refreshTrack(2);
+    CHECK(ml::frameCount == before && ml::lateRefresh == 4);
     ml::endTurn();
-    CHECK(ml::save(bank));
+    CHECK(!ml::lateRefresh && ml::frameCount == before + 1);
     // Given back, it is off again.
-    ml::bring(nullptr, 0, at);
+    ml::turnOff(&sent);
     CHECK(!ml::enabled() && !ml::save(bank));
     ml::tick();
     std::free(at);

@@ -135,8 +135,8 @@ truncation and trailing data.
 The normal write budget stays at 64 KiB. Additional LFO pattern rows can
 use another 80 KiB. Open-XY 0.9.2 and older ignore a companion above 64 KiB
 whole, its machine numbers included. Back up the project and companion before
-downgrading. While Four LFOs is off, the section is read past, and a save
-leaves it out: the project keeps the selected LFO of each pattern alone.
+downgrading. While Four LFOs is off, a save writes the section back as it was
+loaded, unless the heap had no room to keep it.
 
 ### Canonical form
 

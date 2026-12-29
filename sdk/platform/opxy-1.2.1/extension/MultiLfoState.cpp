@@ -14,9 +14,29 @@ AudioGate gates[tracks];
 /// The memory of a build with the capability built in, where Four LFOs is always on.
 Room own_room;
 Room* room = &own_room;
+bool on = true;
 #else
-/// Null until an extension's file brings it. Set before stock reads the first project.
+/// Null until an extension's file turns Four LFOs on, before stock reads the first project. Always
+/// null on the audio processor.
 Room* room;
+bool on;
+/// The file that did.
+const void* turned_on_by;
+/// While off, a project's section as it was read, for its next save.
+struct Kept {
+    u32 size, version;
+    unsigned char data[save_bytes];
+};
+Kept* kept;
+/// The one being read, which takes its place when the load is whole.
+Kept* reading;
+void drop(Kept*& k)
+{
+    if (k) {
+        giveBlock(k);
+        k = nullptr;
+    }
+}
 #endif
 u32 copiedCount;
 
@@ -645,12 +665,13 @@ void wipe()
 
 void clear()
 {
+    const Turn turn;
     if (room) {
-        const Turn turn;
-        if (turn) {
-            wipe();
-        }
+        wipe();
     }
+#ifndef OPXY_MULTI_LFO_ROOM
+    drop(kept);
+#endif
 }
 
 /// Whether a task has the state (Turn).
@@ -659,6 +680,8 @@ volatile u32 taken;
 volatile u32 late;
 /// Where each of them was, in stock ticks.
 u32 lateAt[tracks];
+/// The tracks it asked to refresh then.
+volatile u32 lateRefresh;
 
 bool takeTurn()
 {
@@ -674,21 +697,32 @@ void endTurn()
 {
     for (;;) {
         u32 t = 0;
-        u32 position;
+        u32 position = 0;
+        bool stepped;
         {
             const InterruptsMasked masked;
-            if (!late) {
+            const u32 waiting = lateRefresh ? lateRefresh : late;
+            if (!waiting) {
                 barrier();
                 taken = 0;
                 return;
             }
-            while (!(late & (1u << t))) {
+            while (!(waiting & (1u << t))) {
                 ++t;
             }
-            late = late & ~(1u << t);
-            position = lateAt[t];
+            stepped = !lateRefresh;
+            if (stepped) {
+                late = late & ~(1u << t);
+                position = lateAt[t];
+            } else {
+                lateRefresh = lateRefresh & ~(1u << t);
+            }
         }
-        stepNow(t, position);
+        if (stepped) {
+            stepNow(t, position);
+        } else {
+            refreshNow(t);
+        }
     }
 }
 
@@ -701,35 +735,65 @@ void loadBegin()
 /// @param byte Next byte of the project companion section.
 void loadByte(u32 byte)
 {
-    if (!loading) {
-        return;
-    }
     if (loaded_count < save_bytes) {
-        room->sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
+        if (loading) {
+            room->sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
+        }
+#ifndef OPXY_MULTI_LFO_ROOM
+        if (!room && !reading) {
+            reading = static_cast<Kept*>(keepBlock(sizeof(Kept)));
+        }
+        if (!room && reading) {
+            reading->data[loaded_count] = static_cast<unsigned char>(byte);
+        }
+#endif
     }
     ++loaded_count;
+}
+/// @param data A section of loaded_count bytes.
+/// @param version The number it was saved with.
+/// @return That number, or 0 when the bytes are not whole for it.
+static u32 wholeVersion(const unsigned char* data, u32 version)
+{
+    return (version == 1 && loaded_count == v1_bytes) ||
+                   (version == 2 && loaded_count == v2_bytes) ||
+                   (version == 3 && loaded_count == v3_bytes) ||
+                   ((version == 4 || version == save_version) &&
+                    completeBank(data, loaded_count, version))
+               ? version
+               : 0;
 }
 /// @param version Format number, or zero for a missing section.
 /// @param loaded Whether stock completed the project load.
 /// @param project Buffer that stock will publish after deserialization.
 void loadEnd(u32 version, bool loaded, const void* project)
 {
+    const Turn turn; // the main loop may be adopting the load before this one, or clearing
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        if (loaded) {
+            drop(kept);
+            const u32 whole = reading ? wholeVersion(reading->data, version) : 0;
+            if (whole) {
+                reading->size = loaded_count;
+                reading->version = whole;
+                kept = reading;
+                reading = nullptr;
+            }
+        }
+        drop(reading);
+        return;
+    }
+#endif
     if (!loading) {
         return;
     }
-    const Turn turn; // the main loop may be adopting the load before this one
     loading = false;
-    if (!loaded || !turn) {
+    if (!loaded) {
         return;
     }
     loaded_project = project;
-    loaded_version = (version == 1 && loaded_count == v1_bytes) ||
-                             (version == 2 && loaded_count == v2_bytes) ||
-                             (version == 3 && loaded_count == v3_bytes) ||
-                             ((version == 4 || version == save_version) &&
-                              completeBank(room->sections[1 - completed], loaded_count, version))
-                         ? version
-                         : 0;
+    loaded_version = wholeVersion(room->sections[1 - completed], version);
     completed_count = loaded_count;
     completed = 1 - completed;
     ++loads;
@@ -783,37 +847,53 @@ void tick()
     refresh_next = (refresh_next + 1) % (tracks * copies);
 }
 
-/// @return Whether an extension brought the memory Four LFOs keeps a project in.
+/// @return Whether Four LFOs is on, on either processor.
 bool enabled()
 {
-    return room != nullptr;
+    return on;
 }
 
-/// @param at The extension's memory, zeroed and word-aligned, or null to give back `from`.
-/// @param bytes Its size.
-/// @param from The memory being given back.
-/// @return Whether it is in use now. Only one extension may bring it.
-bool bring(void* at, u32 bytes, const void* from)
+/// @param owner The extension that turns it on.
+/// @param memory On the GUI processor, lfo_room_bytes of zeroed, word-aligned memory. Null on the
+///     audio processor.
+/// @return False when it is on already.
+bool turnOn(const void* owner, void* memory)
 {
-    if (!at) {
-        if (from && from == room) {
-            const Turn turn; // no task may be in it. The audio processor has nothing to wait for
-            loading = false;
-            room = nullptr;
-        }
-        return false;
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!on) {
+        turned_on_by = owner;
+        room = static_cast<Room*>(memory);
+        on = true;
+        return true;
     }
-    if (room || bytes < sizeof(Room) || reinterpret_cast<__UINTPTR_TYPE__>(at) % alignof(Room)) {
-        return false;
-    }
-    room = static_cast<Room*>(at);
-    return true;
+#endif
+    (void)owner;
+    (void)memory;
+    return false;
 }
 
-/// @return Where a project save writes its section, or null while off.
+/// @param owner The extension being given back. Nothing happens unless it turned Four LFOs on.
+void turnOff(const void* owner)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (on && owner == turned_on_by) {
+        const Turn turn;
+        on = loading = false;
+        room = nullptr;
+    }
+#endif
+    (void)owner;
+}
+
+/// @return Where a project save writes its section, or null when it has none.
 unsigned char* saveBuffer()
 {
-    return room ? room->saved : nullptr;
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        return kept ? kept->data : nullptr;
+    }
+#endif
+    return room->saved;
 }
 
 /// @param index A snapshot of the checkpoint service.
@@ -823,15 +903,31 @@ Snapshot* checkpoint(u32 index)
     return room && index < 3 ? &room->checkpoints[index] : nullptr;
 }
 
-/// @param[out] out Destination with room for save_bytes bytes.
-/// @return Encoded length, or zero when no pattern needs extra settings.
+/// @param[out] out saveBuffer, save_bytes bytes.
+/// @return Encoded length, or zero when no pattern needs extra settings. While off, what the
+///     project was loaded with.
 u32 save(unsigned char* out)
 {
-    if (!room) {
-        return 0;
-    }
     const Turn turn;
-    return turn ? encodeBank(out) : 0;
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        return kept && out == kept->data ? kept->size : 0;
+    }
+#endif
+    return encodeBank(out);
+}
+
+/// @param data What `save` wrote.
+/// @param size Its length.
+/// @return The section's version.
+u32 sectionVersion(const unsigned char* data, u32 size)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room && kept) {
+        return kept->version;
+    }
+#endif
+    return bankVersion(data, size);
 }
 
 /// The same, for a caller that has the state.
@@ -862,7 +958,7 @@ u32 encodeBank(unsigned char* out)
 bool any()
 {
     if (!room) {
-        return false;
+        return saveBuffer() != nullptr;
     }
     if (room->automation.size()) return true;
     for (u32 t = 0; t < tracks; ++t) {
@@ -884,7 +980,7 @@ bool any()
 /// @return Whether this receiver owns the message.
 bool receive(u32 id, i32 value)
 {
-    if (!room || id < message_begin || id > swap_commit) {
+    if (!on || id < message_begin || id > swap_commit) {
         return false;
     }
     const u32 word = static_cast<u32>(value);

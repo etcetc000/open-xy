@@ -66,9 +66,7 @@ extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
         unsigned char row[track_bytes] = {};
         {
             const Turn turn;
-            if (turn) {
-                exportSound(track, row);
-            }
+            exportSound(track, row);
         }
         char text[track_bytes * 2 + 1];
         for (u32 i = 0; i < track_bytes; ++i) {
@@ -106,9 +104,7 @@ extern "C" u32 sdkLfoImport(unsigned char* preset)
             }
         }
         const Turn turn;
-        if (turn) {
-            importSound(track, ok ? row : nullptr);
-        }
+        importSound(track, ok ? row : nullptr);
     }
     return track;
 }

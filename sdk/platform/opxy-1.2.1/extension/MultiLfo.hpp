@@ -162,12 +162,11 @@ void sleepTick();
 /// One caller's turn.
 class Turn {
 public:
-    /// The longest a task waits, in ticks. Every turn is far shorter.
-    static const u32 longest = 200;
-    /// @param wait Whether the caller may sleep until the state is free. The sequencer may not.
+    /// @param wait Whether the caller may sleep until the state is free, and so always gets it. The
+    ///     sequencer may not.
     explicit Turn(bool wait = true) : held(takeTurn())
     {
-        for (u32 n = 0; wait && !held && n < longest; ++n) {
+        while (wait && !held) { // a turn never waits for another, so each ends
             sleepTick();
             held = takeTurn();
         }
@@ -186,8 +185,15 @@ public:
 private:
     bool held;
 };
-// Four LFOs is on from when an extension brings its memory until it takes it back.
-bool bring(void* at, u32 bytes, const void* from) __asm__("sdk_multi_lfo_bring");
+// Four LFOs is on in a build with the capability built in, or from when an extension's file turns
+// it on until it is given back. Its memory is the GUI processor's alone.
+bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");
+void turnOff(const void* owner) __asm__("sdk_multi_lfo_turn_off");
+/// A block of stock's heap that a loader base keeps, or null (loadable/LoadHeap.hpp).
+void* keepBlock(u32 bytes) __asm__("sdk_multi_lfo_keep_block");
+void giveBlock(void* block) __asm__("sdk_multi_lfo_give_block");
+/// The version of the section `save` wrote.
+u32 sectionVersion(const unsigned char* data, u32 size) __asm__("sdk_multi_lfo_section_version");
 unsigned char* saveBuffer() __asm__("sdk_multi_lfo_save_buffer");
 bool any() __asm__("sdk_multi_lfo_any");
 u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");

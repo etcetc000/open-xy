@@ -282,10 +282,14 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
     # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead), and a
     # player's big room the GUI processor's loader takes for its slot.
     memory = memory_of(summary)
+    from ..extensions import room_bytes
     from .eligible import player_room, room_block_bytes
     if whole and (room := player_room(m)) and room_block_bytes(room['project_bytes']):
         gui = memory['gui']
         memory['gui'] = {**gui, 'working': gui['working'] + room_block_bytes(room['project_bytes'])}
+    if m.kind == 'extension' and (taken := room_bytes(m.capabilities)):  # and an extension's (LoadFile.hpp turnLfosOn)
+        gui = memory['gui']
+        memory['gui'] = {**gui, 'working': gui['working'] + taken}
     data = package(memory)
     summary['file_bytes'] = len(data)
     (directory / f'{m.id}{EXTENSION}').write_bytes(data)

@@ -52,14 +52,11 @@ bool multi_lfo::show(u32 track, u32 lfo) {
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
 int main() {
     i32 event[] = {0, 1};
-    // Off, a turn is stock's. While another task has the state, nobody's.
+    // Off, a turn is stock's.
     multi_lfo::testOn = false;
     sdkPageTurn(&top, 0, event);
     CHECK(passed == 1 && !current[0] && !multi_lfo::testTurns);
-    multi_lfo::testOn = multi_lfo::testTaken = true;
-    sdkPageTurn(&top, 0, event);
-    CHECK(passed == 1 && !current[0]);
-    multi_lfo::testTaken = false;
+    multi_lfo::testOn = true;
     passed = 0;
     for (selected = 0; selected < 8; ++selected) {
         event[1] = 1;

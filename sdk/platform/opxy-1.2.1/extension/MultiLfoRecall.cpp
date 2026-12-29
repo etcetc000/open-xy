@@ -12,7 +12,7 @@ namespace multi_lfo {
 bool capture(Snapshot& out)
 {
     const Turn turn;
-    if (!turn || !synchronize()) {
+    if (!synchronize()) {
         return false;
     }
     out.size = encodeBank(out.data);
@@ -110,7 +110,7 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
 bool compare(const Snapshot& saved, const u32* masks)
 {
     const Turn turn;
-    return turn && checkpointRows(saved, masks, Action::Compare);
+    return checkpointRows(saved, masks, Action::Compare);
 }
 /// @param saved Stored checkpoint.
 /// @param masks Affected patterns.
@@ -118,14 +118,14 @@ bool compare(const Snapshot& saved, const u32* masks)
 bool canRestore(const Snapshot& saved, const u32* masks)
 {
     const Turn turn;
-    return turn && checkpointRows(saved, masks, Action::Check);
+    return checkpointRows(saved, masks, Action::Check);
 }
 /// @param saved Validated checkpoint.
 /// @param masks Affected patterns after stock has restored its scene assignments.
 void recall(const Snapshot& saved, const u32* masks)
 {
     const Turn turn;
-    if (turn && checkpointRows(saved, masks, Action::Check)) {
+    if (checkpointRows(saved, masks, Action::Check)) {
         forgetDisplay();
         checkpointRows(saved, masks, Action::Apply);
     }

@@ -58,9 +58,6 @@ bool selectLfo(void* controller, u32 position, const i32* event, bool aux)
     }
     const u32 step = event[1] > 0 ? 1 : multi_lfo::lfos - 1;
     const multi_lfo::Turn turn;
-    if (!turn) {
-        return true; // stock would take the turn for its own control
-    }
     const u32 next = (multi_lfo::shown(track) + step) % multi_lfo::lfos;
     if (!multi_lfo::show(track, next)) {
         return false;

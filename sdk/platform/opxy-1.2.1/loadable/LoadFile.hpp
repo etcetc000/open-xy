@@ -530,24 +530,31 @@ const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
     }
     return r.bad ? nullptr : e;
 }
-/// Turn Four LFOs on with the memory an extension brings (extension/MultiLfoLocks.hpp Room), which is
-/// in the part's zeroed memory. Before stock reads the first project, as long samples are.
-/// @param e The extension's record.
-/// @param at The part's first address.
-/// @param head Its sizes.
-/// @return False, with nothing changed, for memory outside the part or when Four LFOs is on already.
-bool bringLfoRoom(const op::ExtensionRecord& e, u32 at, const PartHead& head)
+/// Turn Four LFOs on for an extension that asks (extension/MultiLfo.hpp), before stock reads the first
+/// project, as long samples are. Its memory is a block of the slot's on the GUI processor, counted.
+/// @param s The slot, whose record is held.
+/// @return 0, or the reason it is refused.
+u32 turnLfosOn(Slot& s)
 {
 #ifdef OPXY_MULTI_LFO
-    const u32 from = static_cast<u32>(reinterpret_cast<Address>(e.lfoRoom)) - at;
-    return from >= head.image && from - head.image <= head.bss &&
-           e.lfoRoomBytes <= head.bss - (from - head.image) &&
-           op::multi_lfo::bring(e.lfoRoom, e.lfoRoomBytes, nullptr);
+    if (op::multi_lfo::enabled()) {
+        return contract::kConflict;
+    }
+    u32 memory = 0;
+    if (!audio_role) {
+        if (!counts(s, s.counted, s.countedGui + op::lfo_room_bytes)) {
+            return kOverBudget;
+        }
+        memory = take(s, op::lfo_room_bytes, 4);
+        if (!memory) {
+            return 17;
+        }
+        clear(memory, memory + op::lfo_room_bytes);
+    }
+    return op::multi_lfo::turnOn(s.extension, atAddress(memory)) ? 0 : contract::kConflict;
 #else
-    (void)e;
-    (void)at;
-    (void)head;
-    return false;
+    (void)s;
+    return contract::kConflict;
 #endif
 }
 /// Place a whole machine's, player's or extension's part and take its record from it.
@@ -602,8 +609,10 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         if (reason) {
             return reason;
         }
-        if (s.extension->lfoRoom && !bringLfoRoom(*s.extension, o.audio.at, head)) {
-            return s.extension->lfoRoomBytes < op::lfo_room_bytes ? 13 : contract::kConflict;
+        if (s.extension->lfos) {
+            if (const u32 refused = turnLfosOn(s)) {
+                return refused;
+            }
         }
         if (!s.extension->sites) {
             return 0;

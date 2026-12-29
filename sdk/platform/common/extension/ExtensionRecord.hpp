@@ -22,7 +22,7 @@ struct DrumlinePage; // drum/DrumlinePage.hpp
 const u32 extension_kind = 5;
 /// The most extensions one start has, built in and loaded.
 const u32 extension_rows = 16;
-/// The memory an extension with the multi_lfo capability brings (extension/MultiLfoLocks.hpp Room).
+/// The memory the GUI processor's loader takes for an extension that turns Four LFOs on (extension/MultiLfoLocks.hpp Room).
 const u32 lfo_room_bytes = 452 * 1024;
 
 /// What a live input processor runs for each block of the external input.
@@ -78,9 +78,7 @@ struct ExtensionRecord {
     const DrumlinePage* page = nullptr;     ///< Stock Drumline's second page, or null.
     const studio::Editor* editor = nullptr; ///< Sample Studio's editor in stock's library, or null.
     const studio::Player* player = nullptr; ///< Its player on the audio processor, with an editor.
-    /// Zeroed memory Four LFOs keeps a project's patterns in, which turns it on, or null.
-    unsigned char* lfoRoom = nullptr;
-    u32 lfoRoomBytes = 0; ///< Its size, at least lfo_room_bytes of the base.
+    u32 lfos = 0; ///< Not 0: it turns Four LFOs on, which every loader base has.
 };
 
 /// What a start has one of, from the active extension that supplies it: null while none does.

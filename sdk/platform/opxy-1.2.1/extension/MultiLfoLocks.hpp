@@ -75,7 +75,7 @@ struct PatternRow {
     unsigned char data[track_bytes];
 };
 /// The project's patterns and locks on the GUI processor, in memory of the extension that turns
-/// Four LFOs on (ExtensionRecord::lfoRoom), so a base without one keeps none.
+/// Four LFOs on (ExtensionRecord::lfos), so a base without one keeps none.
 struct Room {
     /// Snapshots for inactive patterns. The GUI arrays own each active row.
     PatternRow rows[tracks][patterns];

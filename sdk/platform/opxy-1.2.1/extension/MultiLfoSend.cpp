@@ -70,9 +70,6 @@ static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
         const u32 within = offset % 0x53f44;
         if (track < tracks && within % 0x53f4 == 0) {
             const Turn turn;
-            if (!turn) {
-                return paste ? dst : __builtin_memcpy(dst, src, size);
-            }
             if (sound) {
                 soundClipboard(track, within / 0x53f4, false);
             } else if (!patternClipboard(track, within / 0x53f4, paste) && paste) {
@@ -106,9 +103,7 @@ extern "C" u32 sdkLfoPaste(u32 t, u32 type, u32 on)
 {
     if (enabled()) {
         const Turn turn;
-        if (turn) {
-            soundClipboard(t, 0, true);
-        }
+        soundClipboard(t, 0, true);
     }
     return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(t, type, on);
 }

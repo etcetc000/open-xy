@@ -635,7 +635,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
 #ifdef OPXY_MULTI_LFO
     // Include the LFO section once, before sizing locks, players and control.
     // Match tooling/native/services.py, including the margin for JSON framing.
-    unsigned char* const copies = multi_lfo::enabled() ? multi_lfo::saveBuffer() : nullptr;
+    unsigned char* const copies = multi_lfo::saveBuffer();
     const u32 saved = copies ? multi_lfo::save(copies) : 0;
     // Preserve the v3 share of the original 64 KiB. Extra pattern rows
     // have dedicated space and never displace drum locks or player data.
@@ -678,7 +678,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
         w.put("    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
         w.base64(copies, saved);
         w.put("\",\n      \"version\": ");
-        w.number(multi_lfo::bankVersion(copies, saved));
+        w.number(multi_lfo::sectionVersion(copies, saved));
         w.put("\n    },\n");
         w.flush();
     }
@@ -1884,7 +1884,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
                 return true;
             }
 #ifdef OPXY_MULTI_LFO
-            if (name.is("open-xy.lfo-copies") && multi_lfo::enabled()) {
+            if (name.is("open-xy.lfo-copies")) {
                 if (!lfo_section(p, ok)) return false;
                 if (!note_section(name, ok)) valid = false;
                 return true;
