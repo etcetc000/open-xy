@@ -368,34 +368,30 @@ void take(u32 track, u32 choice) {
 }
 
 // The chooser: the stock role, then each machine that may take the track over.
-/// Tooling.adapters.AUX_CHOICES: the build refuses more machines.
-const u32 kChoices = 32;
-/// State of the auxiliary track selection menu.
-browser::StockSelector<kChoices> chooser = {};
-u32 chooser_track, /**< Track associated with chooser in this update. */
-    chooser_machines[kChoices]; /**< Fixed storage for chooser machines in auxiliary track selection and retained assignments. */
+/// State of the auxiliary track selection menu: each row's number is take()'s choice.
+browser::StockChooser chooser = {};
+u32 chooser_track; /**< Track associated with chooser in this update. */
 /// @brief Choose the current record for auxiliary track selection and retained assignments.
 /// @param index Zero-based position in the selected table.
-void choose(void*, u32 index) { take(chooser_track, chooser_machines[index]); }
+void choose(void*, u32 index) { take(chooser_track, chooser.numbers[index]); }
 
 /// @brief Open chooser during auxiliary track selection and retained assignments.
 /// @param track Zero-based stock track index.
 /// @return Whether the open chooser check succeeded.
 bool open_chooser(u32 track) {
-    const char* labels[kChoices] = {role_name(track)};
-    u32 count = 1, initial = 0;
-    chooser_machines[0] = 0;
-    for (u32 i = 0; i < sdk_control_machine_count && count < kChoices; ++i) {
+    if (!chooser.clear()) return false;
+    u32 initial = 0;
+    chooser.add(role_name(track), 0);
+    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
         if (!(m.aux >> track & 1) || !m.page || !offered(m)) continue;
-        if (named(track) == &m) initial = count;
-        chooser_machines[count] = i + 1;
-        labels[count++] = m.name;
+        if (named(track) == &m) initial = chooser.count;
+        chooser.add(m.name, i + 1);
     }
-    if (count == 1 && !waiting(track)) return false;  // nothing to choose: M1 as stock
+    if (chooser.count == 1 && !waiting(track)) return false;  // nothing to choose: M1 as stock
     chooser_track = track;
-    return chooser.open("engine", labels, count, initial, browser::Callbacks{nullptr, choose, nullptr},
-                        static_cast<i32>(track));
+    return chooser.open("engine", initial < chooser.count ? initial : 0,
+                        browser::Callbacks{nullptr, choose, nullptr}, static_cast<i32>(track));
 }
 
 // Presets for aux tracks, as files: those the builder installs in
@@ -478,9 +474,9 @@ u32 file_read(void* data, u32 bytes, void* file) {
 /// @param file Open stream owned by the caller.
 void file_close(void* file) { stock<int(void*)>(OPXY_STOCK(8fed00ae))(file); }
 
-const u32 kFolders = 16, /**< Profile constant for folders in auxiliary track selection and retained assignments. */
-    kPresets = 64, /**< Profile constant for presets in auxiliary track selection and retained assignments. */
-    kNameBytes = 16, /**< Fixed buffer size in bytes, including termination where required. */
+const u32 kFolders = 16, /**< Fixed room for folders, and the most in a build without the loader. */
+    kPresets = 64, /**< The same for presets, in all folders together. */
+    kPresetIds = 1u << 24, /**< The first preset's id in the browser: past every folder's. */
     kPathBytes = 128, /**< Fixed buffer size in bytes, including termination where required. */
     kPresetBytes = 2048; /**< Byte budget for preset in auxiliary track selection and retained assignments. */
 /// Profile constant for preset roots in auxiliary track selection and retained assignments.
@@ -491,17 +487,17 @@ struct Preset {
     bool values_given; /**< Mask of fields supplied by the preset. */
     i32 values[kControls]; /**< Live values in declared slot order. */
 };
-/// Fixed storage for folders in auxiliary track selection and retained assignments.
-browser::detail::Row folders[kFolders];
-/// Fixed storage for items in auxiliary track selection and retained assignments.
-browser::detail::Item items[kPresets];
-/// Fixed storage for presets in auxiliary track selection and retained assignments.
-Preset presets[kPresets];
+/// The folders the browser shows, each a row with its presets.
+opxy::platform::GrownList<browser::detail::Row, kFolders> folders;
+/// The presets' names, folder after folder.
+opxy::platform::GrownList<browser::detail::Item, kPresets> items;
+/// What each of them sets, in the same order.
+opxy::platform::GrownList<Preset, kPresets> presets;
 /// Current preset browser instance.
 browser::detail::Session preset_session;
 u32 preset_track, /**< Track associated with preset in this update. */
     preset_count, /**< Valid preset entries in the adjacent storage. */
-    picked = kPresets; /**< Selection returned by the browser. */
+    picked = ~0u; /**< Selection returned by the browser. */
 /// Displayed character storage.
 char text[kPresetBytes];
 
@@ -622,34 +618,31 @@ u32 scan_root(const char* root_path, u32 track, u32 count) {
     void* root = folder_open(root_path);
     if (!root) return count;
     char folder_path[kPathBytes], file_path[kPathBytes];
-    for (const char* name; count < kFolders && (name = folder_next(root));) {
+    for (const char* name; folders.fits(count + 1) && (name = folder_next(root));) {
         if (name[0] == '.' || !join(folder_path, root_path, name)) continue;
-        void* folder = folder_open(folder_path);
-        if (!folder) continue;
         browser::detail::Row& row = folders[count];
         row = browser::detail::Row{};
-        if (!browser::detail::name(row.name, name)) { folder_close(folder); continue; }
-        row.id = static_cast<i32>(count);
-        browser::detail::Item* first = items + preset_count;
-        for (const char* file; preset_count < kPresets && (file = folder_next(folder));) {
+        if (!browser::detail::cut_name(row.name, name)) continue;
+        void* folder = folder_open(folder_path);
+        if (!folder) continue;
+        const u32 first = preset_count;
+        for (const char* file; items.fits(preset_count + 1) && presets.fits(preset_count + 1) && (file = folder_next(folder));) {
             u32 n = 0;
             while (file[n]) ++n;
-            if (file[0] == '.' || n < 6 || n - 5 >= kNameBytes || !same(file + n - 5, ".json", 5)) continue;
+            if (file[0] == '.' || n < 6 || !same(file + n - 5, ".json", 5)) continue;
             if (!join(file_path, folder_path, file) || !read_preset(file_path, track, presets[preset_count])) continue;
-            char label[kNameBytes];
-            for (u32 i = 0; i < n - 5; ++i) label[i] = file[i];
-            label[n - 5] = 0;
             browser::detail::Item& item = items[preset_count];
             item = browser::detail::Item{};
-            if (!browser::detail::name(item.name, label)) continue;
+            if (!browser::detail::cut_name(item.name, file, n - 5)) continue;
             // Preset ids follow folder ids, so a highlight tells the two apart.
-            item.id = static_cast<i32>(kFolders + preset_count);
+            item.id = static_cast<i32>(kPresetIds + preset_count);
             ++preset_count;
         }
         folder_close(folder);
-        browser::detail::Item* last = items + preset_count;
-        if (first == last) continue;  // nothing for this track in it
-        row.items = browser::detail::Vector<browser::detail::Item>{0, first, last, last};
+        if (first == preset_count) continue;  // nothing for this track in it
+        // Where its presets are, for now by number: the list may still move.
+        row.flags = preset_count - first;
+        row.id = static_cast<i32>(first);
         ++count;
     }
     folder_close(root);
@@ -670,7 +663,13 @@ u32 scan_presets(u32 track) {
             folders[j] = folders[j - 1];
             folders[j - 1] = row;
         }
-    for (u32 i = 0; i < count; ++i) folders[i].id = static_cast<i32>(i);
+    for (u32 i = 0; i < count; ++i) {
+        browser::detail::Row& row = folders[i];
+        browser::detail::Item* const first = items.items() + row.id;
+        row.items = browser::detail::Vector<browser::detail::Item>{0, first, first + row.flags, first + row.flags};
+        row.id = static_cast<i32>(i);
+        row.flags = 0;
+    }
     return count;
 }
 
@@ -680,8 +679,8 @@ u32 scan_presets(u32 track) {
 /// @brief Stock reports highlights in both columns; moving onto a folder highlights its first preset.
 /// @param id Identifier used to resolve the registered entry.
 void preset_highlight(void*, u32, i32 id) {
-    if (id >= static_cast<i32>(kFolders) && id < static_cast<i32>(kFolders + preset_count))
-        picked = static_cast<u32>(id) - kFolders;
+    if (id >= static_cast<i32>(kPresetIds) && id < static_cast<i32>(kPresetIds + preset_count))
+        picked = static_cast<u32>(id) - kPresetIds;
 }
 /// @brief Apply preset during auxiliary track selection and retained assignments.
 void apply_preset(void*, u32) {
@@ -696,16 +695,19 @@ void apply_preset(void*, u32) {
 /// @param track Zero-based stock track index.
 /// @return Whether the open presets check succeeded.
 bool open_presets(u32 track) {
-    if (!takeable(track)) return false;
+    if (!takeable(track) || browser::detail::showing()) return false;  // its rows may be these
     const u32 count = scan_presets(track);
     if (!count) return false;
     preset_track = track;
-    picked = kPresets;
+    picked = ~0u;
     u32 initial = 0;
-    if (const ControlMachine* m = holder(track))
-        for (u32 i = 0; i < count; ++i)
-            if (same(folders[i].name.text, m->name, folders[i].name.length)) initial = i;
-    return browser::detail::open_rows(preset_session, folders, count, "preset", initial,
+    if (const ControlMachine* m = holder(track)) {
+        browser::detail::String held;
+        browser::detail::cut_name(held, m->name);
+        while (initial < count && before(folders[initial].name, held)) ++initial;
+        if (initial == count || before(held, folders[initial].name)) initial = 0;
+    }
+    return browser::detail::open_rows(preset_session, folders.items(), count, "preset", initial,
                                       browser::Callbacks{nullptr, apply_preset, nullptr, preset_highlight},
                                       static_cast<i32>(track), true);
 }

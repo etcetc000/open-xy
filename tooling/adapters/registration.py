@@ -83,9 +83,10 @@ def stock_labels(m):
 
 # The stock role of each aux track a machine can take over (1-based), as presets name it.
 AUX_ROLES = {12: 'cv'}
-# The entries of an aux track's Shift + M1 list: its stock role, then machines (AuxTracks.cpp kChoices).
+# The entries of an aux track's Shift + M1 list in a build without the machine loader: its stock role, then machines
+# (StockBrowser.hpp StockChooser::fixed_rows; with the loader the list grows).
 AUX_CHOICES = 32
-# The aux presets the device lists, in every folder together, and its folders
+# The aux presets such a build lists, in every folder together, and its folders
 # (AuxTracks.cpp kPresets, kFolders).
 AUX_PRESETS, AUX_FOLDERS = 64, 16
 
@@ -111,7 +112,7 @@ def aux_preset_files(m):
         return {}
     tracks = track_control(m).get('aux', ())
     parameters = m.definition['parameters']
-    # The device lists at most 64 aux presets (AuxTracks.cpp kPresets), the role's init among them.
+    # Without the loader the device lists at most 64 aux presets (AuxTracks.cpp kPresets), the role's init among them.
     names = [name.lower() for name in m.definition['presets']]
     require(len(set(names)) == len(names), 'A machine that takes over aux tracks names its presets apart, ignoring case')
     require(len(names) + len(tracks) <= AUX_PRESETS,

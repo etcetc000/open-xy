@@ -1,6 +1,7 @@
 // Execute the actual aux replacement dispatch against stock boundary doubles.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <AuxTracks.cpp>
 
 namespace {
@@ -29,6 +30,7 @@ bool host_off;
 int host_ready() { return !host_off; }
 void host_lfo_publish(u32, u32, i32, i32) { ++host_publishes; }
 i32 host_page(u32 engine) { return engine == 0x10004 ? 77 : -1; }
+void* host_file_open(const char*, const char*) { return nullptr; }
 u32 host_telemetry_set(u32 id, u32 value) {
     require(id == 25, "Wrong aux telemetry id"); host_telemetry = value; return 1;
 }
@@ -53,10 +55,28 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
 }
 int kit_absent() { return 0; }
 int sdk_engine_waiting(u32 engine) { return (host_off && (engine == 40 || engine == 41)) || engine == 0x10004; }
-void* sdk_loader_dir_open(const char*) { return nullptr; }
-const char* sdk_loader_dir_next(void*) { return nullptr; }
-int sdk_loader_dir_close(void*) { return 0; }
-u32 sdk_loader_content_read(const char*, void*, u32) { return ~0u; }
+// The loader's folders, given in order: 100 of 3 presets each, with names longer than the browser's 15 characters.
+struct { u32 next; bool open; } host_dirs[2];
+char host_entry[0xb + 48];
+void* sdk_loader_dir_open(const char* path) {
+    if (std::strncmp(path, "content/aux_presets", 19)) return nullptr;
+    auto& dir = host_dirs[path[19] == '/'];
+    dir = {0, true};
+    return &dir;
+}
+const char* sdk_loader_dir_next(void* dir) {
+    const bool folder = dir == &host_dirs[1];
+    if (host_dirs[folder].next == (folder ? 3u : 100u)) return nullptr;
+    std::snprintf(host_entry + 0xb, 48, folder ? "a.preset.with.a.long.name.%u.json" : "maker.%02u.a.long.id", host_dirs[folder].next++);
+    return host_entry;
+}
+int sdk_loader_dir_close(void* dir) { static_cast<decltype(&host_dirs[0])>(dir)->open = false; return 0; }
+void* sdkLoaderMemory(void* old, u32 bytes) { std::free(old); return bytes ? std::calloc(1, bytes) : nullptr; }
+u32 sdk_loader_content_read(const char* path, void* to, u32) {
+    // Preset 2 of folder 77 is the one with settings of its own.
+    const bool own = std::strstr(path, "maker.77") && std::strstr(path, "name.2.");
+    return static_cast<u32>(std::snprintf(static_cast<char*>(to), 2048, "{\"params\": [%d,0,0,0,0,0,0,0], \"type\": \"plain\"}", own ? 9 : 1));
+}
 }
 bool opxy::platform::control_ready(const ControlMachine& m) { return m.ready() == 1; }
 u32 opxy::platform::track_block(u32 track) { return opxy::platform::stock<u32(u32)>(OPXY_STOCK(8d587708))(track); }
@@ -66,9 +86,17 @@ const ControlMachine* opxy::platform::control_machine(u32 engine) {
     return nullptr;
 }
 namespace opxy { namespace platform { namespace stock_browser { namespace detail {
-bool open(Session&, Row*, u32, const char*, const char* const*, u32, Callbacks, i32) { return false; }
-bool open_rows(Session&, Row*, u32, const char*, u32, Callbacks, i32, bool) { return false; }
-bool name(String&, const char*) { return false; }
+bool showing() { return false; }
+Row* shown; u32 shown_count; Callbacks shown_callbacks;
+bool open_rows(Session&, Row* rows, u32 count, const char*, u32, Callbacks callbacks, i32, bool) {
+    shown = rows; shown_count = count; shown_callbacks = callbacks;
+    return true;
+}
+bool cut_name(String& target, const char* text, u32 length) {
+    target = String{}; target.length = static_cast<u32>(strnlen(text, length));
+    std::memcpy(target.text, text, target.length);
+    return true;
+}
 }}}}
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == kSelectedTrack) return reinterpret_cast<Address>(&host_selected);
@@ -88,6 +116,7 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8c08f74c) return reinterpret_cast<Address>(&host_tab_set);
     if (address == 0x8d505290) return reinterpret_cast<Address>(&host_page);
     if (address == 0x8d4d68b8) return reinterpret_cast<Address>(&host_lfo_publish);
+    if (address == 0x8fed0348) return reinterpret_cast<Address>(&host_file_open);
     if (address == 0x8d4d666a) return reinterpret_cast<Address>(&host_telemetry_set);
     std::fprintf(stderr, "Unmapped stock address\n"); std::abort();
 }
@@ -165,6 +194,28 @@ int main() {
     host_selected = 14;
     require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_machine_turn(0, 1, 123),
             "Send track dispatch changed");
+    // Every folder and preset the packages have shows, and the one picked is taken.
+    host_selected = 11;
+    require(open_presets(11) && browser::detail::shown_count == 100, "A folder of presets is missing");
+    for (u32 i = 0; i < 100; ++i) {
+        const browser::detail::Row& row = browser::detail::shown[i];
+        char name[32];
+        std::snprintf(name, sizeof name, "maker.%02u.a.long.id", i);
+        require(!std::strncmp(row.name.text, name, 15) && row.id == static_cast<i32>(i) && row.items.end - row.items.begin == 3,
+                "A folder has not got its name and presets");
+    }
+    browser::detail::shown_callbacks.highlight(nullptr, 1, browser::detail::shown[77].items.begin[2].id);
+    browser::detail::shown_callbacks.confirm(nullptr, 77);
+    require(host_engine(11) == 40 && host_base(11, 0) == 9 << 16, "The preset picked was not taken");
+    take(11, 0);
+    // So does every machine for the track.
+    static ControlMachine many[100];
+    for (ControlMachine& m : many) m = sdk_control_machines_rows[0];
+    sdk_control_machines = many; sdk_control_machine_count = 100;
+    many[99].name = "a.controller.with.a.long.id";
+    require(open_chooser(11) && browser::detail::shown_count == 101 &&
+            !std::strcmp(browser::detail::shown[100].name.text, "a.controller.wi"), "A machine is missing in the chooser");
+    sdk_control_machines = sdk_control_machines_rows; sdk_control_machine_count = 2;
     const i32 saved_controls[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     aux_restore(11, 0, saved_controls);
     require(cv_kept.patterns & 1, "per-pattern kept controls restored");

@@ -20,6 +20,7 @@ namespace {
 // same name wins), each a virtual folder whose files are CONT's, as the manifest names them
 // (Slot::paths). A listing entry is stock's: its type at +0xa (4 folder, 8 file), its name at +0xb.
 // One root and one virtual folder are open at a time (stock's walk recurses one level).
+// BEGIN packaged folders
 /// Which of the two listed roots a path is.
 enum RootKind : u32 {
     /// Neither: stock's own listing serves it.
@@ -49,8 +50,13 @@ RootKind rootKind(const char* rest)
            : sameText(rest, "aux_presets") ? AuxRoot
                                            : NoRoot;
 }
-/// The most aux preset folders listed, real and packaged together.
-const u32 kRootNames = 16;
+/// An aux preset folder.
+struct AuxFolder {
+    /// Its name: a machine's ID or a stock role.
+    char id[contract::kIdBytes];
+    /// One more than the slot whose package has it, or 0 for a real folder.
+    u32 from;
+};
 /// The open listing of a root: the real folders first, then those only a package has.
 struct Root {
     /// Stock's own listing, or null for a root only packages have.
@@ -64,18 +70,16 @@ struct Root {
     /// @var auxDone
     /// Whether the packages' aux folders are collected (auxNames).
     bool open, realDone, auxDone;
-    /// The next to list: a slot for presets, an index in `name` for aux presets.
-    u32 next; // the next slot (presets) or name (aux) to list
-    /// @var realNames
-    /// How many of `name` are real folders.
-    /// @var names
-    /// How many of `name` are set.
-    u32 realNames, names;
-    /// Aux presets: the folders' names, the real ones first, then the packages'. 15 characters at
-    /// most.
-    char name[kRootNames][16]; // aux: the real folders, then CONT's
-    /// For each of the packages' names, the slot whose package holds the folder.
-    u32 slot[kRootNames]; // the slot whose CONT holds a CONT folder
+    /// The next to list: a slot for presets, an index in `folders` for aux presets.
+    u32 next;
+    /// Aux presets: the real folders, then the packages' too, by name. On the heap until a root is listed again: a
+    /// folder may be opened after its root was closed.
+    AuxFolder* folders;
+    /// @var Root::count
+    /// How many of `folders` are set.
+    /// @var Root::room
+    /// How many it has room for.
+    u32 count, room;
 };
 /// The open listing of a folder that only a package has.
 struct Folder {
@@ -83,13 +87,23 @@ struct Folder {
     bool open;
     /// The slot's next path to look at (Slot::paths).
     const char* at; // the slot's next path
+    /// The slot.
+    u32 k;
     /// The folder's path below content/, with its slash.
-    char prefix[48];
+    char prefix[64];
 };
 /// The root listing; one is open at a time.
 Root root;
 /// The packaged folder's listing; one is open at a time.
 Folder folder;
+/// Forget the root's listing.
+void rootForget()
+{
+    if (root.folders) {
+        heapGive(root.folders);
+    }
+    root = Root{};
+}
 /// The entry last given to stock, in stock's layout: the type at +0xa, the name at +0xb.
 unsigned char entry[0xb + 48];
 /// The handle stock gets for a root with no real folder.
@@ -140,41 +154,67 @@ bool virtualPresets(u32 k)
     readManifest(k);
     return slots[k].presets && !slots[k].realPresets;
 }
-// The aux root's CONT folders: each aux_presets/<folder>/ of the slots, by its first slot, after
-// the real ones.
-/// Add the packages' aux preset folders to root.name, after the real ones, each once by the first
-/// slot that has it.
+/// Add a folder to the aux root's, unless there is no memory for it. A longer name than an ID is no package's.
+/// @param name Its name, not necessarily ended by a NUL.
+/// @param n The name's characters.
+/// @param from AuxFolder::from.
+void auxFolder(const char* name, u32 n, u32 from)
+{
+    if (n >= contract::kIdBytes) {
+        return;
+    }
+    if (root.count == root.room) {
+        const u32 room = root.room ? 2 * root.room : 32;
+        auto* const more = static_cast<AuxFolder*>(heapTake(room * sizeof(AuxFolder)));
+        if (!more) {
+            return;
+        }
+        if (root.folders) {
+            __builtin_memcpy(more, root.folders, root.count * sizeof(AuxFolder));
+            heapGive(root.folders);
+        }
+        root.folders = more;
+        root.room = room;
+    }
+    AuxFolder& added = root.folders[root.count++];
+    for (u32 i = 0; i < sizeof added.id; ++i) {
+        added.id[i] = i < n ? name[i] : 0;
+    }
+    added.from = from;
+}
+/// Add the packages' aux preset folders, and put them all in order, each once: the real one, which was listed already,
+/// or the first slot's.
 void auxNames()
 {
-    for (u32 k = 0; k < slot_count && root.names < kRootNames; ++k) {
+    for (u32 k = 0; k < slot_count; ++k) {
         readManifest(k);
         const char* at = slots[k].paths;
-        while (root.names < kRootNames) {
-            const char* const rest = nextPath(at, "aux_presets/");
-            if (!rest) {
-                break;
-            }
+        while (const char* const rest = nextPath(at, "aux_presets/")) {
             u32 n = 0;
             while (rest[n] && rest[n] != '/') {
                 ++n;
             }
-            if (!n || !rest[n] || n >= 16) {
+            const AuxFolder* const last = root.count ? &root.folders[root.count - 1] : nullptr;
+            if (!n || !rest[n] ||
+                (last && last->from == k + 1 && after(rest, last->id) == rest + n)) { // a folder's files follow each other
                 continue;
             }
-            u32 i = 0;
-            while (i < root.names && !(after(rest, root.name[i]) == rest + n && !root.name[i][n])) {
-                ++i;
-            }
-            if (i < root.names) {
-                continue;
-            }
-            for (u32 c = 0; c < 16; ++c) {
-                root.name[root.names][c] = c < n ? rest[c] : 0;
-            }
-            root.slot[root.names++] = k;
+            auxFolder(rest, n, k + 1);
         }
     }
+    contract::sortById(root.folders, root.count);
+    u32 kept = 0;
+    for (u32 i = 0; i < root.count; ++i) {
+        const AuxFolder& next = root.folders[i];
+        const bool again = kept && !contract::compare(root.folders[kept - 1].id, next.id);
+        AuxFolder& place = root.folders[again ? kept - 1 : kept++];
+        if (!again || next.from < place.from) {
+            place = next;
+        }
+    }
+    root.count = kept;
 }
+// END packaged folders
 // A CONT file for a content path (presets/<id>/<name>, samples/<id>/<name> or
 // aux_presets/<folder>/<name>) with no real file: its slot, data offset and bytes. A mod that is
 // off still gives its samples: a project may play one in another engine.
@@ -214,7 +254,12 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
             return false;
         }
     }
-    for (u32 j = aux ? 0 : k; j < (aux ? slot_count : k + 1); ++j) {
+    // One of the folder that is being listed is in the package the listing is of.
+    const bool listed = aux && folder.open && after(rest, folder.prefix);
+    if (listed) {
+        k = folder.k;
+    }
+    for (u32 j = aux && !listed ? 0 : k; j < (aux && !listed ? slot_count : k + 1); ++j) {
         if (aux && (readManifest(j), !slots[j].aux)) {
             continue;
         }
@@ -386,6 +431,7 @@ u32 sdkLoaderFileRead(void* to, u32 size, u32 count, void* file)
     catalogSplice(static_cast<char*>(to), n);
     return n + catalog_bytes;
 }
+// BEGIN folder calls
 // The folder calls of db2's preset scan (8d4eb948, 8d4eb97c, 8d4ebbf4) and the aux track browser:
 // see Root.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -398,7 +444,7 @@ void* sdkLoaderDirOpen(const char* path)
         if (root.open && root.real) {
             folderClose(root.real);
         }
-        root = Root{};
+        rootForget();
         for (u32 k = 0; kind == PresetRoot && k < slot_count; ++k) {
             slots[k].realPresets = false;
         }
@@ -422,20 +468,29 @@ void* sdkLoaderDirOpen(const char* path)
                 k = slot_count;
             }
         } else {
-            for (u32 i = root.realNames; i < root.names; ++i) {
-                if (after(inner, root.name[i]) == inner + n && !root.name[i][n]) {
-                    k = root.slot[i];
+            char id[contract::kIdBytes];
+            for (u32 i = 0; i < sizeof id; ++i) {
+                id[i] = i < n ? inner[i] : 0;
+            }
+            for (u32 low = 0, high = root.auxDone && n < sizeof id ? root.count : 0; low < high;) {
+                const u32 middle = (low + high) / 2;
+                const int order = contract::compare(root.folders[middle].id, id);
+                if (!order) {
+                    k = root.folders[middle].from ? root.folders[middle].from - 1 : slot_count;
+                    break;
                 }
+                (order < 0 ? low : high) = order < 0 ? middle + 1 : middle;
             }
         }
         if (k < slot_count) {
             folder = Folder{};
             u32 p = 0;
-            for (const char* c = rest; *c && p < 46; ++c) {
+            for (const char* c = rest; *c && p < sizeof folder.prefix - 2; ++c) {
                 folder.prefix[p++] = *c;
             }
             folder.prefix[p++] = '/';
             folder.prefix[p] = 0;
+            folder.k = k;
             folder.at = slots[k].paths;
             folder.open = true;
             return &folder;
@@ -475,11 +530,8 @@ const unsigned char* sdkLoaderDirNext(void* dir)
                 if (k < slot_count) {
                     slots[k].realPresets = true;
                 }
-            } else if (n < 16 && root.names < kRootNames) {
-                for (u32 c = 0; c < 16; ++c) {
-                    root.name[root.names][c] = c < n ? name[c] : 0;
-                }
-                root.realNames = ++root.names;
+            } else {
+                auxFolder(name, n, 0);
             }
             return real;
         }
@@ -501,17 +553,18 @@ const unsigned char* sdkLoaderDirNext(void* dir)
     if (!root.auxDone) {
         auxNames();
         root.auxDone = true;
-        root.next = root.realNames;
     }
-    if (root.next >= root.names) {
-        return nullptr;
+    while (root.next < root.count) {
+        const AuxFolder& next = root.folders[root.next++];
+        if (next.from) {
+            u32 n = 0;
+            while (next.id[n]) {
+                ++n;
+            }
+            return entryOf(4, next.id, n);
+        }
     }
-    const char* const name = root.name[root.next++];
-    u32 n = 0;
-    while (n < 16 && name[n]) {
-        ++n;
-    }
-    return entryOf(4, name, n);
+    return nullptr;
 }
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderDirClose(void* dir)
@@ -529,6 +582,7 @@ int sdkLoaderDirClose(void* dir)
     folderClose(dir);
     return 0;
 }
+// END folder calls
 
 // BEGIN preset_type
 // Presets.cpp sdk_preset_type: a preset in a CONT folder is the slot's (the packaging rule: its

@@ -252,7 +252,7 @@ def control_callbacks(m):
 
 def check_track_controls(machines):
     """Shift + M1 on an aux track lists its stock role and every machine that may take it over
-    (AuxTracks.cpp, kChoices): refuse a collection whose list would not fit."""
+    (AuxTracks.cpp open_chooser): refuse a collection whose list would not fit."""
     from . import AUX_CHOICES, AUX_ROLES
     for m in machines:
         require(not track_control(m).get('aux') or m.id not in AUX_ROLES.values(),
