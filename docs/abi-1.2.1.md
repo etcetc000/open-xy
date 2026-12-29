@@ -1284,10 +1284,10 @@ Four LFOs wraps the display task's draw call at 8c0b590a. The original
 renderer runs first. Only stock LFO pages 26 through 31 on the matching
 instrument or Aux M4 page receive markers. The GUI task checks the current
 buffer against the display pair and writes the empty left margin before
-stock flushes the frame. It reads the selected destination LFO's stock
-telemetry pair and the background slots' existing animation reports.
-Expired readings fall back to the saved amounts without advancing LFOs,
-publishing messages or changing the audio processor's L1 and L2 allocations.
+stock flushes the frame. The selected slot uses the stock pattern's enable
+flag. The other three use their GUI enable flags. The display task caches
+four shapes for the on/off and selected/unselected combinations. Knob
+animation continues to use the modulation reports independently.
 
 Four LFOs reads the sound link mask at +0xc and source pattern indices
 at +0xe before consulting the scene. Its two full-pattern clipboard hooks

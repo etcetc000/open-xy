@@ -114,7 +114,7 @@ int main() {
     CHECK(matches(15, b));
     ml::tick();
     CHECK(matches(7, a));
-    // Fast controller ticks must not age out valid dots ahead of the next
+    // Fast controller ticks must not expire knob offsets before the next
     // 32 ms packet, even across clock wrap or with dropped packets.
     for (u32 ms = 1; ms < 96; ++ms) {
         ++ml::testMillis;
