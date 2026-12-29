@@ -74,18 +74,10 @@ bool packageHead(const char* id, unsigned char* head)
 /// Its CRC-32, ~0u when none (contract::plan's skip check).
 /// @param id The mod's ID.
 /// @return The CRC-32 its head gives, or ~0u.
-u32 packageCrc(const char* id, void*)
+u32 packageCrc(const char* id)
 {
     unsigned char head[kHead];
     return packageHead(id, head) ? get32(head + 12) : ~0u;
-}
-/// Its kind, null when there is none or this runtime does not load it.
-/// @param id The mod's ID.
-/// @return The kind, or null.
-const contract::Kind* packageKind(const char* id, void*)
-{
-    unsigned char head[kHead];
-    return packageHead(id, head) ? kindOf(head) : nullptr;
 }
 /// Whether it has a file, also one that can't be read as a package.
 /// @param id The mod's ID.
@@ -231,22 +223,14 @@ bool startupSettles()
            contract::startupComplete(startup_agreed, startup_agreed_at, sdk_voice_ticks(),
                                      marked ? contract::kStartupTicks : contract::kCrashRowTicks);
 }
-/// Write the startup marker when this start loads a mod. If it can't be written, no mod loads.
+/// Write the startup marker, before any package is read. If it can't be written, no mod loads.
 /// @param prior The unfinished starts the marker had counted.
 /// @param start The start; its noModules is set when the write fails.
-/// @param planned The planned slots, whose outcomes then become 25.
-/// @param count How many there are.
-void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count)
+void recordAttempt(u32 prior, contract::Start& start)
 {
-    if (startup_state != StartupIdle) {
-        return;
-    }
-    bool loads = false;
-    for (u32 k = 0; k < count; ++k) {
-        loads |= planned[k].outcome == 0;
-    }
-    const u32 attempt = contract::armStartupAttempt(prior, loads);
-    if (!attempt) {
+    const u32 attempt =
+        contract::armStartupAttempt(prior, start.enabledCount && !start.noModules);
+    if (startup_state != StartupIdle || !attempt) {
         return;
     }
     makeFolder(kLogs); // the GUI role's plan can come before its first log
@@ -258,14 +242,12 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
     }
     startup_state = StartupWriteFailed;
     start.noModules = true;
-    for (u32 k = 0; k < count; ++k) {
-        if (!planned[k].outcome) {
-            planned[k].outcome = 25;
-        }
-    }
     emit(put(0, "startup marker write failed: modules off"));
 }
 
+/// Read what a start needs of a slot's package (LoadPackage.hpp).
+/// @param k The slot.
+void readManifest(u32 k);
 /// How many rows a slot block has room for.
 struct SlotRoom {
     /// @var SlotRoom::planned
@@ -287,12 +269,11 @@ bool slotsTake(const SlotRoom& room);
 /// @return The first ones of the plan, the same on both processors.
 u32 slotsFit(u32 enabled);
 // BEGIN plan slots
-/// Takes the slots, and lists the enabled mods that get none. They get one as far as there is
-/// memory for them, the first ones by ID: a project that names another keeps it as one that isn't
-/// here.
+/// Takes the slots, reads each one's package, and lists the enabled mods that get none. They get one
+/// as far as there is memory for them, the first ones by ID: a project that names another keeps it
+/// as one that isn't here.
 /// @param o The start's inputs.
-/// @param planned What becomes of each enabled mod.
-void startSlots(const contract::Start& o, const contract::Planned* planned)
+void startSlots(const contract::Start& o)
 {
     const u32 count = o.enabledCount;
     // The GUI role, which opens the projects, has room for the machines they name that aren't here
@@ -314,11 +295,20 @@ void startSlots(const contract::Start& o, const contract::Planned* planned)
     saved_count = saved;
     __builtin_memcpy(saved_numbers, o.held, saved * sizeof *saved_numbers);
     left_count = count - slotted;
-    for (u32 e = 0; e < left_count; ++e) {
-        const contract::Planned& p = planned[slotted + e];
-        contract::copyId(left_out[e], p.id);
-        left_reason[e] = p.outcome ? p.outcome : 17; // no memory for its slot
-    }
+    contract::plan(o, packageCrc, [](u32 k, const char* id, u32 outcome) {
+        if (k >= planned_count) {
+            contract::copyId(left_out[k - planned_count], id);
+            left_reason[k - planned_count] = outcome ? outcome : 17; // no memory for its slot
+            return;
+        }
+        Slot& s = slots[k];
+        contract::copyId(s.id, id);
+        for (u32 i = 0; i < 15; ++i) {
+            s.name[i] = s.id[i];
+        }
+        s.off = outcome;
+        readManifest(k);
+    });
 }
 // END plan slots
 /// Give a player's slot its row in the player table (LoadRows.hpp).
@@ -358,9 +348,7 @@ bool readContract()
     if (damagedWaiting) {
         contract::salvageState(o, other.read(kStateDamaged));
     }
-    contract::Planned* const planned = static_cast<contract::Planned*>(
-        heapTake((o.enabledCount + 1) * sizeof(contract::Planned)));
-    if (!settings.ok || !saved.ok || !other.ok || !planned) {
+    if (!settings.ok || !saved.ok || !other.ok) {
         emit(put(0, "contract no-room"));
         newest.open = true;
         return false;
@@ -380,7 +368,7 @@ bool readContract()
     if (audio_role) { // a skipped package that changed loads again: its skip goes
         u32 kept = 0;
         for (u32 k = 0; k < o.skippedCount; ++k) {
-            const u32 crc = packageCrc(o.skipped[k].id, nullptr);
+            const u32 crc = packageCrc(o.skipped[k].id);
             if (crc == ~0u || crc == o.skipped[k].crc) {
                 o.skipped[kept++] = o.skipped[k];
             }
@@ -388,24 +376,15 @@ bool readContract()
         skipsChanged |= kept != o.skippedCount;
         o.skippedCount = kept;
     }
-    contract::plan(o, planned, &packageCrc, &packageKind, nullptr);
     const u32 count = o.enabledCount;
     logRoom(count);
-    recordAttempt(prior, o, planned, count);
+    recordAttempt(prior, o);
     noModules = o.noModules;
-    startSlots(o, planned);
+    startSlots(o);
     newest.open = true;
     u32 row = sdkExtensionsBuiltIn();
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
-        contract::copyId(s.id, planned[k].id);
-        for (u32 i = 0; i < 15; ++i) {
-            s.name[i] = s.id[i];
-        }
-        s.pool = planned[k].pool;
-        s.effect = s.pool == contract::Effects;
-        s.kind = planned[k].kind;
-        s.off = planned[k].outcome;
         if (s.pool == contract::Extensions) {
             s.number = row++;
             s.page = 0;
@@ -438,7 +417,6 @@ bool readContract()
                         ? "state.json damaged: kept as state.damaged.json"
                         : "state.json damaged: not renamed"));
     }
-    heapGive(planned);
     heapGive(start);
     contract_ok = true;
     return true;

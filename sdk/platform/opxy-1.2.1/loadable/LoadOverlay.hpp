@@ -148,11 +148,7 @@ const char* nextPath(const char*& at, const char* prefix)
 // A slot whose presets/<id>/ is served from CONT.
 bool virtualPresets(u32 k)
 {
-    if (k >= slot_count) {
-        return false;
-    }
-    readManifest(k);
-    return slots[k].presets && !slots[k].realPresets;
+    return k < slot_count && slots[k].presets && !slots[k].realPresets;
 }
 /// Add a folder to the aux root's, unless there is no memory for it. A longer name than an ID is no package's.
 /// @param name Its name, not necessarily ended by a NUL.
@@ -187,7 +183,6 @@ void auxFolder(const char* name, u32 n, u32 from)
 void auxNames()
 {
     for (u32 k = 0; k < slot_count; ++k) {
-        readManifest(k);
         const char* at = slots[k].paths;
         while (const char* const rest = nextPath(at, "aux_presets/")) {
             u32 n = 0;
@@ -250,7 +245,7 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
     k = slot_count;
     if (!aux) {
         k = slotOf(inner, n);
-        if (k == slot_count || (!sample && (readManifest(k), !slots[k].presets))) {
+        if (k == slot_count || (!sample && !slots[k].presets)) {
             return false;
         }
     }
@@ -260,7 +255,7 @@ bool contentFile(const char* path, u32& k, u32& at, u32& bytes)
         k = folder.k;
     }
     for (u32 j = aux && !listed ? 0 : k; j < (aux && !listed ? slot_count : k + 1); ++j) {
-        if (aux && (readManifest(j), !slots[j].aux)) {
+        if (aux && !slots[j].aux) {
             continue;
         }
         File* const file = moduleOpen(j);

@@ -64,9 +64,9 @@ u32 startup_state, startup_attempts;
 const char* const kStartupStates[] = {"", ""};
 const char* const kWhy[32] = {};
 
-void recordAttempt(u32, contract::Start&, contract::Planned*, u32) {}
-u32 packageCrc(const char*, void*) { return ~0u; }
-const contract::Kind* packageKind(const char*, void*) { return nullptr; }
+void recordAttempt(u32, contract::Start&) {}
+u32 packageCrc(const char*) { return ~0u; }
+void readManifest(u32) {}
 bool packageInstalled(const char*, void*) { return false; }
 void logRoom(u32) {}
 u32 writeSaved(const contract::Start&, const contract::Source&) { return 1; }

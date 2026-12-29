@@ -98,12 +98,11 @@ bool start(bool audio, bool modules, bool finishes, bool stays = true) {
         o.noModules = true;
         startup_state = prior == contract::kInvalidStartup ? StartupDamaged : StartupHeld;
     }
-    contract::Planned planned[1] = {};
-    planned[0].outcome = o.noModules ? 25 : 0;
-    recordAttempt(prior, o, planned, 1);
+    o.enabledCount = 1;
+    recordAttempt(prior, o);
     slot_count = 1;
-    slots[0].reason = planned[0].outcome;
-    slots[0].active = !planned[0].outcome;
+    slots[0].reason = o.noModules ? 25 : 0;
+    slots[0].active = !o.noModules;
     if (finishes) {
         startup_agreed = true;
         startup_agreed_at = now;
@@ -112,14 +111,14 @@ bool start(bool audio, bool modules, bool finishes, bool stays = true) {
         ++now;
         if (startupSettles()) settleStartup();
         if (startupSettles()) std::printf("settled twice\n");
-        if (!stays) return !planned[0].outcome;
+        if (!stays) return !o.noModules;
         now += contract::kCrashRowTicks - contract::kStartupTicks - 1;
         if (startupSettles()) std::printf("row ended early\n");
         ++now;
         if (startupSettles()) settleStartup();
         if (startupSettles()) std::printf("never settled\n");
     }
-    return !planned[0].outcome;
+    return !o.noModules;
 }
 void crash(u32 pc) {
     fault = pc;

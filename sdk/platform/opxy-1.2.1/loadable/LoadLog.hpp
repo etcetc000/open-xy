@@ -314,9 +314,8 @@ void stageEnd(Stage stage)
 /// Each stage's label in a log line.
 const char* const kStageNames[StageCount] = {" read-us=", " check-us=", " place-us=", " sync-us="};
 // What a start does beside its files' stages, in the same cycles: list the folders, read the plan,
-// and all it does for the slots, stages included. Reading the manifests (readManifest) is part of
-// the slots' time on the audio role; the GUI role has read them before, when stock first asks for
-// content.
+// and all it does for the slots, stages included. Reading the packages' heads and manifests
+// (readManifest) is part of the plan's time.
 /// Adds the cycles its scope took to a sum.
 struct Timer {
     /// The sum it adds to.
@@ -336,7 +335,7 @@ struct Timer {
 /// @var slot_cycles
 /// Cycles the start took for all slots.
 /// @var manifest_cycles
-/// Cycles to read the manifests (readManifest).
+/// Cycles to read the packages' heads and manifests (readManifest), part of the plan's.
 /// @var folder_cycles
 /// Cycles in the folder calls that give stock a package's presets.
 u32 list_cycles, plan_cycles, slot_cycles, manifest_cycles, folder_cycles;

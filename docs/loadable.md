@@ -248,7 +248,8 @@ it as `off`. Its factory presets stay hidden.
 ## Loading
 
 At its initializer each role registers every enabled file in bytewise ID order. Of a machine's file it reads only the
-head and the manifest, about 2 KB, once, and checks those (`readManifest`). They hold all that stock asks about a machine that
+head and the manifest, about 1 KB, in one go, and checks those (`readManifest`): with a thousand mods, opening a file or
+moving in it a second time takes seconds. They hold all that stock asks about a machine that
 doesn't run: its kind and name, the CRC of its file, its [presets and default parameters](#content), and in `start_marks` what
 the engine list and the project reader need to know of a kit or a sample engine. An [extension](#extensions) is read whole, placed and stays. So is, and then given back, a
 file with something wrong in its head or manifest, which gives the reason, and one that states no known marks: a controller's,

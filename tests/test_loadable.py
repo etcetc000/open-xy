@@ -1353,17 +1353,9 @@ u32 fileRead(void* to, u32 size, u32 count, File* file) { return static_cast<u32
 void fileClose(File* file) { std::fclose(file); }
 #include "source_file.inc"
 
-u32 packageCrc(const char* id, void*) {
+u32 packageCrc(const char* id) {
     static const char crashy[kIdBytes] = "crashy";
     return compare(id, crashy) ? ~0u : 0x9f3a12bcu;
-}
-
-// The installed packages' kinds, by the first letters of their ids.
-const Kind* packageKind(const char* id, void*) {
-    static const Kind kinds[] = {{0, "en", Engines}, {3, "fx", Effects}, {4, "np", Players}, {5, "xt", Extensions}};
-    for (const Kind& kind : kinds)
-        if (!std::strncmp(id, kind.name, 2)) return &kind;
-    return nullptr;
 }
 
 int startup_policy() {
@@ -1403,12 +1395,11 @@ int main(int argc, char** argv) {
         std::printf("held %s %s %u %u\n", h.id, pools[h.pool], h.number, h.page);
     }
 
-    std::vector<Planned> slots(start.enabledCount);
-    plan(start, slots.data(), packageCrc, packageKind, nullptr);
-    for (const Planned& slot : slots) {
-        std::printf("slot %s %s %u %s\n", slot.id, slot.pool == Extensions ? "extension" : pools[slot.pool], slot.outcome,
-                    slot.kind ? slot.kind->name : "none");
-    }
+    u32 slots = 0;
+    plan(start, packageCrc, [&slots](u32 k, const char* id, u32 outcome) {
+        if (k != slots++) std::printf("slot %u out of order\n", k);
+        std::printf("slot %s %u\n", id, outcome);
+    });
     if (start.state == Ok) {
         std::string text(stateRoom(start, saved.source), 0);
         std::fwrite(text.data(), 1, writeState(start, &text[0], static_cast<u32>(text.size()), saved.source), stdout);
@@ -1537,13 +1528,12 @@ class RuntimeContractTests(unittest.TestCase):
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
                     numbers, skipped, state_how = C.state(state)
-                    kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine', 'xt': 'extension'}
                     numbers = numbers or (C.salvage(state) if state_how == C.INVALID else {})
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}', *(f'enabled {id}' for id in ids)]
                     lines += [f'held {id} {n.pool} {n.number} {n.page or 0}' for id, n in sorted(numbers.items())]
                     for id in ids:
                         outcome = 25 if no_mods else 24 if id == 'crashy' and skipped.get(id, [0])[0] == 0x9F3A12BC else 0
-                        lines.append(f'slot {id} {kinds.get(id[:2], "engine")} {outcome} {id[:2] if id[:2] in kinds else "none"}')
+                        lines.append(f'slot {id} {outcome}')
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK:
                         expected += C.write_state(numbers, skipped, state).decode('utf-8')
@@ -2352,7 +2342,7 @@ class RuntimeStartTests(unittest.TestCase):
                      'bool readSaved(contract::Start& o, SourceFile& file) {',
                      'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
                      'bool startupSettles() {',
-                     'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
+                     'void recordAttempt(u32 prior, contract::Start& start) {')
             (root / 'loadable_startup.inc').write_text(loadable_source.piece('source file') + states +'\n'.join(map(function, heads)), encoding='utf-8')
             program = root / ('start.exe' if os.name == 'nt' else 'start')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-I', str(xymod.ROOT / 'sdk/include'),

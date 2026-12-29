@@ -241,8 +241,6 @@ struct Slot {
     // file (headed), its marks; how many presets/<id>/ files CONT has, whether it has aux_presets/,
     // whether the engine list has it, and its default parameters there; on the GUI role the paths
     // of those files, one after the other, an empty one last.
-    /// @var Slot::scanned
-    /// Its manifest has been read, or there was none to read.
     /// @var Slot::marks
     /// What stock and the SDK ask of a kit or sample engine that isn't loaded (kDrumKnown and
     /// others).
@@ -254,7 +252,7 @@ struct Slot {
     /// 1 when the engine chooser's list gets an entry for it.
     /// @var Slot::params
     /// Its default parameters in that list, 0-32767; 16384 each when the manifest gives none.
-    u32 scanned, marks, presets, aux, listed, params[8];
+    u32 marks, presets, aux, listed, params[8];
     /// @var Slot::playerRoom
     /// A player's: the most its save may write (`player` in its manifest, else the default).
     /// @var Slot::playerExtra

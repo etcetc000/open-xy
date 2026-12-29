@@ -622,41 +622,24 @@ static bool endRow(const Source& from)
     }
     return true;
 }
-/// One of the start's slots.
-struct Planned {
-    /// The mod's ID.
-    char id[kIdBytes];
-    /// Its installed package's kind, or null when there is none that this runtime loads.
-    const Kind* kind;
-    /// The Pools value its number is from: Engines without a kind.
-    u32 pool;
-    /// 0 to load it, else the reason it stays off: 24 skipped (its package's CRC is the one state.json skips), 25 no
-    /// modules this start.
-    u32 outcome;
-};
 /// Makes the start's slots, one for each enabled mod in bytewise order.
 /// @param o The start.
-/// @param out Receives the slots; room for one for each enabled mod.
-/// @param crcOf Gives an installed package's CRC-32, ~0u when there is none.
-/// @param kindOf Gives an installed package's kind, or null.
-/// @param context Passed on to both.
-static void plan(const Start& o, Planned* out, u32 (*crcOf)(const char* id, void* context),
-                const Kind* (*kindOf)(const char* id, void* context), void* context)
+/// @param crcOf Gives an installed package's CRC-32, ~0u when there is none. Asked only for a mod
+/// that is skipped.
+/// @param slot Called for each slot with its number, its mod's ID and its outcome: 0 to load it,
+/// else the reason it stays off: 24 skipped (its package's CRC is the one state.json skips), 25 no
+/// modules this start.
+template <class Crc, class Slot> static void plan(const Start& o, const Crc& crcOf, const Slot& slot)
 {
     const Skip* skip = o.skipped; // both lists are in the IDs' order
     const Skip* const end = o.skipped + o.skippedCount;
     for (u32 n = 0; n < o.enabledCount; ++n) {
-        Planned& p = out[n];
-        copyId(p.id, o.enabled[n].id);
-        p.kind = kindOf(p.id, context);
-        p.pool = p.kind ? p.kind->pool : static_cast<u32>(Engines);
-        p.outcome = o.noModules ? 25 : 0;
-        while (skip < end && compare(skip->id, p.id) < 0) {
+        const char* const id = o.enabled[n].id;
+        while (skip < end && compare(skip->id, id) < 0) {
             ++skip;
         }
-        if (!p.outcome && skip < end && !compare(skip->id, p.id) && crcOf(p.id, context) == skip->crc) {
-            p.outcome = 24;
-        }
+        const bool skipped = skip < end && !compare(skip->id, id);
+        slot(n, id, o.noModules ? 25u : skipped && crcOf(id) == skip->crc ? 24u : 0u);
     }
 }
 /// Bounded, allocation-free text sink. A truncated document is never published.

@@ -150,35 +150,51 @@ void readContent(u32 k, const contract::Json& j)
         __builtin_memcpy(s.params, v, sizeof v);
     }
 }
-/// A slot's file read no further than its manifest, once, by whichever asks first: the start
-/// (placeSlot) or stock, for content. `headed` once it is good and states marks
-/// (tooling/loadable/packing.py start_marks); else the start reads the file whole, which gives the
-/// reason. A mod turned off has no content.
+/// Read past what comes before a manifest. It is a few rows, there with what was read already; a
+/// seek would ask the storage anew.
+/// @param file The file.
+/// @param room At least 512 bytes, which are overwritten.
+/// @param bytes How many to pass.
+/// @return Whether the file has them.
+bool readOn(File* file, unsigned char* room, u32 bytes)
+{
+    u32 n = 0;
+    for (; bytes; bytes -= n) {
+        n = bytes < 512 ? bytes : 512;
+        if (fileRead(room, 1, n, file) != n) {
+            return false;
+        }
+    }
+    return true;
+}
+/// A slot's file read no further than its manifest, once, for the plan. The head gives its kind,
+/// and that its number's pool: all there is of a mod that is off, or an extension, which the start
+/// reads whole. `headed` once the manifest is good and states marks (tooling/loadable/packing.py
+/// start_marks); else the start reads the file whole, which gives the reason.
 /// @param k The slot.
 void readManifest(u32 k)
 {
     Slot& s = slots[k];
-    if (s.scanned) {
-        return;
-    }
     const Timer timer{manifest_cycles};
-    s.scanned = 1;
     for (u32& v : s.params) {
         v = 16384;
     }
-    if (s.off || s.pool == contract::Extensions) {
-        return;
-    }
     File* const file = moduleOpen(k);
-    if (!file) {
+    unsigned char head[kHead];
+    if (!file || fileRead(head, 1, kHead, file) != kHead || !same(head, "XYMD")) {
+        if (file) {
+            fileClose(file);
+        }
         return;
     }
-    unsigned char head[kHead];
+    const contract::Kind* const kind = s.kind = kindOf(head);
+    s.pool = kind ? kind->pool : static_cast<u32>(contract::Engines);
+    s.effect = s.pool == contract::Effects;
     unsigned char* text = nullptr;
     u32 size = 0;
     u32 at = 0;
     u32 bytes = 0;
-    if (fileReadAt(file, 0, head, kHead) && same(head, "XYMD") && get16(head + 6) == kHead) {
+    if (!s.off && s.pool != contract::Extensions && get16(head + 6) == kHead) {
         size = get32(head + 8), at = get32(head + 20), bytes = get32(head + 24);
         if (get16(head + 4) >= kStandardMin && get16(head + 4) <= kStandardMax && size % 4 == 0 &&
             size <= kFileLimit && bytes && bytes <= kManifestLimit && at % kAlign == 0 &&
@@ -187,10 +203,9 @@ void readManifest(u32 k)
                 heapTake(alignUp(bytes, 4) + contract::kTokens * sizeof(contract::Token)));
         }
     }
-    if (text && fileReadAt(file, at, text, bytes)) {
+    if (text && readOn(file, text, at - kHead) && fileRead(text, 1, bytes, file) == bytes) {
         contract::Token* const tokens =
             reinterpret_cast<contract::Token*>(text + alignUp(bytes, 4));
-        const contract::Kind* const kind = kindOf(head);
         char need[32];
         u32 minor;
         const u32 reason = checkManifest(s, kind, text, bytes, tokens, s.name, minor, need);
@@ -205,7 +220,6 @@ void readManifest(u32 k)
         if (marks && contract::integer(j, marks, s.marks) &&
             opxy::platform::known_marks(s.marks, kind->code == opxy::platform::machine_kind::kDrum,
                                         kind->code == opxy::platform::machine_kind::kSample)) {
-            s.kind = kind;
             s.crc = get32(head + 12);
             s.fileBytes = size;
             opxy::platform::barrier();

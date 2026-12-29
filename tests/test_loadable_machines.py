@@ -1650,7 +1650,7 @@ namespace contract = opxy::platform::contract;
 namespace opxy { namespace platform { inline void barrier() {} const u32 kFirstModPage = 0x10000; }}
 using Address = std::uintptr_t;
 namespace {
-struct Slot { u32 number, page, counted, countedGui; bool placed; };
+struct Slot { char id[contract::kIdBytes], name[16]; u32 number, page, counted, countedGui, off; bool placed; };
 Slot* slots;
 u32 slot_count, planned_count, slot_room, slot_block_bytes, saved_count, left_count, *left_reason;
 char (*left_out)[contract::kIdBytes];
@@ -1693,29 +1693,34 @@ u8* sdk_mod_marks;
 u32 sdk_mod_page_count, sdk_mod_mark_count;
 template <class... T> u32 put(T...) { return 0; }
 void emit(u32) {}
+u32 packageCrc(const char*) { return 7; }
+u32 manifests;
+void readManifest(u32 k) { manifests += !std::strcmp(slots[k].id, slots[k].name) && !slots[k].off; }
 #include "section.cpp"
 }
 int main() {
     static contract::Start o;
-    static contract::Planned planned[1000];
+    static contract::Id enabled[1000];
+    static contract::Skip skipped[1];
+    o.enabled = enabled, o.skipped = skipped;
     std::strcpy(o.held[0].id, "small"), o.heldCount = 1;
-    for (u32 k = 0; k < 1000; ++k) std::snprintf(planned[k].id, sizeof planned[k].id, "m%03u", k);
-    planned[999].outcome = 25;
+    for (u32 k = 0; k < 1000; ++k) std::snprintf(o.enabled[k].id, sizeof o.enabled[k].id, "m%03u", k);
+    std::strcpy(o.skipped[0].id, "m999"), o.skipped[0].crc = 7, o.skippedCount = 1;
     // The mods, the room for the tables and the first block the heap refuses.
     const u32 starts[][3] = {{0, 100000, ~0u}, {600, 100000, ~0u}, {1000, 100000, ~0u}, {1000, 10, ~0u}, {1000, 100000, 60000},
                              {1000, 100000, 9}};
     for (const auto& s : starts)
         for (const bool audio : {true, false}) {
             audio_role = audio, o.enabledCount = s[0], room = s[1], refused = s[2];
-            slot_count = planned_count = slot_room = slot_block_bytes = left_count = saved_count = heap = 0;
-            startSlots(o, planned);
+            slot_count = planned_count = slot_room = slot_block_bytes = left_count = saved_count = heap = manifests = 0;
+            startSlots(o);
             std::printf("%s %u+%u left %u", audio ? "audio" : "gui", slot_count, slot_room - slot_count, left_count);
             if (left_count) std::printf(" %s %u..%s %u", left_out[0], left_reason[0], left_out[left_count - 1], left_reason[left_count - 1]);
-            std::printf(" fits %d counts %d\n", heap <= room + 8, heap == slot_block_bytes);
+            std::printf(" fits %d counts %d%s\n", heap <= room + 8, heap == slot_block_bytes, manifests == slot_count ? "" : " unread");
         }
     refused = ~0u, slot_room = 0, left_count = 1, saved_count = 1;
     o.enabledCount = 1, room = 10;
-    startSlots(o, planned);
+    startSlots(o);
     missingTake();
     std::printf("asked %d %s %s\n", slot_room == kMissingSlots, left_out[0], saved_numbers[0].id);
     // What a processor's budget holds: a loaded mod, and this processor's tables in standard memory.
@@ -2013,7 +2018,7 @@ class RuntimeMachines(unittest.TestCase):
 
     def test_as_many_mods_get_a_slot_as_there_is_memory_for(self):
         lines = self.program('missing slots, heap counts, slot room, plan slots', ROOM_HARNESS)().splitlines()
-        most = 'left 646 m354 17..m999 25 fits 1 counts 1'  # why the last one is off anyway stays its reason
+        most = 'left 646 m354 17..m999 24 fits 1 counts 1'  # why the last one is off anyway stays its reason
         self.assertEqual(lines, [
             # Without a mod nobody pays for the machines projects may name that aren't here.
             'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
@@ -2021,8 +2026,8 @@ class RuntimeMachines(unittest.TestCase):
             # Both processors keep the same ones when there isn't room for all.
             f'audio 354+0 {most}', f'gui 354+627 {most}',
             # Room for none, or a heap that refuses the block: each is left out.
-            'audio 0+0 left 1000 m000 17..m999 25 fits 0 counts 1', 'gui 0+0 left 1000 m000 17..m999 25 fits 0 counts 1',
-            f'audio 354+0 {most}', 'gui 0+0 left 1000 m000 17..m999 25 fits 1 counts 1',
+            'audio 0+0 left 1000 m000 17..m999 24 fits 0 counts 1', 'gui 0+0 left 1000 m000 17..m999 24 fits 0 counts 1',
+            f'audio 354+0 {most}', 'gui 0+0 left 1000 m000 17..m999 24 fits 1 counts 1',
             'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
             # The first missing machine a project names brings their slots; what was left out and saved stays known.
             'asked 1 m000 small',

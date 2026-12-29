@@ -35,12 +35,12 @@ struct Slot {
     const contract::Kind* kind;
     char need[32];
     u32 crc, fileBytes, heap, off;
-    u32 scanned, marks, presets, aux, listed, params[8];
+    u32 marks, presets, aux, listed, params[8];
     u32 playerRoom, playerExtra;
     bool playerKnown;
     char* paths;
     volatile bool headed;
-    bool registered;
+    bool registered, effect;
     volatile bool placed;
     const opxy::platform::MachineRecord* made;
 };
@@ -157,6 +157,7 @@ int main(int argc, char** argv)
     installed = argv[3];
     Placed o = {};
     u32 ticks;
+    readManifest(0);
     s.reason = placeSlot(s, o, ticks);
     std::printf("%s %u crc=%08x kind=%u flag=%u marks=%u name=%s label=%s need=%s", o.head ? "head" : "whole", s.reason, s.crc,
                 s.kind ? s.kind->code : 99, o.head ? o.flag : 0, o.marks, o.name, labels[0][0], s.need);

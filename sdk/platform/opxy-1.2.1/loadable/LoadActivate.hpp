@@ -79,9 +79,6 @@ void stopMachine(Slot& s)
 }
 
 // BEGIN place slot
-/// Read a slot's manifest, once (LoadPackage.hpp).
-/// @param k The slot.
-void readManifest(u32 k);
 /// The slot's file, read, checked and placed: 0, or the reason. At a start a machine's manifest has
 /// all that registering it needs (readManifest). Its sections and whole CRC are checked when it is
 /// loaded, against the CRC its head gave.
@@ -94,9 +91,7 @@ u32 placeSlot(Slot& s, Placed& o, u32& ticks)
     const u32 started = sdk_voice_ticks();
     stagesStart();
     if (!s.registered && !kPreload && s.pool != contract::Extensions) {
-        readManifest(static_cast<u32>(&s - slots));
         o.head = s.headed;
-        stageEnd(StageRead);
     }
     u32 reason = 0;
     if (o.head) {
