@@ -21,6 +21,11 @@ Address host_stock_address(Address a) {
 }
 }}
 
+#ifdef OPXY_TEST_LFO_FILE
+void* ml::keepBlock(u32 bytes) { return std::malloc(bytes); }
+void ml::giveBlock(void* block) { std::free(block); }
+#endif
+
 // Independent arithmetic for the stock helpers: use the sign-extended top
 // byte of the product and its next bit. Cover every possible 24-bit input.
 static int check_routes() {
@@ -72,7 +77,45 @@ int main() {
     auto* entry = ml::find(reinterpret_cast<Address>(first), true, 0);
     CHECK(entry && entry->state == ml::fallback[entry - ml::owned].state);
     *entry = ml::Owned{};
-    sdk_multi_lfo_l2_base = l2_loader::data::kFloor;
+    namespace data = l2_loader::data;
+    static data::Data pool = {};
+    pool.ready = 1;
+#ifdef OPXY_TEST_LFO_FILE
+    // Startup precedes file registration. Absent, refused and rolled-back files cost no L2.
+    CHECK(!ml::enabled());
+    sdkLfoReserve(&pool);
+    ml::filesReady();
+    CHECK(!pool.lfo_reserved && !sdk_multi_lfo_l2_base);
+    sdkLfoReserve(&pool);
+    CHECK(ml::turnOn(&pool, nullptr));
+    ml::turnOff(&pool);
+    ml::filesReady();
+    CHECK(!pool.lfo_reserved && !sdk_multi_lfo_l2_base);
+    // An unavailable pool or an existing effect wins. No stale offer is retried.
+    for (bool busy : {false, true}) {
+        pool.ready = busy ? 1 : 0;
+        pool.region[0].state = busy ? data::kFile : data::kFree;
+        sdkLfoReserve(&pool);
+        CHECK(ml::turnOn(&pool, nullptr));
+        ml::filesReady();
+        pool.ready = 1;
+        pool.region[0].state = data::kFree;
+        ml::filesReady();
+        CHECK(!pool.lfo_reserved && !sdk_multi_lfo_l2_base);
+        ml::turnOff(&pool);
+    }
+    sdkLfoReserve(&pool);
+    CHECK(!pool.lfo_reserved && !sdk_multi_lfo_l2_base);
+    CHECK(ml::turnOn(&pool, nullptr));
+    ml::filesReady();
+    // The rest of the host suite plays both roles in the same process.
+    static ml::Room gui;
+    ml::room = &gui;
+#else
+    sdkLfoReserve(&pool);
+#endif
+    CHECK(pool.lfo_reserved && sdk_multi_lfo_l2_base == data::kFloor);
+    CHECK(data::buffer_floor(pool) == data::kFloor + 24 * 1024);
     for (u32 n = 0; n < 16; ++n) {
         const auto& g = ml::gates[n];
         CHECK(!g.active && !g.produced && !g.consumed && !g.routes);

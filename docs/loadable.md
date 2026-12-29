@@ -715,9 +715,9 @@ A file can't have other capabilities or the `checkpoint` action yet: these are p
 
 `multi_lfo` is a part of every loader base, off: its hooks ask first and otherwise do what stock does. An extension's file
 only turns it on (`ExtensionRecord::lfos`, `uses` in the manifest). The GUI processor's loader then takes the memory it works
-in, `lfo_room_bytes`, from the slot's heap budget; the audio processor needs none. A second such file conflicts with the first
-(29). The capability can't be built into a base as well: `sdk.py build` refuses it beside the startup loader. A firmware
-without the loader can have it built in, and then also uses the CPU extension's on-chip memory for it.
+in, `lfo_room_bytes`, from the slot's heap budget. The audio processor needs no slot heap for Four LFOs.
+The base chooses [fast memory](cpu-capabilities.md#l2_data) automatically. A second such file conflicts with the first
+(29). Only firmware without the startup loader can have the capability built in.
 
 While it is off, the GUI processor keeps a project's `open-xy.lfo-copies` section as it was read, and a save writes it back.
 

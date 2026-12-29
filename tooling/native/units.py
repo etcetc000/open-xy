@@ -1,7 +1,7 @@
 """Open-XY native / units."""
 from pathlib import Path
 from .. import (
-    benchmark, extensions, full_memory, hot_code, l2_loader, platform_files, roles, rom_float,
+    benchmark, data_moves, extensions, full_memory, hot_code, l2_loader, platform_files, roles, rom_float,
     startup_label
 )
 from ..adapters import (
@@ -199,9 +199,14 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
 
 
 def lfo_built_in(machines):
-    """Whether an extension built in turns Four LFOs on. Otherwise a file's does (extensions.ROOMS): the unit then keeps
-    no memory for it, and none of the CPU extension's."""
+    """Whether the build supplies the GUI room and turns Four LFOs on without a file."""
     return any('multi_lfo' in e.capabilities for e in extensions_of(machines))
+
+
+def fast_lfo(machines, services):
+    """The same fast audio unit for native links and the browser's CPU selection."""
+    return ({'multi_lfo', data_moves.SERVICE, l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= set(services)
+            and ('loadable' in services or lfo_built_in(machines)))
 
 
 def is_loader_base(machines):
@@ -658,10 +663,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         # Use L1 only alongside the reviewed data moves, and L2 only with
         # the wide loader's data checks and allocator. Keep other builds unchanged.
-        fast_lfo = lfo_built_in(machines) and {'multi_lfo', 'fast_memory', l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= set(services)
-        fast_flags = ('-DOPXY_MULTI_LFO_FAST=1',) if fast_lfo else ()
-        if fast_lfo and step == 'multi_lfo_audio':
-            return 'cxx', TEMPLATES + platform_files.relative(step + '.cpp'), includes(), (*defines, *fast_flags, *data)
+        fast_flags = ('-DOPXY_MULTI_LFO_FAST=1',) if fast_lfo(machines, services) else ()
+        if fast_flags and step == 'multi_lfo_audio':
+            return 'cxx', TEMPLATES + platform_files.relative(step + '.cpp'), includes(), (
+                *defines, *fast_flags, *data_moves.LFO_DEFINES, *data)
         if step == 'benchmark' and mix:
             return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services, engine_records)), includes(), (*defines, *data)
         if step == 'benchmark' and data:

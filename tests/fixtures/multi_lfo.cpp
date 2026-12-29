@@ -5,7 +5,9 @@
 // LFOs come back last in first out, stock's telemetry and restore stay stock's
 // LFO's, and showing another LFO swaps it with stock's without restarting or
 // doubling either.
+#ifndef OPXY_TEST_LFO_FILE
 #define OPXY_MULTI_LFO_ROOM // as a build with the capability built in
+#endif
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
 #include <MultiLfoAudio.cpp>
