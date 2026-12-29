@@ -81,7 +81,7 @@ namespace opxy { namespace platform {
 /// @return Sample page in the representation used by sample voice playback.
 inline u32 sample_page(u32 engine) {
     const SampleMachine* m = sdk_sample_machine(engine);
-    const u32 marks = !m && engine < 256 ? sdk_drum_possible[engine] : 0;
+    const u32 marks = m ? 0 : drum_marks(engine);
     return m ? m->page : marks & (kSampleKeys | kSampleOwn) ? 2 : marks & kSamplePads ? 7 : 0;
 }
 /// @brief Check the pad settings condition for sample voice playback.

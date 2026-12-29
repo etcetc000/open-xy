@@ -4,6 +4,7 @@
 #pragma once
 #include <opxy/types.hpp>
 #include "DrumStorage.hpp"
+#include "../runtime/ModNumbers.hpp"
 
 namespace opxy { namespace platform {
 /// Machine registration for a drum page and its playable models.
@@ -171,9 +172,12 @@ extern "C" {
 extern const opxy::platform::DrumMachine* sdk_drum_machines __asm__("sdk_drum_machines");
 /// @return Linker-supplied address for per-hit drum synthesis.
 extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
-/// By an engine's low byte, what kits may have it (DrumMark): zero rules one out.
+/// By an engine's low byte, what kits may have it (DrumMark): zero rules one out. For numbers below kFirstModNumber.
 /// @return The table's address: a byte of DrumMark bits for each value of the low byte.
 extern opxy::u8 sdk_drum_possible[256] __asm__("sdk_drum_possible");
+/// The same for the mods' numbers, by slot. A table of its own, as files can import the other one, with its size.
+/// @return The table's address.
+extern opxy::u8 sdk_mod_marks[256] __asm__("sdk_mod_marks");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
 /// @brief Whether an engine is a kit's: one that plays, or a loadable one that is out of memory or refused, whose
 ///     pads stock must go on reading as Drumline's in projects and presets. Only sdk_drum_machine gives its callbacks.
@@ -244,10 +248,18 @@ opxy::u32 sdk_drum_shift_pad(opxy::u32 code) __asm__("sdk_drum_shift_pad");
 
 namespace opxy { namespace platform {
 /// @brief Mark a kit's engine, before its row or its number is used.
-/// @param engine Its number, below 256.
+/// @param engine Its number, below 256 or a slot's.
 /// @param marks DrumMark bits, added to those it has.
 inline void drum_mark_engine(u32 engine, u32 marks) {
-    sdk_drum_possible[engine & 255] = static_cast<u8>(sdk_drum_possible[engine & 255] | marks);
+    u8& mark = (engine < kFirstModNumber ? sdk_drum_possible : sdk_mod_marks)[engine & 255];
+    mark = static_cast<u8>(mark | marks);
+}
+/// @brief An engine's marks.
+/// @param engine Its number.
+/// @return DrumMark bits, 0 for a number that is neither below 256 nor a slot's.
+inline u32 drum_marks(u32 engine) {
+    if (engine < 256) return sdk_drum_possible[engine];
+    return engine - kFirstModNumber < 256 ? sdk_mod_marks[engine & 255] : 0;
 }
 /// @brief Whether a loadable machine's file may state these marks for its number.
 /// @param marks DrumMark bits, 0 for a machine that is neither a kit nor a sample engine.
@@ -263,7 +275,7 @@ inline bool known_marks(u32 marks, bool kit, bool sample) {
 /// @param engine Firmware engine assigned by this layout.
 /// @return 0 for an engine that is no loadable kit's.
 inline u32 drum_known(u32 engine) {
-    const u32 marks = engine < 256 ? sdk_drum_possible[engine] : 0;
+    const u32 marks = drum_marks(engine);
     return marks & kDrumKnown ? marks : 0;
 }
 }}

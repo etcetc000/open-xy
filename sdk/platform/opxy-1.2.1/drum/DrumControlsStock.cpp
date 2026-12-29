@@ -133,7 +133,7 @@ const SynthControls* own_controls(u32 id) {
 /// @brief Whether an engine draws its own screen (own_controls), loaded or not.
 /// @param id Identifier used to resolve the registered entry.
 /// @return Whether its words are its controls, as a synth's.
-bool owns_controls(u32 id) { return own_controls(id) || (id < 256 && sdk_drum_possible[id] & kSampleOwn); }
+bool owns_controls(u32 id) { return own_controls(id) || (drum_marks(id) & kSampleOwn); }
 /// Engine that supplied the copied pad.
 u32 clipboard_engine = kNoEngine;
 // These are separate role-local objects. The stock note packet transports the

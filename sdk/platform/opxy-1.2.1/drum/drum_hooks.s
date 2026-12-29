@@ -39,9 +39,15 @@ extensions_drum_classify:
     [--SP] = P0;
     [--SP] = P1;
     [--SP] = R1;
+    /* The low byte's mark: a mod's number (ModNumbers.hpp) has its own table. */
+    P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
+    R1 = R0 >> 16;
+    CC = R1 == 0;
+    IF CC JUMP .Lmarks;
+    P0.H = sdk_mod_marks; P0.L = sdk_mod_marks;
+.Lmarks:
     R1 = R0.B (Z);
     P1 = R1;
-    P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
     P0 = P0 + P1;
     R1 = B[P0] (Z);
     CC = R1 == 0;

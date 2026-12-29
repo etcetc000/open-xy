@@ -106,9 +106,13 @@ static void table(const char* name, const Row* MachineRecord::*member, const Row
 }
 static void check() {
 @TABLES@
-    u8 kits[256] = {};
-    for (u32 i = 0; i < sdk_drum_machine_count; ++i) kits[sdk_drum_machines[i].engine() & 255] = 1;
-    EXPECT(std::memcmp(kits, sdk_drum_possible, sizeof kits) == 0);
+    u32 marked = 0;  // on the host a number is any address: either table's
+    for (u32 i = 0; i < 256; ++i) marked += (sdk_drum_possible[i] != 0) + (sdk_mod_marks[i] != 0);
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i) {
+        const u32 engine = sdk_drum_machines[i].engine();
+        EXPECT((engine < kFirstModNumber ? sdk_drum_possible : sdk_mod_marks)[engine & 255] == 1);
+    }
+    EXPECT(marked <= sdk_drum_machine_count);
     // The companion table: every engine's and effect's row, by ID, then an empty one. A player's row (its ID and
     // type, PlayerMachines.cpp) stays out of it.
     u32 n = 0;
