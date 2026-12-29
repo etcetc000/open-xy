@@ -81,7 +81,9 @@ class PackageVerification(unittest.TestCase):
         # A release kit can contain only the loader base. Its services still own their hooks
         # even when the collection contains no built-in machines.
         cls.patch_profile, cls.machines, _definitions = native.configuration(
-            native.package_collection(cls.package), late=late, loader_base=native.package_loadable_base(cls.package))
+            native.package_collection(cls.package), native.package_layout(cls.package), native.package_memory(cls.package),
+            late=late, loader_base=native.package_loadable_base(cls.package),
+            loadable=manifest.get('loadable', {}).get('machines', ()))
         # A collection larger than the module links only what fits (native.linked_machines).
         cls.linked = native.linked_in(cls.machines, cls.report)
         cls.patch_profile['patches'] = cls.report['patches']
@@ -167,7 +169,7 @@ class PackageVerification(unittest.TestCase):
         return owner_of
 
     def test_service_hooks_live_in_their_units_and_only_their_users_reach_them(self):
-        services = native.object_services(self.machines)
+        services = native.object_services(self.machines, self.patch_profile)
         # A build capability a settings extension selects counts as each machine's use only if it is one of
         # MACHINE_CAPABILITIES (idle); no other service is added to a machine's uses.
         chosen = machine_capability_uses(native.extensions_of(self.machines))
