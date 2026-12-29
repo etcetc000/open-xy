@@ -474,8 +474,8 @@ outside any track, whose extra bytes would be another `State`'s.
 
 A project load stages each track's kept copies before installing them, in 5,024
 bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;
-a copy that did not fit would be left out whole, and that player's state on the
-track lost. So a build refuses a collection whose `projectState` players at rooms
+a loader base stages those past that in its heap. In any other build a copy that did not fit would be left out
+whole, and that player's state on the track lost. So such a build refuses a collection whose `projectState` players at rooms
 up to 1024, each counted at its room (1024 unless declared), need more than 5,024
 bytes together; a player with more stages its own in its own buffers. For example,
 four players at 1024 and two declaring 3 and 4 bytes need 4,368, which fits; five

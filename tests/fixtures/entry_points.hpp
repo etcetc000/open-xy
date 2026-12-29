@@ -7,7 +7,7 @@ template <class F> struct EntryPoint;
 template <class R, class... A> struct EntryPoint<R(A...)> {
     typedef R (*Function)(A...);
     struct Bound { R (*shared)(A..., unsigned); unsigned k; };
-    static const unsigned kMost = 64;
+    static const unsigned kMost = 128;
     static Bound& bound(unsigned i) { static Bound all[kMost]; return all[i]; }
     template <unsigned I> static R call(A... a) { return bound(I).shared(a..., bound(I).k); }
     template <unsigned I> static Function pick(unsigned i) {

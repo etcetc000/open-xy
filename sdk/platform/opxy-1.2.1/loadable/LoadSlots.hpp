@@ -299,9 +299,9 @@ u32 planned_count;
 // BEGIN missing slots
 /// Slots the GUI role has besides the plan's for the machines of each pool that aren't here: as
 /// many as two projects can name, the open one and one on its way. A project has 9 tracks with an
-/// engine, 2 with an effect and 8 with a player, and 16 patterns a track; a companion can name
+/// engine, 2 with an effect and 8 with a player, and 16 patterns a track; the players part can name
 /// another player for each of the 8. Stock's clipboard, which outlives a project, can name one more
-/// of each.
+/// of each. What tracks keep of players that aren't here needs no slot (PlayerProject.cpp).
 const u32 kMissingOf[3] = {2 * 16 * 9 + 1, 2 * 16 * 2 + 1, 2 * (16 * 8 + 8) + 1};
 /// All of those.
 const u32 kMissingSlots = kMissingOf[0] + kMissingOf[1] + kMissingOf[2];

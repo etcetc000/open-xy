@@ -71,8 +71,8 @@ is silent, and its page shows its name and why. Every save writes its values, it
 parts, and the `name` and `version` the project had for it, so it plays again once
 it is back. This needs the [loader](loadable.md#numbers).
 
-**What can't be kept** is a mod that isn't here when there is no loader, or no room
-in it for one more; a number from 65536 up that `openxy.json` doesn't list; and a
+**What can't be kept** is a mod that isn't here when there is no loader, or no memory
+for its slots; a number from 65536 up that `openxy.json` doesn't list; and a
 part that this firmware can't use. The pattern gets Prism, no effect or Arpeggio,
 and the screen says "saving drops mod data": the next save is without it. The
 version from before that save is in the project's history. A start saves the
@@ -200,6 +200,8 @@ On load, valid
 copies become the published project's kept copies, so choosing that player
 in the menu brings back its state and words; a copy with an invalid track key
 or ID, bytes over the player's room, words not 32 bytes, or neither, is skipped whole.
+In a loader base the copies of players that aren't installed are kept too, under their IDs, however many a track has,
+and the next save writes them again as they came.
 
 ### `open-xy.lfo-copies`
 

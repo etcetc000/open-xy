@@ -44,7 +44,9 @@ PLAYER_CALLS = (('void', 'write', ('void*',), ''),
                 # The tracks' kept copies of other players (kept, words, install).
                 ('void', 'kept', ('u32', 'const char*', 'u32'), ''),
                 ('void', 'words', (), ''),
-                ('void', 'install', (), ''))
+                ('void', 'install', (), ''),
+                # What a player has on a track beside its State.
+                ('u32', 'holds', ('u32', 'u32'), 'return 0;'))
 
 
 def calls(table, wrapper, service, linked):

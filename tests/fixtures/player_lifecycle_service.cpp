@@ -93,10 +93,29 @@ void* restored_object = nullptr;
 void sdk_project_players_publish(u32 project) { published = project; }
 void sdk_project_players_install() { ++installs; }
 void sdk_project_players_restore(u32, u32 type, void* object) { ++restores; restored_type = type; restored_object = object; }
+// What the player has beside its State, and the loader's memory: only the worker takes any.
+u32 holds = 0, blocks_taken = 0;
+bool memory = true;
+u32 sdk_project_players_holds(u32, u32) { return holds; }
+opxy::u8* sdk_loader_player_spill(const char*, u32 length, opxy::u8* old, u32 bytes) {
+    require(!length && !old && bytes);
+    if (!memory) return nullptr;
+    ++blocks_taken;
+    void* block = std::malloc(bytes);
+    std::memset(block, 0xff, bytes);
+    return static_cast<opxy::u8*>(block);
+}
 void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
 void track_update(u32 track) {
     ++updates; updated_tracks|=1u<<track; installs_at_update=installs;
     if(!opxy::platform::tables[track]) sdk_life_build(track,pattern_type[track],0);
+}
+// What a track keeps: how many players, and the one in an area.
+u32 kept_type(u32 track, u32 area) { u32 type; opxy::platform::player_kept_at(track,area,type); return type; }
+u32 kept_players(u32 track) {
+    u32 n=0, type;
+    for(u32 area=0;opxy::platform::player_kept_at(track,area,type);++area) n+=type!=0;
+    return n;
 }
 int main() {
     slots=static_cast<char*>(std::calloc(2,0x10000));
@@ -167,7 +186,8 @@ int main() {
     // Stock's types are never kept.
     *reinterpret_cast<u32*>(object+4)=1;
     player_keep_state(object,5);
-    require(!opxy::platform::player_kept_type(1,2) && opxy::platform::player_kept_type(1,0)==7);
+    // 8 was as new when it left: it has no copy, though the menu came by it.
+    require(kept_players(1)==1 && kept_type(1,0)==7);
     // Shift + a turn on a saveShift player edits word 4 + k through stock's setter, one
     // choice a detent, and sums its detents as Players.cpp does; nothing else passes on.
     // (The restored input's Shift turns start from zero here.)
@@ -250,23 +270,59 @@ int main() {
     require(object[0x800]==0);
     menu(7);
     for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
-    // A project forgets whose the areas were. Whatever their types, the first 26 players of a track each keep their
-    // own copy; one more keeps none and takes no other's.
-    using opxy::platform::kKeptPlayers;
+    // Only what there is to keep takes an area: a changed Shift row, words other than the menu's, and what the project
+    // service holds for the player do as much as a State.
     sdk_life_project();
     const void* state; const i32* kept;
-    for(u32 pass=0;pass<2;++pass)
-        for(u32 i=0;i<=kKeptPlayers;++i) {
-            object[0x800]=static_cast<char>(i+pass);
-            player_keep_state(object,0x10000+3*i);
-        }
-    for(u32 i=0;i<kKeptPlayers;++i) {
-        require(opxy::platform::player_kept_type(1,i)==0x10000+3*i && !opxy::platform::player_kept_type(0,i));
-        require(opxy::platform::player_kept(1,0x10000+3*i,&state,&kept) && *static_cast<const char*>(state)==static_cast<char>(i+1));
-    }
-    require(!opxy::platform::player_kept(1,0x10000+3*kKeptPlayers,&state,&kept) && !opxy::platform::player_kept(1,7,&state,&kept));
+    using opxy::platform::player_kept;
+    object=slot(1);
+    std::memset(object+0x800,0,opxy::player::state_bytes);
+    const auto arrive=[&](u32 type) { menu(type); object=slot(1); };
+    const u32 passed[]={7,8,9,10,7};
+    for(u32 type : passed) { arrive(type); player_keep_state(object,type); }
+    menu(3);
+    require(!kept_players(1));
+    arrive(7); opxy::platform::player_input(object)->shift_value[0]+=1; player_keep_state(object,7); menu(3);
+    require(kept_players(1)==1 && player_kept(1,7,&state,&kept) && state && kept);
+    arrive(9); words[2]=77; player_keep_state(object,9); menu(3);
+    require(kept_players(1)==2 && player_kept(1,9,&state,&kept) && !state && kept[2]==77);
+    menu(9); require(words[2]==77);
+    // A pattern's player, whose words the menu didn't give: kept as well when they are those it last gave another.
+    sdk_life_build(1,8,0); player_keep_state(slot(1),8);
+    std::memcpy(words,defaults,sizeof words);
+    menu(3);
+    require(kept_players(1)==3 && player_kept(1,8,&state,&kept) && !state && !std::memcmp(kept,defaults,sizeof defaults));
+    std::memset(words,0,sizeof words);
+    sdk_life_build(1,8,1);
+    for(u32 k=0;k<8;++k) sdk_life_menu_parameter(1,k,50);
+    require(!std::memcmp(words,defaults,sizeof defaults));
+    holds=1; arrive(10); player_keep_state(object,10); holds=0;
+    require(kept_players(1)==4 && player_kept(1,10,&state,&kept) && state);
+    // However many players a track has, each keeps its own copy, and a project forgets them all. The memory for more is
+    // the worker's to take before they are needed.
     sdk_life_project();
-    require(!opxy::platform::player_kept_type(1,0) && !opxy::platform::player_kept(1,0x10000,&state,&kept));
+    require(!kept_players(1));
+    const u32 many=100;
+    for(u32 pass=0;pass<2;++pass)
+        for(u32 i=0;i<many;++i) {
+            object[0x800]=static_cast<char>(i+pass+1);
+            const u32 before=blocks_taken;
+            player_keep_state(object,0x10000+3*i);
+            require(blocks_taken==before);
+            while(opxy::platform::player_kept_short()) opxy::platform::player_kept_more(opxy::platform::player_kept_short()-1);
+        }
+    for(u32 i=0;i<many;++i) {
+        require(kept_type(1,i)==0x10000+3*i && !kept_type(0,i));
+        require(player_kept(1,0x10000+3*i,&state,&kept) && *static_cast<const char*>(state)==static_cast<char>(i+2));
+        require(opxy::platform::player_kept_track(state)==(i<opxy::platform::kKeptPlayers ? 16u : 1u));
+    }
+    sdk_life_project();
+    require(!kept_players(1) && !player_kept(1,0x10000,&state,&kept));
+    // The same memory serves the next project. Without any, the worker isn't asked again and again.
+    const u32 taken=blocks_taken;
+    require(opxy::platform::player_kept_reserve(1,many) && blocks_taken==taken);
+    memory=false;
+    require(!opxy::platform::player_kept_reserve(0,27) && opxy::platform::player_kept_short()==0);
     std::free(slots);
     std::puts("player lifecycle service: builds, kept copies, menu words, project loads and the saved shift row");
 }

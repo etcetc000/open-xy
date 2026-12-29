@@ -194,8 +194,9 @@ PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for ca
 # The machine loader's entry points the preset scan, the aux track browser and track control call in every build.
 LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
                         'sdk_loader_content_read', 'sdk_loader_control')
-# And what every build with players asks it: a loaded player by its type (Players.cpp), and its ID (PlayerMachines.cpp).
-LOADER_PLAYER_ASKS = ('sdk_loader_player', 'sdk_loader_player_id')
+# And what every build with players asks it: a loaded player by its type (Players.cpp), its ID (PlayerMachines.cpp), and
+# memory for more players' settings on a track (PlayerLifecycle.cpp).
+LOADER_PLAYER_ASKS = ('sdk_loader_player', 'sdk_loader_player_id', 'sdk_loader_player_spill')
 # What a saved project says of each mod in it (ProjectSave.cpp): a running mod's name and version.
 LOADER_MOD = 'sdk_loader_mod'
 # What the project reader asks it in every build: a mod's number this session (ProjectCompanion.hpp).
@@ -211,7 +212,8 @@ LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEP
                        '__ZN4opxy8platform13player_objectEmPKPKv', '__ZN4opxy8platform12player_stateEPv')
 # And for the state a project saved for one (PlayerLifecycle.cpp player_keep_state, player_kept, player_kept_install).
 LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opxy8platform11player_keptEmmPPKvPPKl',
-                          '__ZN4opxy8platform19player_kept_installEmm')
+                          '__ZN4opxy8platform19player_kept_installEmm', '__ZN4opxy8platform17player_kept_shortEv',
+                          '__ZN4opxy8platform16player_kept_moreEm')
 # And for an extension's slot (ExtensionRuntime.cpp).
 LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
                           'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')

@@ -1520,10 +1520,17 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             out.mkdir()
             for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
                 copy_unit(out, unit)
+            lifecycle = (out / 'PlayerLifecycle.cpp').read_text(encoding='utf-8')
+            word = '*reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4)'
+            assert lifecycle.count(word) == 1
+            (out / 'PlayerLifecycle.cpp').write_text(lifecycle.replace(word, 'host_track(object)'), encoding='utf-8')
             (out / 'loader_players.inc').write_text(
                 '\n'.join(map(loadable_source.piece, ('slot lookup', 'slot names', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
-            (out / 'loader_missing.inc').write_text(''.join(map(loadable_source.piece, ('missing slots', 'missing'))), encoding='utf-8')
+            # As many slots for missing players as two of these projects can name, whose tracks have 4 patterns.
+            missing = ''.join(map(loadable_source.piece, ('missing slots', 'missing')))
+            assert missing.count('2 * (16 * 8 + 8) + 1') == 1
+            (out / 'loader_missing.inc').write_text(missing.replace('2 * (16 * 8 + 8) + 1', '2 * (4 * 8 + 8) + 1'), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
         cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
                                     'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))
@@ -1634,11 +1641,85 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         before = self.edited()
         self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'save', 'song.openxy',
                        between='seqpick:5:0')
-        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
+        self.assertEqual(self.reopened(), before)
         before = self.edited()
         self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0', 'save',
                        'song.openxy')
-        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeplayer'))
+        # The player that left has them still, as the track's kept copy.
+        after = self.without_track_5(before, 'probeplayer')
+        self.assertEqual(sorted(self.reopened()), sorted([*after, 'kept5:probeheld:3728:3003069944']))
+        # And the track has them again once the pattern with it is back.
+        before = self.edited()
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0',
+                       'seqpick', '5', '2', 'save', 'song.openxy')
+        self.assertEqual(self.reopened(), before)
+
+    # Kept copies of players that aren't here, more than a track's slot and its staging room have a place for: each
+    # is saved again as it came, twice over, with those of the players that are here.
+    def test_a_track_keeps_any_number_of_players_copies(self):
+        for reason in ('running', 'missing'):
+            with self.subTest(reason=reason):
+                self.edited()
+                project = self.saved('song')
+                copies = project.parts[projects.PLAYERS]['kept'].setdefault('0', {})
+                for n in range(60):
+                    copy = copies[f'elsewhere{n:02}'] = {}
+                    if n % 3:
+                        copy['state'] = base64.b64encode(player_bytes(n, 3000 if n == 1 else 100 + n)).decode()
+                    if n % 3 != 1:
+                        copy['words'] = base64.b64encode(player_bytes(n, 32)).decode()
+                elsewhere = [{'id': f'elsewhere{n:02}', 'name': f'Elsewhere {n}', 'version': '1.0.0'} for n in range(60)]
+                project.mods[:] = sorted([*project.mods, *elsewhere], key=lambda mod: mod['id'])
+                stored(Path(self.work) / 'song.openxy', project)
+                self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open', 'song.openxy', 'save', 'song.openxy',
+                               'open', 'song.openxy', 'save', 'song.openxy')
+                saved = self.saved('song')
+                self.assertEqual(saved.parts[projects.PLAYERS]['kept'], project.parts[projects.PLAYERS]['kept'])
+                # They take no slot and stay listed as they were.
+                self.assertEqual([mod for mod in saved.mods if mod['id'].startswith('elsewhere')], elsewhere)
+
+
+    def song(self, name, letter, kept=None):
+        """A project with a player that isn't here in each pattern, and what its tracks keep of others."""
+        ids = [f'{letter}-{n:02}' for n in range(32)]
+        data = b''.join(struct.pack('<5I', 4, *(0x10000 + track * 4 + k for k in range(4))) for track in range(8))
+        mods = [{'id': i, 'name': i.upper(), 'version': '1.0', 'player': 0x10000 + n} for n, i in enumerate(ids)]
+        mods += [{'id': i, 'name': i.upper(), 'version': '1.0'} for i in sorted({i for copies in (kept or {}).values() for i in copies} - {*ids})]
+        parts = {projects.PLAYERS: {'version': 1, 'kept': kept, 'tracks': {}}} if kept else {}
+        data += bytes(i * 13 % 251 for i in range(1000))
+        stored(Path(self.work) / f'{name}.openxy', project_file.Project(data, mods, parts, None))
+        return ids
+
+    @staticmethod
+    def copies(letter, count=32):
+        """Settings of a project's players, which say whose they are, on the tracks that had them."""
+        kept = {}
+        for n in range(count):
+            i = f'{letter}-{n:02}'
+            kept.setdefault(str(n // 4), {})[i] = {'state': base64.b64encode(i.encode() * 9).decode(),
+                                                  'words': base64.b64encode(player_bytes(n, 32)).decode()}
+        return kept
+
+    def assert_holds(self, name, ids, kept):
+        saved = self.saved(name)
+        players = {mod['player']: mod['id'] for mod in saved.mods if 'player' in mod}
+        numbers = struct.unpack('<40I', saved.data[:160])
+        self.assertEqual([players.get(n) for at, n in enumerate(numbers) if at % 5], ids)
+        self.assertEqual(saved.parts.get(projects.PLAYERS, {}).get('kept', {}), kept)
+
+    # One project after another, each with as many players that aren't here as it can name, and tracks that keep settings
+    # of the first one's: those need no slot, so each project has its own players, and the settings stay their players'.
+    def test_projects_that_follow_each_other_keep_their_players_and_settings(self):
+        for keeps in ('b', 'c'):
+            with self.subTest(keeps=keeps):
+                self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+                self.addCleanup(shutil.rmtree, self.work, True)
+                kept = {letter: self.copies('a') if letter == keeps else {} for letter in 'abc'}
+                ids = {letter: self.song(letter, letter, kept[letter]) for letter in 'abc'}
+                self.run_build(self.loader, self.BUILT, 'loader:off:3', *(step for letter in 'abc' for step in
+                                                                           ('open', f'{letter}.openxy', 'save', f'{letter}2.openxy')))
+                for letter in 'abc':
+                    self.assert_holds(letter + '2', ids[letter], kept[letter])
 
     # A project with a spilled kept copy (no room without modules), then one without kept copies: the first project's
     # block goes at that publication, and no copy of the second's is written with the first project's bytes.
@@ -1646,12 +1727,14 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.edited()
         first = self.saved('song').parts[projects.PLAYERS]['kept']['0']
         self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.openxy')
-        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'heap', 'open',
-                             'empty.openxy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
-                             'other.openxy')
-        self.assertNotEqual(out[0], 'heap:0')
-        self.assertEqual(out[1], 'heap:0')
+        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'open', 'empty.openxy',
+                             'heap', 'open', 'song.openxy', 'heap', 'open', 'empty.openxy', 'heap', 'pick', '0', '2',
+                             'change', '0', '9', 'pick', '0', '0', 'save', 'other.openxy')
+        # The records the blocks were in stay for the next project's.
+        self.assertNotEqual(out[1], out[0])
+        self.assertEqual(out[2], out[0])
         kept = self.saved('other').parts.get(projects.PLAYERS, {}).get('kept', {})
+
         self.assertNotEqual(kept.get('0', {}).get('probeheld', {}).get('state'), first['probeheld']['state'])
 
     def test_a_project_that_cant_be_opened_takes_nothing_from_the_open_one(self):
@@ -1690,6 +1773,13 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'arm', 'leave', '2',
                            'save', 'song.openxy', taking='update')
             self.assertEqual(self.reopened(), before)
+
+    # Settings the budget has no room for: the screen says so.
+    def test_the_screen_says_when_a_players_settings_did_not_fit(self):
+        self.edited()
+        for tight in (None, '1'):
+            out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', tight=tight)
+            self.assertEqual('popup:players not kept:0' in out, tight is not None, out)
 
     # A spilled entry whose player has its room again: the save gives the block back, and the sequencer's pattern change
     # lets the same entry go while it does. The block goes back once (the fixture's heap ends the run otherwise).

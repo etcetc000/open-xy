@@ -305,6 +305,9 @@ void guiJob(void*)
         workGui(live[i]);
     }
     unlist(wants.wanted);
+    if (const u32 track = opxy::platform::player_kept_short()) {
+        opxy::platform::player_kept_more(track - 1);
+    }
     if (startupSettles()) {
         settleStartup();
         status_due = true;
@@ -319,7 +322,7 @@ void postGui()
     if (job_posted) {
         return;
     }
-    bool work = startupSettles();
+    bool work = startupSettles() || opxy::platform::player_kept_short();
     for (u32 i = 0; i < live_count; ++i) {
         const Slot& s = slots[live[i]];
         work = work || (s.leaving ? mayGo(s) : s.asked);

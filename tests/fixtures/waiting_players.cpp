@@ -41,6 +41,7 @@
 #include "project_stock.hpp"
 #include "project_master.hpp"
 #include <PlayerMachines.cpp>
+namespace { opxy::u32 host_track(const void* object); }  // for the word at +4, where a host's pointer still is
 #include <PlayerLifecycle.cpp>
 
 using opxy::platform::Address;
@@ -57,6 +58,7 @@ extern "C" void sdkProjectPlayersWrite(void* part) {
 extern "C" void sdk_project_players_publish(opxy::u32 p) { sdk_player_project_publish(p); }
 extern "C" void sdk_project_players_restore(opxy::u32 t, opxy::u32 type, void* o) { sdk_player_project_restore(t, type, o); }
 extern "C" void sdk_project_players_install() { sdk_player_project_install(); }
+extern "C" opxy::u32 sdk_project_players_holds(opxy::u32 track, opxy::u32 type) { return sdk_player_project_holds(track, type); }
 extern "C" opxy::u32 sdk_player_turn(opxy::u32, const opxy::i32*) { return 0; }
 
 namespace {
@@ -66,6 +68,7 @@ int heap_blocks;
 // Each track's 64 KiB slot, as stock's factory builds every player of the track there, and each track's object.
 alignas(16) u8 track_slots[16][0x10000];
 void* track_object[16];
+u32 host_track(const void* object) { return static_cast<u32>(static_cast<const u8*>(object) - track_slots[0]) / 0x10000; }
 // The project buffer (stock's size) and the active project's address.
 u8* project = nullptr;
 // What a pattern of track t holds (stock's layout): its count at +0x53f40, each pattern's type at +0x34.
@@ -207,7 +210,7 @@ void make_players() {
         own_players[i].saved = &own_saved[i].saved;
     }
 }
-PlayerEntry player_rows[64];
+PlayerEntry player_rows[128];
 }  // namespace
 const PlayerEntry* sdk_players = player_rows;
 u32 sdk_player_count = 0;
@@ -246,7 +249,6 @@ extern "C" void* sdk_player_build(u32 track, u32 type, u32) {
     if (!p || track >= 16) return reinterpret_cast<void*>(0xffffffffu);
     u8* object = track_slots[track];
     std::memset(object, 0, 0x480);
-    std::memcpy(object + 4, &track, 4);
     std::memset(opxy::platform::player_state(object), 0, opxy::player::state_bytes);
     *reinterpret_cast<const void* const**>(object) = p->vtable;
     track_object[track] = object;
@@ -318,7 +320,6 @@ void heapGiveKept(void* block) {
 }
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
 #include "entry_points.hpp"
-namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
 struct EntryPoints {
     EntryPoint<const opxy::platform::Player*()> player;
@@ -332,7 +333,6 @@ EntryPoints entries[kSlots];
 namespace {
 WaitingPlayer waiting_rows[kSlots];
 MachineRecord made[8];
-u32 loader_first;
 int ready() { return 1; }
 void addPlayer(u32 k) {
     waitForPlayer(k, &ready);
@@ -358,15 +358,25 @@ const u32 saved_count = 0;
 const contract::Held saved_numbers[1] = {};
 const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
 const u32 kTakenNumbers[3][8] = {};
-// No project here has enough of them to need another's slot.
+// The open project's players: the next one is read into a buffer of its own, here into the same.
+u32 open_types[8 * 4];
 const u32 kOpenProject = 0;
-u32 stockWord(u32) { return 0; }
-const void* atAddress(u32) { return nullptr; }
-bool playerKept(u32) { return false; }
-template <class Each> void eachPattern(const void*, const Each&) {}
-template <class Each> void eachNamed(u32, const u32*, const Each&) {}
+u32 stockWord(u32 at) { return at == kOpenProject; }
+const void* atAddress(u32) { return open_types; }
+bool playerKept(u32 type) {
+    const void* state;
+    const opxy::i32* words;
+    for (u32 track = 0; track < 8; ++track)
+        if (opxy::platform::player_kept(track, type, &state, &words)) return true;
+    return false;
+}
+template <class Each> void eachPattern(const void*, const Each& each) { for (const u32& type : open_types) each(0, &type); }
+template <class Each> void eachNamed(u32, const u32* type, const Each& each) {
+    if (const u32 k = slotNumbered(contract::Players, *type); k < slot_count) each(k);
+}
 #include "loader_missing.inc"
 namespace {
+Slot& slotOf(u32 i) { return slots[specs[i].type - opxy::platform::kFirstModNumber]; }
 // The slots of a loader base: <first> of no player, then one per player, off for `reason`.
 void start_loader(const char* reason, u32 first) {
     const bool runs = !std::strcmp(reason, "running");
@@ -377,7 +387,7 @@ void start_loader(const char* reason, u32 first) {
     }
     for (u32 k = 0; k < kSlots; ++k) {
         slots[k].number = opxy::platform::kFirstModNumber + k;
-        if (k < first || k >= first + 48) continue;  // no player's, and the fixture has few functions
+        if (k < first || k >= first + 100) continue;  // no player's, and the fixture has few functions
         entries[k].player.write(&playerAt, k);
         entries[k].waitingSave.write(&waitingSave, k), entries[k].waitingLoad.write(&waitingLoad, k);
     }
@@ -385,7 +395,7 @@ void start_loader(const char* reason, u32 first) {
     slot_count = planned_count = first;
     if (!std::strcmp(reason, "absent")) return;
     for (u32 i = 0; i < spec_count; ++i) {
-        Slot& s = slots[first + i];
+        Slot& s = slotOf(i);
         std::strcpy(s.id, specs[i].id);
         std::strcpy(s.name, specs[i].id);
         s.number = specs[i].type;
@@ -397,15 +407,14 @@ void start_loader(const char* reason, u32 first) {
         made[i].kind = opxy::platform::machine_kind::kPlayer;
         made[i].player = &kOwnRows[i];
     }
-    slot_count = first + spec_count; // specs come in any order, so none counts as planned
-    loader_first = first;
+    slot_count = planned_count = first + spec_count;
     for (u32 i = 0; i < spec_count; ++i) addPlayer(first + i);
     for (u32 i = 0; runs && i < spec_count; ++i) {  // placed and running: its room's buffers, as placeSlot takes them
-        Slot& s = slots[first + i];
+        Slot& s = slotOf(i);
         s.placed = true;
         s.made = &made[i];
         s.player = kOwnRows[i].player();
-        placeRoom(first + i);
+        placeRoom(specs[i].type - opxy::platform::kFirstModNumber);
         s.running = true;
     }
     if (std::getenv("FIXTURE_TIGHT")) budget = countedNow(true);
@@ -439,6 +448,9 @@ void start_builtin() {
 // built only at its next update (`update`), as when a save comes first.
 bool open(const char* path, bool lazy) {
     if (!sdkProjectLoad(project, path)) return false;
+#ifdef FIXTURE_LOADER
+    missing_loaded = missing_asks;  // LoadEntries.hpp sdkLoaderProject
+#endif
     for (u32 t = 0; t < 8; ++t)
         for (u32 k = 0; k < pattern_count(t) && k < 4; ++k)
             if ((pattern_type(t, k) >= 5 || pattern_type(t, k) == 1) && !opxy::platform::player_owned(pattern_type(t, k)))
@@ -447,6 +459,10 @@ bool open(const char* path, bool lazy) {
         if (lazy) stock_remove(t);  // the old project's players go; the new ones are not built yet
         else stock_update(t);       // stock's own update, before it publishes
     }
+#ifdef FIXTURE_LOADER
+    for (u32 t = 0; t < 8; ++t)
+        for (u32 k = 0; k < 4; ++k) open_types[t * 4 + k] = k < pattern_count(t) ? pattern_type(t, k) : 0;
+#endif
     sdk_life_project();
     return true;
 }
@@ -600,7 +616,10 @@ int main(int argc, char** argv) {
         char reason[16] = {};
         u32 first = 0;
         if (std::sscanf(argv[1], "loader:%15[a-z]:%u", reason, &first) != 2) return 2;
-        for (u32 i = 0; i < spec_count; ++i) specs[i].type = opxy::platform::kFirstModNumber + first + i;
+        for (u32 i = 0; i < spec_count; ++i) {  // the plan is in the order of the IDs
+            specs[i].type = opxy::platform::kFirstModNumber + first;
+            for (u32 k = 0; k < spec_count; ++k) specs[i].type += std::strcmp(specs[k].id, specs[i].id) < 0;
+        }
         make_players();
         start_loader(reason, first);
 #else
@@ -614,10 +633,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "heap")) std::printf("heap:%d\n", heap_blocks);
 #ifdef FIXTURE_LOADER
         else if (!std::strcmp(argv[i], "leave") && i + 1 < argc)
-            freeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+            freeRoom(specs[std::strtoul(argv[++i], nullptr, 10)].type - opxy::platform::kFirstModNumber);
         else if (!std::strcmp(argv[i], "arm")) armed = true;
         else if (!std::strcmp(argv[i], "place") && i + 1 < argc)
-            placeRoom(loader_first + static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+            placeRoom(specs[std::strtoul(argv[++i], nullptr, 10)].type - opxy::platform::kFirstModNumber);
 #endif
         else if (!std::strcmp(argv[i], "print")) print();
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
@@ -642,5 +661,8 @@ int main(int argc, char** argv) {
         }
     }
     sdkProjectNoticeFrame();
+#ifdef FIXTURE_LOADER
+    noteRoomsLost();
+#endif
     return 0;
 }

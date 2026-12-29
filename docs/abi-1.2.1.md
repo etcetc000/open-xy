@@ -3160,8 +3160,9 @@ Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
 `shift_presses`) and the turn counts and their mark (`+0x1048` to `+0x107c`, SDK 1.44), and
 from `+0x1100` one copy of `State`, the input and the
-eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
-of the first 26 players a project has on the track, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
+eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) for
+each of 26 players, the last of which ends at `+0xec58` (`+0xec60` by stride); a loader base keeps those of further
+players in blocks from the loader's heap. Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
 
 - **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
@@ -3219,8 +3220,9 @@ constructs only that object in the slot.
   playing, about 226 times a second in the emulator. The service's build entry lets
   `sdk_player_build` build, sets the quiet and seen words to 0 for an owned
   type, and, with or without the flag, restores the copy reset or all-notes-off
-  kept for that type on that track this boot (a bit per area in 16 words of the
-  service, zero at boot). A track has an area for each of the first 26 players a project has on it. The copies are the player's own: the adapter keeps
+  kept for that type on that track in this project (a type and two flags per area in
+  the service, zero at boot). A player takes an area only once it has something to keep: a `State` or Shift row that
+  isn't as its build made it, or parameter words that aren't the menu's defaults. The copies are the player's own: the adapter keeps
   them only for a player declaring `lifecycle`. `sdk_player_build` builds an
   owned type as a Maestro through the factory's entry (`8d57ee6c`, type 4, no
   flag), which is this hook again: while a build of the track is inside

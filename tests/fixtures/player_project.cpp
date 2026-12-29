@@ -250,6 +250,7 @@ void use_machines(u8* project) {
 const opxy::platform::PlayerEntry* sdk_players = rows;
 u32 sdk_player_count = 4;
 
+const char* sdk_loader_player_id(u32) { return nullptr; }
 namespace opxy { namespace platform {
 void* player_state(void* object) { return static_cast<u8*>(object) + 0x800; }
 void* player_object(u32 track, const void* const* vtable) {
@@ -270,9 +271,12 @@ bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *words = track < kTracks && kept_word_bits[track] >> type & 1 ? kept_words_of(track, type) : nullptr;
     return *state || *words;
 }
-u32 player_kept_type(u32 track, u32 area) {
-    return (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
+bool player_kept_at(u32 track, u32 area, u32& type) {
+    type = area < 26 && (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
+    return area < 26;
 }
+bool player_kept_reserve(u32, u32) { return true; }
+u32 player_kept_track(const void*) { return kTracks; }
 void* player_kept_install(u32 track, u32 type) {
     std::memset(kept_area(track, type), 0, opxy::player::state_bytes);
     kept_bits[track] |= 1u << type;
@@ -491,24 +495,29 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, u32 len
     return &stub_room;
 }
 u32 sdk_loader_player_extra(const opxy::platform::Player*, u32, const u8**, u8**) { return 0; }
+u32 sdk_loader_player_missing(u32) { return 0; }
+// Blocks with a player's bytes are counted, the service's own records (no ID) are not: those stay.
+struct StubBlock {
+    u32 bytes, counted;
+};
 u8* sdk_loader_player_spill(const char* id, u32 length, u8* old, u32 bytes) {
-    u32* was = old ? reinterpret_cast<u32*>(old) - 1 : nullptr;
+    StubBlock* was = old ? reinterpret_cast<StubBlock*>(old) - 1 : nullptr;
     if (!bytes) {
-        stub_blocks -= was != nullptr;
+        stub_blocks -= was ? was->counted : 0;
         std::free(was);
         return nullptr;
     }
-    if (!is_alpha(id, length)) return nullptr;
+    if (length && !is_alpha(id, length)) return nullptr;
     if (!stub_spill) {
-        ++stub_refused;
+        stub_refused += length != 0;
         return nullptr;
     }
-    u32* block = static_cast<u32*>(std::malloc(bytes + 4));
-    *block = bytes;
-    if (was) std::memcpy(block + 1, old, *was < bytes ? *was : bytes);
-    stub_blocks += was == nullptr;
+    StubBlock* block = static_cast<StubBlock*>(std::malloc(bytes + sizeof(StubBlock)));
+    *block = {bytes, length != 0};
+    if (was) std::memcpy(block + 1, old, was->bytes < bytes ? was->bytes : bytes);
+    stub_blocks += block->counted - (was ? was->counted : 0);
     std::free(was);
-    ++stub_spills;
+    stub_spills += block->counted;
     return reinterpret_cast<u8*>(block + 1);
 }
 // The loader gives alpha's room back (LoadRooms.hpp freeRoom).

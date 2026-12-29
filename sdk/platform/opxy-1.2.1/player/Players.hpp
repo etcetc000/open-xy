@@ -427,10 +427,17 @@ const u8* player_global_bytes(u32 type, u32& count, u32& generation);
 // The kept copy of `type` on `track`: its State, if a reset kept one, and its eight parameter
 // words, if the player menu kept them (each null otherwise). False when neither.
 bool player_kept(u32 track, u32 type, const void** state, const i32** words);
-/// How many players a track keeps a copy of at most.
+/// How many players a track's slot has room for a copy of; the loader's heap has the rest.
 const u32 kKeptPlayers = 26;
-// The type of each player a track keeps, 0 past them.
-u32 player_kept_type(u32 track, u32 area);
+// The type of the player in a track's area, 0 for a free one; false past the last area.
+bool player_kept_at(u32 track, u32 area, u32& type);
+// The loader's worker gives a track that player_kept_short names (from 1; 0 for none, which a build without the
+// service answers too) its next areas, and one a project gives copies as many as it needs (false without the memory).
+u32 player_kept_short();
+void player_kept_more(u32 track);
+bool player_kept_reserve(u32 track, u32 areas);
+// The track whose copy, in the loader's heap, has this State; past the tracks for none.
+u32 player_kept_track(const void* state);
 // A loaded project's copy of `type` on `track`, as a build would start it (State zeroed, the
 // input at its shift row's defaults), marked kept; answers its State for the player's load.
 void* player_kept_install(u32 track, u32 type);
@@ -495,11 +502,12 @@ opxy::u32 sdk_player_state_track(const void* state) __asm__("sdk_player_state_tr
 ///     `id`, when its bytes outgrow the service's own and it has no room: what `old` held copied to its start and
 ///     `old` given back. Bytes 0 gives `old` back. Taken from the loader's heap and counted in its budget; null (and
 ///     `old` kept as it was) for a player the loader does not hold or when there is no room, which the screen then
-///     says. Never the sequencer or an audio callback.
+///     says. Without an ID, memory of any size for what tracks keep of their players. Never the sequencer or an audio
+///     callback.
 /// @param id The machine ID, not necessarily ended by a NUL.
-/// @param length Its characters.
+/// @param length Its characters, or 0.
 /// @param old The block it replaces, or null.
-/// @param bytes Its size, at most the most room a player may declare.
+/// @param bytes Its size, for a player at most the most room one may declare.
 /// @return The block, or null.
 opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* old, opxy::u32 bytes)
     __asm__("sdk_loader_player_spill");
@@ -508,6 +516,11 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
 /// @param type The player's type.
 /// @return The slot's machine ID, or null.
 const char* sdk_loader_player_id(opxy::u32 type) __asm__("sdk_loader_player_id");
+/// @brief Whether the player with a type has its slot only because a project names it: it isn't here, and the slot is
+///     another player's once no project does. What is kept for longer goes by its ID.
+/// @param type The player's type.
+/// @return 1 when it is so.
+opxy::u32 sdk_loader_player_missing(opxy::u32 type) __asm__("sdk_loader_player_missing");
 /// @brief The player a mod's slot stands for now, by its number.
 /// @param type A player's type.
 /// @return It, or null when it is no mod's here.

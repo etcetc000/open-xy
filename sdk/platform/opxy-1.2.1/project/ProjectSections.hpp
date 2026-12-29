@@ -274,13 +274,6 @@ inline bool playerBytes(Parser& p, bool& ok)
         },
         ok);
 }
-/// Give a player that isn't here its place, which keeps the data that follows.
-/// @param id The player's ID.
-inline void expectPlayer(const char* id)
-{
-    const ProjectMod* const mod = modMemory.next().find(ModKind::Player, id);
-    numberHere(ModKind::Player, id, mod ? mod->name : nullptr);
-}
 /// Read a copy a track keeps of a player it was switched away from.
 /// @param p The document, at the copy.
 /// @param track The track.
@@ -292,9 +285,6 @@ inline bool keptPlayer(Parser& p, u32 track, const Text& id)
         return leaveOut(p);
     }
     const bool valid = isModId(id.bytes, id.length);
-    if (valid) {
-        expectPlayer(id.ended());
-    }
     sdkProjectPlayersKept(track, id.bytes, valid ? id.length : 0);
     bool state = true;
     bool words = true;
@@ -329,7 +319,9 @@ inline bool trackPlayer(Parser& p, u32 track)
             const bool text = p.text(id);
             identified = isModId(id.bytes, id.length);
             if (identified) {
-                expectPlayer(id.ended());
+                // One that isn't here gets a place, which keeps the data that follows.
+                const ProjectMod* const mod = modMemory.next().find(ModKind::Player, id.ended());
+                numberHere(ModKind::Player, id.bytes, mod ? mod->name : nullptr);
             }
             sdkProjectPlayersId(id.bytes, identified ? id.length : 0);
             return text;

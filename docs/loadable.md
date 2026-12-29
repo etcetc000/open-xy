@@ -160,7 +160,8 @@ number means the same on both.
   the name and version the project had, and with its controls, its player's state and its step locks. The slot keeps that
   name and version too, for a track that is pasted into another project or comes back with an undo. The open project
   and the one being opened always find room: a slot that neither names, nor a pattern or sound in stock's clipboard, is
-  given to another machine.
+  given to another machine. What a track keeps of a player that isn't here goes by the player's ID and needs no slot
+  until a pattern brings the player to the track.
 - **A small number no machine of the base has**, in an `.xy` whose [companion](projects.md#companions) doesn't list it,
   means what `state.json` or the [fixed numbers](rules.md#identity) say.
 
@@ -806,7 +807,8 @@ number opens with it.
 - **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
   read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
   entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
-  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
+  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The
+  track's entry becomes such a copy when the track gets another player. The next
   save writes them again as they came, and the player's own load gets them when its slot is activated. A project
   change gives them back, and so does a save once the player has its room. A block a player's build lets go (another
   player on the track) goes back at the next save or load, on the worker, never on the sequencer's task. Rooms held apart from a placed slot and
