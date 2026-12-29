@@ -391,9 +391,14 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None, ho
     return canonical({'format': FORMAT, 'version': VERSION, 'project': binding(data), 'sections': sections})
 
 
+def canonical_json(document):
+    """The one form writers emit, so equal documents are equal bytes and diff line by line."""
+    return (json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8')
+
+
 def canonical(document):
-    """The one form writers emit, so equal companions are equal bytes and diff line by line."""
-    raw = (json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8')
+    """A companion's bytes."""
+    raw = canonical_json(document)
     require(len(raw) <= LIMIT, f'the companion would exceed {LIMIT} bytes')
     return raw
 

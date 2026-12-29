@@ -20,6 +20,8 @@ included ([firmware](abi-1.2.1.md#project-companions)).
 [`tooling/projects.py`](../tooling/projects.py) is the reference reader and
 writer.
 
+A [project file](project-file.md) holds all of this and the project in one file.
+
 ## Files
 
 `song.oxy` sits beside `song.xy`, including `workspace.oxy` beside stock's
@@ -114,7 +116,7 @@ holds SDK locks, `open-xy.locks`; in a build with players, `open-xy.player-types
 and when a track's note player keeps state with the project, `open-xy.players`.
 
 Four LFOs uses `open-xy.lfo-copies` version 4 without hidden locks and version 5
-with them. The shared base64 payload starts
+with them. Its field `copies` holds the shared payload as base64. It starts
 with sixteen little-endian 16-bit masks, one per track. Each set bit adds
 one 106-byte row in track then pattern order, starting at bit zero. The row
 holds the selected slot number, then three background copies. Each copy
