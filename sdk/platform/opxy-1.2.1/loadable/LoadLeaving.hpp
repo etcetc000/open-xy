@@ -400,6 +400,20 @@ u32 workSlot(u32 k, bool wanted)
 
 // END work slots
 
+/// Whether a track keeps a player's State or controls (PlayerLifecycle.cpp).
+/// @param type The player's number.
+/// @return True when one does (GUI role).
+bool playerKept(u32 type)
+{
+    for (u32 track = 0; track < opxy::control::all_tracks; ++track) {
+        const void* state;
+        const opxy::i32* words;
+        if (opxy::platform::player_kept(track, type, &state, &words)) {
+            return true;
+        }
+    }
+    return false;
+}
 /// Whether a track has an active player's object, or keeps its State or controls
 /// (PlayerLifecycle.cpp). What is kept is as the player left it, and may point into its part. Stock
 /// keeps nothing else of a player.
@@ -409,13 +423,10 @@ bool playerHeld(const Slot& s)
 {
     const opxy::platform::Player* const own = s.player;
     for (u32 track = 0; track < opxy::control::all_tracks; ++track) {
-        const void* state;
-        const opxy::i32* words;
-        if (opxy::platform::player_object(track, own->vtable) ||
-            opxy::platform::player_kept(track, s.number, &state, &words)) {
+        if (opxy::platform::player_object(track, own->vtable)) {
             return true;
         }
     }
-    return false;
+    return playerKept(s.number);
 }
 } // namespace

@@ -271,6 +271,8 @@ struct Slot {
     bool named;
     /// GUI: the last scan of the open project that found it in use (followUse).
     u32 foundBy;
+    /// For a machine that isn't here: when a project last named it, by missing_asks.
+    u32 namedAt;
     /// It is in `live`.
     bool isLive;
     /// Its head and manifest are good, so the start registers it without reading the rest of the
@@ -295,9 +297,14 @@ u32 slot_count;
 /// How many of them are the plan's, the first ones, in the order of their IDs.
 u32 planned_count;
 // BEGIN missing slots
-/// Slots the GUI role has besides the plan's, for the machines two projects can name, the open one and one on its way:
-/// each has 9 tracks with an engine, 2 with an effect and 8 with a player, and 16 patterns a track.
-const u32 kMissingSlots = 2 * 16 * (9 + 2 + 8);
+/// Slots the GUI role has besides the plan's for the machines of each pool that aren't here: as
+/// many as two projects can name, the open one and one on its way. A project has 9 tracks with an
+/// engine, 2 with an effect and 8 with a player, and 16 patterns a track; a companion can name
+/// another player for each of the 8. Stock's clipboard, which outlives a project, can name one more
+/// of each.
+const u32 kMissingOf[3] = {2 * 16 * 9 + 1, 2 * 16 * 2 + 1, 2 * (16 * 8 + 8) + 1};
+/// All of those.
+const u32 kMissingSlots = kMissingOf[0] + kMissingOf[1] + kMissingOf[2];
 // END missing slots
 /// How many the slot block has room for.
 u32 slot_room;

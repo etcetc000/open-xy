@@ -1523,7 +1523,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             (out / 'loader_players.inc').write_text(
                 '\n'.join(map(loadable_source.piece, ('slot lookup', 'slot names', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
-            (out / 'loader_missing.inc').write_text(loadable_source.piece('missing'), encoding='utf-8')
+            (out / 'loader_missing.inc').write_text(''.join(map(loadable_source.piece, ('missing slots', 'missing'))), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
         cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
                                     'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))

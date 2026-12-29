@@ -1753,8 +1753,8 @@ using opxy::u32;
 namespace contract = opxy::platform::contract;
 namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
-struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect; };
-Slot slots[10];
+struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason, namedAt; bool effect; };
+Slot slots[700];
 u32 slot_count = 3, slot_room, planned_count = 3, rows, left_count = 1, left_reason[2] = {19};
 char left_out[2][contract::kIdBytes] = {"late"};
 bool audio_role, status_due;
@@ -1764,7 +1764,7 @@ int startPage(u32) { return 1; }
 void missingTake() { slot_room = sizeof slots / sizeof *slots; }
 void addCompanion(const Slot&) { ++rows; }
 void addPlayer(u32) {}
-struct { char name[32]; } mod_records[10];
+struct { char name[32]; } mod_records[sizeof slots / sizeof *slots];
 bool packageInstalled(const char* id, const void*) { return !std::strcmp(id, "here"); }
 const char* const kWhy[32] = {};
 u32 put(u32, const char*) { return 0; }
@@ -1774,6 +1774,16 @@ contract::Held saved_numbers[2] = {};
 const u32 saved_count = 2;
 const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
 const u32 kTakenNumbers[3][8] = {{1u << 18}};
+u32 open_project[256], opened, kept_type;  // what each pattern of the open project names, and a player a track keeps
+bool all_kept;  // a track keeps something of each player there is
+bool playerKept(u32 type) { return all_kept || type == kept_type; }
+#define OPXY_STOCK_AT(name, address) const u32 name = 0x##address
+const u32 kOpenProject = 0;
+u32 clip_kind, clip[14];  // stock's clipboard
+u32 stockWord(u32 at) { return at == kOpenProject ? opened : at == 0x8409fa2c ? clip_kind : 0; }
+const void* atAddress(u32 at) { return at == 0x84ffd208 ? clip : open_project; }
+template <class Each> void eachPattern(const void*, const Each& each) { for (u32 i = 0; i < 256; ++i) each(i % 16, &open_project[i]); }
+template <class Each> void eachNamed(u32, const u32* block, const Each& each) { if (*block - 0x10000 < slot_count) each(*block - 0x10000); }
 #include "section.cpp"
 void ask(const char* what, u32 number) { std::printf("%s %#x\n", what, number); }
 u32 named(u32 pool, const char* id, const char* name = nullptr) {
@@ -1805,11 +1815,46 @@ int main(int argc, char**) {
     const char* const longest = "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1";
     ask("long", named(contract::Engines, longest, "A \"long\" name"));
     ask("long", named(contract::Engines, longest));
-    ask("full", named(contract::Engines, "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2"));
     for (u32 k = 3; k < 10; ++k)
         std::printf("%u %s, %s, %s\n", slots[k].off, slots[k].id, slots[k].name, mod_records[k].name);
     std::printf("left out %u\n", left_count);
     std::printf("rows %u\n", rows + 3);
+    // Project after project, each with as many machines that aren't here as it can name: the open one's and the ones of
+    // the one on its way keep their slots, and so do a player a track keeps and what a copied pattern names.
+    const u32 most[3] = {144, 32, 136};
+    static u32 given[256];
+    named(contract::Players, "remembered"), kept_type = named(contract::Players, "remembered");
+    clip_kind = argc > 1 ? 3 : 1;
+    clip[6] = named(contract::Engines, "copied"), clip[13] = named(contract::Players, "copied too");
+    u32 wrong = 0;
+    for (u32 project = 0; project < 9; ++project) {
+        u32 n = 0;
+        for (u32 pool = 0; pool < 3; ++pool)
+            for (u32 i = 0; i < most[pool] - (pool == contract::Players); ++i) {
+                char id[16];
+                std::snprintf(id, sizeof id, "m%u_%u_%u", project, pool, i);
+                const u32 number = named(pool, id);
+                wrong += number < 0x10000 || slots[number - 0x10000].pool != pool || std::strcmp(slots[number - 0x10000].id, id) != 0 ||
+                         std::strcmp(slots[number - 0x10000].name, id) != 0 || std::strcmp(mod_records[number - 0x10000].name, id) != 0;
+                for (u32 p = 0; p < 256; ++p) wrong += open_project[p] == number && opened;
+                if (n < 256) given[n++] = number;
+            }
+        missing_loaded = missing_asks;  // LoadEntries.hpp sdkLoaderProject
+        for (u32 i = 0; i < n; ++i) for (u32 j = 0; j < i; ++j) wrong += given[i] == given[j];
+        const auto still = [](u32 number, const char* id) { return !std::strcmp(slots[number - 0x10000].id, id); };
+        wrong += !still(kept_type, "remembered") + !still(clip[6], "copied") + !still(clip[13], "copied too");
+        if (project % 3 == 0) std::memcpy(open_project, given, sizeof open_project), opened = 1;  // the others don't open
+    }
+    std::printf("wrong %u of %u\n", wrong, slot_count);
+    // With each still in use, one more gets none, and nobody loses a slot. A project on its way uses those it named too.
+    static Slot before[sizeof slots / sizeof *slots];
+    all_kept = true;
+    std::memcpy(before, slots, sizeof slots);
+    ask("none free", named(contract::Players, "one more"));
+    all_kept = false, missing_loaded = 0;
+    ask("none free", named(contract::Players, "one more"));
+    for (u32 k = 0; k < slot_room; ++k) wrong += std::strcmp(before[k].id, slots[k].id) != 0;
+    std::printf("moved %u of %u\n", wrong, slot_count);
     audio_role = true;
     ask("audio", named(contract::Engines, "first"));
 }
@@ -1942,20 +1987,22 @@ class RuntimeMachines(unittest.TestCase):
         # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
         self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
 
-    def test_a_machine_that_is_not_here_gets_a_slot_until_the_restart(self):
-        run = self.program('slot names, missing', MISSING_HARNESS)
+    def test_a_machine_that_is_not_here_gets_a_slot_while_a_project_needs_it(self):
+        run = self.program('slot names, missing slots, missing', MISSING_HARNESS)
         self.assertEqual(run().splitlines(), [
             # Three slots of the start, then one for each ID and kind that is asked for, the same one every time.
             'first 0x10000', 'two 0x10002', 'gone 0x10003', 'gone 0x10003', 'gone as an effect 0x10004',
             # A number nobody lists: one from state.json or of old; the firmware's and stock's own; nobody's.
             'state.json 0x10005 karplus', 'fixed 0x10006 oldkit', 'taken 0', 'not known 0', "another session's 0",
-            'long 0x10009', 'long 0x10009', 'full 0',
+            'long 0x10009', 'long 0x10009',
             # Off is why when its file is here; the start's own reason when it left it out. The project's name is shown when
-            # a display takes it. A preset's record holds an ID whole or not at all.
+            # a display takes it. Stock's record holds an ID whole or a dash.
             '1 gone, Long Gone, gone', '1 gone, gone, gone', '1 karplus, karplus, karplus', '1 oldkit, oldkit, oldkit',
-            '22 here, here, here', '19 late, late, late', f'1 a-long.mod_id-{"x" * 48}1, a-long.mod_id-x, ',
+            '22 here, here, here', '19 late, late, late', f'1 a-long.mod_id-{"x" * 48}1, a-long.mod_id-x, -',
             'left out 0', 'rows 10',
-            'audio 0'])
+            # However many projects follow each other: never more slots than two can fill, and none that is needed is taken.
+            'wrong 0 of 630', 'none free 0', 'none free 0', 'moved 0 of 630', 'audio 0'])
+        self.assertIn('wrong 0', run('sound'))  # a copied sound
 
     def test_the_page_of_a_machine_that_is_not_here_is_painted_under_stocks_popups(self):
         # A part's page, a sampler's part on stock's page, one that is only off, one that isn't here; not a player's, a
@@ -1964,16 +2011,16 @@ class RuntimeMachines(unittest.TestCase):
 
     def test_as_many_mods_get_a_slot_as_there_is_memory_for(self):
         lines = self.program('missing slots, heap counts, slot room, plan slots', ROOM_HARNESS)().splitlines()
-        most = 'left 635 m365 17..m999 25 fits 1 counts 1'  # why the last one is off anyway stays its reason
+        most = 'left 646 m354 17..m999 25 fits 1 counts 1'  # why the last one is off anyway stays its reason
         self.assertEqual(lines, [
             # Without a mod nobody pays for the machines projects may name that aren't here.
             'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
-            'audio 600+0 left 0 fits 1 counts 1', 'gui 600+608 left 0 fits 1 counts 1',
+            'audio 600+0 left 0 fits 1 counts 1', 'gui 600+627 left 0 fits 1 counts 1',
             # Both processors keep the same ones when there isn't room for all.
-            f'audio 365+0 {most}', f'gui 365+608 {most}',
+            f'audio 354+0 {most}', f'gui 354+627 {most}',
             # Room for none, or a heap that refuses the block: each is left out.
             'audio 0+0 left 1000 m000 17..m999 25 fits 0 counts 1', 'gui 0+0 left 1000 m000 17..m999 25 fits 0 counts 1',
-            f'audio 365+0 {most}', 'gui 0+0 left 1000 m000 17..m999 25 fits 1 counts 1',
+            f'audio 354+0 {most}', 'gui 0+0 left 1000 m000 17..m999 25 fits 1 counts 1',
             'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
             # The first missing machine a project names brings their slots; what was left out and saved stays known.
             'asked 1 m000 small',

@@ -2320,7 +2320,7 @@ class RuntimeStartTests(unittest.TestCase):
                 settings = json.dumps({'schema': 'open-xy.settings', 'schema_version': 1, 'modules': {name: {'enabled': True} for name in enabled}})
                 return subprocess.run([str(program), settings, state, *audio], capture_output=True, text=True, timeout=10).stdout.strip()
             self.assertEqual(start([]), '1 slots=0 room=0 gone=0x10000 old=0x10001 oldsynth')
-            self.assertEqual(start(['on']), '1 slots=1 room=609 gone=0x10001 old=0x10002 oldsynth')
+            self.assertEqual(start(['on']), '1 slots=1 room=628 gone=0x10001 old=0x10002 oldsynth')
             self.assertEqual(start(['on'], 'audio'), '1 slots=1 room=1 gone=0 old=0')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):

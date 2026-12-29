@@ -43,7 +43,7 @@ u32 plan_cycles;
 
 struct Slot {
     char id[opxy::platform::kModIdBytes + 1], name[16];
-    u32 number, page, pool, off, reason;
+    u32 number, page, pool, off, reason, namedAt;
     const contract::Kind* kind;
     bool effect;
 };
@@ -85,6 +85,14 @@ struct Placed {};
 void prepareSlot(u32, Placed&, u32&) {}
 int startPage(u32) { return 1; }
 void missingTake();
+// No project is open and stock's clipboard is empty.
+#define OPXY_STOCK_AT(name, address) const u32 name = 0x##address
+const u32 kOpenProject = 0;
+u32 stockWord(u32) { return 0; }
+const void* atAddress(u32) { return nullptr; }
+template <class Each> void eachPattern(const void*, const Each&) {}
+template <class Each> void eachNamed(u32, const u32*, const Each&) {}
+bool playerKept(u32) { return false; }
 void addCompanion(const Slot&) {}
 void addPlayer(u32) {}
 struct { char name[32]; } mod_records[700];

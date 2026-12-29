@@ -267,7 +267,7 @@ const u32 kSlots = 512;
 struct Slot {
     const opxy::platform::ControlMachine* control;
     char id[opxy::platform::kModIdBytes + 1], name[16];
-    u32 number, page, pool, off, reason, playerRoom, playerExtra;
+    u32 number, page, pool, off, reason, playerRoom, playerExtra, namedAt;
     bool running, placed, playerKnown, effect;
     const MachineRecord* made;
     const opxy::platform::Player* player;  // the placed file's own
@@ -358,6 +358,13 @@ const u32 saved_count = 0;
 const contract::Held saved_numbers[1] = {};
 const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
 const u32 kTakenNumbers[3][8] = {};
+// No project here has enough of them to need another's slot.
+const u32 kOpenProject = 0;
+u32 stockWord(u32) { return 0; }
+const void* atAddress(u32) { return nullptr; }
+bool playerKept(u32) { return false; }
+template <class Each> void eachPattern(const void*, const Each&) {}
+template <class Each> void eachNamed(u32, const u32*, const Each&) {}
 #include "loader_missing.inc"
 namespace {
 // The slots of a loader base: <first> of no player, then one per player, off for `reason`.

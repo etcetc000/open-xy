@@ -316,6 +316,7 @@ u32 namedSlots(u32 at)
 void sdkLoaderProject(void* project)
 {
     u32 count = 0;
+    missing_loaded = missing_asks;
     for (u32 k = 0; k < slot_count; ++k) {
         slots[k].named = slots[k].ran = false;
     }

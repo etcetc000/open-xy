@@ -130,8 +130,8 @@ of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbe
 Stock calls a machine's callbacks without saying whose they are, so the loader writes
 each slot a few instructions of its own for each
 ([`LoadEntryPoints.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadEntryPoints.hpp)). There are as many slots as enabled
-modules, as far as [their tables have room](#heap-budgets), and on the GUI processor 608 more for
-[machines that aren't here](#numbers): as many as two projects, the open one and the next, can name.
+modules, as far as [their tables have room](#heap-budgets), and on the GUI processor 627 more for
+[machines that aren't here](#numbers): as many as two projects, the open one and the next, and stock's clipboard can name.
 Without an enabled module those are taken once a project names such a machine. Each processor allocates
 one block for its slot data and SDK tables, reported as `slots taken count= left-out= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
@@ -154,12 +154,13 @@ number means the same on both.
 - **The SDK's tables.** What the audio path asks of a number is an array index with a bound check, also for kits
   (`sdk_mod_marks`) and players (`slotNumbered`).
 - **A machine a project names that has no slot** is one that is off, was removed or was never installed here. It gets the
-  next slot on the GUI processor when the project opens, until the restart, and the same ID gets the same one
+  next slot on the GUI processor when the project opens, and the same ID gets the same one, until no project needs it
   ([`LoadMissing.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadMissing.hpp)). Its number is past the audio processor's slots, so silent
   there. Its page shows its name in the project, its ID, why it isn't here and its values. A save lists it again with
   the name and version the project had, and with its controls, its player's state and its step locks. The slot keeps that
-  name and version too, for a track that is pasted into another project or comes back with an undo. With no slot left
-  the track gets Prism, no effect or Arpeggio, and the screen says that saving drops mod data.
+  name and version too, for a track that is pasted into another project or comes back with an undo. The open project
+  and the one being opened always find room: a slot that neither names, nor a pattern or sound in stock's clipboard, is
+  given to another machine.
 - **A small number no machine of the base has**, in an `.xy` whose [companion](projects.md#companions) doesn't list it,
   means what `state.json` or the [fixed numbers](rules.md#identity) say.
 

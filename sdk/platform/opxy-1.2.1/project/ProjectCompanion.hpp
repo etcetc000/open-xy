@@ -35,8 +35,8 @@ extern "C" opxy::u32 sdk_companion_outcome __asm__("sdk_companion_outcome");
 // which answers 0, in a build without it. `pool` is 0 for an engine, 1 for an effect and 2 for a
 // player.
 /// This session's number for a mod from a file. One that isn't here (it is off, was removed or was
-/// never installed) gets one, the same until the restart: it is silent, and keeps what the project
-/// has for it.
+/// never installed) gets one, the same while a project needs it: it is silent, and keeps what the
+/// project has for it.
 /// @param pool What the number is.
 /// @param id The mod's ID, ended by a NUL.
 /// @param name What the project calls it, or null.
