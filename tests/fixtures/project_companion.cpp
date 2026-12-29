@@ -3,6 +3,7 @@
 // control machine keeps a few bytes.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <ProjectCompanion.cpp>
 #ifdef OPXY_MULTI_LFO
@@ -210,6 +211,15 @@ int main(int argc, char** argv) {
         if (!opxy::platform::multi_lfo::set(2, 1, copy) || !opxy::platform::multi_lfo::show(2, 1)) return 3;
     }
 #endif
+    if (const char* chain = std::getenv("CHAIN")) {  // send,position,effect number; ...
+        sdk_send_chain_live = 1;
+        for (unsigned s, at, effect; std::sscanf(chain, "%u,%u,%u", &s, &at, &effect) == 3;) {
+            auto& slot = sdk_send_chain.slots[s][at];
+            slot = {1, effect, {0, 1, 2, 3, 4, 5, -6, 0x7fffffff}};
+            chain = std::strchr(chain, ';');
+            if (!chain++) break;
+        }
+    }
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";

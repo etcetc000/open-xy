@@ -56,6 +56,9 @@ using opxy::platform::CompanionMachine;
 /// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
 
+opxy::platform::SendChain sdk_send_chain, sdk_send_chain_loaded;
+u32 sdk_send_chain_live = 0, sdk_send_chain_project = 0;
+
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
 /// @brief The control service's sections, or nothing: generated in startup.cpp.
@@ -493,6 +496,61 @@ void write_player_types(Writer& w) {
     w.put("\n      },\n      \"profile\": \"opxy-1.2.1\",\n      \"version\": 1\n    }");
 }
 
+/// @brief The machine this build registered under an effect number, or null for stock's own.
+/// @param number Effect number in this build.
+/// @return Its companion row.
+const CompanionMachine* effect_machine(u32 number) {
+    for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m)
+        if (m->effect && number && static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(m->number)) == number) return m;
+    return nullptr;
+}
+
+/// @brief Write open-xy.send-chain: each send's further effects, a machine by its ID and stock's by number; nothing
+///     without the extension that runs them, or when every position is empty. Below 1 KiB, within the budget's fixed
+///     bytes (locks_budget).
+/// @param w Live writer used by project companion serialization.
+void write_send_chain(Writer& w) {
+    using namespace opxy::platform;
+    if (!sdk_send_chain_live) return;
+    // A project just loaded that the extension has not taken yet keeps what it was loaded with.
+    const SendChain& chain = sdk_send_chain_project ? sdk_send_chain_loaded : sdk_send_chain;
+    u32 sends = 0;
+    for (u32 send = 0; send < kSendChainSends; ++send) {
+        u32 slots = 0;
+        for (u32 at = 0; at < kSendChainSlots; ++at) {
+            const SendChainSlot& slot = chain.slots[send][at];
+            if (!slot.used) continue;
+            if (!slots++) {
+                w.put(sends++ ? ",\n        \"" : ",\n    \"open-xy.send-chain\": {\n      \"sends\": {\n        \"");
+                w.number(14 + send);
+                w.put("\": {");
+            } else {
+                w.put(", ");
+            }
+            w.put("\"");
+            w.number(at + 2);
+            if (const CompanionMachine* m = effect_machine(slot.effect)) {
+                w.put("\": {\"machine\": \"");
+                w.put(m->id);
+                w.put("\"");
+            } else {
+                w.put("\": {\"stock\": ");
+                w.number(slot.effect);
+            }
+            w.put(", \"values\": {");
+            for (u32 i = 0; i < 8; ++i) {
+                w.put(i ? ", \"" : "\"");
+                w.number(i);
+                w.put("\": ");
+                w.number(slot.values[i] < 0 ? 0 : static_cast<u32>(slot.values[i]));
+            }
+            w.put("}}");
+        }
+        if (slots) w.put("}");
+    }
+    if (sends) w.put("\n      },\n      \"version\": 1\n    }");
+}
+
 // The envelope's opening, through "sections": {, with the project's binding.
 /// @brief Begin the companion container for the current project.
 /// @param w Live writer used by project companion serialization.
@@ -724,9 +782,10 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     }
     // What each player type number means here; it sorts between open-xy.parts and open-xy.players.
     write_player_types(w);
-    // open-xy.players sorts last: written to the file directly.
+    // open-xy.players, written to the file directly; only open-xy.send-chain sorts after it.
     w.flush();
     const u32 written = inline_players ? sdk_project_players_write(file) : 0;
+    write_send_chain(w);
     w.put(kEnvelopeClose);
     w.flush();
     file_close(file);
@@ -1633,6 +1692,96 @@ bool master_section(Parser& p, bool& valid) {
     return read;
 }
 
+/// Whether the companion holds a whole open-xy.send-chain of a version this firmware reads.
+bool chain_ok;
+
+/// @brief One position of open-xy.send-chain. An effect this build lacks leaves it empty.
+/// @param p Live parser used by project companion serialization.
+/// @param slot Position being staged.
+/// @param ok Whether the entry is valid, though its effect may be missing here.
+/// @return False only for malformed JSON.
+bool chain_slot(Parser& p, opxy::platform::SendChainSlot& slot, bool& ok) {
+    slot = {};
+    ok = p.peek() == '{';
+    if (!ok) return p.skip();
+    bool machine = false, stock_ok = false, values_ok = false;
+    u32 number = 0, here = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("stock")) return p.natural(number, stock_ok);
+        if (key.is("machine")) {
+            machine = false;
+            here = 0;
+            if (p.peek() != '"') return p.skip();
+            Text id;
+            if (!p.string(id)) return false;
+            machine = machine_name(id);
+            for (const CompanionMachine* m = sdk_companion_machines; machine && m->id; ++m)
+                if (m->effect && id.is(m->id)) here = value(m->number);
+            return true;
+        }
+        if (!key.is("values")) return p.skip();
+        for (i32& v : slot.values) v = 0;
+        values_ok = p.peek() == '{';
+        if (!values_ok) return p.skip();
+        return p.object([&](const Text& name) {
+            if (name.length != 1 || name.bytes[0] < '0' || name.bytes[0] > '7') return p.skip();
+            u32 v = 0;
+            bool whole = false;
+            if (!p.natural(v, whole)) return false;
+            values_ok = values_ok && whole && v <= 0x7fffffffu;
+            slot.values[name.bytes[0] - '0'] = static_cast<i32>(v);
+            return true;
+        });
+    });
+    ok = values_ok && machine != stock_ok;
+    // Stock's number for an effect, unless a machine holds it in this build.
+    slot.used = ok && (machine ? here != 0 : number < kEffectNumbers && !effect_machine(number));
+    slot.effect = machine ? here : number;
+    if (!slot.used) slot = {};
+    return read;
+}
+
+/// @brief Stage open-xy.send-chain (docs/projects.md). A newer version, or an invalid position, stages nothing.
+/// @param p Live parser used by project companion serialization.
+/// @param ok Whether it is an object with a positive integer version, as any section.
+/// @return False only for malformed JSON.
+bool chain_section(Parser& p, bool& ok) {
+    using namespace opxy::platform;
+    chain_ok = ok = false;
+    sdk_send_chain_loaded = {};
+    if (p.peek() != '{') return p.skip();
+    u32 version = 0;
+    bool version_ok = false, sends_ok = false;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (!key.is("sends")) return p.skip();
+        sdk_send_chain_loaded = {};
+        sends_ok = p.peek() == '{';
+        if (!sends_ok) return p.skip();
+        return p.object([&](const Text& send) {
+            const u32 s = send.is("14") ? 0 : send.is("15") ? 1 : kSendChainSends;
+            if (s == kSendChainSends || p.peek() != '{') {
+                sends_ok = false;
+                return p.skip();
+            }
+            return p.object([&](const Text& at) {
+                const u32 slot = at.is("2") ? 0 : at.is("3") ? 1 : kSendChainSlots;
+                if (slot == kSendChainSlots) {
+                    sends_ok = false;
+                    return p.skip();
+                }
+                bool whole = false;
+                if (!chain_slot(p, sdk_send_chain_loaded.slots[s][slot], whole)) return false;
+                sends_ok = sends_ok && whole;
+                return true;
+            });
+        });
+    });
+    ok = version_ok && version >= 1;
+    chain_ok = ok && version == 1 && sends_ok;
+    return read;
+}
+
 // open-xy.locks (docs/projects.md): false only for malformed JSON; `ok` says it is an
 // object with a positive integer version, as any section. Version 1's pool goes byte by
 // byte to the step locks service's staged pool; locks_ok says it was read whole. A newer
@@ -1811,6 +1960,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
     applies=false;master_applies=false;
+    chain_ok = false;
     locks_ok = false;
     players_ok = false;
     types_listed = types_apply = false;
@@ -1836,6 +1986,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         // Only the last sections object counts.
         applies = false;
         master_applies=false;
+        chain_ok = false;
 #ifdef OPXY_MULTI_LFO
         lfo_ok = false;
         lfo_version = 0;
@@ -1890,6 +2041,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
                 return true;
             }
 #endif
+            if (name.is("open-xy.send-chain")) {
+                if (!chain_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
             if(name.is("open-xy.master-filter")) {
                 if(!master_section(p,ok))return false;
                 if(!note_section(name,ok))valid=false;
@@ -2096,6 +2252,7 @@ bool apply_companion(void* project, const char* path) {
 #ifdef OPXY_MULTI_LFO
     lfo_applies = lfo_ok;
 #endif
+    if (chain_ok) sdk_send_chain_project = static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project));
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_saved);
     // Its players in its part: they load only from the part this companion names (its size and
     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
@@ -2168,6 +2325,7 @@ u32 sdk_project_load(void* project, const char* path) {
     // already asks for this selection's players, so they are built first.
     sdk_machine_tables();
     master_processor::clear_pending();
+    sdk_send_chain_project = 0;
     sdk_project_locks_begin();
     sdk_project_players_begin();
 #ifdef OPXY_MULTI_LFO

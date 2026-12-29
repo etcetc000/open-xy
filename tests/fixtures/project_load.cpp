@@ -174,6 +174,17 @@ int main(int argc, char** argv) {
     }
 #endif
 
+    if (std::getenv("CHAIN")) {
+        std::printf("chain:%d\n", sdk_send_chain_project == static_cast<opxy::u32>(reinterpret_cast<Address>(project)));
+        for (const auto& send : sdk_send_chain_loaded.slots)
+            for (const auto& slot : send) {
+                std::printf("%u,%u", slot.used, slot.effect);
+                for (const int v : slot.values) std::printf(",%d", v);
+                std::printf("\n");
+            }
+        std::free(allocation);
+        return 0;
+    }
     std::fprintf(stderr, "companion=%u\n", static_cast<unsigned>(sdk_companion_outcome));
     for (int i = 0; i < tracks; ++i) {
         if (specs[i][0] == 's') continue;
