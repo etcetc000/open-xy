@@ -640,6 +640,7 @@ void load_kept(const char* path) {
     sdk_control_stopping = hold_running;
     sdk_control_starting = give_held;
     now_current(!same(path, kWorkspace) ? path : stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes) ? opened : nullptr);
+    home[0] = 0;
     u32 length = 0, at = 0, to = 0;
     bool found = false;
     if (kept_files::companion_path(path)) {
@@ -654,6 +655,8 @@ void load_kept(const char* path) {
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
     const u32 copy = machines ? copy_of(r, at, to, path) : 0;
+    // An older version has the data of the project it is of: saved under another name it goes on as a copy of that one.
+    if (older_version(path)) now_current(home);
     // The machines that had not heard when the project was saved.
     u32 unheard_at = 0, unheard_to = 0;
     const bool unheard = machines && !copy && r.member(at, to, "copies", unheard_at, unheard_to);

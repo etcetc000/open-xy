@@ -1164,6 +1164,9 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(heard('new'), none)
             self.assertEqual(run('moved', 'as', TO=name('backups/moved')), '-1')
             self.assertEqual(base64.b64decode(section('backups/moved')['home']).decode(), name('moved'))
+            # A backup opened, then saved: as the project it is of, or under a name of its own as a copy.
+            self.assertEqual(run('backups/moved', 'as', TO=name('moved')), '-1')
+            self.assertEqual(run('backups/moved', 'as', TO=name('from a backup')), '1')
             # A machine that is off then hears it later.
             self.assertEqual(run('moved', 'as', OFF=1, TO=name('off')), '-1')
             self.assertNotEqual(heard('off'), none)
