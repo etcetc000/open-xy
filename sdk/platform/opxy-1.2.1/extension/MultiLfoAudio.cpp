@@ -5,7 +5,7 @@
 #include "../runtime/CodeCache.hpp"
 
 namespace opxy::platform::multi_lfo {
-/// Validated audio pool offered by L2 startup, consumed once before the first project.
+/// Validated audio pool offered by L2 startup, consumed once at boot.
 static l2_loader::data::Data* pendingPool;
 }
 // The loader publishes the address once in normal zero-initialized memory.
@@ -35,7 +35,7 @@ namespace opxy {
 namespace platform {
 namespace multi_lfo {
 /// Run only at startup. An absent or refused file leaves the whole pool for sends.
-/// Check the pool and publish its floor together, before any voice can own a row.
+/// Only new rows use the published floor. Existing rows keep their original storage.
 void filesReady()
 {
 #if defined(OPXY_MULTI_LFO_FAST) && defined(OPXY_L2_DATA)

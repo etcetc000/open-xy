@@ -948,8 +948,8 @@ stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 51
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
 With fast memory, the audio processor can reserve the first 24 KiB of the data pool for
-[Four LFOs](extensions.md#four-lfos-experimental) at boot. A loader base waits until it has
-finished registering files. An absent or refused file leaves the full pool for effects.
+[Four LFOs](extensions.md#four-lfos-experimental) at boot. A loader base waits for both processors
+to agree on the file. An absent or refused file leaves the full pool for effects.
 A built-in Four LFOs requests space at L2 startup. Both require a validated, unused data pool.
 If the pool is unavailable, busy, or disabled, the oscillator states stay in DDR for that boot.
 The reservation lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB

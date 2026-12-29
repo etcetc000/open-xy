@@ -352,9 +352,6 @@ void loadAll()
         }
         emit(putStart(put(0, "heap prepared=", heapUsed())));
     }
-#ifdef OPXY_MULTI_LFO
-    opxy::platform::multi_lfo::filesReady();
-#endif
     opxy::platform::barrier();
     prepared = true;
 }

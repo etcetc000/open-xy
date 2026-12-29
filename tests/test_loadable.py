@@ -158,6 +158,14 @@ class File(unittest.TestCase):
         self.assertIn('if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {', text)
         self.assertIn('kResting = 64, kLeaving = 65;', (loadable_source.FOLDER / 'LoadWanted.hpp').read_text(encoding='utf-8'))
 
+    def test_lfo_pool_waits_for_gui_verdict(self):
+        # The audio role may accept Four LFOs while the GUI cannot allocate its room.
+        loader = loadable_source.unit()
+        finish = 'multi_lfo::filesReady();'
+        self.assertEqual(loader.count(finish), 1)
+        compare = loader.split('void compare() {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(compare.index('giveBack(s);'), compare.index(finish))
+
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
         at, image = placed['at'], placed['image']
