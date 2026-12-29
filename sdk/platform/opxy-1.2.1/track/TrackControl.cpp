@@ -599,9 +599,11 @@ const ControlMachine* opxy::platform::control_machine(u32 engine) {
 namespace {
 /// Whether control_ready may keep what it finds: only inside sdk_gui_tick.
 bool ready_kept;
-/// The machines (by row, the first 32) found in place since the last control_ready_forget().
-u32 ready_rows;
-/// Each track's engine as last looked up, kept as ready_rows is.
+/// The machines found in place since the last control_ready_forget(), at most one for each track.
+const ControlMachine* ready_machines[control::all_tracks];
+/// How many.
+u32 ready_count;
+/// Each track's engine as last looked up, kept as ready_machines is.
 u32 seen_engines[control::tracks];
 /// Each track's pattern, likewise.
 u32 seen_blocks[control::all_tracks];
@@ -612,21 +614,21 @@ u32 blocks_seen;
 /// @brief Keeps control_ready's findings until the end of the scope.
 struct ReadyScope {
     /// @brief Start keeping findings, with none yet.
-    ReadyScope() { ready_kept = true; ready_rows = engines_seen = blocks_seen = 0; }
+    ReadyScope() { ready_kept = true; ready_count = engines_seen = blocks_seen = 0; }
     /// @brief Stop keeping them.
     ~ReadyScope() { ready_kept = false; }
 };
 }
 // The check compares the whole registered record, and the tick asks for the same few machines many times over.
 bool opxy::platform::control_ready(const ControlMachine& m) {
-    const u32 row = static_cast<u32>(&m - sdk_control_machines);
-    if (!ready_kept || row >= 32) return m.ready() == 1;
-    if (ready_rows >> row & 1) return true;
+    if (!ready_kept) return m.ready() == 1;
+    for (u32 i = 0; i < ready_count; ++i)
+        if (ready_machines[i] == &m) return true;
     if (m.ready() != 1) return false;
-    ready_rows |= 1u << row;
+    if (ready_count < control::all_tracks) ready_machines[ready_count++] = &m;
     return true;
 }
-void opxy::platform::control_ready_forget() { ready_rows = engines_seen = blocks_seen = 0; }
+void opxy::platform::control_ready_forget() { ready_count = engines_seen = blocks_seen = 0; }
 u32 opxy::platform::instrument_engine(u32 track) {
     if (!ready_kept || track >= control::tracks) return track_engine(track);
     if (!(engines_seen >> track & 1)) {
@@ -1321,15 +1323,23 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
 }
 
 // A machine that keeps data with projects is reset here, before control_load, and
-// on arrival only when no load has reset it since startup: its state is the
-// project's, through every pattern change. By table index (at most 31, the chooser's).
-/// A machine that keeps data with projects is reset here, before control_load, and on arrival only when no
-///     load has reset it since startup: its state is the project's, through every pattern change.
-u32 started_machines;
+// never on arrival: its state is the project's, through every pattern change. All that are there start together, at
+// the first load or arrival, and the loader starts each one that comes later (sdk_control_starting).
+/// Whether they have started.
+bool machines_started;
+/// Starts them, once.
+void start_machines() {
+    if (machines_started) return;
+    machines_started = true;
+    if (!sdk_control_starting) sdk_control_starting = opxy::platform::control_loaded;  // no project yet to get data from
+    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+        const ControlMachine& m = sdk_control_machines[i];
+        if (m.load && m.ready() == 1) m.reset(0);
+    }
+}
 void opxy::platform::control_loaded(const ControlMachine& machine) {
+    start_machines();
     if (machine.reset) machine.reset(0);
-    const u32 index = static_cast<u32>(&machine - sdk_control_machines);
-    if (index < 32) started_machines |= 1u << index;
 }
 
 void opxy::platform::control_stock_set(u32 track, u32 index, i32 value) {
@@ -1561,13 +1571,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             copy_all = true;
             loaded = false;
             timed[t] = false;
-            const u32 index = m ? static_cast<u32>(m - sdk_control_machines) : 32;
-            const bool started = m && m->load && index < 32 && (started_machines >> index & 1);
-            if (m && !started) {
-                m->reset(copy);
-                control_ready_forget();
-            }
-            if (m && m->load && index < 32) started_machines |= 1u << index;
+            if (m && m->load) start_machines();
+            else if (m) m->reset(copy);
+            if (m) control_ready_forget();
         }
 #ifdef OPXY_TAPE_HOST
         // Classify this key against the page the user saw at press time.

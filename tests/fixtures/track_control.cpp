@@ -349,6 +349,7 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 3;
+void (*sdk_control_starting)(const opxy::platform::ControlMachine&) = nullptr;
 // The mods' rows: 0x10000 and up, the last one a machine like 42.
 static opxy::platform::ControlMachine mod_rows[3000];
 const opxy::platform::ControlMachine* sdk_loader_control(opxy::u32 engine) {
@@ -877,6 +878,12 @@ int main() {
     require(runs == stray_runs + 1 && sdk_control_copies(11) == 1, "Aux machine stopped by its engine on track 2");
     // Its first arrival with no load since startup resets it, though it keeps data.
     require(resets == first_resets + 1, "Machine keeping data not reset on its first arrival without a load");
+    aux_engines[11] = 0;
+    tick(0, "Nothing to write");
+    aux_engines[11] = 42;
+    tick(0, "Nothing to write");
+    require(resets == first_resets + 1, "Machine keeping data reset on its second arrival without a load");
+    require(sdk_control_starting == opxy::platform::control_loaded, "A machine that comes before any project does not start new");
     engines[1] = 0;
     aux_engines[11] = 40;
     tick(0, "Nothing to write");
@@ -916,6 +923,7 @@ int main() {
     const u32 mod_runs = runs;
     tick(0, "Nothing to write");
     require(hosts[11] == &mod_rows[2999] && runs == mod_runs + 1, "The last mod's machine did not run");
+    require(resets == load_resets + 2, "A mod keeping data reset on arrival, losing its state");
     require(opxy::platform::control_engine(1) == 0, "A mod's aux machine ran on an instrument track");
     engines[1] = 0, aux_engines[11] = 40;
     sdk_control_machines = sdk_control_machines_rows, sdk_control_machine_count = 3;
