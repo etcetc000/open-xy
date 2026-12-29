@@ -10,6 +10,8 @@
   hold: extra LFOs, players' state, machines' own data.
 - A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
   it keeps outside the project.
+- On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
+  first. Before, there was no way to the other aux tracks from there.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.
@@ -21,6 +23,8 @@
   an older one refuses it by its interface version.
 - A synth can read the project's tempo and transport (`transport`, SDK 2).
 - List a machine file that plays on an Aux track with the Aux controllers, not the synths.
+- A sample machine on stock's page keeps its eight live values through a project load, as one with its own screen does.
+  Before, each load set them to the middle: Timestretch came back 6 dB quieter.
 - Publish TX Kit 1.1.0 and eleven Found Motive machines.
 - Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
 

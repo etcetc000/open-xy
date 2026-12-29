@@ -254,6 +254,7 @@ struct Overlay {
     /// select nothing and arrive in Input::keys (track_key_position + 0..7), Shift held or not. A second press of
     /// the same track key within a third of a second goes to stock instead, so a double press leaves the page;
     /// never one with Shift held (both presses arrive), nor one of a key keep_double_press names.
+    /// On an aux track's page the aux key then goes back to the last aux track whose page leaves them to stock.
     u32 own_track_keys;
     /// 0 on entry. With own_track_keys: bit i (0..7) keeps a double press of track key i + 1 with the page
     /// (both presses arrive in Input::keys), for a key whose function a quick second press repeats.

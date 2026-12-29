@@ -20,7 +20,7 @@ void ml::readAudioFront(u32, Settings& out) { out = front; }
 void ml::loadStock(u32, const Settings& s) { front = s; }
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (false)
 int main() {
-    int project;
+    int project = 0;
     ml::testView.project = &project;
     ml::testView.count[2] = 2;
     ml::PatternView seen;
@@ -63,7 +63,7 @@ int main() {
     CHECK(!blocks && !ml::saveBuffer(&project));
     read(sizeof bankBytes, 4, true);
     // Stock refuses the next project after it was read: the open one keeps its own.
-    int refused;
+    int refused = 0;
     const auto buffer = [&](const void* p) { unsigned char* b = ml::saveBuffer(p); const u32 n = b ? ml::save(b) : 0; ml::saveDone(); return n; };
     const auto readInto = [&](const void* p, u32 bytes, u32 version) {
         ml::loadBegin();
