@@ -34,7 +34,8 @@ Kept* kept;
 Kept* kept_before;
 /// The one being read.
 Kept* reading;
-/// A companion is being written from `kept`, and it was cleared meanwhile.
+/// A companion is being written from `kept`, and it was cleared meanwhile. Saves and loads are one
+/// task's, the file worker's, so only a clear can come between.
 bool writing, cleared;
 void drop(Kept*& k)
 {
@@ -612,6 +613,8 @@ bool show(u32 track, u32 lfo)
     return true;
 }
 
+volatile bool missedPattern, missedSound;
+
 /// Mirror a complete stock pattern copy or paste. A partial cross-family
 /// paste leaves the destination sound in place.
 /// @param track Source or destination track.
@@ -620,7 +623,8 @@ bool show(u32 track, u32 lfo)
 /// @return Whether stock may copy the corresponding pattern bytes.
 bool patternClipboard(u32 track, u32 pattern, bool paste)
 {
-    if (!paste) {
+    if (!paste || missedPattern) {
+        missedPattern = false;
         copiedCount = 0;
         clipboard = PatternRow{};
     }

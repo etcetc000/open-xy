@@ -71,7 +71,12 @@ static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
         if (track < tracks && within % 0x53f4 == 0) {
             const Turn turn(Turn::Short);
             if (!turn) {
-                return paste ? dst : __builtin_memcpy(dst, src, size);
+                if (paste) {
+                    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))("LFO busy", 1, 0, 0x3f000000u);
+                    return dst;
+                }
+                (sound ? missedSound : missedPattern) = true;
+                return __builtin_memcpy(dst, src, size);
             }
             if (sound) {
                 soundClipboard(track, within / 0x53f4, false);

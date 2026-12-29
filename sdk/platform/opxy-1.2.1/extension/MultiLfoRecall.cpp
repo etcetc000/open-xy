@@ -124,7 +124,7 @@ bool canRestore(const Snapshot& saved, const u32* masks)
 /// @param masks Affected patterns after stock has restored its scene assignments.
 void recall(const Snapshot& saved, const u32* masks)
 {
-    const Turn turn(Turn::Short);
+    const Turn turn(Turn::Always); // stock's part of the recall is done
     if (turn && checkpointRows(saved, masks, Action::Check)) {
         forgetDisplay();
         checkpointRows(saved, masks, Action::Apply);
@@ -195,6 +195,10 @@ void soundClipboard(u32 t, u32 index, bool paste)
 {
     if (t >= tracks || !synchronize()) {
         return;
+    }
+    if (missedSound) {
+        missedSound = false;
+        soundSource = tracks;
     }
     if (paste) {
         if (soundSource < tracks && (soundSource < instruments) == (t < instruments)) {

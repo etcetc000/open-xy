@@ -187,6 +187,9 @@ public:
 private:
     bool held;
 };
+// Stock copied a pattern or a sound whose LFOs could not be: a paste of it clears them, rather than
+// bringing an earlier copy's.
+extern volatile bool missedPattern, missedSound;
 // Four LFOs is on in a build with the capability built in, or from when an extension's file turns
 // it on until it is given back. Its memory is the GUI processor's alone.
 bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");

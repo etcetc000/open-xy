@@ -150,6 +150,20 @@ int main() {
     CHECK(ml::frameCount == before && ml::lateRefresh == 4);
     ml::endTurn();
     CHECK(!ml::lateRefresh && ml::frameCount == before + 1);
+    // A copy stock made while the LFOs could not follow: its paste brings none, not an earlier copy's.
+    ml::testView.current[2] = 0;
+    ml::tick();
+    ml::tick();
+    CHECK(ml::patternClipboard(2, 0, false) && ml::patternClipboard(2, 1, true) && ml::validOrder(ml::room->rows[2][1].data));
+    ml::missedPattern = true;
+    CHECK(ml::patternClipboard(2, 1, true) && !ml::validOrder(ml::room->rows[2][1].data) && !ml::missedPattern);
+    ml::soundClipboard(2, 0, false);
+    ml::missedSound = true;
+    ml::soundClipboard(3, 0, true);
+    CHECK(!ml::shown(3) && !ml::missedSound);
+    ml::soundClipboard(2, 0, false);
+    ml::soundClipboard(3, 0, true);
+    CHECK(ml::shown(3) == 2);
     // Given back, it is off again.
     ml::turnOff(&sent);
     CHECK(!ml::enabled() && !ml::save(bank));
