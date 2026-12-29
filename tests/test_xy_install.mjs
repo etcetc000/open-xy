@@ -397,7 +397,13 @@ test('its workspace is saved only when it would be lost, beside a project of tha
     [{workspace: {state: 'active', entry: 'opxy-121'}, more: parked}, [SAVED]],
     [{more: {[PROJECTS + SAVED + '.xy']: json('else')}}, [SAVED + ' 2']],
     [{more: {[PROJECTS + SAVED + '.xy']: json('song')}}, [SAVED]],
+    [{more: {'/fat32/projects/workspace.openxy': json('newer'), [PROJECTS + SAVED + '.xy']: json('song')}}, [SAVED + ' 2', SAVED]],
   ]) assert.deepEqual((await replace(withOlder(options), old)).projects, projects);
+});
+
+test('a workspace that is a project file is saved as one, and so is the older one beside it', async () => {
+  const opxy = withOlder({more: {'/fat32/projects/workspace.openxy': json('newer')}}); await replace(opxy, old);
+  assert.deepEqual(saved(opxy), [SAVED + ' 2.oxy', SAVED + ' 2.xy', SAVED + '.openxy']);
 });
 
 test('a copy cut short is finished under its own name, and both the open and the parked project are named', async () => {

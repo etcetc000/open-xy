@@ -222,7 +222,8 @@ export async function readOlder(client, connection, kit, entries, maybe = []) {
 
 // XY Forever deletes a firmware's workspace, the project open in it, with the firmware. Unless nothing would be lost, that
 // project is first saved among the others, and so is the one parked in its workspace; their names. They say the version
-// ("Open-XY 0.0.8"), without the number XY Forever adds to a name that is taken ("Open-XY 2").
+// ("Open-XY 0.0.8"), without the number XY Forever adds to a name that is taken ("Open-XY 2"). Beside a workspace.openxy
+// there can be a workspace.xy, which stock or an older Open-XY saved: another project.
 async function saveOpenProject(client, connection, {id, name: called, label, ...entry}) {
   label = /^(Old )?Open-XY( \d+)?$/.test(called) ? client.firmwareName({...entry, id, name: 'Open-XY'}) : label;
   const record = await readJson(client, connection, '/yaffs2/xy-forever/workspace-state.json') ?? {};
@@ -232,8 +233,9 @@ async function saveOpenProject(client, connection, {id, name: called, label, ...
     catch (error) { if (client.isXyfError(error, 'not_found')) return null; throw error; }
   };
   const saved = [];
-  for (const folder of [...(open ? ['/fat32/projects'] : []), '/fat32/xy-forever/workspaces/' + id]) {
-    const files = await list(folder) ?? [], project = files.find(file => file.name === 'workspace.xy');
+  const folders = [...(open ? ['/fat32/projects'] : []), '/fat32/xy-forever/workspaces/' + id];
+  for (const [folder, ending] of folders.flatMap(folder => ['.openxy', '.xy'].map(ending => [folder, ending]))) {
+    const files = await list(folder) ?? [], project = files.find(file => file.name === 'workspace' + ending);
     if (!project) continue;
     const user = await list(PROJECTS), there = user ?? [], hash = async (path, size) => client.hex(await connection.fileSha256(path, size));
     // The same as the file here of that name, by size and SHA-256.
@@ -241,13 +243,14 @@ async function saveOpenProject(client, connection, {id, name: called, label, ...
       const held = there.find(other => other.name === name);
       return held?.size === file.size && await hash(`${PROJECTS}/${name}`, held.size) === await hash(`${folder}/${file.name}`, file.size);
     };
-    const parts = ['.oxy', '@players.oxy', '.xy'].map(end => [end, files.find(file => file.name === 'workspace' + end)]).filter(([, file]) => file);
+    const endings = ending === '.xy' ? ['.oxy', '@players.oxy', '.xy'] : [ending];
+    const parts = endings.map(end => [end, files.find(file => file.name === 'workspace' + end)]).filter(([, file]) => file);
     for (let n = 1;; n++) {
       const name = `From ${label.replace(/[^\w .-]/g, '')}${n === 1 ? '' : ' ' + n}`;
-      if (await same(project, name + '.xy')) { saved.push(name); break; }
+      if (await same(project, name + ending)) { saved.push(name); break; }
       // Taken, unless by the parts of this project that a cut copy left (all but the project, which goes last).
       const taken = there.filter(file => file.name.startsWith(name + '.') || file.name.startsWith(name + '@'));
-      let ours = !taken.some(file => file.name === name + '.xy');
+      let ours = !taken.some(file => file.name === name + ending);
       for (const file of taken) ours &&= await (async () => { const part = parts.find(([end]) => name + end === file.name); return Boolean(part) && same(part[1], file.name); })();
       if (taken.length && !ours) continue;
       if (!user) await connection.makeDir(PROJECTS);
