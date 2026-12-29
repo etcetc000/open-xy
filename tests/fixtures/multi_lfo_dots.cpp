@@ -132,6 +132,24 @@ int main() {
         prior = level;
     }
     CHECK(prior == 164 && dots::liveLevel(controls[2], true, 0, 2048) == dots::pulse(0, 2048));
+    // A positive wave at reduced gain used to span only 30..41 on the
+    // 6-bit channel. The whole range should widen even with a fixed gain.
+    controls[2].words[1] = 24903 << 16;
+    const u32 low = dots::liveLevel(controls[2], true, 0, 2048) >> 2;
+    const u32 high = dots::liveLevel(controls[2], true, 4095, 2048) >> 2;
+    CHECK(low <= 23 && high >= 48);
+    const i32 gains[] = {-4096, -2048, 0, 2048, 4095};
+    for (i32 gain : gains) {
+        u32 previous = 72;
+        for (i32 w = -4095; w <= 4095; ++w) {
+            const i32 signedWave = gain < 0 ? -w : w;
+            const u32 level = dots::liveLevel(controls[2], true, signedWave, gain);
+            CHECK(level >= previous && level <= 255);
+            if (dots::pulse(signedWave, gain) > dots::intensity(controls[2], true))
+                CHECK(level == dots::pulse(signedWave, gain));
+            previous = level;
+        }
+    }
     // Random's destination gain may be zero throughout a short note.
     // Both the selected and background dots must still follow their own waves.
     kind = 2;
