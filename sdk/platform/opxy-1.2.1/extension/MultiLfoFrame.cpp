@@ -97,7 +97,7 @@ void writeRow(u32 t, u32 at, const Settings* row, bool front, bool replace)
 /// @return Whether every entry was valid. No partial row can be consumed.
 bool receiveFrame(const unsigned char* data, u32 bytes)
 {
-    if (!data || bytes < kHead || data[0] != 'L' || data[1] != 1 || data[2] >= tracks ||
+    if (!on || !data || bytes < kHead || data[0] != 'L' || data[1] != 1 || data[2] >= tracks ||
         data[3] > 1 || bytes != kHead + (copies + data[3]) * kUnit) {
         return false;
     }
@@ -137,7 +137,23 @@ bool receiveFrame(const unsigned char* data, u32 bytes)
 /// @param t Stock track receiving a new pattern.
 void refreshTrack(u32 t)
 {
-    if (t >= tracks || !synchronize()) {
+    if (!room || t >= tracks) {
+        return;
+    }
+    const Turn turn(Turn::Never);
+    if (turn) {
+        refreshNow(t);
+        return;
+    }
+    const InterruptsMasked masked; // as a step below
+    lateRefresh = lateRefresh | (1u << t);
+}
+
+/// The same, for a caller that has the state.
+/// @param t Stock track receiving a new pattern.
+void refreshNow(u32 t)
+{
+    if (!synchronize()) {
         return;
     }
     if (boundaries & (1u << t)) {
@@ -164,7 +180,26 @@ u32 soundSlot(u32 t, u32 number)
 /// @param position Stock ticks, 480 per step.
 void step(u32 t, u32 position)
 {
-    if (t >= tracks || (!automation.size() && !locked && !boundaries && view.count[t] <= 1)) {
+    if (!room || t >= tracks) {
+        return;
+    }
+    const Turn turn(Turn::Never);
+    if (turn) {
+        stepNow(t, position);
+        return;
+    }
+    // The task that has the state runs it as it gives the state back (endTurn).
+    const InterruptsMasked masked;
+    lateAt[t] = position;
+    late = late | (1u << t);
+}
+
+/// The same, for a caller that has the state.
+/// @param t Track at note start.
+/// @param position Stock ticks, 480 per step.
+void stepNow(u32 t, u32 position)
+{
+    if (!room || t >= tracks || (!room->automation.size() && !locked && !boundaries && view.count[t] <= 1)) {
         return;
     }
     if (!synchronize() || !view.count[t]) {
@@ -176,11 +211,11 @@ void step(u32 t, u32 position)
     // Scene locks stay in the sequence's original order. A linked sound can
     // have a different page selected and a different order of hidden copies.
     const bool linked = view.current[t] != scene;
-    const unsigned char* order = rows[t][scene].data;
+    const unsigned char* order = room->rows[t][scene].data;
     const bool saved = linked && validOrder(order);
     const u32 native = linked ? soundSlot(t, saved ? order[0] : 0) : copies;
     unsigned char* pattern = native < copies ? patternData(t, scene) : nullptr;
-    if (!automation.count(id) && !(locked & bit) && !pattern) {
+    if (!room->automation.count(id) && !(locked & bit) && !pattern) {
         if (boundaries & bit) {
             dispatchRow(t, false);
         }
@@ -214,18 +249,18 @@ void step(u32 t, u32 position)
                 locked |= bit;
             }
         }
-        u32 lo = automation.base[id];
-        u32 hi = automation.base[id + 1];
+        u32 lo = room->automation.base[id];
+        u32 hi = room->automation.base[id + 1];
         while (lo < hi) {
             const u32 mid = (lo + hi) >> 1;
-            if ((static_cast<u32>(automation.fields[mid].key) >> 5) < k) {
+            if ((static_cast<u32>(room->automation.fields[mid].key) >> 5) < k) {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
-        for (u32 i = lo; i < automation.base[id + 1]; ++i) {
-            const Field& entry = automation.fields[i];
+        for (u32 i = lo; i < room->automation.base[id + 1]; ++i) {
+            const Field& entry = room->automation.fields[i];
             if ((static_cast<u32>(entry.key) >> 5) != k) {
                 break;
             }

@@ -18,7 +18,7 @@ EXTENSIONS = frozenset(('extension', 'double_tap', 'live_input', 'usb_host', 'dr
                         'master_processor', 'master_filter', 'sample_studio'))
 TRACE = re.compile(r'^(\.+) (.+)$')
 DISPLAY = ('opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display',
-           'sdk_control_project_name')
+           'sdk_control_project_name', 'sdk_control_project_copied')
 
 
 def violation(message, strict):

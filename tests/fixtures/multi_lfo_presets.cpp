@@ -3,6 +3,7 @@
 #include <Stock.hpp>
 #include <cstring>
 #include <MultiLfoPresets.cpp>
+#include "multi_lfo_switch.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 namespace ml = opxy::platform::multi_lfo;

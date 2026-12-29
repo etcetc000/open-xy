@@ -36,12 +36,6 @@ struct Slots {
         bank[i / 24] &= ~(1u << (i % 24));
     }
 };
-/// Companion row for one pattern. An empty row has no valid permutation.
-struct PatternRow {
-    /// The same representation is used in memory and on disk.
-    unsigned char data[track_bytes];
-};
-
 /// Initial logical numbers assigned to the three background copies.
 constexpr unsigned char kHolders[copies] = {1, 2, 3};
 /// Retain the eight-edit budget and leave room for an atomic step release.
@@ -57,7 +51,6 @@ extern u32 switched;
 extern u32 locked;
 extern u32 linkedFront;
 extern Settings effective[tracks][copies];
-extern PatternRow rows[tracks][patterns];
 extern PatternView view;
 extern PatternRow sound;
 extern u32 soundSource;
@@ -76,6 +69,14 @@ void encodeRow(u32 t, unsigned char* out);
 void remember(u32 t);
 void restore(u32 t, const unsigned char* p);
 bool synchronize();
+void wipe();
+u32 encodeBank(unsigned char* out);
+void stepNow(u32 t, u32 position);
+void refreshNow(u32 t);
+extern bool on;
+extern volatile u32 lateRefresh;
+extern volatile u32 late;
+extern u32 lateAt[tracks];
 void dispatchRow(u32 t, bool withStock, const Settings* overrideFront = nullptr);
 } // namespace multi_lfo
 } // namespace platform

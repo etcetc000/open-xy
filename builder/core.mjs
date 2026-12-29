@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'cef4a674992cc46d77aa0f1b7328ef20bcbf2fb70356c34467de96c14b012415';
+export const PROFILE_SHA256 = '9988615227bf3b6e10d58a0b2b03478018e70e97679d0088999e4ea9b602a794';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1479,7 +1479,8 @@ export async function openKit(kit) {
           (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))) &&
         // What the lists show without its preview file (tooling/package_preview.py list_fields).
         (pkg.controls === undefined || Array.isArray(pkg.controls) && pkg.controls.every(c => typeof c === 'string')) &&
-        (pkg.icon === undefined || typeof pkg.icon === 'string'),
+        (pkg.icon === undefined || typeof pkg.icon === 'string') &&
+        (pkg.features === undefined || pkg.kind === 'synth' && Array.isArray(pkg.features) && pkg.features.length === 1 && pkg.features[0] === 'auxTrack'),
         'Invalid loadable package entry: ' + (pkg?.id ?? 'unknown'));
       checkStockId(kit.profile, pkg.id, pkg.name ?? pkg.id);
       packageIds.add(pkg.id);
@@ -2447,6 +2448,7 @@ export function packageMachine(pkg) {
     id: pkg.id,
     name: pkg.title ?? pkg.name ?? pkg.id,
     kind: pkg.kind,
+    ...(pkg.features ? {features: [...pkg.features]} : {}),  // an aux track machine's role (browseKind)
     description: pkg.description ?? '',
     origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
@@ -2485,7 +2487,7 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
   'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio', 'romFloat', 'controlInteraction',
-  'deviceIdentity', 'tape'];
+  'deviceIdentity', 'tape', 'multi_lfo'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages. Packaged extensions are none
 // (loadableExtensions).
