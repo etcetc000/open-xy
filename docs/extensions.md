@@ -423,11 +423,11 @@ skip its second LFO pass when the first pass applied modulation and no
 enabled LFO needs the audio buffer. With per-note copies active, the
 renderer reads the selected LFO's live destination on each note so that
 step locks can change its routing without a page edit.
-Built into a firmware with the CPU extension, rather than loaded from its file,
-the 96 parameter restores use 576 bytes
-of L1 data SRAM. The extra LFO states use [24 KiB of L2](cpu-capabilities.md#l2_data)
-when the build includes the L2 data allocator and the audio processor validates
-the pool at boot. Wide L2 alone keeps the extra states in DDR.
+The same Four LFOs file works with or without the CPU extension. With CPU,
+the 96 parameter restores use 576 bytes of L1 data SRAM. The audio processor
+can also reserve [24 KiB of L2](cpu-capabilities.md#l2_data) for the extra
+oscillator states. Without CPU both use ordinary RAM. These rules also apply
+to builds with Four LFOs compiled in.
 B3 IDs 223–253 carry the copies and swaps (a tape machine has 161–222). Other messages continue to the
 device identity, master bus or stock receiver as applicable. The SDK retries
 previously used slots in case the queue dropped a change. Each retry spans

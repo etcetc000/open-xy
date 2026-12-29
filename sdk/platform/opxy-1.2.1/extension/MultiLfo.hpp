@@ -202,6 +202,8 @@ extern volatile bool missedPattern;
 extern volatile bool missedSound;
 // Four LFOs is on in a build with the capability built in, or from when an extension's file turns
 // it on until it is given back. Its memory is the GUI processor's alone.
+/// Finish audio memory selection once at boot after all file registrations and rollbacks.
+void filesReady() __asm__("sdk_multi_lfo_files_ready");
 bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");
 void turnOff(const void* owner) __asm__("sdk_multi_lfo_turn_off");
 /// A block of stock's heap that a loader base keeps, or null (loadable/LoadHeap.hpp).

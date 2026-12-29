@@ -2,6 +2,12 @@
 #include "MultiLfoAudio.hpp"
 #if defined(OPXY_MULTI_LFO_FAST) && defined(OPXY_L2_DATA)
 #include "../runtime/L2Data.hpp"
+#include "../runtime/CodeCache.hpp"
+
+namespace opxy::platform::multi_lfo {
+/// Validated audio pool offered by L2 startup, consumed once before the first project.
+static l2_loader::data::Data* pendingPool;
+}
 // The loader publishes the address once in normal zero-initialized memory.
 // No LFO-specific SRAM read or write is needed at startup.
 extern "C" {
@@ -10,8 +16,10 @@ void sdkLfoReserve(opxy::platform::l2_loader::data::Data*) __asm__("sdk_lfo_rese
 /// A browser selection without Multi LFO resolves this call to its no-op.
 void sdkLfoReserve(opxy::platform::l2_loader::data::Data* pool)
 {
-    if (opxy::platform::l2_loader::data::reserve_lfo(*pool)) {
-        sdk_multi_lfo_l2_base = opxy::platform::l2_loader::data::kFloor;
+    using namespace opxy::platform::multi_lfo;
+    pendingPool = pool;
+    if (enabled()) { // Built in. File registration comes later on a loader base.
+        filesReady();
     }
 }
 }
@@ -26,6 +34,20 @@ void sdkLfoReserve(void*)
 namespace opxy {
 namespace platform {
 namespace multi_lfo {
+/// Run only at startup. An absent or refused file leaves the whole pool for sends.
+/// Check the pool and publish its floor together, before any voice can own a row.
+void filesReady()
+{
+#if defined(OPXY_MULTI_LFO_FAST) && defined(OPXY_L2_DATA)
+    const InterruptsMasked masked;
+    auto* const pool = pendingPool;
+    pendingPool = nullptr;
+    if (pool && enabled() && l2_loader::data::reserve_lfo(*pool)) {
+        sdk_multi_lfo_l2_base = l2_loader::data::kFloor;
+    }
+#endif
+}
+
 namespace {
 // Each stock LFO state (a voice's at +0x98, or a track's) has a state per
 // copy, made from stock's own state the first time a copy runs there, so
@@ -107,14 +129,15 @@ const u32 kDepth = 96;
 static_assert(instruments == 8 && TrackAfter < 4 && sizeof(unsigned short) == 2,
               "restore tag layout");
 #ifdef OPXY_MULTI_LFO_FAST
-// Free bank B intervals before fast_memory's buses and after the engine state.
+// The CPU memory map bounds both ranges beside the stock data moves.
+static_assert(kDepth == OPXY_LFO_DEPTH && sizeof(i32) == 4, "L1 parameter restore layout");
 inline i32& originalAt(u32 n)
 {
-    return at<i32>(0x119059a8)[n];
+    return at<i32>(OPXY_LFO_ORIGINALS)[n];
 }
 inline unsigned short& tagAt(u32 n)
 {
-    return at<unsigned short>(0x11907ec0)[n];
+    return at<unsigned short>(OPXY_LFO_TAGS)[n];
 }
 #else
 /// Original parameter values when fast memory is disabled.
