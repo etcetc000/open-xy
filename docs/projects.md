@@ -17,11 +17,30 @@ in the project list and in file transfer. Stock's firmware and older Open-XY
 don't show them and don't change them, except that their autosave deletes the
 oldest file in `/autosave`, whatever it is.
 
-Projects with stock's ending, `.xy`, are in the list too. Saving one makes an
-`.openxy` file beside it, with another number in its name if that one is taken,
-and the `.xy` stays as it was. Duplicating one that isn't open copies its files
-as they are, and the copy opens from those. `workspace.xy` opens only while there
-is no `workspace.openxy`.
+Projects with stock's ending, `.xy`, are in the list too, and only a save changes
+that. It writes the `.openxy` file, with a number behind its name if that one is
+taken. Once that file is whole and in place, it moves everything of the old project
+to `/projects/backups/`: `song.xy`, its [companion](#companions) `song.oxy`,
+`song@players.oxy` (unless there is a project "song@players", whose companion that
+is) and its history `backups/song.xy/`. "backups" is a group in the project list of
+every version, stock's too, so the song can be opened there as it was. If something
+there has the name, all of its files get " 1", " 2" and so on. When a move fails,
+the rest stays where it is.
+
+After that, or a power cut between two moves, some of the files have moved and the others
+haven't. After one in the middle of a move, that file is in both places, and both are
+the same data on the card: deleting one damages the other. The firmware deletes
+neither. If the song itself had moved, the next save goes on with `song.openxy`.
+Otherwise it makes "song 1", as for any `.xy` whose name is taken.
+
+A folder can have `song.xy` and `song.openxy`, for example after stock has saved the
+song it had open once more. The list then shows the first as "song.xy".
+
+What is opened from "backups" and then saved becomes a new project in
+`/projects/user/`, as stock does it for autosaves and factory projects. Its file in
+"backups" stays. Duplicating an `.xy` that isn't open copies its files as they are,
+and the copy opens from those. `workspace.xy` opens only while there is no `workspace.openxy`, and stays where it
+is, for stock.
 
 Which project is open is in `op1.json` as `openxy_project_path`, so stock's own
 entry stays right for stock. When a start finds it empty, it takes over stock's,
@@ -92,7 +111,8 @@ copy, so that two copies of one save differ even when the second gets the name t
 the first had. Files copied on a computer keep the number: two copies of one save
 that had the same name, one after the other, can't be told apart. Both are there only when a machine keeps something. A
 project opened under another path is a copy while the one at `home` still has its
-file, and was renamed or moved otherwise. `.xy` and `.openxy` with the same name
+file, and was renamed or moved otherwise. The device's "rename" saves the project
+first, with its new path as `home`. `.xy` and `.openxy` with the same name
 are one project here. The open project saved under a name of its own is a copy as
 well, unless the one it was is gone. Each machine hears of a copy with its data
 ([project_copied](machines/track-control.md)). `copies` lists, by machine ID, the
@@ -263,7 +283,8 @@ A companion that isn't valid JSON, is larger than 144 KiB, or has an invalid
 section is ignored whole, and the project opens with its numbers as saved. For an
 earlier version in a project's history, `backups/song.xy/0003.xy`, the firmware
 also looks at the companion beside the project itself: after stock has saved over
-`song.xy`, that is where the mods of the version before still are.
+`song.xy`, that is where the mods of the version before still are. The same holds for
+a song in "backups", whose history is in `backups/backups/song.xy/`.
 
 - **`open-xy.machines`**: the numbers of engines and effects by machine ID, for one
   firmware `profile`. A section for another profile is ignored. A machine this

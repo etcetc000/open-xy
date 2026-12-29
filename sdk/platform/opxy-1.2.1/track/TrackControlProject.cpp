@@ -18,6 +18,7 @@
 // firmware) is held here, and every save of that project writes it.
 #include "../project/ProjectJson.hpp"
 #include "../project/ProjectMods.hpp"
+#include "../project/ProjectNames.hpp"
 #include "../project/ProjectPart.hpp"
 #include "../project/ProjectPaths.hpp"
 #include "../project/StockString.hpp"
@@ -432,7 +433,9 @@ void find_home(const char* path) {
     }
     home = project_at(automatic ? project_file::kWorkspace : path);
     if (automatic) return;
-    if (is_copy_of(home, current)) copied_open(home.text());
+    const bool copy = is_copy_of(home, current);
+    if (*project_file::renamedTo.text()) home = project_file::renamedTo;
+    if (copy) copied_open(home.text());
     current = home;
 }
 /// @brief Whether a machine keeps anything with the project.

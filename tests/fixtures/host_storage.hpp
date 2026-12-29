@@ -1,7 +1,8 @@
 // The card's own folder for host tests: a path under /fat32/ is in `fat32` beside the first project a fixture
 // opens, or in host_storage::root when the fixture sets it. Of the calls that change the card, counted from 1, one can
 // fail (host_storage::fail_at), lose half of its data and say that all is well (host_storage::lose_at), or be where the power goes (host_storage::cut_at: the run ends with exit code 9, a write
-// half done, a rename before or, with host_storage::halfway, after the file it replaces is gone, as a rename that fails).
+// half done, a rename before or, with host_storage::halfway, in its middle: the file it replaces is gone, or, when
+// there is none, what it renames has both names. A rename that fails also loses the file it replaces then).
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +16,9 @@
 #include <direct.h>
 #include <io.h>
 #define ftruncate _chsize
+#define strcasecmp _stricmp
 #else
+#include <strings.h>
 #include <unistd.h>
 #endif
 namespace host_storage {
@@ -108,9 +111,11 @@ inline int remove(const std::string& path) {
 }
 // Stock's rename replaces the target.
 inline int rename(const char* from, const char* to) {
-    if (halfway && (cuts() || calls + 1 == fail_at)) remove(real(to));
+    const bool cut = halfway && cuts();
+    if ((cut || (halfway && calls + 1 == fail_at)) && remove(real(to)) && cut)
+        std::filesystem::copy(real(from), real(to), std::filesystem::copy_options::recursive | std::filesystem::copy_options::create_hard_links);
     if (fails()) return -1;
-    if (exists(from) && exists(to)) remove(real(to));
+    if (exists(from) && exists(to) && strcasecmp(from, to)) remove(real(to));
 #ifdef _WIN32
     if (FILE* there = std::fopen(real(from).c_str(), "rb")) { std::fclose(there); std::remove(real(to).c_str()); }
 #endif

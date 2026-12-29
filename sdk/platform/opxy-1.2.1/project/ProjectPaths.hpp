@@ -20,6 +20,9 @@ constexpr char kWorkspace[] = "/fat32/projects/workspace.openxy";
 constexpr char kStockWorkspace[] = "/fat32/projects/workspace.xy";
 /// The user's own projects.
 constexpr char kUserFolder[] = "/fat32/projects/user/";
+/// Projects with stock's ending that have been saved as ours, an ordinary group in every version's
+/// list.
+constexpr char kBackups[] = "/fat32/projects/backups/";
 
 /// Whether the card has something at a path, readable or not.
 /// @param path The path.
@@ -35,7 +38,7 @@ inline i32 sizeOf(const char* path)
 {
     return stock<i32(const char*)>(OPXY_STOCK(8c0409d4))(path);
 }
-/// Rename a file, in place of any that has the new name.
+/// Rename a file or a folder, in place of a file or an empty folder that has the new name.
 /// @param from Its path.
 /// @param to Its new path.
 /// @return Whether it went well.
@@ -48,6 +51,12 @@ inline bool renameFile(const char* from, const char* to)
 inline void removeFile(const char* path)
 {
     stock<i32(const char*)>(OPXY_STOCK(8c0bd666))(path);
+}
+/// Make a folder, unless it is there.
+/// @param path Its path.
+inline void makeFolder(const char* path)
+{
+    stock<i32(const char*, u32)>(OPXY_STOCK(8c0bd5bc))(path, 0777);
 }
 /// Open a file.
 /// @param path Its path.
@@ -82,6 +91,16 @@ bool startsWith(const char* text, const char* start);
 /// @param ending The other.
 /// @return True when it does.
 bool endsWith(const char* text, const char* ending);
+/// Whether a path begins with another as the card compares names: "Song" and "song" are one file.
+/// Only letters without accents are compared so.
+/// @param path The path.
+/// @param start The other.
+/// @return True when it does.
+bool isWithin(const char* path, const char* start);
+/// The part of a path behind the last slash.
+/// @param path The path.
+/// @return Where it starts.
+const char* nameOf(const char* path);
 
 /// A path built in place.
 class Path {

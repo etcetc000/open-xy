@@ -7,6 +7,7 @@
 // stays: only a save writes the new one.
 #include "ProjectNames.hpp"
 
+#include "ProjectBackup.hpp"
 #include "ProjectJson.hpp"
 #include "ProjectZipReader.hpp"
 #include "StockString.hpp"
@@ -16,6 +17,7 @@ using opxy::u32;
 
 namespace opxy::platform::project_file {
 bool workspaceBlocked;
+Path renamedTo;
 
 namespace {
 /// The history copy that the running save has made, or nothing.
@@ -129,6 +131,14 @@ Path onCard(const char* path)
     const Path stocks = withEnding(path, kEnding, kStockEnding);
     return !isThere(path) && isThere(stocks.text()) ? stocks : Path(path);
 }
+/// Whether a path is a project of stock's or of Open-XY up to 0.9 that a save moves to "backups".
+/// @param path The path.
+/// @return False for one that is there already, a factory project, an autosave and the workspace.
+bool isOld(const char* path)
+{
+    return startsWith(path, "/fat32/projects/") && endsWith(path, kStockEnding) &&
+           !isWithin(path, kBackups) && !same(path, kStockWorkspace);
+}
 /// Say which project is open.
 /// @param path Its path.
 void setOpenPath(const Path& path)
@@ -138,26 +148,71 @@ void setOpenPath(const Path& path)
     setOpenProject(text);
     text.free();
 }
-/// A project that stock saved gets our ending before it is saved: its own file stays as it is.
-/// Not inline, so that its paths are off the file thread's stack when the save comes.
-[[gnu::noinline]] void nameOpenProject()
+/// Give the open project the name it will be saved under. One from "backups" becomes a new one of
+/// the user's, as stock does it for an autosave. An old one gets our ending. Not inline, so that
+/// its paths are off the file thread's stack when the save comes.
+/// When the power went after the move to "backups", its old path can still be the open one: then it
+/// goes on as the new file.
+/// @param path Its path.
+[[gnu::noinline]] void nameOpenProject(const char* path)
+{
+    if (isWithin(path, kBackups)) {
+        StockString name = {};
+        stock<void(StockString*)>(OPXY_STOCK(8d4e19d8))(&name);
+        StockString to = {};
+        stock<void(StockString*, const StockString*)>(OPXY_STOCK(8d573acc))(&to, &name);
+        setOpenProject(to);
+        to.free();
+        name.free();
+    } else if (isOld(path)) {
+        Path to(path);
+        to.dropEnding(kStockEnding);
+        if (isThere(path) && isThere(to, kEnding)) {
+            to = freeName(to, taken);
+        }
+        to.put(kEnding);
+        if (to.whole()) {
+            setOpenPath(to);
+        }
+    }
+}
+/// Find the path that "rename" gives the open project: the typed name in its folder. Stock looked
+/// for the name before the project got the path it is saved under, which may be in another folder.
+/// @param name The name.
+[[gnu::noinline]] void findNewName(const char* name)
 {
     StockString open = openProject();
-    const Path path = onCard(open.chars());
+    const Path from(open.chars());
     open.free();
-    // A factory project or an autosave gets a new name from stock.
-    if (!startsWith(path.text(), "/fat32/projects/") || !endsWith(path.text(), kStockEnding)) {
-        return;
-    }
-    Path to = path;
-    to.dropEnding(kStockEnding);
-    if (isThere(to, kEnding)) {
+    Path to = from;
+    to.drop(lengthOf(nameOf(from.text())));
+    to.put(name);
+    Path own = from;
+    own.dropEnding(kEnding);
+    // "Song" for "song": the card finds the project itself under the new name.
+    if (lengthOf(own.text()) != lengthOf(to.text()) || !isWithin(own.text(), to.text())) {
         to = freeName(to, taken);
     }
     to.put(kEnding);
     if (to.whole()) {
-        setOpenPath(to);
+        renamedTo = to;
     }
+}
+/// Give the open project, which has just been saved, that name.
+[[gnu::noinline]] void renameOpenProject()
+{
+    StockString open = openProject();
+    const Path from(open.chars());
+    open.free();
+    if (*renamedTo.text() && renameFile(from.text(), renamedTo.text())) {
+        renameFile(historyOf(from.text()).text(), historyOf(renamedTo.text()).text());
+        setOpenPath(renamedTo);
+    }
+}
+/// The project list reads the card again when it is next shown.
+void refreshList()
+{
+    stock<void()>(OPXY_STOCK(8d56e2a0))();
 }
 /// Stock's result of the last named save.
 /// @return Whether it went well.
@@ -237,8 +292,8 @@ using opxy::platform::stock;
 using opxy::platform::StockString;
 
 extern "C" {
-/// Stock adds `.xy` to a name (8c041b1c): in "save as", "rename", the check of a typed name and the
-/// first free name.
+/// Stock adds `.xy` to a name (8c041b1c): in "save as", the check of a typed name and the first
+/// free name.
 /// @param out The new string.
 /// @param name The name.
 /// @param ending Stock's ending, not used.
@@ -268,6 +323,14 @@ unsigned char* sdkProjectNext(void* folder) __asm__("sdk_project_next");
 /// @param text `.xy`.
 /// @return 1 when the file is a project.
 u32 sdkProjectListed(const StockString* ending, const char* text) __asm__("sdk_project_listed");
+/// Stock takes the ending off a file's name (8c04162e), for its row in the project list.
+/// @param out The row's text.
+/// @param name The file's name. In stock's caller the next string is its path.
+/// @param from 0.
+/// @param count The characters without the ending.
+/// @return What stock's returns.
+void* sdkProjectRow(StockString* out, const StockString* name, u32 from,
+                    u32 count) __asm__("sdk_project_row");
 /// Stock deletes the oldest version in a history (8c0409c4), by a name it makes of the number.
 /// @param path It.
 /// @return 0.
@@ -290,9 +353,14 @@ u32 sdkProjectDuplicate(const char* from, const char* to,
 /// runs on the main thread afterwards.
 void sdkProjectQueue(void* name, u32 argument, void (*job)(void*),
                      void (*done)()) __asm__("sdk_project_queue");
-/// Stock saves the open project (8d574804): in that job, and as a part of "rename" and "save as".
+/// Stock saves the open project (8d574804): in that job, and as a part of "save as".
 /// @param job Stock's argument.
 void sdkProjectSaveOpen(void* job) __asm__("sdk_project_save_open");
+/// Stock's job for "rename" (8d572878), which this takes the place of: save the open project, and
+/// give its file and its history the typed name. Stock's own deletes a project that has the new
+/// name.
+/// @param job Stock's argument.
+void sdkProjectRenameOpen(void* job) __asm__("sdk_project_rename_open");
 /// Stock shows that "save" is done (8d54a224).
 void sdkProjectTick() __asm__("sdk_project_tick");
 }
@@ -348,6 +416,16 @@ u32 sdkProjectListed(const StockString* ending, const char* /*text*/)
     return file::same(its, file::kEnding) || file::same(its, file::kStockEnding) ? 1 : 0;
 }
 
+void* sdkProjectRow(StockString* out, const StockString* name, u32 from, u32 count)
+{
+    file::Path path(name[1].chars());
+    if (path.dropEnding(file::kStockEnding) && file::isThere(path, file::kEnding)) {
+        count = name->length;
+    }
+    return stock<void*(StockString*, const StockString*, u32, u32)>(OPXY_STOCK(8c04162e))(
+        out, name, from, count);
+}
+
 i32 sdkProjectForget(const char* path)
 {
     file::removeFile(path);
@@ -378,11 +456,15 @@ u32 sdkProjectDuplicate(const char* from, const char* to, u32 stay)
         return 0;
     }
     // Stock's project stays one, with what Open-XY up to 0.9 kept beside it.
-    static constexpr const char* kFiles[] = {".oxy", "@players.oxy", file::kStockEnding};
+    static constexpr const char* kFiles[] = {file::kCompanionEnding, file::kPlayersEnding,
+                                             file::kStockEnding};
+    file::Path song(from);
+    song.dropEnding(file::kStockEnding);
+    const bool players = file::hasPlayersFile(song);
     for (const char* const ending : kFiles) {
-        const file::Path source = file::withEnding(from, file::kStockEnding, ending);
+        const file::Path source(song.text(), ending);
         const file::Path copy = file::withEnding(to, file::kEnding, ending);
-        if (!file::isThere(source.text())) {
+        if (!file::isThere(source.text()) || (ending == file::kPlayersEnding && !players)) {
             continue;
         }
         if (!file::copyFile(source.text(), copy.text(), stay) ||
@@ -403,18 +485,49 @@ void sdkProjectQueue(void* name, u32 argument, void (* /*job*/)(void*), void (*d
         name, argument, sdkProjectSaveOpen, done);
 }
 
-void sdkProjectSaveOpen(void* job)
+namespace {
+/// Save the open project under the name it is to have.
+/// @param job Stock's argument.
+/// @param name The name that "rename" gives it afterwards, or null.
+void saveOpen(void* job, const char* name)
 {
     file::copied = {};
-    file::nameOpenProject();
+    file::renamedTo = {};
+    StockString was = opxy::platform::openProject();
+    const file::Path old = file::onCard(was.chars());
+    file::nameOpenProject(old.text());
+    if (name) {
+        file::findNewName(name);
+    }
     stock<void(void*)>(OPXY_STOCK(8d574804))(job);
+    if (!file::savedWell()) {
+        if (*file::copied.text()) {
+            file::removeFile(file::copied.text());
+        }
+        opxy::platform::setOpenProject(was);
+        file::notify(file::kNotSaved);
+    } else if (file::isOld(old.text()) && file::isThere(old.text())) {
+        file::moveToBackups(old.text());
+        file::refreshList();
+    }
+    was.free();
+}
+} // namespace
+
+void sdkProjectSaveOpen(void* job)
+{
+    saveOpen(job, nullptr);
+}
+
+void sdkProjectRenameOpen(void* job)
+{
+    // NOLINTNEXTLINE(performance-no-int-to-ptr) What was typed is in a string of stock's.
+    saveOpen(job, opxy::platform::at<const StockString>(OPXY_STOCK(84ebaae4))->chars());
     if (file::savedWell()) {
-        return;
+        file::renameOpenProject();
     }
-    if (*file::copied.text()) {
-        file::removeFile(file::copied.text());
-    }
-    file::notify(file::kNotSaved);
+    file::renamedTo = {};
+    file::refreshList();
 }
 
 void sdkProjectTick()

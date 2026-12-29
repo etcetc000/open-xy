@@ -6,11 +6,12 @@ import re
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from project_fixture import LEFT_OUT, as_pair, opened, stored
 from test_projects import host_writer
-from tooling import project_file
+from tooling import project_file, projects
 from tooling.pipeline import config
 
 SONG = '/fat32/projects/a/song.openxy'
@@ -22,6 +23,7 @@ NOT_SAVED = 'popup:not saved:0'
 CANT_OPEN = 'popup:can\'t open project:0'
 TOO_NEW = 'popup:needs newer Open-XY:0'
 POWER_CUT = 9
+BACKUPS = '/fat32/projects/backups/'
 
 
 class Card(unittest.TestCase):
@@ -43,6 +45,12 @@ class Card(unittest.TestCase):
         self.card = Path(card.name)
         for name in ('projects/a', 'projects/user', 'autosave'):
             (self.card / 'fat32' / name).mkdir(parents=True)
+
+    def fill(self, files):
+        self.insert_card()
+        for name, data in files.items():
+            self.path(name).parent.mkdir(parents=True, exist_ok=True)
+            self.path(name).write_bytes(data)
 
     def path(self, name):
         return self.card / name[1:]
@@ -122,22 +130,6 @@ class Saving(Card):
                         self.assertIn(now, [[f'{old} number 41'], ['new number 41']])
                         seen.add(now[0].split()[0])
             self.assertEqual(seen, {old, 'new'})
-
-    def test_a_song_from_before_gets_a_file_of_its_own(self):
-        project = project_file.read(self.saved_song())
-        self.path(SONG).unlink()
-        as_pair(self.path(OLD), project)
-        before = self.files()
-        self.assertEqual(self.run_card('load', OLD, 'save-open', 'new', OPEN=OLD), ['old number 41', 'popup:saved'])
-        self.assertEqual(self.open, SONG)
-        files = self.files()
-        files.pop(SONG)
-        self.assertEqual(files, before)
-        # The name is taken: another one, and nothing is replaced.
-        song = self.path(SONG).read_bytes()
-        self.assertEqual(self.run_card('save-open', 'other', OPEN=OLD), ['popup:saved'])
-        self.assertEqual(self.open, '/fat32/projects/a/song 1.openxy')
-        self.assertEqual(self.path(SONG).read_bytes(), song)
 
     def test_one_notice_for_a_series_of_automatic_saves_that_fail(self):
         for path in (WORKSPACE, '/fat32/autosave/autosave 1.openxy'):
@@ -299,6 +291,275 @@ class Saving(Card):
         said = self.run_card('load', SONG, 'mod', '1.3.0', 'save', SONG, 'a', 'mod', 'off', 'save', SONG, 'a', FAIL=1)
         self.assertEqual(said, ['a number 41', 'failed', NOT_SAVED, 'saved'])
         self.assertEqual(opened(self.path(SONG)).mods[0]['version'], '1.2.0')
+
+
+class OldProjects(Card):
+    """An `.xy` project's first save: it becomes an `.openxy`, and what it was moves to "backups"."""
+    PLAYERS = {'version': 1, 'tracks': {'0': {'player': 'keeper', 'state': 'AQIDBA=='}}}
+
+    def old_song(self, name=OLD, text='old'):
+        """A song with everything it can have, and the name each of its files gets in "backups"."""
+        song = self.path(name)
+        self.run_card('save', SONG, text)
+        project = opened(self.path(SONG))._replace(parts={projects.PLAYERS: self.PLAYERS})
+        self.path(SONG).unlink()
+        as_pair(song, project, part=True)
+        version = song.parent / 'backups' / song.name / '0000.xy'
+        version.parent.mkdir(parents=True, exist_ok=True)
+        version.write_bytes(b'\x29\0\0\0version of ' + text.encode())
+        return {name[:-3] + ending: BACKUPS + song.stem + ending for ending in ('.xy', '.oxy', '@players.oxy')} | {
+            '/' + version.relative_to(self.card).as_posix(): f'{BACKUPS}backups/{song.name}/0000.xy'}
+
+    def song_in(self, name):
+        """What opens. This fixture has no players, so it also says that they are left out."""
+        return self.run_card('load', name)[0]
+
+    def test_all_of_it_moves_and_both_songs_open(self):
+        moves = self.old_song()
+        before = self.files()
+        self.assertEqual(set(before), set(moves))
+        self.assertEqual(self.song_in(OLD), 'old number 41')
+        self.assertEqual(self.run_card('save-open', 'new', OPEN=OLD), ['popup:saved'])
+        self.assertEqual(self.open, SONG)
+        files = self.files()
+        self.assertEqual(self.run_card('load', SONG), ['new number 41'])
+        files.pop(SONG)
+        self.assertEqual(files, {moves[name]: data for name, data in before.items()})
+        self.assertEqual(self.song_in(BACKUPS + 'song.xy'), 'old number 41')
+
+    def test_only_a_save_moves_it(self):
+        self.old_song()
+        before = self.files()
+        self.run_card('load', OLD, 'save', STOCK_WORKSPACE, 'new', 'save', '/fat32/autosave/a.openxy', 'new', 'save-as', 'other', 'new', OPEN=OLD)
+        files = self.files()
+        for name in (WORKSPACE, '/fat32/autosave/a.openxy', '/fat32/projects/a/other.openxy'):
+            files.pop(name)
+        self.assertEqual(files, before)
+
+    def test_nothing_in_backups_is_replaced(self):
+        for taken in ('song.xy', 'song.oxy', 'song@players.oxy', 'song.openxy', 'backups/song.xy/0000.xy'):
+            with self.subTest(taken):
+                self.insert_card()
+                moves = self.old_song()
+                before = self.files()
+                there = self.path(BACKUPS + taken)
+                there.parent.mkdir(parents=True, exist_ok=True)
+                there.write_bytes(b'mine')
+                self.assertEqual(self.run_card('save-open', 'new', OPEN=OLD), ['popup:saved'])
+                files = self.files()
+                files.pop(SONG)
+                self.assertEqual(files, {BACKUPS + taken: b'mine', **{
+                    new.replace('song', 'song 1'): before[old] for old, new in moves.items()}})
+
+    def test_a_project_stock_never_saved_makes_no_group(self):
+        self.assertEqual(self.run_card('save-open', 'new', OPEN=OLD), ['popup:saved'])
+        self.assertEqual((self.open, list(self.files())), (SONG, [SONG]))
+        self.assertFalse(self.path('/fat32/projects/backups').exists())
+
+    def test_a_card_that_fails_at_any_call_loses_nothing(self):
+        moves = self.old_song()
+        before = self.files()
+        self.run_card('save-open', 'new', OPEN=OLD)
+        calls, seen = self.calls, set()
+        for full in ('', '1'):  # one call fails, or all from there on
+            for at in range(1, calls + 1):
+                with self.subTest(full=full, call=at):
+                    self.fill(before)
+                    said = self.run_card('save-open', 'new', OPEN=OLD, FAIL=at, FULL=full)
+                    files = self.files()
+                    if said == [NOT_SAVED]:
+                        self.assertEqual(self.open, OLD)
+                        left = files.pop(SONG + '.tmp', None)
+                        if left and not full:  # only the name failed
+                            self.assertEqual(project_file.read(left).data[4:], b'new.')
+                        self.assertEqual(files, before)
+                        self.assertEqual(self.song_in(OLD), 'old number 41')
+                        seen.add('not saved')
+                        continue
+                    self.assertEqual(said, ['popup:saved'])
+                    self.assertEqual(self.open, SONG)
+                    self.assertEqual(self.run_card('load', SONG), ['new number 41'])
+                    files.pop(SONG)
+                    self.assertEqual(sorted(files.values()), sorted(before.values()))
+                    if OLD not in files:  # the song moves last
+                        self.assertFalse(set(moves) & set(files))
+                    seen.add('saved')
+        self.assertEqual(seen, {'not saved', 'saved'})
+
+    def test_the_power_can_go_at_any_moment(self):
+        moves = self.old_song()
+        before = self.files()
+        self.run_card('save-open', 'new', OPEN=OLD)
+        calls = self.calls
+        for halfway in ('', '1'):
+            for at in range(1, calls + 1):
+                with self.subTest(halfway=halfway, call=at):
+                    self.fill(before)
+                    self.run_card('save-open', 'new', code=POWER_CUT, OPEN=OLD, CUT=at, HALFWAY=halfway)
+                    files = self.files()
+                    if SONG in files:
+                        self.assertEqual(self.run_card('load', SONG), ['new number 41'])
+                    else:
+                        self.assertEqual(self.song_in(OLD), 'old number 41')
+                    left = [data for name, data in files.items() if not name.startswith(SONG)]
+                    self.assertEqual(set(left), set(before.values()))
+                    self.assertLessEqual(len(left), len(before) + 1)  # one can have both names
+                    if OLD not in files:  # the song moves last
+                        self.assertFalse(set(moves) & set(files))
+                    # Whichever path a start finds as the open one, no save after that deletes one of them.
+                    for step in ('one', 'two'):
+                        self.run_card('save-open', step, OPEN=self.open if step == 'two' else OLD)
+                    now = list(self.files().values())
+                    for data in left:
+                        self.assertGreaterEqual(now.count(data), left.count(data))
+
+    def test_a_song_whose_companion_has_the_name_of_anothers_players(self):
+        """`song@players.oxy` belongs to "song@players" while there is such a song."""
+        players = '/fat32/projects/a/song@players'
+        for name, goes in ((OLD, False), (players + '.xy', True)):
+            with self.subTest(name):
+                self.insert_card()
+                self.old_song()
+                self.path(players + '.xy').write_bytes(b'\x29\0\0\0other.')
+                self.run_card('save-open', 'new', OPEN=name)
+                self.assertEqual(self.path(players + '.oxy').exists(), not goes)
+                self.assertEqual(self.path(BACKUPS + 'song@players.oxy').exists(), goes)
+
+    def test_a_cut_before_the_new_path_is_stored_goes_on_with_the_new_song(self):
+        self.old_song()
+        self.run_card('save-open', 'new', OPEN=OLD)
+        moved = {name: data for name, data in self.files().items() if name.startswith(BACKUPS)}
+        song = self.path(SONG).read_bytes()
+        self.assertEqual(self.run_card('save-open', 'newer', OPEN=OLD), ['popup:saved'])
+        self.assertEqual(self.open, SONG)
+        self.assertEqual(self.run_card('load', SONG), ['newer number 41'])
+        self.assertEqual({name: data for name, data in self.files().items() if name != SONG}, {**moved, HISTORY + '0000.openxy': song})
+
+    def test_the_list_is_read_again(self):
+        self.old_song()
+        self.assertEqual(self.run_card('save-open', 'new', 'refreshed', '', 'save-open', 'new', 'refreshed', '', 'rename', 'dusk', 'new',
+                                       'refreshed', '', OPEN=OLD), ['popup:saved', '1', 'popup:saved', '0', '1'])
+
+    def test_one_beside_a_song_with_its_name_becomes_another(self):
+        song = self.saved_song('first')
+        for number in (1, 2):
+            self.path(OLD).write_bytes(b'\x29\0\0\0copied.')
+            self.assertEqual(self.run_card('save-open', 'other', OPEN=OLD), ['popup:saved'])
+            self.assertEqual(self.open, f'/fat32/projects/a/song {number}.openxy')
+        self.assertEqual(self.path(SONG).read_bytes(), song)
+        self.assertEqual(sorted(name for name in self.files() if name.startswith(BACKUPS)), [BACKUPS + 'song 1.xy', BACKUPS + 'song.xy'])
+
+    def test_a_number_that_another_xy_has_is_taken(self):
+        self.saved_song()
+        for name in ('song', 'song 1'):
+            self.path(f'/fat32/projects/a/{name}.xy').write_bytes(b'\x29\0\0\0copied.')
+        self.run_card('save-open', 'other', OPEN=OLD)
+        self.assertEqual(self.open, '/fat32/projects/a/song 2.openxy')
+
+    def test_what_is_opened_from_backups_or_an_autosave_becomes_a_new_song(self):
+        new = '/fat32/projects/user/song.openxy'
+        for source in (BACKUPS + 'song.xy', BACKUPS + 'song.openxy', '/fat32/projects/Backups/song.xy', '/fat32/autosave/song.xy'):
+            with self.subTest(source):
+                self.fill({source: b'\x29\0\0\0old.'})
+                before = self.files()
+                self.assertEqual(self.run_card('save-open', 'new', OPEN=source), ['popup:saved'])
+                self.assertEqual(self.open, new)
+                files = self.files()
+                song = files.pop(new)
+                self.assertEqual(files, before)
+                # Once more: the name is taken.
+                self.run_card('save-open', 'other', OPEN=source)
+                self.assertEqual(self.open, '/fat32/projects/user/song 1.openxy')
+                self.assertEqual(self.path(new).read_bytes(), song)
+                # A save that fails: still that one is open.
+                self.assertEqual(self.run_card('save-open', 'other', OPEN=source, FAIL=1, FULL=1), [NOT_SAVED])
+                self.assertEqual(self.open, source)
+
+    def test_save_as_from_backups_is_a_song_of_the_users(self):
+        self.fill({BACKUPS + 'song.xy': b'\x29\0\0\0old.'})
+        self.run_card('save-as', 'dusk', 'new', OPEN=BACKUPS + 'song.xy')
+        self.assertEqual(self.open, '/fat32/projects/user/dusk.openxy')
+        self.assertEqual(set(self.files()), {BACKUPS + 'song.xy', '/fat32/projects/user/dusk.openxy'})
+
+    def test_stocks_workspace_stays(self):
+        self.fill({STOCK_WORKSPACE: b'\x29\0\0\0stock.', STOCK_WORKSPACE[:-3] + '.oxy': b'its companion'})
+        before = self.files()
+        self.run_card('save-open', 'new', 'save', STOCK_WORKSPACE, 'new', OPEN=STOCK_WORKSPACE)
+        self.assertLessEqual(before.items(), self.files().items())
+
+    def test_a_version_in_backups_finds_the_companion_there(self):
+        """Stock saved over the song: its companion belongs to the version in the history."""
+        moves = self.old_song()
+        version = next(name for name in moves if '/backups/' in name)
+        self.path(OLD).replace(self.path(version))
+        self.path(OLD).write_bytes(b'\x29\0\0\0stock.')
+        companion = self.path(OLD).with_suffix('.oxy')
+        document = json.loads(companion.read_text())
+        document['sections'][projects.MACHINES]['machines']['karplus']['engine'] = 36
+        raw = b'\x24' + self.path(version).read_bytes()[1:]
+        self.path(version).write_bytes(raw)
+        document['project'] = {'bytes': len(raw), 'crc32': '%08x' % zlib.crc32(raw)}
+        companion.write_bytes(projects.canonical_json(document))
+        self.assertEqual(self.run_card('load', OLD, 'save-open', 'new', OPEN=OLD), ['stock number 41', 'popup:saved'])
+        self.assertEqual(self.song_in(moves[version]), 'old number 41')
+
+
+class Renaming(Card):
+    def test_an_old_song(self):
+        self.path(OLD).write_bytes(b'\x29\0\0\0old.')
+        self.assertEqual(self.run_card('rename', 'dusk', 'new', OPEN=OLD), [])
+        self.assertEqual(self.open, '/fat32/projects/a/dusk.openxy')
+        self.assertEqual(set(self.files()), {'/fat32/projects/a/dusk.openxy', BACKUPS + 'song.xy'})
+
+    def test_the_history_goes_along(self):
+        before = self.saved_song()
+        self.run_card('rename', 'dusk', 'new', OPEN=SONG)
+        dusk = '/fat32/projects/a/backups/dusk.openxy/0000.openxy'
+        self.assertEqual(set(self.files()), {'/fat32/projects/a/dusk.openxy', dusk})
+        self.assertEqual(self.path(dusk).read_bytes(), before)
+
+    def test_it_never_replaces_a_song(self):
+        """Stock looks for the typed name in "backups", but the save puts the song among the user's."""
+        dusk = '/fat32/projects/user/dusk.openxy'
+        self.path(dusk).write_bytes(b'mine')
+        self.path(BACKUPS).mkdir()
+        self.path(BACKUPS + 'song.xy').write_bytes(b'\x29\0\0\0old.')
+        self.run_card('rename', 'dusk', 'new', OPEN=BACKUPS + 'song.xy')
+        self.assertEqual(self.open, '/fat32/projects/user/dusk 1.openxy')
+        self.assertEqual(self.path(dusk).read_bytes(), b'mine')
+
+    def test_the_start_of_its_name_is_another_song(self):
+        for ending in ('.openxy', '.xy'):
+            with self.subTest(ending):
+                self.insert_card()
+                self.saved_song()
+                son = self.path('/fat32/projects/a/son' + ending)
+                son.write_bytes(b'mine')
+                self.run_card('rename', 'son', 'new', OPEN=SONG)
+                self.assertEqual(self.open, '/fat32/projects/a/son 1.openxy')
+                self.assertEqual(son.read_bytes(), b'mine')
+
+    def test_a_capital_letter_is_no_other_song(self):
+        self.saved_song()
+        self.run_card('rename', 'Song', 'new', OPEN=SONG)
+        self.assertEqual(self.open, '/fat32/projects/a/Song.openxy')
+        self.assertEqual(set(self.files()), {'/fat32/projects/a/Song.openxy', '/fat32/projects/a/backups/Song.openxy/0000.openxy'})
+
+    def test_a_history_that_was_left_stays(self):
+        """As on stock: the song then shows the versions that are there."""
+        before = self.saved_song()
+        left = '/fat32/projects/a/backups/dusk.openxy/0000.openxy'
+        self.path(left).parent.mkdir(parents=True)
+        self.path(left).write_bytes(b'another')
+        self.run_card('rename', 'dusk', 'new', OPEN=SONG)
+        files = self.files()
+        self.assertEqual((files[left], files[HISTORY + '0000.openxy']), (b'another', before))
+
+    def test_after_a_failed_save_nothing_is_renamed(self):
+        self.path(OLD).write_bytes(b'\x29\0\0\0old.')
+        before = self.files()
+        self.assertEqual(self.run_card('rename', 'dusk', 'new', OPEN=OLD, FAIL=1), [NOT_SAVED])
+        self.assertEqual((self.open, self.files()), (OLD, before))
 
 
 class Opening(Card):
@@ -471,6 +732,12 @@ class Names(Card):
         endings = ('.openxy', '.xy', '.oxy', '.tmp', '')
         self.assertEqual(self.run_card(*(step for ending in endings for step in ('listed', ending))), ['1', '1', '0', '0', '0'])
 
+    def test_a_row_shows_the_ending_only_beside_its_twin(self):
+        for name in ('song.xy', 'song.openxy', 'alone.xy', 'saved.openxy'):
+            self.path('/fat32/projects/a/' + name).write_bytes(b'')
+        rows = [step for name in ('song.xy', 'song.openxy', 'alone.xy', 'saved.openxy') for step in ('row', '/fat32/projects/a/' + name)]
+        self.assertEqual(self.run_card(*rows), ['song.xy', 'song', 'alone', 'saved'])
+
     def test_file_transfer_shows_both_with_their_history(self):
         rules = {'files': [], 'folders': []}
         for edit in config()['patches']:
@@ -507,6 +774,9 @@ class Names(Card):
         self.assertEqual(self.files(), {SONG: song, two + '.openxy': song})
         self.insert_card()
         old = {ending: ending.encode() for ending in ('.xy', '.oxy', '@players.oxy')}
+        players = old['@players.oxy']
+        old['.oxy'] = json.dumps({'sections': {projects.PARTS: {'version': 1, 'players': {
+            'bytes': len(players), 'crc32': '%08x' % zlib.crc32(players)}}}}).encode()
         for ending, data in old.items():
             self.path('/fat32/projects/a/song' + ending).write_bytes(data)
         before = self.files()
@@ -519,14 +789,20 @@ class Names(Card):
                          ['copy number 41', 'popup:saved'])
         self.assertEqual(self.open, two + '.openxy')
         self.assertEqual(self.run_card('load', two + '.openxy'), ['mine number 41'])
-        self.path(two + '.openxy').unlink()
+        self.assertEqual(self.files()['/fat32/projects/backups/two.xy'], b'\x29\0\0\0copy.')
         # No room for all of it: no copy.
-        for name in old:
-            self.path(two + name).unlink()
+        self.fill(before)
         for at in range(1, calls + 1):
             with self.subTest(call=at):
                 self.assertEqual(self.run_card('copy', OLD, two + '.openxy', FAIL=at), ['failed', NOT_SAVED])
                 self.assertEqual(self.files(), before)
+
+    def test_a_copy_leaves_out_the_companion_of_another_song(self):
+        for ending in ('.xy', '.oxy', '@players.xy', '@players.oxy'):
+            self.path('/fat32/projects/a/song' + ending).write_bytes(b'{}')
+        before = self.files()
+        self.assertEqual(self.run_card('copy', OLD, '/fat32/projects/a/two.openxy'), ['copied'])
+        self.assertEqual(self.files().keys() - before.keys(), {'/fat32/projects/a/two.xy', '/fat32/projects/a/two.oxy'})
 
 
 if __name__ == '__main__':

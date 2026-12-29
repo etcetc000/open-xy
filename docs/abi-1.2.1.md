@@ -1518,11 +1518,20 @@ values are not in the project and are [taken with the copy](#step-lock-handles).
 
 "Save" (`0x8d574804`) copies the old file to the project's history first, then
 saves, and leaves its result in the byte `0x8406f47c`, which stock never reads.
-Hooks where it is queued (`0x8d572546`), called by "save as" and "rename"
-(`0x8d572896`, `0x8d572ce0`) and reported as done (`0x8d571f10`) delete the
-history copy of a save that failed and show "not saved" instead of stock's
-"saved". Stock's `copy` (`0x8c040a6c`) returns 1 also when the card is full, so
-the SDK compares the sizes.
+Hooks where it is queued (`0x8d572546`), called by "save as" (`0x8d572ce0`) and
+reported as done (`0x8d571f10`) choose the new project's name before it. After it
+they move an `.xy` to "backups"
+([`ProjectBackup.hpp`](../sdk/platform/opxy-1.2.1/project/ProjectBackup.hpp)), or,
+when it failed, delete the history copy, make the old path the open one again and
+show "not saved" instead of stock's "saved". The job of "rename" (`0x8d572878`) is
+replaced: stock's saves, then renames in the folder that the project is in by then,
+and deletes a project that has the name there. The typed name (the string at
+`0x84ebaae4`) was only looked for in the folder from before the save. It also deletes
+the project itself when only the case of a letter changes. Stock's `copy`
+(`0x8c040a6c`) returns 1 also when the card is full, so the SDK compares the sizes.
+`rename` (`0x8fed0908`) replaces a file that has the new name, and moves folders
+too. Below it, `f_rename` (`0x8c04f90c`) wouldn't replace anything, but it runs on
+the processor that has the card: called on the other, it returns 12, "not mounted".
 
 **Load.** Stock loads every project, the workspace at startup and each project
 opened, through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the
@@ -1539,12 +1548,12 @@ are streamed through one 4 KiB buffer.
 **Names.** Stock has `.xy` as a text in each function that makes, looks for or
 lists a name. The calls that get it are hooked
 ([`ProjectNames.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectNames.cpp)): the
-name of "save as", "rename" and a new project (`0x8d5728bc`, `0x8d572c26`,
-`0x8d573bf6`), whether a name is taken (`0x8d572190`, `0x8d5721c0`, `0x8d573c30`,
+name of "save as" and a new project (`0x8d572c26`, `0x8d573bf6`), whether a name is taken (`0x8d572190`, `0x8d5721c0`, `0x8d573c30`,
 `0x8d573cc2`), the number it gets then (`0x8d573caa`), history files and autosaves
 (`0x8d5752be`, `0x8d5731b6`, `0x8d574bc8`), the oldest version that goes
 (`0x8d574048`), "duplicate" of a project that isn't open (`0x8d56e4a6`) and the
-list (`0x8d57017a`, `0x8d57077e`). The patterns of paths that file transfer shows,
+list (`0x8d57017a`, `0x8d57077e`), where a project's row gets its text at
+`0x8d570804`. The patterns of paths that file transfer shows,
 and the name of `op1.json`'s entry for the open project, are texts that the build
 replaces.
 

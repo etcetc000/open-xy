@@ -3,6 +3,16 @@
 #include "ProjectPaths.hpp"
 
 namespace opxy::platform::project_file {
+namespace {
+/// A character as the card compares it.
+/// @param c The character.
+/// @return It, a capital letter as a small one.
+char small(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+} // namespace
+
 i32 compare(const char* a, const char* b)
 {
     while (*a && *a == *b) {
@@ -26,11 +36,31 @@ bool startsWith(const char* text, const char* start)
     return !*start;
 }
 
+bool isWithin(const char* path, const char* start)
+{
+    while (*start && small(*path) == small(*start)) {
+        ++path;
+        ++start;
+    }
+    return !*start;
+}
+
 bool endsWith(const char* text, const char* ending)
 {
     const u32 length = lengthOf(text);
     const u32 last = lengthOf(ending);
     return length >= last && same(text + length - last, ending);
+}
+
+const char* nameOf(const char* path)
+{
+    const char* name = path;
+    for (; *path; ++path) {
+        if (*path == '/') {
+            name = path + 1;
+        }
+    }
+    return name;
 }
 
 void Path::put(const char* text)

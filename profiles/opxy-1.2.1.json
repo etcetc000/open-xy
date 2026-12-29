@@ -1774,13 +1774,13 @@
     },
     {
       "kind": "hook",
-      "name": "A save of the open project ends in a tick or a notice: \"rename\"",
-      "address": "0x8d572896",
-      "file_offset": "0x1a9af2",
+      "name": "\"Rename\" never replaces a project",
+      "address": "0x8d572878",
+      "file_offset": "0x1a9ad4",
       "length": 4,
-      "before": "00e3b70f",
-      "symbol": "sdk_project_save_open",
-      "call": true
+      "before": "00e83900",
+      "symbol": "sdk_project_rename_open",
+      "call": false
     },
     {
       "kind": "hook",
@@ -1800,16 +1800,6 @@
       "length": 4,
       "before": "fee38ac1",
       "symbol": "sdk_project_tick",
-      "call": true
-    },
-    {
-      "kind": "hook",
-      "name": "A renamed project ends in .openxy",
-      "address": "0x8d5728bc",
-      "file_offset": "0x1a9b18",
-      "length": 8,
-      "before": "00de048c1c1b0000",
-      "symbol": "sdk_project_name",
       "call": true
     },
     {
@@ -1950,6 +1940,16 @@
       "length": 8,
       "before": "00de098c80f60000",
       "symbol": "sdk_project_listed",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The project list tells song.xy from song.openxy",
+      "address": "0x8d570804",
+      "file_offset": "0x1a7a60",
+      "length": 8,
+      "before": "00de048c2e160000",
+      "symbol": "sdk_project_row",
       "call": true
     },
     {

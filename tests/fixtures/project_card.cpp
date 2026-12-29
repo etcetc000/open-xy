@@ -8,6 +8,8 @@
 //   engine <number>        the pattern's from here on
 //   save <path> <text>     stock saves a project that holds <text>
 //   save-open <text>       "save": stock's history copy, its save and its popup
+//   rename <name> <text>   "rename" of the open project, which saves it first
+//   save-as <name> <text>  "save as"
 //   load <path>            prints the text and the engine number of its one pattern, or "refused"
 //   history <path>         the version a history forgets
 //   copy <from> <to>       stock duplicates a project that isn't open
@@ -15,6 +17,8 @@
 //   number <name>          a taken name's next one
 //   ending <text>          a history file's name or an autosave's
 //   taken <path>, listed <ending>
+//   row <path>             the file's text in the project list
+//   refreshed <any>        whether the list reads the card again since the last time asked
 //   next <name>            a folder's entry as a typed name is compared with it
 // At the end: what the popup showed, "open:<path>", and "calls:<n>", the calls that changed the card.
 #include "player_machines.hpp"
@@ -83,6 +87,28 @@ void* add(StockString* to, const char* more) {
     append(to, all);
     return to;
 }
+// The open project's name (8d4e19d8), and a free path among the user's projects for a name (8d573acc).
+void* active_name(StockString* out) {
+    const std::string& path = project_stock::open_path;
+    const auto slash = path.rfind('/');
+    append(out, path.substr(slash + 1, path.rfind('.') - slash - 1));
+    return out;
+}
+void* free_name(StockString* out, const StockString* name) {
+    const std::string base = "/fat32/projects/user/" + std::string(name->chars());
+    StockString made;
+    project_stock::set_string(&made, base.c_str());
+    sdkProjectName(out, &made, ".xy");
+    for (int number = 1; sdkProjectTaken(out->chars()); ++number) append(out, base + " " + std::to_string(number) + ".openxy");
+    return out;
+}
+StockString typed;
+bool refreshed;
+void refresh_list() { refreshed = true; }
+void* part_of(StockString* out, const StockString* all, u32 from, u32 count) {
+    append(out, std::string(all->chars()).substr(from, count));
+    return out;
+}
 // Stock's copy says that it went well when the card was full, or its last write failed.
 u32 copy(const char* from, const char* to, u32) {
     void* const in = host_storage::open(from, "rb");
@@ -102,6 +128,12 @@ u32 copy(const char* from, const char* to, u32) {
 void save_open(void* given) {
     if (given != job) std::abort();
     saved = 0;
+    if (project_stock::open_path.rfind("/fat32/autosave/", 0) == 0) {
+        StockString name, to;
+        active_name(&name);
+        free_name(&to, &name);
+        project_stock::open_path = to.chars();
+    }
     const std::string path = project_stock::open_path;
     if (host_storage::exists(path.c_str())) {
         const auto slash = path.rfind('/');
@@ -158,12 +190,17 @@ void sdkProjectLocksWrite(void*, void*) {}
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
     case 0x8c041b1c: return reinterpret_cast<Address>(&add_ending);
+    case 0x8c04162e: return reinterpret_cast<Address>(&part_of);
     case 0x8c050bbe: return reinterpret_cast<Address>(&add);
     case 0x8c040a6c: return reinterpret_cast<Address>(&copy);
     case 0x8d574804: return reinterpret_cast<Address>(&save_open);
     case 0x8d54a224: return reinterpret_cast<Address>(&saved_popup);
     case 0x8d4dd728: return reinterpret_cast<Address>(&queue);
     case 0x8c0be6a4: return reinterpret_cast<Address>(&next_file);
+    case 0x8d4e19d8: return reinterpret_cast<Address>(&active_name);
+    case 0x8d573acc: return reinterpret_cast<Address>(&free_name);
+    case 0x8d56e2a0: return reinterpret_cast<Address>(&refresh_list);
+    case 0x84ebaae4: return reinterpret_cast<Address>(&typed);
     case 0x8406f47c: return reinterpret_cast<Address>(&saved);
     }
     if (const Address at = project_stock::at(address)) return at;
@@ -198,6 +235,16 @@ int main(int argc, char** argv) {
         } else if (step == "save-open") {
             text = std::string(first) + ".";
             sdkProjectQueue(nullptr, 0, nullptr, sdkProjectTick);
+        } else if (step == "rename" || step == "save-as") {
+            text = std::string(argv[++i]) + ".";
+            project_stock::set_string(&typed, first);
+            if (step == "rename") {
+                sdkProjectRenameOpen(job);
+            } else {
+                std::string& open = project_stock::open_path;
+                open = open.substr(0, open.rfind('/') + 1) + first + ".openxy";
+                sdkProjectSaveOpen(job);
+            }
         } else if (step == "load") {
             if (sdkProjectLoad(project, first)) std::printf("%s number %u\n", text.c_str(), engine());
             else std::printf(staged ? "refused, staged\n" : "refused\n");
@@ -232,6 +279,15 @@ int main(int argc, char** argv) {
         } else if (step == "listed") {
             const StockString ending = string(first);
             std::printf("%u\n", sdkProjectListed(&ending, ".xy"));
+        } else if (step == "row") {
+            const std::string path = first, name = path.substr(path.rfind('/') + 1);
+            const StockString strings[] = {string(name.c_str()), string(first)};
+            StockString out = string("");
+            sdkProjectRow(&out, strings, 0, static_cast<u32>(name.rfind('.')));
+            std::printf("%s\n", out.chars());
+        } else if (step == "refreshed") {
+            std::printf("%d\n", refreshed);
+            refreshed = false;
         } else if (step == "next") {
             std::snprintf(entry.name, sizeof entry.name, "%s", first);
             sdkProjectNext(nullptr);

@@ -836,6 +836,12 @@ class FirmwareWriter(unittest.TestCase):
         self.assertEqual(heard('moved', SAVE='1'), none)
         self.assertEqual(home('moved'), name('moved'))
 
+        # The device's rename names it anew, so a new project under the old name changes nothing.
+        self.assertEqual(run('1', 'rename', path=name('moved'), TO='a longer name for it').strip(), '00000000')
+        self.assertEqual(home('a longer name for it'), name('a longer name for it'))
+        run('1', path=name('moved'))
+        self.assertEqual(heard('a longer name for it'), none)
+
         # Saved under another name while it is open: the machine hears it then, and the new one is itself.
         self.assertRegex(save_as('moved', 'later'), new)
         self.assertEqual(home('later'), name('later'))
@@ -870,6 +876,11 @@ class FirmwareWriter(unittest.TestCase):
         for ending in ('.xy', '.oxy'):
             shutil.copyfile(old.with_suffix(ending), folder / ('early 1' + ending))
         self.assertRegex(run('1', 'heard', path=folder / 'early 1.xy', OPEN=name('early 1', '.xy')).strip(), new)
+        # A copy that a machine had not heard of when it was saved as two files.
+        project.parts['open-xy.control'].update(home=base64.b64encode(old.as_posix().encode()).decode(), copies={'morph': '00000abc'})
+        as_pair(old, project)
+        self.assertEqual(run('1', 'as', path=old, OPEN=old.as_posix(), TO=name('early'), OFF='1').strip(), '00000000/0')
+        self.assertEqual(part('early')['copies'], {'morph': '00000abc'})
 
     def test_aux_entries_the_firmware_skips_are_skipped(self):
         data = b'xy'

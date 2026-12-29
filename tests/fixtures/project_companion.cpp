@@ -112,6 +112,12 @@ opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
     if (in) host_storage::close(in);
     return out != nullptr;
 }
+// Stock's part in "rename", which saves the open project first: that save, its result, and what was typed.
+unsigned char saved_well;
+opxy::platform::StockString typed;
+opxy::u32* used();
+void save_open_project(void*) { saved_well = project_stock::save_open(used(), project_stock::open_path.c_str()) != 0; }
+void refresh_list() {}
 // Stock's two project clears, and its loading flag, which makes them do nothing.
 opxy::u32 loading, clears;
 // Stock's project name: a 28-byte string on the device, its text inline up to 15 characters.
@@ -143,6 +149,10 @@ const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_m
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
     case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
+    case 0x8d574804: return reinterpret_cast<Address>(&save_open_project);
+    case 0x8d56e2a0: return reinterpret_cast<Address>(&refresh_list);
+    case 0x8406f47c: return reinterpret_cast<Address>(&saved_well);
+    case 0x84ebaae4: return reinterpret_cast<Address>(&typed);
     case 0x8d588114: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d588988: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d4e19d8: return reinterpret_cast<Address>(&stock_name);
@@ -241,6 +251,15 @@ int main(int argc, char** argv) {
         host_storage::fail_at = fail ? std::atoi(fail) : 0;
         std::printf("%u\n", sdkProjectDuplicate(song, std::getenv("TO"), 0));
         return host_storage::left_open;
+    }
+    if (mode == "rename") {
+        project_stock::open_path = song;
+        project_stock::set_string(&typed, std::getenv("TO"));
+        sdkProjectLoad(used(), song);
+        sdkProjectRenameOpen(nullptr);
+        std::printf("%08x\n", copied);
+        forget_kept();
+        return saved_well ? 0 : 1;
     }
     if (mode == "as" || mode == "heard") {
         // What the machine hears when the song is opened (heard) or when it is saved to TO then (as), and how many bytes

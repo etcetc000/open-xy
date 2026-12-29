@@ -31,4 +31,6 @@ Path toLoad(const char* path);
 void keepAside(const char* path);
 /// Whether the workspace is a file that keepAside() couldn't copy. Nothing may be saved over it.
 extern bool workspaceBlocked;
+/// The path that "rename" gives the open project after the save that runs, or nothing.
+extern Path renamedTo;
 } // namespace opxy::platform::project_file
