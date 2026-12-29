@@ -1234,6 +1234,10 @@ class Glue(unittest.TestCase):
         self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide', 'l2_data'})[scratch],
                          'sdk_l2_file_buffer')
         self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
+        # A file-only Four LFOs build has no controller to supply the page keys.
+        keys = xymod.EXPORT_NAMES.index('sdk_control_page_keys')
+        self.assertEqual(bare[keys], 'kit_missing')
+        self.assertEqual(loader_source.export_symbols({'control'})[keys], 'sdk_control_page_keys')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
         # Left out: kit_absent for an export whose 0 means none (a kit's tone offset without a player giving one), else
