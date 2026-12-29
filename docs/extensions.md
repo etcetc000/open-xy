@@ -430,14 +430,42 @@ previously used slots in case the queue dropped a change. Each retry spans
 four idle ticks. Edits take priority and unchanged copies do not wake the
 audio handler.
 
-The project companion stores the selected number and three per-track copies
-in `open-xy.lfo-copies` version 3. Versions 1 and 2 restore instruments
-and clear the extra Aux slots. Version 1 loads with LFO 1 selected.
-Back up projects before downgrading. Older builds cannot read version 3.
-Only the selected LFO follows stock patterns, preset operations, pattern copy
-and step locks. Switching LFOs can interrupt an active lock. Starting a new
-or randomized project clears the background slots. Duck and Element behavior,
-CPU margin and simultaneous modulation need device testing.
+On a stock LFO page, the four markers at left run from LFO 1 at the top
+to LFO 4 at the bottom. The ring marks the slot being edited. A hollow
+marker means off. Enabled slots pulse with available waveform readings.
+The depth sets the maximum brightness. Without live feedback the marker
+shows the configured depth, with a dim fill at zero. Tremolo uses the larger
+of the pitch and volume depths. The GUI uses the latest complete set
+of background readings for the whole frame. Value dots show extra contrast
+near the waveform midpoint. Random uses its waveform and
+Amount so short notes can still show movement when the destination gain
+is low. Fast changes can fall between frames.
+
+Each pattern keeps its four LFOs and the selected number. Sound link uses
+the linked sound and applies the scene's step locks by LFO number.
+A new pattern inherits the scene pattern's settings even when another
+pattern supplies the linked sound. Full pattern copy and paste carries
+all four within the instrument or Aux group.
+Each changed track travels in one packet. The renderer takes the whole
+row at a block boundary. Different tracks can reach different blocks.
+
+Hold a step and turn a control on the selected LFO. Switching pages exchanges
+that slot's locks with the native editor. Up to 8,192 hidden control values
+fit in a project. A page switch or full pattern paste that would exceed
+this limit leaves the destination unchanged. Full pattern copies include
+locks. Synth presets and sound-only copies carry all four settings and
+keep the destination sequence. Plain presets clear background settings.
+If recalling the saved selection would exceed the limit, the imported
+front sound takes the current slot and the two imported slots trade places.
+The destination locks stay on their original LFO numbers.
+
+Scene checkpoint recall and undo include the
+background slots and locks when a checkpoint controller is enabled.
+
+Stock saves the selected oscillator and its locks. Keep the matching
+`.oxy` project companion for the selection, background settings and locks
+([format](projects.md#sections)). Back up both files before downgrading.
+New and randomized projects clear the extra slots.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test
 instructions in the matching core machines branch under `extensions/multi_lfo`.

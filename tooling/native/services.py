@@ -233,7 +233,7 @@ def service_fallbacks(services, shared=False):
         # Shared companion, controller and CPU units can outlive the selection.
         fallbacks['multi_lfo'] = dict.fromkeys(
             ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
-                                                    'clear', 'animation_read', 'animation_receive', 'animation_amount')),
+                                                    'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount')),
             'kit_absent')
         fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
         fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}
@@ -390,7 +390,7 @@ LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
 # open-xy.parts, naming the players' part or saying it went unwritten, with a margin
 # (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
 COMPANION_PARTS_BYTES = 200
-# Three copies and selection per track, v3, in base64 plus the section framing.
+# Charge up to the v3 size. Additional v4 rows have a separate 80 KiB allowance.
 LFO_SECTION_MOST = ((16 * 106 + 2) // 3) * 4 + 96
 
 

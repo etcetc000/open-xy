@@ -21,6 +21,16 @@ PROFILE = config()
 # Each reviewed site: what stock does there and where the SDK takes it. The
 # stock calls kept by the SDK's stubs are named by their stock target.
 AUDIO_SITES = {
+    '0x8c0b590a': ('sdk_lfo_dots', 0x8d51e918),
+    '0x8d593b2c': ('sdk_multi_lfo_alt_step', 0x8d5936c0),
+    '0x8d581d7c': ('sdk_lfo_sound_copy', 0x40201c4),
+    '0x8d581f02': ('sdk_lfo_sound_paste', 0x8d4dc794),
+    '0x8d4e5918': ('sdk_lfo_export_hook', 0x8c05589c),
+    '0x8d4e35bc': ('sdk_lfo_import', 0x8d4e22d4),
+    '0x8d5939b0': ('sdk_lfo_step_hook', 0x8d58781c),
+    '0x8d597682': ('sdk_lfo_refresh', 0x8d4dc794),
+    '0x8d581a5e': ('sdk_multi_lfo_pattern', 0x040201c4),
+    '0x8d581ad8': ('sdk_multi_lfo_pattern', 0x040201c4),
     '0x8d5106e8': ('sdk_multi_lfo_aux_words', 0x8d518d94),
     '0x8d51072c': ('sdk_lfo_aux_restore', 0x8d518d36),
     '0x8d50f2f6': ('sdk_multi_lfo_aux_reset', 0x8d50f2c0),
@@ -75,6 +85,20 @@ class MultiLfo(unittest.TestCase):
             (folder / 'TelemetryNative.cpp').write_bytes((transport / 'TelemetryNative.cpp').read_bytes())
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_display.cpp', folder, (transport,))
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_dot_visibility_brightness_selection_and_frame_bounds(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-dots-') as tmp:
+            folder = Path(tmp)
+            map_stock(folder)
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_dots.cpp', folder)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_synth_preset_property_and_ordinary_preset_fallback(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-presets-') as tmp:
+            folder = Path(tmp)
+            map_stock(folder)
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_presets.cpp', folder)
+
     def test_fast_storage_is_outside_all_reviewed_data_moves(self):
         from tooling import data_moves
         blocks = data_moves.enabled(PROFILE)
@@ -116,11 +140,12 @@ class MultiLfo(unittest.TestCase):
             companion = project.with_suffix('.oxy')
             document = json.loads(companion.read_bytes())
             section = document['sections']['open-xy.lfo-copies']
-            self.assertEqual(section['version'], 3)
+            self.assertEqual(section['version'], 4)
             data = base64.b64decode(section['copies'])
-            self.assertEqual(len(data), 16 * 106)
+            self.assertEqual(len(data), 32 + 106)
             # Track 3 shows LFO 2: slot 0 holds LFO 1 (stock's), slot 1 LFO 3 (the duck).
-            at = 2 * 106
+            self.assertEqual(data[:32], bytes(4) + b"\x01" + bytes(27))
+            at = 32
             self.assertEqual(data[at], 1)
             self.assertEqual(data[at + 1:at + 5], bytes([0, 1, 1, 11]))
             self.assertEqual(data[at + 36:at + 40], bytes([2, 1, 6, 100]))
@@ -131,6 +156,22 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(loaded.stdout.split(), ['show:2,1', 'lfo:2,0,0,1,1,11,12,13,14,15,16,17,18',
                                                      'lfo:2,1,2,1,6,100,-200,300,0,5,6,7,-8'])
             self.assertEqual(list(document['sections']), sorted(document['sections']))
+            # All 256 rows and 60 KiB of other sections fit together. This
+            # also checks the parser consumes inactive rows in track order.
+            dense = json.loads(companion.read_bytes())
+            rows = bytes([255] * 32) + data[32:] * 256
+            # Maximal hidden-lock pool spread over all 256 patterns.
+            fields = b''.join(((k // 3 << 5) | ((k % 3) << 3)).to_bytes(2, 'little') + b'\x01\x00'
+                              for k in range(32))
+            tail = b''.join(bytes((i, 32, 0)) + fields for i in range(256))
+            dense['sections']['open-xy.lfo-copies'] = dict(version=5, copies=base64.b64encode(rows + tail).decode())
+            dense['padding'] = 'x' * (60 * 1024)
+            companion.write_text(json.dumps(dense), encoding='utf-8')
+            self.assertGreater(companion.stat().st_size, 64 * 1024)
+            full = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
+            self.assertEqual(full.returncode, 0, full.stderr)
+            self.assertIn('show:15,1', full.stdout.split())
+            self.assertEqual(full.stdout.count('show:'), 16)
             # A later sections object supersedes all earlier entries.
             last = dict(document['sections'])
             del last['open-xy.lfo-copies']
@@ -247,7 +288,7 @@ class MultiLfo(unittest.TestCase):
         services = PROFILE['services']
         self.assertEqual(services['multi_lfo'], ['multi_lfo'])
         for unit in ('multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_send',
-                     'multi_lfo_state', 'multi_lfo_control', 'page_layer_hooks'):
+                     'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_control', 'page_layer_hooks'):
             self.assertEqual(native.UNIT_SERVICES[unit], 'multi_lfo')
         from tooling.firmware import hook_symbol
         receiver = next(p for p in PROFILE['patches'] if p.get('address') == '0x8d5b145e')

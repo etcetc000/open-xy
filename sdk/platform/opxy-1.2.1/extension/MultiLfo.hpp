@@ -63,6 +63,8 @@ u32 holder(u32 track, u32 slot);
 // A slot's settings, and setting them (false, changing nothing, for
 // out-of-range numbers or an unknown type).
 const Settings& get(u32 track, u32 slot);
+// Current GUI controls including an active background step lock.
+const Settings& displaySettings(u32 track, u32 slot);
 bool set(u32 track, u32 slot, const Settings& settings);
 // Show LFO `lfo` (0-3) in stock's storage: stock's settings go to the slot that
 // held it, and its settings load through stock's setters. An LFO shown for the
@@ -77,29 +79,84 @@ void clear() __asm__("sdk_multi_lfo_clear");
 // changes nothing.
 void loadBegin() __asm__("sdk_multi_lfo_load_begin");
 void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
-void loadEnd(u32 version, bool loaded) __asm__("sdk_multi_lfo_load_end");
+void loadEnd(u32 version, bool loaded, const void* project = nullptr) __asm__("sdk_multi_lfo_load_end");
 // The GUI tick: after a project load, take its copies (or clear them: one saved
-// without them), then publish up to two changed copies to the audio role. Every
+// without them). Send pattern changes by track and isolated edits in pairs. Every
 // four idle ticks revisit one slot (all 48 in turn). Retry slots used
 // since boot, including clears, because the audio role cannot acknowledge.
 void tick() __asm__("sdk_multi_lfo_tick");
-// Whether a save has anything to keep, and its bytes (save_bytes of them,
-// version save_version): per track, the LFO shown, then per slot the LFO it
-// holds, on, type and eight little-endian words.
-const u32 save_version = 3;
+// V4 stores one little-endian pattern mask per track, then occupied rows
+// in track and pattern order. Stock owns the selected oscillator's settings.
+// V5 adds sparse lock records. Preserve V4 when no records follow the rows.
+const u32 save_version = 5;
+const u32 patterns = 16;
+const u32 mask_bytes = 2 * tracks;
 const u32 track_bytes = 1 + copies * (3 + 4 * words);
-const u32 save_bytes = tracks * track_bytes;
+const u32 v3_bytes = tracks * track_bytes;
+const u32 bank_bytes = mask_bytes + patterns * v3_bytes;
+const u32 lock_limit = 8192;
+const u32 save_bytes = bank_bytes + tracks * patterns * 3 + lock_limit * 4;
+/// @param data Bank just produced by save.
+/// @param size Number of saved bytes.
+/// @return Oldest compatible pattern format.
+inline u32 bankVersion(const unsigned char* data, u32 size)
+{
+    u32 rows = 0;
+    for (u32 i = 0; i < mask_bytes; ++i)
+        for (u32 bits = data[i]; bits; bits &= bits - 1) ++rows;
+    return size == mask_bytes + rows * track_bytes ? 4 : save_version;
+}
+/// Project row plus hidden locks. Checkpoints keep only affected patterns.
+struct Snapshot {
+    /// Number of serialized bytes.
+    u32 size;
+    /// One complete, bounded bank.
+    unsigned char data[save_bytes];
+};
+bool capture(Snapshot& out) __asm__("sdk_multi_lfo_capture");
+bool compare(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_compare");
+bool canRestore(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_can_restore");
+void recall(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_recall");
+/// Stock pattern data with the lock words for the visible page.
+unsigned char* patternData(u32 t, u32 index);
+void step(u32 track, u32 position);
+void refreshTrack(u32 track);
+/// Board packet type for one complete track. Loader traffic uses 0xe0.
+const u32 frame_type = 0xe1;
+void sendFrame(const unsigned char* data, u32 bytes);
+bool receiveFrame(const unsigned char* data, u32 bytes) __asm__("sdk_multi_lfo_frame");
+bool stepAllowed(u32 t, u32 index);
+bool playing();
+// GUI time for aging the animation display independently of controller speed.
+u32 displayMillis();
+void exportSound(u32 track, unsigned char* row);
+void importSound(u32 track, const unsigned char* row);
+void soundClipboard(u32 t, u32 index, bool paste);
+/// Snapshot of the pattern in use on each track, including temporary overrides.
+struct PatternView {
+    /// Stock project that owns this snapshot.
+    const void* project;
+    /// Scene pattern indices before sound link, used for structural edits.
+    unsigned char selected[tracks];
+    /// Active pattern indices.
+    unsigned char current[tracks];
+    /// Populated pattern slots per track.
+    unsigned char count[tracks];
+};
+bool patternView(PatternView& out);
+bool patternClipboard(u32 track, u32 pattern, bool paste);
 // Version 1 (multi-lfo-001): per track and slot on, type and eight words; LFO 1 shown.
 const u32 v2_bytes = instruments * track_bytes;
 const u32 v1_bytes = instruments * copies * (2 + 4 * words);
 bool enabled() __asm__("sdk_multi_lfo_enabled");
 bool any() __asm__("sdk_multi_lfo_any");
-void save(unsigned char* out) __asm__("sdk_multi_lfo_save");
+u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's
 // own LFO storage on the track's current pattern: read it, and load it through
 // stock's setters (MultiLfoSend.cpp, or a test's doubles).
 void send(u32 id, i32 value);
 void readStock(u32 track, Settings& out);
+void readAudioFront(u32 track, Settings& out);
 void loadStock(u32 track, const Settings& settings);
 
 // Audio role: a B3 message; true when it was one of ours. A complete
@@ -109,6 +166,9 @@ bool receive(u32 id, i32 value);
 struct Change {
     /// True when the two oscillators must also exchange phase.
     bool swap;
+    /// Stock controls at receipt, valid through application of this entry.
+    /// Points into the next entry of the same row, or null for a copy or swap.
+    const Settings* boundary;
     /// Background copy index on the receiving track.
     u32 slot;
     /// Settings the background copy will use.
@@ -178,6 +238,8 @@ inline i32 heldAmount(u32 packed, u32 index)
 // them with stock's selected oscillator only in the displayed-value getter.
 bool readAnimation(u32 track, u32* out) __asm__("sdk_multi_lfo_animation_read");
 void receiveAnimation(u32 track, const u32* values) __asm__("sdk_multi_lfo_animation_receive");
+// Last per-copy reading accepted by the GUI. Zero denotes no current sample.
+u32 dotReading(u32 track, u32 slot);
 i32 animationAmount(u32 track, u32 index, i32 stock) __asm__("sdk_multi_lfo_animation_amount");
 
 // Audio role only. The assembly gates read one row per stock track.

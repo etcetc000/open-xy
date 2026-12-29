@@ -4,6 +4,9 @@
 #pragma once
 
 #include "../audio/AudioOwner.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "../extension/MultiLfo.hpp"
+#endif
 #include "../benchmark/Benchmark.hpp"
 #include "../project/ProjectCompanion.hpp"
 #include "../runtime/Barrier.hpp"
@@ -423,6 +426,13 @@ void sdkLoaderFrame()
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
+#ifdef OPXY_MULTI_LFO
+    if (message && message[2] == opxy::platform::multi_lfo::frame_type &&
+        opxy::platform::multi_lfo::enabled()) {
+        opxy::platform::multi_lfo::receiveFrame(message + 4, message[3]);
+        return 0;
+    }
+#endif
     if (!message || message[2] != kBoardMessage) {
         return stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message);
     }

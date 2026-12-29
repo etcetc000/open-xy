@@ -1279,6 +1279,29 @@ adding one (`8d587d58`). The project (word `840a0524`) holds the current scene a
 from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
 +0xd7c + t * 0x53f44 + 0x53f40.
 
+Four LFOs wraps the display task's draw call at 8c0b590a. The original
+renderer runs first. Only stock LFO pages 26 through 31 on the matching
+instrument or Aux M4 page receive markers. The GUI task checks the current
+buffer against the display pair and writes the empty left margin before
+stock flushes the frame. It reads the selected destination LFO's stock
+telemetry pair and the background slots' existing animation reports.
+Expired readings fall back to the saved amounts without advancing LFOs,
+publishing messages or changing the audio processor's L1 and L2 allocations.
+
+Four LFOs reads the sound link mask at +0xc and source pattern indices
+at +0xe before consulting the scene. Its two full-pattern clipboard hooks
+replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
+record and mirror the corresponding companion row by pattern address.
+Partial paste across track groups leaves the destination LFOs in place.
+Sound copy and paste at 8d581d7c and 8d581f02 retain destination automation.
+Synth presets carry the optional open-xy.lfo-v1 hex row through the stock
+writer and apply calls at 8d4e5918 and 8d4e35bc. The selected oscillator
+remains in the ordinary preset. The step handlers at 8d5939b0 and 8d593b2c
+follow both native lock paths. The pattern refresh at 8d597682 sends the
+settings for all four oscillators in one processor-link message (type 0xe1). The dispatcher
+at 8d5b18c4 validates a complete row before publishing it to the renderer.
+Loadable builds share the dispatcher. The LFO service does not claim USB.
+
 ## Sample engines
 
 Stock's sampler, multisampler, drum and drumline engines are synth
@@ -1455,7 +1478,7 @@ not traced end to end). That call is hooked: the SDK calls stock `deserialize`, 
 succeeds opens the `.oxy` beside the `.xy`, measures the `.xy` as the writer
 does, and uses the companion only when its binding matches, its
 `open-xy.machines` section is version 1 for `opxy-1.2.1`, and the whole file
-is valid JSON of at most 64 KiB ([format](projects.md#format)). The reader
+is valid JSON of at most 144 KiB ([format](projects.md#format)). The reader
 streams the file through a 4 KiB buffer and keeps no document; its
 [limits](projects.md#reader-limits) are part of the format. Any problem
 leaves the project as saved, and the load never fails because of its
@@ -3325,7 +3348,7 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   reads it only when both match and its binding does; else its players stage nothing.
 - **Kept copies of other players.** The service measures the `kept` object and
   writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
-  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  leaves room too. The base budget is 64 KiB plus 80 KiB reserved for extra LFO patterns and their locks. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a

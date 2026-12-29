@@ -12,6 +12,7 @@
 // GUI publishes every slot again in turn, so LFO 2 comes back without a
 // restart and LFO 1 stops doubling.
 #include <MultiLfoState.cpp>
+#include "multi_lfo_patterns.hpp"
 #include <MultiLfoAudio.cpp>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;

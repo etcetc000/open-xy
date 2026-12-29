@@ -13,6 +13,8 @@
 #include <ProjectCompanion.cpp>
 #ifdef OPXY_MULTI_LFO
 #include <MultiLfoState.cpp>
+#include "multi_lfo_patterns.hpp"
+void opxy::platform::multi_lfo::readAudioFront(opxy::u32, Settings& out) { out = {}; }
 // The copies' B3 transport: counted, not sent.
 namespace { opxy::u32 lfo_messages; }
 void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }
@@ -156,6 +158,7 @@ int main(int argc, char** argv) {
         namespace multi_lfo = opxy::platform::multi_lfo;
         // Copies a previous project held: the load replaces them.
         multi_lfo::Settings stale = {1, 0, {1, 1, 1, 1, 1, 1, 1, 1}};
+        multi_lfo::testView.project = project;
         multi_lfo::set(0, 0, stale);
         multi_lfo::tick();
         for (opxy::u32 t = 0; t < multi_lfo::tracks; ++t) {

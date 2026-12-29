@@ -22,7 +22,7 @@ from .stock_tables import EFFECT_COUNT, ENGINE_COUNT
 FORMAT = 'open-xy-project'
 VERSION = 1
 SUFFIX = '.oxy'
-LIMIT = 64 * 1024
+LIMIT = 144 * 1024
 MACHINES = 'open-xy.machines'
 MACHINES_VERSION = 1
 # What track control machines keep with a project, base64 by machine ID, and
