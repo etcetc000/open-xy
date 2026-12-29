@@ -62,9 +62,14 @@ extern "C" void* sdkLfoExport(void*, const char*, u32) __asm__("sdk_lfo_export")
 /// @return Original type property reference.
 extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
 {
-    if (object && track < tracks) {
+    if (enabled() && object && track < tracks) {
         unsigned char row[track_bytes] = {};
-        exportSound(track, row);
+        {
+            const Turn turn;
+            if (turn) {
+                exportSound(track, row);
+            }
+        }
         char text[track_bytes * 2 + 1];
         for (u32 i = 0; i < track_bytes; ++i) {
             text[static_cast<__SIZE_TYPE__>(i) * 2] = kDigits[row[i] >> 4];
@@ -89,7 +94,7 @@ extern "C" u32 sdkLfoImport(unsigned char*) __asm__("sdk_lfo_import");
 extern "C" u32 sdkLfoImport(unsigned char* preset)
 {
     const u32 track = stock<u32(unsigned char*)>(OPXY_STOCK(8d4e22d4))(preset);
-    if (track < tracks) {
+    if (enabled() && track < tracks) {
         void* object = preset + 8;
         unsigned char row[track_bytes];
         bool ok = false;
@@ -100,7 +105,10 @@ extern "C" u32 sdkLfoImport(unsigned char* preset)
                 ok = presetRow(*static_cast<const char* const*>(value), row);
             }
         }
-        importSound(track, ok ? row : nullptr);
+        const Turn turn;
+        if (turn) {
+            importSound(track, ok ? row : nullptr);
+        }
     }
     return track;
 }

@@ -1,5 +1,6 @@
 // Exercise the actual instrument turn handler with mapped 1.2.1 calls.
 #include <MultiLfoControl.cpp>
+#include "multi_lfo_switch.hpp"
 
 namespace {
 u32 page = 3, top = 0x8400dff8, shift = 1, passed, forwarded, copy_messages;
@@ -51,6 +52,15 @@ bool multi_lfo::show(u32 track, u32 lfo) {
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
 int main() {
     i32 event[] = {0, 1};
+    // Off, a turn is stock's. While another task has the state, nobody's.
+    multi_lfo::testOn = false;
+    sdkPageTurn(&top, 0, event);
+    CHECK(passed == 1 && !current[0] && !multi_lfo::testTurns);
+    multi_lfo::testOn = multi_lfo::testTaken = true;
+    sdkPageTurn(&top, 0, event);
+    CHECK(passed == 1 && !current[0]);
+    multi_lfo::testTaken = false;
+    passed = 0;
     for (selected = 0; selected < 8; ++selected) {
         event[1] = 1;
         sdkPageTurn(&top, 0, event);

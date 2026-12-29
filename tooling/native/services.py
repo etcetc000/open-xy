@@ -104,6 +104,7 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
 

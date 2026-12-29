@@ -1,6 +1,7 @@
 /// @file
 /// Four LFOs on the GUI and audio roles, linked only with multi_lfo.
 #include "../runtime/Barrier.hpp"
+#include "../runtime/CodeCache.hpp"
 #include "MultiLfoInternal.hpp"
 
 namespace opxy {
@@ -9,9 +10,14 @@ namespace multi_lfo {
 /// Per-track storage shared by the assembly gates and the audio renderer.
 AudioGate gates[tracks];
 
-Automation automation;
-Field scratch[kRowLocks];
-Field copiedFields[kRowLocks];
+#ifdef OPXY_MULTI_LFO_ROOM
+/// The memory of a build with the capability built in, where Four LFOs is always on.
+Room own_room;
+Room* room = &own_room;
+#else
+/// Null until an extension's file brings it. Set before stock reads the first project.
+Room* room;
+#endif
 u32 copiedCount;
 
 // GUI role.
@@ -35,8 +41,6 @@ u32 locked;
 u32 linkedFront;
 /// Latest step settings, used for the same loss recovery as manual edits.
 Settings effective[tracks][copies];
-/// Snapshots for inactive patterns. The GUI arrays own each active row.
-PatternRow rows[tracks][patterns];
 /// Last snapshot synchronized with the GUI.
 PatternView view;
 /// Mirrors the full-pattern clipboard independently of subsequent edits.
@@ -64,9 +68,6 @@ u32 idle_ticks;
 u32 refresh_next;
 // The last load's section. Stock loads every project into one buffer, so a
 // load is told apart by its count, not by the project's address.
-/// Buffer for the incoming section and the previous successful load. An
-/// unsuccessful second load must leave a pending first load intact.
-unsigned char sections[2][save_bytes];
 /// Index of the completed section.
 u32 completed;
 /// Stock must publish this buffer before the GUI can consume its patterns.
@@ -348,7 +349,7 @@ void encodeRow(u32 t, unsigned char* out)
 /// @param t Track whose live controls belong to the outgoing pattern.
 void remember(u32 t)
 {
-    PatternRow& row = rows[t][view.current[t]];
+    PatternRow& row = room->rows[t][view.current[t]];
     if (used(t)) {
         encodeRow(t, row.data);
     } else {
@@ -381,9 +382,9 @@ void restore(u32 t, const unsigned char* p)
 /// @param next Pattern counts and selections in the incoming project.
 void adopt(const PatternView& next)
 {
-    clear();
+    wipe();
     view = next;
-    const unsigned char* loaded_bytes = sections[completed];
+    const unsigned char* loaded_bytes = room->sections[completed];
     const unsigned char* p = loaded_bytes;
     if (loaded_version >= 4) {
         p += mask_bytes;
@@ -391,7 +392,7 @@ void adopt(const PatternView& next)
             for (u32 i = 0; i < patterns; ++i) {
                 if (loaded_bytes[2 * t + i / 8] & (1u << (i % 8))) {
                     if (i < view.count[t]) {
-                        for (unsigned char& b : rows[t][i].data) {
+                        for (unsigned char& b : room->rows[t][i].data) {
                             b = *p++;
                         }
                     } else {
@@ -399,14 +400,14 @@ void adopt(const PatternView& next)
                     }
                 }
             }
-            restore(t, rows[t][view.current[t]].data);
+            restore(t, room->rows[t][view.current[t]].data);
         }
         while (p < loaded_bytes + completed_count) {
             const u32 id = *p++, n = half(p);
             p += 2;
             if (id % patterns < view.count[id / patterns]) {
                 decodeFields(p, n);
-                automation.replace(id, scratch, n);
+                room->automation.replace(id, room->scratch, n);
             }
             p += n * 4;
         }
@@ -426,7 +427,7 @@ void adopt(const PatternView& next)
             }
             remember(t);
             for (u32 i = 0; i < view.count[t]; ++i) {
-                rows[t][i] = rows[t][view.current[t]];
+                room->rows[t][i] = room->rows[t][view.current[t]];
             }
         }
     }
@@ -437,7 +438,7 @@ void adopt(const PatternView& next)
 bool synchronize()
 {
     PatternView next;
-    if (loading || !patternView(next)) {
+    if (!room || loading || !patternView(next)) {
         return false;
     }
     if (adopted != loads) {
@@ -461,29 +462,29 @@ bool synchronize()
         // Arrange edits the scene pattern even when another supplies its sound.
         const u32 selected = view.selected[t];
         for (u32 i = count; count && i < next.count[t]; ++i) {
-            rows[t][i] = rows[t][selected];
+            room->rows[t][i] = room->rows[t][selected];
             // New patterns inherit the sound but start without sequencer events.
-            automation.replace(rowId(t, i), nullptr, 0);
+            room->automation.replace(rowId(t, i), nullptr, 0);
         }
         if (next.count[t] < count) {
             // Stock compacts later records over the deleted scene pattern.
             const u32 removed = count - next.count[t];
             for (u32 i = selected; i < next.count[t]; ++i) {
-                rows[t][i] = rows[t][i + removed];
+                room->rows[t][i] = room->rows[t][i + removed];
                 const u32 from = rowId(t, i + removed);
-                const u32 n = automation.count(from);
-                for (u32 j = 0; j < n; ++j) scratch[j] = automation.fields[automation.base[from] + j];
-                automation.replace(from, nullptr, 0);
-                automation.replace(rowId(t, i), scratch, n);
+                const u32 n = room->automation.count(from);
+                for (u32 j = 0; j < n; ++j) room->scratch[j] = room->automation.fields[room->automation.base[from] + j];
+                room->automation.replace(from, nullptr, 0);
+                room->automation.replace(rowId(t, i), room->scratch, n);
             }
         }
         for (u32 i = next.count[t]; i < count; ++i) {
-            rows[t][i] = PatternRow{};
-            automation.replace(rowId(t, i), nullptr, 0);
+            room->rows[t][i] = PatternRow{};
+            room->automation.replace(rowId(t, i), nullptr, 0);
         }
         if (old != next.current[t] || next.count[t] < count) {
             forgetDisplay();
-            restore(t, rows[t][next.current[t]].data);
+            restore(t, room->rows[t][next.current[t]].data);
             switched |= boundaries & (1u << t);
         }
     }
@@ -600,10 +601,10 @@ bool patternClipboard(u32 track, u32 pattern, bool paste)
     if (track >= tracks || !synchronize() || pattern >= view.count[track]) {
         return false;
     }
-    PatternRow& row = rows[track][pattern];
+    PatternRow& row = room->rows[track][pattern];
     const u32 id = rowId(track, pattern);
     if (paste) {
-        if (!automation.replace(id, copiedFields, copiedCount)) return false;
+        if (!room->automation.replace(id, room->copiedFields, copiedCount)) return false;
         row = clipboard;
         if (pattern == view.current[track]) {
             forgetDisplay();
@@ -612,14 +613,14 @@ bool patternClipboard(u32 track, u32 pattern, bool paste)
     } else {
         remember(track);
         clipboard = row;
-        copiedCount = automation.count(id);
-        for (u32 i = 0; i < copiedCount; ++i) copiedFields[i] = automation.fields[automation.base[id] + i];
+        copiedCount = room->automation.count(id);
+        for (u32 i = 0; i < copiedCount; ++i) room->copiedFields[i] = room->automation.fields[room->automation.base[id] + i];
     }
     return true;
 }
 
 /// Reset every slot and schedule the changes for publication.
-void clear()
+void wipe()
 {
     // A new project supersedes a completed load still waiting for a GUI tick.
     linkedFront = locked = boundaries = switched = 0;
@@ -629,10 +630,10 @@ void clear()
     idle_ticks = 0;
     // Stock carries the clipboard across project loads. The independent
     // pattern and sound copies contain values only, never project pointers.
-    for (u32& offset : automation.base) offset = 0;
+    for (u32& offset : room->automation.base) offset = 0;
     view = PatternView{};
     for (u32 t = 0; t < tracks; ++t) {
-        for (PatternRow& row : rows[t]) {
+        for (PatternRow& row : room->rows[t]) {
             row = PatternRow{};
         }
         resetTrack(t);
@@ -642,10 +643,59 @@ void clear()
     dirty = refresh_mask;
 }
 
+void clear()
+{
+    if (room) {
+        const Turn turn;
+        if (turn) {
+            wipe();
+        }
+    }
+}
+
+/// Whether a task has the state (Turn).
+volatile u32 taken;
+/// The tracks whose step the sequencer reached while another task had it.
+volatile u32 late;
+/// Where each of them was, in stock ticks.
+u32 lateAt[tracks];
+
+bool takeTurn()
+{
+    const InterruptsMasked masked;
+    if (taken) {
+        return false;
+    }
+    taken = 1;
+    return true;
+}
+
+void endTurn()
+{
+    for (;;) {
+        u32 t = 0;
+        u32 position;
+        {
+            const InterruptsMasked masked;
+            if (!late) {
+                barrier();
+                taken = 0;
+                return;
+            }
+            while (!(late & (1u << t))) {
+                ++t;
+            }
+            late = late & ~(1u << t);
+            position = lateAt[t];
+        }
+        stepNow(t, position);
+    }
+}
+
 /// Begin collecting the next project companion section.
 void loadBegin()
 {
-    loading = true;
+    loading = room != nullptr;
     loaded_count = 0;
 }
 /// @param byte Next byte of the project companion section.
@@ -655,7 +705,7 @@ void loadByte(u32 byte)
         return;
     }
     if (loaded_count < save_bytes) {
-        sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
+        room->sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
     }
     ++loaded_count;
 }
@@ -667,8 +717,9 @@ void loadEnd(u32 version, bool loaded, const void* project)
     if (!loading) {
         return;
     }
+    const Turn turn; // the main loop may be adopting the load before this one
     loading = false;
-    if (!loaded) {
+    if (!loaded || !turn) {
         return;
     }
     loaded_project = project;
@@ -676,7 +727,7 @@ void loadEnd(u32 version, bool loaded, const void* project)
                              (version == 2 && loaded_count == v2_bytes) ||
                              (version == 3 && loaded_count == v3_bytes) ||
                              ((version == 4 || version == save_version) &&
-                              completeBank(sections[1 - completed], loaded_count, version))
+                              completeBank(room->sections[1 - completed], loaded_count, version))
                          ? version
                          : 0;
     completed_count = loaded_count;
@@ -688,7 +739,11 @@ void loadEnd(u32 version, bool loaded, const void* project)
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
 {
-    if (!synchronize()) {
+    if (!room) {
+        return;
+    }
+    const Turn turn(false); // the next pass of the main loop is soon enough
+    if (!turn || !synchronize()) {
         return;
     }
     refreshDisplay();
@@ -728,15 +783,59 @@ void tick()
     refresh_next = (refresh_next + 1) % (tracks * copies);
 }
 
-/// @return True for a linked Four LFOs implementation.
+/// @return Whether an extension brought the memory Four LFOs keeps a project in.
 bool enabled()
 {
+    return room != nullptr;
+}
+
+/// @param at The extension's memory, zeroed and word-aligned, or null to give back `from`.
+/// @param bytes Its size.
+/// @param from The memory being given back.
+/// @return Whether it is in use now. Only one extension may bring it.
+bool bring(void* at, u32 bytes, const void* from)
+{
+    if (!at) {
+        if (from && from == room) {
+            const Turn turn; // no task may be in it. The audio processor has nothing to wait for
+            loading = false;
+            room = nullptr;
+        }
+        return false;
+    }
+    if (room || bytes < sizeof(Room) || reinterpret_cast<__UINTPTR_TYPE__>(at) % alignof(Room)) {
+        return false;
+    }
+    room = static_cast<Room*>(at);
     return true;
+}
+
+/// @return Where a project save writes its section, or null while off.
+unsigned char* saveBuffer()
+{
+    return room ? room->saved : nullptr;
+}
+
+/// @param index A snapshot of the checkpoint service.
+/// @return Its memory, or null while off.
+Snapshot* checkpoint(u32 index)
+{
+    return room && index < 3 ? &room->checkpoints[index] : nullptr;
 }
 
 /// @param[out] out Destination with room for save_bytes bytes.
 /// @return Encoded length, or zero when no pattern needs extra settings.
 u32 save(unsigned char* out)
+{
+    if (!room) {
+        return 0;
+    }
+    const Turn turn;
+    return turn ? encodeBank(out) : 0;
+}
+
+/// The same, for a caller that has the state.
+u32 encodeBank(unsigned char* out)
 {
     synchronize();
     for (u32 i = 0; i < mask_bytes; ++i) {
@@ -746,7 +845,7 @@ u32 save(unsigned char* out)
     for (u32 t = 0; t < tracks; ++t) {
         remember(t);
         for (u32 i = 0; i < patterns; ++i) {
-            const PatternRow& row = rows[t][i];
+            const PatternRow& row = room->rows[t][i];
             if (validOrder(row.data)) {
                 out[2 * t + i / 8] |= 1u << (i % 8);
                 for (unsigned char b : row.data) {
@@ -762,13 +861,16 @@ u32 save(unsigned char* out)
 /// @return Whether any active or inactive pattern has extra settings.
 bool any()
 {
-    if (automation.size()) return true;
+    if (!room) {
+        return false;
+    }
+    if (room->automation.size()) return true;
     for (u32 t = 0; t < tracks; ++t) {
         if (used(t)) {
             return true;
         }
         for (u32 i = 0; i < view.count[t]; ++i) {
-            if (i != view.current[t] && validOrder(rows[t][i].data)) {
+            if (i != view.current[t] && validOrder(room->rows[t][i].data)) {
                 return true;
             }
         }
@@ -782,7 +884,7 @@ bool any()
 /// @return Whether this receiver owns the message.
 bool receive(u32 id, i32 value)
 {
-    if (id < message_begin || id > swap_commit) {
+    if (!room || id < message_begin || id > swap_commit) {
         return false;
     }
     const u32 word = static_cast<u32>(value);

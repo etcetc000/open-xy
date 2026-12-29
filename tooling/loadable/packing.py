@@ -200,11 +200,12 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
     its catalog defaults in the manifest; an extension, which has no values, its title where that is too long for a name."""
     from ..adapters import catalog_defaults
     from ..roles import preset_kind
+    from .eligible import player_room, unseen_services
     if m.kind == 'extension':
         own_page = m.master_processor is not None or m.sample_studio
-        more = {} if m.title == m.native_name else {'title': m.title}
+        uses = unseen_services(m)
+        more = {**({} if m.title == m.native_name else {'title': m.title}), **({'uses': uses} if uses else {})}
     else:
-        from .eligible import player_room, unseen_services
         own_page = m.display != 'stock'
         room, uses = player_room(m), unseen_services(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),

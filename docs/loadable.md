@@ -711,6 +711,18 @@ use, its `hooks`, and its motion callback, live input processor, master processo
 
 A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
+### Four LFOs
+
+`multi_lfo` is a part of every base, off: its hooks ask first and otherwise do what stock does. What it needs memory for is
+in the file, a zeroed block of `lfo_room_bytes` that the extension's record names (`lfoRoom`, `extensions.ROOMS`). The GUI
+processor turns the feature on when the file is held, and off when its part is given back. A block that is too short or lies
+outside the part's own zeroed memory refuses the file (13), and a second file that brings one conflicts with the first. An
+extension built into a base instead has the block in the module, and only that build uses the CPU extension's on-chip memory
+for it.
+
+Several tasks of the GUI processor change the feature's state, so each takes it in turn (`multi_lfo::Turn`). The sequencer
+never waits: a step it reaches meanwhile runs when the turn ends.
+
 ### Note players
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.

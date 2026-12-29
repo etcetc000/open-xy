@@ -202,6 +202,11 @@ void giveBack(Slot& s)
     if (!audio_role) {
         forgetPage(&s - slots);
     }
+#ifdef OPXY_MULTI_LFO
+    if (s.extension && s.extension->lfoRoom) {
+        opxy::platform::multi_lfo::bring(nullptr, 0, s.extension->lfoRoom);
+    }
+#endif
     const bool switched = s.extension && s.extension->sites;
     s.extension = nullptr;
     if (switched) {

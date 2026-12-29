@@ -2,9 +2,19 @@
 
 ## 0.9.3 beta
 
-- Offer Four LFOs (experimental) in the builder, off by default: up to four LFOs on every instrument and Aux LFO page,
-  including both sends. The renderer skips background LFOs on unrelated passes. With CPU enabled, the restore stack uses
-  L1 and the copies can use 24 KiB of L2.
+- Offer Four LFOs (experimental) as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
+  including both sends. Every base has its hooks, which do nothing until the file is on. Saving a project while it is off
+  keeps only the selected LFO of each pattern. A project with many LFO patterns has a companion that 0.9.2 and older
+  ignore whole, its machine numbers included: back up both files before going back.
+- Interface 1.7: an extension's file can bring the memory Four LFOs needs.
+- Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor
+  shares (`<opxy/ui/Companion.hpp>`).
+- Interface 1.5: a sample machine can take presses of encoders 1 and 4 with Shift, and single pad clicks on release
+  (`extraShiftPresses`, `padReleaseMask`). A sample machine's file packed with this SDK needs Open-XY 0.9.3 or later;
+  an older one refuses it by its interface version.
+- A synth can read the project's tempo and transport (`transport`, SDK 2).
+- Publish TX Kit 1.1.0 and eleven Found Motive machines.
+- Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
 
 ## 0.9.2 beta
 

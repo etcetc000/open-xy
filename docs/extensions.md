@@ -395,7 +395,10 @@ in the build's firmware profile fails the build with a message naming it.
 
 The `multi_lfo` settings extension enables four LFOs in total on each of the
 eight instrument tracks and on every Aux track with the stock LFO page,
-including FX I and FX II. Hold Shift and turn encoder 1 on that page to
+including FX I and FX II. The site offers it as a file, which a base of
+interface 1.7 or later loads ([how](loadable.md#four-lfos)). While it is off the
+LFO page is stock's, and saving a project then drops its other three LFOs
+([companions](projects.md#sections)). Hold Shift and turn encoder 1 on that page to
 choose one. A popup identifies the number. Stock controls edit the selected
 LFO. A new slot starts switched off with a copy of the previous settings.
 Enabled background slots also animate their destination knobs on the selected
@@ -420,7 +423,8 @@ skip its second LFO pass when the first pass applied modulation and no
 enabled LFO needs the audio buffer. With per-note copies active, the
 renderer reads the selected LFO's live destination on each note so that
 step locks can change its routing without a page edit.
-With the CPU extension, the 96 parameter restores use 576 bytes
+Built into a firmware with the CPU extension, rather than loaded from its file,
+the 96 parameter restores use 576 bytes
 of L1 data SRAM. The extra LFO states use [24 KiB of L2](cpu-capabilities.md#l2_data)
 when the build includes the L2 data allocator and the audio processor validates
 the pool at boot. Wide L2 alone keeps the extra states in DDR.

@@ -99,6 +99,11 @@ class MultiLfo(unittest.TestCase):
             map_stock(folder)
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_presets.cpp', folder)
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_off_until_an_extension_brings_memory_and_one_task_at_a_time(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-room-') as folder:
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_room.cpp', folder)
+
     def test_fast_storage_is_outside_all_reviewed_data_moves(self):
         from tooling import data_moves
         blocks = data_moves.enabled(PROFILE)

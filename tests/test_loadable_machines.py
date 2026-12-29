@@ -982,6 +982,59 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes
 
+    def test_four_lfos_file_brings_its_memory_and_asks_for_the_base_that_has_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, made = Path(temporary), {}
+            for name, capability in (('lfos', 'multi_lfo'), ('longer', 'long_samples')):
+                (root / name).mkdir()
+                (root / name / 'extension.json').write_text(json.dumps(
+                    {'id': name, 'name': name, 'description': 'Text', 'claims': [], 'actions': [], 'capabilities': [capability]}), encoding='utf-8')
+                made[name] = extensions.extension_at(root / name)
+                self.assertIsNone(eligible.disqualified(made[name]))
+            source = extensions.generate_extension(root, made['lfos']).read_text(encoding='utf-8')
+            self.assertIn('nullptr, nullptr, lfo_room, sizeof lfo_room};', source)
+            self.assertLess(source.index('lfo_room[opxy::platform::lfo_room_bytes]'), source.index('_record __asm__'))
+            tools = blackfin_compiler()
+            if not tools:
+                self.skipTest('No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+            folder = Path(tools).parent
+            index = native.package_machines(root / 'out', folder, folder.parent, list(made.values()))
+            rows = {p['id']: p for p in index['packages']}
+            self.assertEqual(rows['lfos']['interface'], '1.7')
+            self.assertGreaterEqual(rows['lfos']['memory']['gui']['data'], 452 * 1024)
+            self.assertLess(int(rows['longer']['interface'].split('.')[1]), 7)
+            manifest = container.unpack((root / 'out/lfos.xymod').read_bytes())['manifest']
+            self.assertEqual(manifest['uses'], ['multi_lfo'])
+        base = native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True}))
+        self.assertIn('multi_lfo', native.active_services(native.config(), base))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_loader_takes_only_four_lfos_memory_that_is_in_the_part(self):
+        function = re.search(r'^bool bringLfoRoom\(.*?^\}\n', loadable_source.unit(), re.S | re.M)[0]
+        harness = '''typedef unsigned u32;
+typedef __UINTPTR_TYPE__ Address;
+namespace op {
+struct ExtensionRecord { unsigned char* lfoRoom; u32 lfoRoomBytes; };
+namespace multi_lfo { u32 calls; bool bring(void*, u32, const void*) { ++calls; return true; } }
+}
+struct PartHead { u32 image, bss; };
+''' + function + '''
+int main() {
+    const PartHead head = {0x100, 0x400};
+    const u32 at = 0x20000000;
+    const auto takes = [&](u32 from, u32 bytes) {
+        return bringLfoRoom({reinterpret_cast<unsigned char*>(static_cast<Address>(at + from)), bytes}, at, head);
+    };
+    if (!takes(0x100, 0x400) || !takes(0x200, 0x300) || op::multi_lfo::calls != 2) return 1;
+    if (takes(0xfc, 0x100) || takes(0x200, 0x304) || takes(0x504, 0) || takes(0x200, 0xffffffff)) return 2;
+    if (takes(static_cast<u32>(-4), 4) || op::multi_lfo::calls != 2) return 3;
+}'''
+        with tempfile.TemporaryDirectory() as temporary:
+            source, binary = Path(temporary) / 'room.cpp', Path(temporary) / 'room.exe'
+            source.write_text(harness, encoding='utf-8')
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-DOPXY_MULTI_LFO', str(source), '-o', str(binary)], check=True, timeout=60)
+            self.assertEqual(subprocess.run([str(binary)], timeout=30).returncode, 0)
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_start_names_the_one_left_out_or_how_many(self):
         harness = '''#include <cstdio>

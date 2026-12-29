@@ -191,6 +191,9 @@ def switch_capabilities():
 # The capabilities an extension's file can turn on, in bit order (ExtensionRecord::sites): each only replaces whole
 # instructions of stock's code, which the startup loader does on the device (tooling/loadable/loader_source.py site_table).
 SITES = ('aux_brain', 'long_samples')
+# The capabilities a loader base always has, off until an extension's file brings the memory it works in, with its field of
+# the record: (the constant of its bytes, ExtensionRecord.hpp). The file states it in `uses` (loadable/interface.py).
+ROOMS = {'multi_lfo': 'lfo_room_bytes'}
 
 
 def active_capabilities(extension):
@@ -648,7 +651,10 @@ def generate_extension(folder, extension):
                         '&master_registration' if master else 'nullptr',
                         'OPXY_MASTER_ASSET' if master else f'"{SAMPLE_STUDIO_ARTWORK}"' if extension.sample_studio else 'nullptr',
                         '&sdk_drumline_page_table' if page else 'nullptr',
-                        *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr'))])
+                        *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
+                        *(('lfo_room', 'sizeof lfo_room') if 'multi_lfo' in extension.capabilities else ())])
+    if 'multi_lfo' in extension.capabilities:
+        page += ('namespace { alignas(4) unsigned char lfo_room[opxy::platform::' + ROOMS['multi_lfo'] + ']; }\n')
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'

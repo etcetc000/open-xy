@@ -635,8 +635,8 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
 #ifdef OPXY_MULTI_LFO
     // Include the LFO section once, before sizing locks, players and control.
     // Match tooling/native/services.py, including the margin for JSON framing.
-    static unsigned char copies[multi_lfo::save_bytes];
-    const u32 saved = multi_lfo::enabled() ? multi_lfo::save(copies) : 0;
+    unsigned char* const copies = multi_lfo::enabled() ? multi_lfo::saveBuffer() : nullptr;
+    const u32 saved = copies ? multi_lfo::save(copies) : 0;
     // Preserve the v3 share of the original 64 KiB. Extra pattern rows
     // have dedicated space and never displace drum locks or player data.
     static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 <= 80 * 1024,

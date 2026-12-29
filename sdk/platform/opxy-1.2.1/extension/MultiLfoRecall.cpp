@@ -11,10 +11,11 @@ namespace multi_lfo {
 /// @return False when stock is changing the open project.
 bool capture(Snapshot& out)
 {
-    if (!synchronize()) {
+    const Turn turn;
+    if (!turn || !synchronize()) {
         return false;
     }
-    out.size = save(out.data);
+    out.size = encodeBank(out.data);
     if (!out.size) {
         out.size = mask_bytes;
     }
@@ -44,12 +45,12 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
     const unsigned char* row = saved.data + mask_bytes;
     const unsigned char* entry = saved.data + prefixSize(saved.data);
     const unsigned char* end = saved.data + saved.size;
-    u32 budget = automation.size();
+    u32 budget = room->automation.size();
     if (action == Action::Apply) {
         // Release all replaced rows first. Preflight checked their combined size.
         for (u32 id = 0; id < tracks * patterns; ++id) {
             if (masks[id / patterns] & (1u << (id % patterns))) {
-                automation.replace(id, nullptr, 0);
+                room->automation.replace(id, nullptr, 0);
             }
         }
     }
@@ -59,11 +60,11 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
         const bool present = saved.data[id / 8] & (1u << (id % 8));
         const u32 n = entry < end && entry[0] == id ? half(entry + 1) : 0;
         if (masks[t] & (1u << i)) {
-            PatternRow& target = rows[t][i];
+            PatternRow& target = room->rows[t][i];
             if (action == Action::Check) {
-                budget = budget - automation.count(id) + n;
+                budget = budget - room->automation.count(id) + n;
             } else if (action == Action::Compare) {
-                if (automation.count(id) != n) {
+                if (room->automation.count(id) != n) {
                     return false;
                 }
                 for (u32 k = 0; k < track_bytes; ++k) {
@@ -72,7 +73,7 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
                     }
                 }
                 for (u32 k = 0; k < n; ++k) {
-                    const Field& f = automation.fields[automation.base[id] + k];
+                    const Field& f = room->automation.fields[room->automation.base[id] + k];
                     const u32 offset = 3 + k * 4;
                     if (f.key != half(entry + offset) || f.value != half(entry + offset + 2)) {
                         return false;
@@ -84,7 +85,7 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
                 }
                 if (n) {
                     decodeFields(entry + 3, n);
-                    automation.replace(id, scratch, n);
+                    room->automation.replace(id, room->scratch, n);
                 }
                 if (i == view.current[t]) {
                     restore(t, target.data);
@@ -108,20 +109,23 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
 /// @return Whether the retained settings and hidden locks match.
 bool compare(const Snapshot& saved, const u32* masks)
 {
-    return checkpointRows(saved, masks, Action::Compare);
+    const Turn turn;
+    return turn && checkpointRows(saved, masks, Action::Compare);
 }
 /// @param saved Stored checkpoint.
 /// @param masks Affected patterns.
 /// @return Whether the complete restore will fit.
 bool canRestore(const Snapshot& saved, const u32* masks)
 {
-    return checkpointRows(saved, masks, Action::Check);
+    const Turn turn;
+    return turn && checkpointRows(saved, masks, Action::Check);
 }
 /// @param saved Validated checkpoint.
 /// @param masks Affected patterns after stock has restored its scene assignments.
 void recall(const Snapshot& saved, const u32* masks)
 {
-    if (canRestore(saved, masks)) {
+    const Turn turn;
+    if (turn && checkpointRows(saved, masks, Action::Check)) {
         forgetDisplay();
         checkpointRows(saved, masks, Action::Apply);
     }
@@ -198,7 +202,7 @@ void soundClipboard(u32 t, u32 index, bool paste)
         }
     } else if (index < view.count[t]) {
         remember(t);
-        sound = rows[t][index];
+        sound = room->rows[t][index];
         soundSource = t;
     }
 }

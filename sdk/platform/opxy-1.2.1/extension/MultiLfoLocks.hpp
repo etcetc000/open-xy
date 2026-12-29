@@ -2,6 +2,7 @@
 /// Sparse hidden step locks. Storage belongs to the GUI state.
 /// The visible page always uses the native lock editor and pattern storage.
 #pragma once
+#include "../../common/extension/ExtensionRecord.hpp"
 #include "MultiLfo.hpp"
 
 namespace opxy {
@@ -68,12 +69,33 @@ struct Automation {
         return true;
     }
 };
-/// Working pool for the current project.
-extern Automation automation;
-/// One row of scratch space, never on the event task stack.
-extern Field scratch[kRowLocks];
-/// Locks last placed on the full-pattern clipboard.
-extern Field copiedFields[kRowLocks];
+/// Companion row for one pattern. An empty row has no valid permutation.
+struct PatternRow {
+    /// The same representation is used in memory and on disk.
+    unsigned char data[track_bytes];
+};
+/// The project's patterns and locks on the GUI processor, in memory of the extension that turns
+/// Four LFOs on (ExtensionRecord::lfoRoom), so a base without one keeps none.
+struct Room {
+    /// Snapshots for inactive patterns. The GUI arrays own each active row.
+    PatternRow rows[tracks][patterns];
+    /// Working pool for the current project.
+    Automation automation;
+    /// One row of scratch space, never on the event task stack.
+    Field scratch[kRowLocks];
+    /// Locks last placed on the full-pattern clipboard.
+    Field copiedFields[kRowLocks];
+    /// Buffer for the incoming section and the previous successful load. An
+    /// unsuccessful second load must leave a pending first load intact.
+    unsigned char sections[2][save_bytes];
+    /// The section a save writes (project/ProjectCompanion.cpp).
+    unsigned char saved[save_bytes];
+    /// The checkpoint service's two snapshots and the one it stages (project/Checkpoint.cpp).
+    Snapshot checkpoints[3];
+};
+static_assert(sizeof(Room) <= lfo_room_bytes, "an extension's room for Four LFOs");
+/// Null while Four LFOs is off.
+extern Room* room;
 /// Number of clipboard fields.
 extern u32 copiedCount;
 
@@ -113,8 +135,8 @@ inline bool exchangeLocks(u32 t, u32 index, u32 slot)
         return false;
     }
     const u32 id = rowId(t, index);
-    const u32 first = automation.base[id];
-    const u32 end = automation.base[id + 1];
+    const u32 first = room->automation.base[id];
+    const u32 end = room->automation.base[id + 1];
     const u32 width = settingWords(t);
     const u32 allowed = (1u << width) - 1;
     if (first == end && !(p[0x305b] & allowed)) {
@@ -124,38 +146,38 @@ inline bool exchangeLocks(u32 t, u32 index, u32 slot)
     u32 n = 0;
     for (u32 k = 0; k < kSteps; ++k) {
         const u32 key = k * 32 + slot * 8;
-        while (at < end && automation.fields[at].key < key) {
-            scratch[n++] = automation.fields[at++];
+        while (at < end && room->automation.fields[at].key < key) {
+            room->scratch[n++] = room->automation.fields[at++];
         }
         for (u32 i = 0; i < width; ++i) {
             if (lockMask(p, k) & (1u << i)) {
                 const unsigned char* v = lockWord(p, k, i);
-                scratch[n++] = {static_cast<unsigned short>(key + i),
+                room->scratch[n++] = {static_cast<unsigned short>(key + i),
                                 static_cast<unsigned short>(v[0] | (v[1] << 8))};
             }
         }
-        while (at < end && automation.fields[at].key < key + 8) {
+        while (at < end && room->automation.fields[at].key < key + 8) {
             ++at;
         }
     }
     while (at < end) {
-        scratch[n++] = automation.fields[at++];
+        room->scratch[n++] = room->automation.fields[at++];
     }
-    if (automation.size() - (end - first) + n > lock_limit) {
+    if (room->automation.size() - (end - first) + n > lock_limit) {
         return false;
     }
     u32 combined = 0;
     at = first;
     for (u32 k = 0; k < kSteps; ++k) {
         const u32 key = k * 32 + slot * 8;
-        while (at < end && automation.fields[at].key < key) {
+        while (at < end && room->automation.fields[at].key < key) {
             ++at;
         }
         u32 mask = 0;
         for (u32 i = 0; i < width; ++i) {
             unsigned char* v = lockWord(p, k, i);
-            if (at < end && automation.fields[at].key == key + i) {
-                const u32 value = automation.fields[at++].value;
+            if (at < end && room->automation.fields[at].key == key + i) {
+                const u32 value = room->automation.fields[at++].value;
                 v[0] = static_cast<unsigned char>(value);
                 v[1] = static_cast<unsigned char>(value >> 8);
                 mask |= 1u << i;
@@ -167,7 +189,7 @@ inline bool exchangeLocks(u32 t, u32 index, u32 slot)
         combined |= mask;
     }
     p[0x305b] = static_cast<unsigned char>((p[0x305b] & ~allowed) | combined);
-    return automation.replace(id, scratch, n);
+    return room->automation.replace(id, room->scratch, n);
 }
 
 /// @param p Source bytes.
@@ -245,15 +267,15 @@ inline bool completeBank(const unsigned char* p, u32 n, u32 version)
 inline u32 writeFields(unsigned char* out, u32 at)
 {
     for (u32 id = 0; id < tracks * patterns; ++id) {
-        if (!automation.count(id)) {
+        if (!room->automation.count(id)) {
             continue;
         }
         out[at++] = static_cast<unsigned char>(id);
-        writeHalf(out + at, automation.count(id));
+        writeHalf(out + at, room->automation.count(id));
         at += 2;
-        for (u32 i = automation.base[id]; i < automation.base[id + 1]; ++i, at += 4) {
-            writeHalf(out + at, automation.fields[i].key);
-            writeHalf(out + at + 2, automation.fields[i].value);
+        for (u32 i = room->automation.base[id]; i < room->automation.base[id + 1]; ++i, at += 4) {
+            writeHalf(out + at, room->automation.fields[i].key);
+            writeHalf(out + at + 2, room->automation.fields[i].value);
         }
     }
     return at;
@@ -263,7 +285,7 @@ inline u32 writeFields(unsigned char* out, u32 at)
 inline void decodeFields(const unsigned char* fields, u32 count)
 {
     for (u32 i = 0; i < count; ++i, fields += 4) {
-        scratch[i] = {static_cast<unsigned short>(half(fields)),
+        room->scratch[i] = {static_cast<unsigned short>(half(fields)),
                       static_cast<unsigned short>(half(fields + 2))};
     }
 }

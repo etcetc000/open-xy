@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ProjectCompanion.cpp>
 #ifdef OPXY_MULTI_LFO
+#define OPXY_MULTI_LFO_ROOM
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
 void opxy::platform::multi_lfo::readAudioFront(opxy::u32, Settings& out) { out = {}; }

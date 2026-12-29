@@ -313,7 +313,7 @@ namespace op = opxy::platform; // the records and tables below
 /// The sizes a MachineRecord has had, oldest first.
 constexpr RecordSize kMachineSizes[] = {{0, sizeof(op::MachineRecord)}};
 /// The sizes an ExtensionRecord has had, oldest first.
-constexpr RecordSize kExtensionSizes[] = {{0, sizeof(op::ExtensionRecord)}};
+constexpr RecordSize kExtensionSizes[] = {{0, 56}, {7, sizeof(op::ExtensionRecord)}};
 /// The sizes each table a MachineRecord points to has had.
 constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
 /// The sizes this table a MachineRecord points to has had.
@@ -530,6 +530,26 @@ const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
     }
     return r.bad ? nullptr : e;
 }
+/// Turn Four LFOs on with the memory an extension brings (extension/MultiLfoLocks.hpp Room), which is
+/// in the part's zeroed memory. Before stock reads the first project, as long samples are.
+/// @param e The extension's record.
+/// @param at The part's first address.
+/// @param head Its sizes.
+/// @return False, with nothing changed, for memory outside the part or when Four LFOs is on already.
+bool bringLfoRoom(const op::ExtensionRecord& e, u32 at, const PartHead& head)
+{
+#ifdef OPXY_MULTI_LFO
+    const u32 from = static_cast<u32>(reinterpret_cast<Address>(e.lfoRoom)) - at;
+    return from >= head.image && from - head.image <= head.bss &&
+           e.lfoRoomBytes <= head.bss - (from - head.image) &&
+           op::multi_lfo::bring(e.lfoRoom, e.lfoRoomBytes, nullptr);
+#else
+    (void)e;
+    (void)at;
+    (void)head;
+    return false;
+#endif
+}
 /// Place a whole machine's, player's or extension's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
@@ -579,8 +599,14 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             s.number, s.id, record, o.audio.at, o.audio.at + o.audio.image, o.audio.blockAt[0],
             tables.at, sizeFor(kEditorSizes, o.minor) / sizeof(void*),
             sizeFor(kStudioPlayerSizes, o.minor) / sizeof(void*), s.extension, o.need);
-        if (reason || !s.extension->sites) {
+        if (reason) {
             return reason;
+        }
+        if (s.extension->lfoRoom && !bringLfoRoom(*s.extension, o.audio.at, head)) {
+            return s.extension->lfoRoomBytes < op::lfo_room_bytes ? 13 : contract::kConflict;
+        }
+        if (!s.extension->sites) {
+            return 0;
         }
         if (!contract::sitesReady(sites, sizeof sites / sizeof *sites, s.extension->sites)) {
             return contract::kSiteDiffers;
