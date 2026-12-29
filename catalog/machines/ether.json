@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-ether",
-  "tag": "v1.0.0",
-  "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
+  "tag": "v1.1.0",
+  "commit": "9555dc3ce4a4b497e78742835409f26cc96d0627",
   "path": ".",
   "keywords": [
     "additive",
@@ -14,17 +14,17 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
-    "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+    "commit": "9555dc3ce4a4b497e78742835409f26cc96d0627",
+    "firmware_sha256": "6717b3fe2829424660f441f71c846992c8b5e780c9ef2ce01f6249eac2f8bb36",
     "runs": 1,
-    "block_percent": 2.481117,
-    "peak_percent": 2.980087,
-    "midpoint_percent": 2.456703,
-    "combined_percent": 2.452125,
+    "block_percent": 2.360571,
+    "peak_percent": 2.882429,
+    "midpoint_percent": 2.34226,
+    "combined_percent": 2.267491,
     "worst_setting": {
       "control": 3,
       "label": "unison",
-      "value": 268435455
+      "value": 1073741823
     }
   }
 }

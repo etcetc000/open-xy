@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-additive",
-  "tag": "v1.1.1",
-  "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+  "tag": "v1.2.0",
+  "commit": "8a8eb9a06600404578d02252b5224d3cab0278ee",
   "path": ".",
   "keywords": [
     "additive"
