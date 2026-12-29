@@ -641,8 +641,8 @@ production. Catalog changes
 merge into `main` (then `main` into `staging`), so a new machine can reach
 production without an SDK release.
 
-On the release host, after `npx wrangler login`, one command releases the
-catalog:
+On either [release platform](toolchain.md#hosts), sign in with `npx wrangler login`
+before publishing. For a release with no encrypted bundles, run
 
 ```powershell
 python sdk.py release --stock-os <stock-1.2.1>/os.ldr --out <builds>/release-001 --deploy beta
@@ -671,6 +671,41 @@ uploads only the release directory. `npm run deploy:beta` and
 `npm run deploy:cloudflare` remain for deploying an existing kit, with
 `.env.local` set as above and a fresh `OPEN_XY_OUT_DIR`.
 
+#### Rehearse a release on Apple silicon
+
+Use a native arm64 terminal with Xcode Command Line Tools, Homebrew,
+Python 3.11+ and Node 22.12+. From a fresh checkout with `origin/staging`
+available, install the tools once:
+
+```sh
+brew install llvm lld doxygen
+doxygen --version  # use 1.18.0, or set DOXYGEN to that executable
+python3 -m venv local/venv
+local/venv/bin/python -m pip install numpy==2.3.5
+local/venv/bin/python sdk.py toolchain fetch
+npm ci
+```
+
+Put the device's OS and the encrypted bundles listed for `VERSION` in the
+private folders below. Run this from the checkout for each rehearsal:
+
+```sh
+export PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH"
+private="$HOME/Library/Application Support/OPXY-SDK/private"
+local/venv/bin/python sdk.py doctor --preview &&
+local/venv/bin/python sdk.py release --full-check --deploy beta --dry-run \
+  --stock-os "$private/stock-1.2.1/os.ldr" --bundles "$private/bundles/$(cat VERSION)" \
+  --out "$private/builds/beta-$(date +%Y%m%d-%H%M%S)"
+```
+
+A dry run builds the catalog, checks the native kit, runs the web tests
+and invokes Wrangler without uploading. It does not test account access.
+Before publishing, check `npx wrangler whoami`, use the matching clean
+branch and remove `--dry-run`. For production use `--deploy production`
+from `main` and a fresh output folder.
+
+#### Custom domains
+
 To add a custom domain, make its parent an
 active Cloudflare zone, then use **Workers & Pages → open-xy → Settings →
 Domains & Routes → Add → Custom Domain**; see the
@@ -698,14 +733,14 @@ order with each machine's `machine.json` and definition. The HTML carries the
 authenticated stock menu and the SDK screen template; firmware stays
 user-supplied. It is named only after every check passes.
 
-A published kit comes from the release host, after
+A published kit comes from either release platform after
 [release verification](build.md#release-verification). It holds the
 [catalog](catalog.md)'s machines fetched at their pinned commits
 (`--collection local/catalog/collection.json`), each with its repository, tag,
 commit and maintainer, and the SDK's own extensions (`extensions/`, such as
 `cpu`), which ship with the SDK rather than the catalog and show as Core. For
 your own machines,
-add `--personal`: it runs on any pinned host, Windows or Apple-silicon macOS,
+add `--personal`. It runs on any pinned host
 and skips only that verification. Open the resulting `opxy-builder.html`, or
 serve it as in [web development](#web-development), to select machines,
 preview them and use the installation guide with your device. It accepts your

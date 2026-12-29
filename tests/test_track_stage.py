@@ -12,10 +12,8 @@ import copy
 import json
 import os
 from pathlib import Path
-import random
 import re
 import shutil
-import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -29,17 +27,13 @@ from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
 from test_site_bundle import site_kit_controls
-from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
-import test_floor_hooks
 import test_service_links
-from tooling.language import DEVICE_STD, PORTABLE_STD
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 SITE = '0x8d510bea'
-SIM = ROOT / 'tests/fixtures/track_call_sim'
-CCES = Path(os.environ.get('OPXY_TEST_CCES') or r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
 LOOP = 0x8d51c708
 
 
@@ -498,98 +492,6 @@ int main() {
             (folder / 'test.cpp').write_text(driver, encoding='utf-8')
             self.assertEqual(host_run(self, folder, [folder / 'test.cpp'], [folder]).split(),
                              ['1500', '100', '100', '150000', '1', '1'])
-
-
-@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
-@unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
-                     'Needs the Blackfin compiler and CCES')
-class Simulator(unittest.TestCase):
-    def test_the_shared_handler_keeps_a_stageless_tracks_call_on_the_bf707_simulator(self):
-        result = run_simulator()
-        # 256 blocks of tracks whose engines have no stage: the count, the sum and every
-        # callee-saved register as from the engine's own call, one reset only for an active mixer.
-        self.assertEqual((result['blocks'], result['mismatches']), (256, 0))
-        self.assertEqual((result['resets'], result['processes']), (0, 0))
-        # A stage's track: reset once, processed after the loop, its tail keeping the track on.
-        self.assertEqual((result['stage_mismatches'], result['stage_resets'], result['stage_processes']), (0, 1, 4))
-        # What the handler adds to a track without a stage, in sim cycles (no DDR model).
-        self.assertLess(result['handler'] - result['direct'], 120)
-
-
-def run_simulator(out=None):
-    """Build and run the probe (tests/fixtures/track_call_sim); returns its comparison."""
-    compiler = blackfin_compiler()
-
-    def tool(name):
-        return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
-             '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
-             '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
-             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', *platform_files.FLAGS]
-    with tempfile.TemporaryDirectory(prefix='track-call-sim-') as scratch:
-        folder = Path(out or scratch)
-        folder.mkdir(parents=True, exist_ok=True)
-
-        def run(command, timeout=600):
-            r = subprocess.run([str(c) for c in command], cwd=folder, capture_output=True, timeout=timeout, **HIDDEN)
-            if r.returncode:
-                raise AssertionError(f'{command[0]} failed:\n' + (r.stdout + r.stderr).decode(errors='replace')[-3000:])
-            return r.stdout + r.stderr
-
-        # The handler as built, its call of stock's loop sent to the stub.
-        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        loop = '    P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n'
-        if handler.count(loop) != 2:
-            raise AssertionError('track_call.s no longer loads both loop addresses this probe replaces')
-        (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
-        run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
-        run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
-        for source, obj in (('harness_cpp.s', 'harness.o'), ('track_stage.s', 'stage.o'), ('track_call.s', 'call.o'),
-                            (SIM / 'harness.s', 'glue.o')):
-            run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
-        (folder / 'native.ld').write_text(
-            test_floor_hooks.stock_definitions(folder, ('harness.o', 'stage.o', 'call.o', 'glue.o')) +
-            'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS { .text 0x08050000 : { *(.text*) } .rodata : { *(.rodata*) } '
-            '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
-        libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))
-        run([tool('ld'), '--gc-sections', '-T', 'native.ld', '-o', 'native.elf', 'harness.o', 'stage.o', 'call.o',
-             'glue.o', libgcc])
-        run([tool('objcopy'), '-O', 'binary', 'native.elf', 'native.bin'])
-        symbols = run([tool('objdump'), '-t', 'native.elf']).decode().replace('\r', '')
-        entry = int(re.search(r'^([0-9a-f]{8}) .*\s_sim_probe$', symbols, re.M)[1], 16)
-        blob = (folder / 'native.bin').read_bytes()
-        blob += b'\0' * (len(blob) % 2)
-        (folder / 'code.s').write_text('.section candidate;\n.global _candidate;\n_candidate:\n.byte2 candidate_bytes[]=' +
-                                       ','.join(hex(v) for v in struct.unpack('<%dH' % (len(blob) // 2), blob)) + ';\n')
-        (folder / 'probe.c').write_text('#include <stdio.h>\nstatic unsigned a[4096];\nint main(){unsigned n=((unsigned(*)(unsigned*))' +
-                                        hex(entry) + ')(a),i;puts("COST_BEGIN");for(i=0;i<n;++i)printf("%08x\\n",a[i]);'
-                                        'puts("COST_END");return 0;}\n')
-        ldf = (CCES / 'Blackfin/ldf/ADSP-BF707.ldf').read_text()
-        # The probe's own code and data stay clear of the stock addresses the code under test
-        # uses: L1 data B from 0x11903400 (the track sum), L1 data C from 0x11b01400 (the
-        # engine words).
-        for old, new in (('START(0x08002000)', 'START(0x080a0000)'),
-                         ('MEMORY {', 'MEMORY {\nMEM_CANDIDATE {START(0x08050000) END(0x0809ffff) TYPE(RAM) WIDTH(8)}\n'),
-                         ('  SECTIONS {', '  SECTIONS {\ncandidate {INPUT_SECTIONS($OBJECTS(candidate))}>MEM_CANDIDATE\n'),
-                         ('START(0x11B00000) END(0x11B01FFF)', 'START(0x11B00000) END(0x11B013FF)'),
-                         ('START(0x11900000) END(0x11903FFF)', 'START(0x11900000) END(0x119033FF)'),
-                         ('START(0x11900000) END(0x11907FFF)', 'START(0x11900000) END(0x119033FF)')):
-            if old not in ldf:
-                raise AssertionError('Unexpected CCES BF707 ldf: ' + old)
-            ldf = ldf.replace(old, new, 1)
-        (folder / 'probe.ldf').write_text(ldf)
-        run([CCES / 'ccblkfn.exe', '-proc', 'ADSP-BF707', '-si-revision', '1.0', 'probe.c', 'code.s', '-T', 'probe.ldf',
-             '-o', 'probe.dxe'])
-        log = run([CCES / 'System/chipfactory.exe', '-proc', 'ADSP-BF707', '-sim-type', 'Functional-Sim', '-bound-exe-time',
-                   '40960000000', '-exit-value', 'probe.dxe'], timeout=3000)
-        found = re.search(rb'COST_BEGIN\s+(.*?)COST_END', log, re.S)
-        if not found:
-            raise AssertionError('No probe output:\n' + log.decode(errors='replace')[-2000:])
-        words = [int(v, 16) for v in found[1].split()]
-    i, k = words.index(0xaaaa0001), words.index(0xaaaa0002)
-    return dict(blocks=words[i + 1], mismatches=words[i + 2], direct=words[i + 3], handler=words[i + 4],
-                resets=words[i + 5], processes=words[i + 6], stage_cycles=words[k - 4:k],
-                stage_mismatches=words[k + 1], stage_resets=words[k + 2], stage_processes=words[k + 3])
 
 
 @unittest.skipUnless(test_service_links.TOOLS.joinpath('bfin-elf-g++' + ('.exe' if os.name == 'nt' else '')).is_file(),

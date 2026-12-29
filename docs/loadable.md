@@ -558,7 +558,7 @@ versioned: a runtime loads a file that states its own major version and its mino
 [what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
 interface alone keeps the number, so loaded mods take it up with no rebuild. Version 1.0 is the first that later ones keep to; files of
 the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in
-`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc.
+`sdk/abi/exports.json`).
 
 Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services
 behind the exports that a packaged machine can use, so a file does not name them in `needs`. In a build made with

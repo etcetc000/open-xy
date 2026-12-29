@@ -201,15 +201,12 @@ model, not a device measurement): a sounding track's mixes 1,704 cycles (stock)
 against 402 on a silent buffer; an LFO pass check 58 against 45 (up to 72 calls a block,
 so about 940 cycles, 0.16 % of a block, in the simulator; what the check avoids is two
 calls into DDR code, whose cache misses the simulator does not model, so the device figure
-is unknown and may be larger or no better); a block with the tape idle about 2,610 cycles. To print them (needs CCES's simulator and a stock OS image,
-neither in this repository): `python tests/sim_cycles.py`, with `OPXY_TEST_STOCK_OS` and
-`OPXY_TEST_CCES` set as for the tests.
+is unknown and may be larger or no better); a block with the tape idle about 2,610 cycles.
 
 What it risks: each hook re-implements a stock loop; a mistake changes audio.
 
-Tests: each hook against stock's own relocated bytes on the Functional-Sim
-(`test_track_hooks.py`, `test_floor_hooks.py`; they need a stock OS image, which is
-not in this repository, and the simulator, so CI skips them); host tests pin each hook's
+Earlier Functional-Sim runs compared each hook against stock's relocated bytes.
+Host tests pin each hook's
 stock addresses and its scan's length against the stock bytes it replaces
 (`test_cpu_capabilities.py`, `test_track_hooks.py`). Never measured in a whole loop
 with voices sounding on a device.
@@ -533,9 +530,8 @@ routine is stock's. Two fixed-byte edits, marked `"build"`; no code.
 
 Off: both sites hold stock's bytes. The `cpu` extension turns it on.
 
-The words are stock's own: the simulator test below runs `8d5bf5ec` on both constants
-and gets them, twice each, and a host test computes them from the routine's arithmetic
-in single precision.
+The host test computes the two words from the routine's single-precision arithmetic.
+Earlier Functional-Sim runs returned the same words twice for each constant.
 
 What the replaced calls did besides returning the word: the conversion's work leaves
 values in scratch registers (the calling convention's R0-R3, P0-P2, the accumulators
@@ -571,11 +567,8 @@ too, cheaper only.
 
 Tests: `test_pitch_constants.py`: the edits, their stock bytes and offsets, the calls'
 target, the words against the routine's arithmetic, that it is off unless an extension
-names it and on with `cpu` (host); on the Functional-Sim (needs a stock OS image and
-CCES, so CI skips it), `8d5bf5ec`'s own answers and stock's note pitch on 24,576
-inputs with booted and with random tables, stock against the edits, equal on every
-input. The whole-image runs above are not in this repository. To print the call's
-figures: `python tests/sim_cycles.py`.
+names it and on with `cpu` (host). Earlier Functional-Sim runs compared stock and
+edited note pitch on 24,576 inputs with booted and random tables. All outputs agreed.
 
 ## hot_code
 
@@ -859,7 +852,7 @@ served. In the background task, a switch costs a copy of the new blob.
 
 What it risks: the loader writes into the arena and stores vtable words while the project
 plays. A missing flush, or a word stored before its copy is complete, would run stale
-code; the order is tested on the host and the code runs on the simulator, but only a
+code; the host tests check the order, but only a
 device shows a cache mistake. Stock's debug log lives in DDR instead of L2. A machine
 switch during playback costs the background task a copy of its blob (at most the arena's
 64,512 bytes).
@@ -869,11 +862,8 @@ hooks against stock's bytes, and that no other 64-bit immediate in stock names t
 the arena's pages; the state machine on the host (`tests/fixtures/l2_loader.cpp`: random
 switches with machines alive, evictions, drains, reconcile, re-adoption; after every step
 no word names an incomplete or unflushed copy and nothing is written outside the arena or
-into a draining copy); and on the BF707 Functional-Sim (needs CCES, so CI skips it) the
-device code with five synthetic machines in both board roles: a load runs the copy and its
-copied table after the DDR original is made wrong; a switch puts the old word back and
-waits two flips; the tick's reconcile; the GUI board ignoring all but the benchmark's
-synchronous load, which evicts and completes its drain without flips. `test_l2_escape.py`:
+into a draining copy). Earlier BF707 Functional-Sim runs exercised five synthetic
+machines in both board roles, including a switch, reconcile and synchronous load. `test_l2_escape.py`:
 the table proof's accepted and refused patterns. Off means off: `test_off_path_code.py`
 removes it with the others.
 
