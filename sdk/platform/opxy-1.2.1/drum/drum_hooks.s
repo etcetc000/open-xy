@@ -56,10 +56,18 @@ extensions_drum_classify:
     P0 = [SP++];
     IF CC JUMP .Lclassify;
     DRUM_ALIAS_R0
+/* 8d599bde: the project reader's own question, about a number as the file has it.
+ * It means another machine here until the companion translates it, so only
+ * stock's kits are kits: stock zeroes a kit's eight parameters. A mod's kit gets
+ * its neutral ones after the translation (8d588ec8). */
+.global extensions_drum_classify_file
+.type extensions_drum_classify_file, STT_FUNC
+extensions_drum_classify_file:
 .Lclassify:
     CC = R0 < 3 (IU);
     LINK 0;
     JUMP.L stock_drum_classify_tail;
+.size extensions_drum_classify_file, .-extensions_drum_classify_file
 .size extensions_drum_classify, .-extensions_drum_classify
 
 /* 8d4e36a8: preset region import, R3 is the constant 4. */

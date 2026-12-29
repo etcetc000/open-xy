@@ -2510,6 +2510,16 @@
     },
     {
       "kind": "hook",
+      "address": "0x8d599bde",
+      "file_offset": "0x1d0e3a",
+      "length": 4,
+      "before": "00e309ef",
+      "symbol": "extensions_drum_classify_file",
+      "service": "drums",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c0b1456",
       "file_offset": "0xe8692",
       "length": 8,

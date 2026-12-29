@@ -48,7 +48,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Sampler page | 9 | Shows an owned page-2 engine's track as the stock sampler's page, with its one sample in region 0 for every key |
 | Sample analysis | 10 | Schedules bounded background work, snapshots committed assignments, releases cached analysis and reports progress |
 | Drum-page services | 29 | Routes controls, source audition, assignment, waveform projection and held-pad slice/copy/paste and multi-edit actions |
-| Synthesis drum transport | 19 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
+| Synthesis drum transport | 20 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
 | Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect and in every loader base |
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
 | Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked with a synth declaring `trackStage` and in every loader base |
@@ -2102,14 +2102,17 @@ for the literal forms its docstring lists, not a proof.
 
 An owned `drum` registration uses flag 1, its own engine ID and drawing page.
 The SDK aliases only the local Drumline classification branches to engine 4;
-stock and occupied registrations retain their behavior. Twenty-five exact hooks cover
+stock and occupied registrations retain their behavior. Twenty-six exact hooks cover
 the drum predicate, region lookup, note start, project load, editor dispatch, the
 editor's key ([below](#step-locks-of-a-kits-shift-fields)), Shift and a pad, preset
 import/export (the regions' `random` included), preset load, the track menu's
 scramble and a held pad's actions (below). Project load's track check at `8d588ec8` resets a
 Drumline track's eight parameters to neutral offsets (`0x40000000`); without
 the alias a loaded kit kept zero offsets and every note decoded 64 below its
-stored values. Note start tests for Drumline at `8d595a4c`; only that branch
+stored values. The project reader asks the predicate too, at `8d599bde`, and zeroes the eight
+parameters of every pattern it is told is a kit's. The numbers there are still the file's, which
+mean another machine in this session until the companion translates them, so that call gets
+stock's own answer: 3 and 4 alone are kits. Note start tests for Drumline at `8d595a4c`; only that branch
 finds the played pad's region and packs its index into bits 16..23 of the note
 word, which `8d51a820` stores in voice `+0x5c` and the constructor turns into
 the region pointer at `+0x10`. Without the alias every note carries index 0.

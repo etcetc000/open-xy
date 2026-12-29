@@ -1,6 +1,6 @@
 """The hooks that find a machine by its number, run in the instruction model (blackfin_model.py) from their own text:
-stock's record lookups (registration_stock.cpp.in). That the sites are hooked, and what they replace, is
-test_stock_tables.py's; that stock goes on from there is seen on the device or in an emulator."""
+stock's record lookups (registration_stock.cpp.in) and the drum predicate (drum_hooks.s). That the sites are hooked, and
+what they replace, is test_stock_tables.py's; that stock goes on from there is seen on the device or in an emulator."""
 import unittest
 
 from blackfin_model import MASK, Machine, expand
@@ -58,6 +58,30 @@ class RecordHooks(unittest.TestCase):
                     self.assertEqual(
                         run(text, site.symbol, registers, compiled={f'sdk_{kind}_base': base, f'sdk_{kind}_limit': limit}),
                         run('stock: ' + stock, 'stock', registers))
+
+
+class DrumPredicate(unittest.TestCase):
+    def test_the_project_reader_gets_stocks_answer_for_the_files_numbers(self):
+        # Slot 2 has a kit in this session. In the file being read its number can be any machine's.
+        tail = """stock_drum_classify_tail:
+            IF CC JUMP none; CC = R0 == 3; IF CC JUMP kit; R1 = 4 (X); CC = R0 == 4; IF !CC JUMP none;
+            kit: UNLINK; R0 = 1 (X); RTS;
+            none: UNLINK; R0 = 0 (X); RTS;"""
+        text = expand('\n'.join((PLATFORM / name).read_text(encoding='utf-8') for name in
+                                ('runtime/hook.inc', 'drum/drum_hooks.s'))) + '\n' + tail + '\n' + SAVE
+        symbols = dict(sdk_drum_mark_count=0x1000, sdk_drum_possible=0x2000, sdk_mod_marks=0x3000)
+
+        def answers(label):
+            found = []
+            for number in (2, 3, 4, 18, MODS + 2, MODS + 3):
+                machine = Machine(text, MEMORY, 0x6000, symbols=symbols,
+                                  compiled=dict(sdk_drum_alias=lambda n: 4 if n == MODS + 2 else n))
+                machine.store(symbols['sdk_drum_mark_count'], 4, 1)
+                machine.store(symbols['sdk_mod_marks'] + 2, 1, 1)
+                found.append(machine.call(label, R0=number).get('R0'))
+            return found
+        self.assertEqual(answers('extensions_drum_classify'), [0, 1, 1, 0, 1, 0])
+        self.assertEqual(answers('extensions_drum_classify_file'), [0, 1, 1, 0, 0, 0])
 
 
 if __name__ == '__main__':
