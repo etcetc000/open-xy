@@ -78,11 +78,11 @@ u32 &page(void *controller) { return static_cast<u32 *>(controller)[0x88 / 4]; }
 /// @param reset_audio Enable the reset audio path for this call.
 void publish(bool reset_audio = false) {
     static u32 sequence = 0;
-    sequence = (sequence + 1) & 0x1fffffu;
+    sequence = (sequence + 1) & 0x3ffu;
     u32 count = 0;
     master_processor::parameters(count, menu.type);
     stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id,
-                                      static_cast<i32>((sequence << 10) | (count << 5) | (reset_audio ? 512u : 0u) | menu.type));
+                                      static_cast<i32>((sequence << 21) | (reset_audio ? 1u << 20 : 0u) | (count << 16) | menu.type));
     for (u32 i = 0; i < count; ++i)
         stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id + 1 + i, menu.values[i]);
     stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>(sequence));
@@ -99,15 +99,13 @@ void publish_edit(u32 before) {
 
 namespace {
 /// Active master processor choice.
-stock_browser::StockSelector<max_processors + 1> selector = {};
-/// Each of its rows' processor number: they have no gaps, and the first is the EQ.
-u8 choices[max_processors + 1];
+stock_browser::StockChooser chooser = {};
 /// @brief Current destination chosen by the GUI.
 /// @param index Zero-based position in the selected table.
 void selected(void *, u32 index) {
     if (menu.open) {
         const u32 before = menu.signature(), old_type = menu.type;
-        menu.candidate = choices[index];
+        menu.candidate = chooser.numbers[index];
         menu.confirm();
         master_processor::reset_project();
         if(before != menu.signature())stock<void()>(OPXY_STOCK(8d585ee8))();
@@ -120,19 +118,21 @@ void cancelled(void *) { menu.cancel(); }
 void show_browser() {
     if (menu.open)
         return;
-    const char* labels[max_processors + 1] = {"original eq"};
-    u32 count = 1, now = 0;
-    for (u32 type = 1; type <= max_processors; ++type)
+    if (!chooser.clear())
+        return;
+    u32 now = 0;
+    chooser.add("original eq", 0);
+    for (u32 type = 0; (type = sdkExtensionsNext(type));)
         if (const Registration* const entry = registration(type)) {
             if (type == menu.type)
-                now = count;
-            choices[count] = static_cast<u8>(type);
-            labels[count++] = entry->processor->label;
+                now = chooser.count;
+            chooser.add(entry->processor->label, type);
         }
-    if (count == 1)
+    if (chooser.count == 1)
         return;
     menu.show();
-    if (!selector.open("filter", labels, count, now, {nullptr, selected, cancelled}))
+    if (now >= chooser.count) now = 0;
+    if (!chooser.open("filter", now, {nullptr, selected, cancelled}))
         menu.cancel();
 }
 /// @brief Resolve buttons for master-bus processing.
@@ -229,8 +229,8 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
         if(id==message_id) {
             staging=value>=0;staged_mask=0;staged={};
             const u32 word=static_cast<u32>(value);
-            staged.type=word&31u;staged_count=(word>>5)&15u;
-            staged_reset=(word&512u)!=0;staged_sequence=word>>10;
+            staged.type=word&0xffffu;staged_count=(word>>16)&15u;
+            staged_reset=(word>>20&1u)!=0;staged_sequence=word>>21;
             u32 count=0;master_processor::parameters(count,staged.type);
             if((staged.type && !registration(staged.type)) || staged_count!=count || staged_count>parameter_slots)staging=false;
         } else if(staging && id==commit_id) {
@@ -309,7 +309,7 @@ void apply(const State& state) {
     menu.reset();
     menu.type = menu.candidate = state.type;
     for (u32 i = 0; i < parameter_slots; ++i)
-        menu.values[i] = menu.bank[state.type ? state.type : first_processor()][i] = state.values[i];
+        menu.values[i] = state.values[i];
     master_processor::reset_project();
 }
 }

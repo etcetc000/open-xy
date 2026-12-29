@@ -104,6 +104,21 @@ bool name(String& target, const char* text) {
     return size != 0;
 }
 
+/// @brief Set a name from the start of a longer text.
+/// @param target Set to it.
+/// @param text The text.
+/// @param size The characters to take, unless it ends before: 15 at most.
+/// @return False for one the browser can't show.
+bool cut_name(String& target, const char* text, u32 size) {
+    char cut[16] = {};
+    for (u32 i = 0; i < size && i < 15 && text[i]; ++i) cut[i] = text[i];
+    return name(target, cut);
+}
+
+/// @brief Whether a browser shows.
+/// @return True while its rows are in use.
+bool showing() { return owner || word(kScreen) == 9; }
+
 /// @brief Begin stock browser navigation.
 /// @param session Live session used by stock browser navigation.
 /// @param rows Live row used by stock browser navigation.
@@ -118,7 +133,7 @@ bool open(Session& session, Row* rows, u32 count, const char* title,
           const char* const* labels, u32 initial, Callbacks callbacks, i32 track) {
     // Validate everything first: rows an open browser may show, or invalid input,
     // leave the caller's storage untouched.
-    if (owner || word(kScreen) == 9 || !rows || !labels || !count || initial >= count || !callbacks.confirm ||
+    if (showing() || !rows || !labels || !count || initial >= count || !callbacks.confirm ||
         !length(title))
         return false;
     for (u32 i = 0; i < count; ++i) if (!length(labels[i])) return false;
@@ -142,7 +157,7 @@ bool open(Session& session, Row* rows, u32 count, const char* title,
 /// @return False if `!title_size` or a subsequent check fails.
 bool open_rows(Session& session, Row* rows, u32 count, const char* title, u32 initial, Callbacks callbacks,
                i32 track, bool columns) {
-    if (owner || word(kScreen) == 9 || !rows || !count || initial >= count || !callbacks.confirm) return false;
+    if (showing() || !rows || !count || initial >= count || !callbacks.confirm) return false;
     const u32 title_size = length(title);
     if (!title_size) return false;
     // The getters are the same ones the stock send-effect selector uses.

@@ -244,7 +244,9 @@ const master::Processor second_processor={"probe second",reset_second,prepare_se
 u32 parameter_count=1;
 bool first_active=true;
 }}} // namespace opxy::platform::master_filter
-// Rows 2 and 5, so the processors' numbers are 3 and 6.
+u32 sdkExtensionsNext(u32 n){return n<900?n+1:0;}
+void* sdkLoaderMemory(void* old, u32 bytes) { std::free(old); return bytes ? std::calloc(1, bytes) : nullptr; }
+// Rows 2 and 899, so the processors' numbers are 3 and 900.
 const master_processor::Registration* sdkExtensionsMaster(u32 row){
     using namespace master_processor;
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
@@ -252,7 +254,7 @@ const master_processor::Registration* sdkExtensionsMaster(u32 row){
     static Registration first={"probe",&probe_processor,p,1,nullptr};
     static const Registration second={"second",&second_processor,other,2,nullptr};
     first.parameterCount=parameter_count;
-    return row==2 && first_active ? &first : row==5 ? &second : nullptr;
+    return row==2 && first_active ? &first : row==899 ? &second : nullptr;
 }
 const char* sdkExtensionsMasterMod(u32 row){return row==2 ? "mod.first" : "mod.second";}
 extern "C" void sdk_project_stock_new() {
@@ -415,11 +417,11 @@ int main() {
     require(menu.values[3]>enum_before && menu.values[3]<0x40000000,"Enum advances one detent");
     menu.values[1]=999;menu.click(1);require(menu.values[1]==100,"Reset uses declared default");
     const State previous=audio_state;
-    sdk_master_receive(123,message_id,(21<<10)|(5<<5)|3);
+    sdk_master_receive(123,message_id,(21<<21)|(5<<16)|3);
     sdk_master_receive(123,message_id+1,1000);
     sdk_master_receive(123,commit_id,21);
     require(audio_state.values[0]==previous.values[0],"Incomplete snapshot never reaches audio");
-    sdk_master_receive(123,message_id,(22<<10)|(5<<5)|3);
+    sdk_master_receive(123,message_id,(22<<21)|(5<<16)|3);
     for(u32 i=0;i<5;++i)sdk_master_receive(123,message_id+1+i,1234567+i);
     require(audio_state.values[0]==previous.values[0],"Complete staged snapshot waits for commit");
     sdk_master_receive(123,commit_id,22);
@@ -430,7 +432,7 @@ int main() {
     auto choose=[&](u32 row) {
         shifted=true;key[0]=7;controller[34]=1;press(controller,key);shifted=false;
         browser_highlight_id(0,static_cast<i32>(row));browser_click_encoder(0);
-        require(menu.type==row*3,"Chooser selects any registered processor");
+        require(menu.type==(row==2 ? 900 : row*3),"Chooser selects any registered processor");
     };
     auto blocks=[&](u32 count,i32 input) {
         for(u32 b=0;b<count;++b) {

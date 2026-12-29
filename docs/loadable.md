@@ -706,8 +706,9 @@ An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, 
 use, its `hooks`, and its motion callback, live input processor, master processor, Drumline page and Sample Studio editor and player when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
-- **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
-  in ID order, which is also the order they are called in. An extension beyond the last is refused (19).
+- **Rows.** The table has a row on each processor for the built-in extensions first, always active, then for each enabled
+  file in ID order, which is also the order they are called in. The loader brings the memory for its own
+  (`sdkExtensionsGrow`), so there is no most.
 - **No numbers.** It has no engine number, page or menu entry. Stock's tables never see it.
 - **Conflicts.** Its file holds its row when it is placed. When a row before it has one of its claims, an exclusive action
   it asks for, or its ID, it is refused (29), and the one that was first stays on. Built-in extensions are always first.

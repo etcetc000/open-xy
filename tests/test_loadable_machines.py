@@ -1662,13 +1662,13 @@ bool fullMemory() { return full; }
 u32 guiBudget() { return 2 * room; }  // they get half
 u32 player_rooms_apart, live_count, live[1];
 struct SlotRoom { u32 planned, missing, left, saved; };
-struct SlotTables { char* records; u8* marks; int synths, companions, machines; u32 end; };
+struct SlotTables { char *records, *extensions; u8* marks; int synths, companions, machines; u32 end; };
 // 100 bytes a slot, 60 one that isn't here, 24 an ID left out: more on the GUI processor's.
 SlotTables slotsLay(u32 at, const SlotRoom& r, bool gui) {
     static struct { Slot all[2000]; char ids[1000][contract::kIdBytes]; u32 why[1000]; contract::Held numbers[1]; } made[2];
     auto& m = made[!r.planned && r.missing];
     slots = m.all, left_out = m.ids, left_reason = m.why, saved_numbers = m.numbers;
-    return {{}, {}, 0, 0, 0, at + (gui ? 100 : 60) * r.planned + 60 * r.missing + 24 * r.left};
+    return {{}, {}, {}, 0, 0, 0, at + (gui ? 100 : 60) * r.planned + 60 * r.missing + 24 * r.left};
 }
 void* heapKeep(u32 bytes) {
     if (bytes >= refused) return nullptr;
@@ -1684,6 +1684,8 @@ void companionsStart(int, u32) {}
 void machineTablesStart(int, u32, u32) {}
 void entriesStart(u32) {}
 void startRecords(char*) {}
+void sdkExtensionsGrow(char*, u32) {}
+u32 sdkExtensionsBuiltIn() { return 0; }
 struct { u32 silence, slots; } newest, wants;
 void* page_objects;
 void* sdk_mod_pages;

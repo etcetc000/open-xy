@@ -622,8 +622,6 @@ static bool endRow(const Source& from)
     }
     return true;
 }
-/// The reason for an extension without a free row.
-inline constexpr u32 kNoSlot = 19;
 /// One of the start's slots.
 struct Planned {
     /// The mod's ID.

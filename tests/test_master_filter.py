@@ -288,6 +288,7 @@ class MasterFilter(unittest.TestCase):
                 'using namespace opxy::platform::master_processor;\n'
                 'extern "C" const ExtensionRecord* first() __asm__("sdk_extension_first_entry");\n'
                 'extern "C" const ExtensionRecord* second() __asm__("sdk_extension_second_entry");\n'
+                'opxy::u32 sdkExtensionsNext(opxy::u32 n){return n<5?n+1:0;}\nvoid* sdkLoaderMemory(void*,opxy::u32){return nullptr;}\n'
                 'const Registration* sdkExtensionsMaster(opxy::u32 row){return row==1 ? first()->master : row==4 ? second()->master : nullptr;}\n'
                 'const char* sdkExtensionsMasterMod(opxy::u32 row){return row==1 ? first()->id : second()->id;}\n'
                 'int main(){const Registration* a=registration(2);const Registration* b=registration(5);\n'

@@ -87,8 +87,8 @@ layout it knows, beside those the device already has. It gives a machine on a st
 a layout, a free one, or no `page` when none is free: an older loader that is installed again starts with these numbers.
 One before 0.9.5 needs the page, and leaves a module without it off with reason 26.
 
-There are 16 rows for extensions, and built-in ones count toward them. An extension without a free row stays off with
-reason 19.
+Any number of extensions can be on. A loader up to 0.9.8 has 16 rows for them, and built-in ones count toward those: an
+extension without a free row stays off there with reason 19.
 
 When the file is missing or cut short and an interrupted replacement left a `state.previous.json`, the loader restores that.
 It moves a damaged file aside as `state.damaged.json` until a manager repairs or removes it, and goes by the numbers that

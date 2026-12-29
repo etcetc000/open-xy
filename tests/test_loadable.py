@@ -1472,7 +1472,7 @@ class RuntimeContractTests(unittest.TestCase):
             'thousands of mods, in any order': (thousands, None, None),
             'thousands of skips': (enabled, None, all_skipped),
             'a key twice among thousands': (thousands.replace(b'"m4999"', b'"m0007"'), None, None),
-            'more extensions than rows': (document('settings', modules={
+            'more extensions than a build can have': (document('settings', modules={
                 f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
             'held numbers of every kind': (kinds, None, kinds_held),

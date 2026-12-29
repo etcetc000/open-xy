@@ -409,9 +409,6 @@ bool readContract()
         if (s.pool == contract::Extensions) {
             s.number = row++;
             s.page = 0;
-            if (!s.off && s.number >= opxy::platform::extension_rows) {
-                s.off = contract::kNoSlot;
-            }
         }
         if (s.pool == contract::Players) {
             addPlayer(k);

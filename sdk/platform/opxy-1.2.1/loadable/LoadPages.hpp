@@ -273,6 +273,8 @@ void entriesStart(u32 count)
 struct SlotTables {
     /// The slots' stock records.
     ModRecord* records;
+    /// The extensions' rows.
+    opxy::platform::ExtensionRow* extensions;
     /// The slots' kit marks.
     u8* marks;
     /// @var SlotTables::synths
@@ -303,6 +305,8 @@ SlotTables slotsLay(u32 at, const SlotRoom& room, bool gui)
     saved_numbers = carve<contract::Held>(at, room.saved);
     t.records = carve<ModRecord>(at, count + 1);
     entries = carve<EntryPoints>(at, count + 1);
+    t.extensions = carve<opxy::platform::ExtensionRow>(
+        at, room.planned ? sdkExtensionsBuiltIn() + room.planned : 0);
     t.marks = carve<u8>(at, count);
     newest.says = carve<u8>(at, count);
     newest.crcs = carve<u32>(at, count);
@@ -379,6 +383,9 @@ bool slotsTake(const SlotRoom& room)
     }
     newest.silence = audio_role ? 0 : contract::kResting;
     newest.slots = wants.slots = count;
+    if (room.planned) {
+        sdkExtensionsGrow(t.extensions, sdkExtensionsBuiltIn() + room.planned);
+    }
     entriesStart(count);
     startRecords(t.records);
     emit(put(put(put(0, "slots taken count=", count), " left-out=", room.left),

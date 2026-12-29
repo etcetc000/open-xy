@@ -10,5 +10,5 @@ void frame(i32 elapsed) { if(const auto* e=registration(menu.type))e->display->f
 /// @param slot Slot within the owning table.
 void parameter_reset(u32 slot) {if(const auto* e=registration(menu.type))e->display->parameterReset(slot);}
 /// @brief Reset project during master-bus processing.
-void reset_project() {for(u32 i=1;i<=max_processors;++i)if(const auto* e=registration(i))e->display->reset();}
+void reset_project() {for(u32 i=0;(i=sdkExtensionsNext(i));)if(const auto* e=registration(i))e->display->reset();}
 }}}

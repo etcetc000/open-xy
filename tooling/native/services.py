@@ -191,9 +191,10 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
 PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
 
 
-# The machine loader's entry points the preset scan, the aux track browser and track control call in every build.
+# The machine loader's entry points the preset scan, the aux track browser, track control and the lists that grow
+# with the mods (GrownList.hpp) call in every build.
 LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
-                        'sdk_loader_content_read', 'sdk_loader_control')
+                        'sdk_loader_content_read', 'sdk_loader_memory', 'sdk_loader_control')
 # And what every build with players asks it: a loaded player by its type (Players.cpp), its ID (PlayerMachines.cpp), and
 # memory for more players' settings on a track (PlayerLifecycle.cpp).
 LOADER_PLAYER_ASKS = ('sdk_loader_player', 'sdk_loader_player_id', 'sdk_loader_player_spill')
@@ -204,8 +205,9 @@ LOADER_NUMBERS = ('sdk_loader_number', 'sdk_loader_unlisted')
 # What the project companion asks the players service in every build (ProjectLoad.cpp): each player's ID and type.
 PLAYER_MACHINE = 'sdk_player_machine'
 
-# What a saved project asks of the extensions in every build: the master processor, its extension's ID, and the names.
-EXTENSION_CALLS = ('sdk_extensions_master', 'sdk_extensions_master_mod', 'sdk_extensions_mods')
+# What projects ask of the extensions in every build: the master processors, over the held rows, their extension's ID,
+# and the names.
+EXTENSION_CALLS = ('sdk_extensions_master', 'sdk_extensions_next', 'sdk_extensions_master_mod', 'sdk_extensions_mods')
 
 # What the machine loader calls for a player's slot (Players.cpp register_player_page, sdk_player_become).
 LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEPKNS0_6ScreenE', 'sdk_player_become',
@@ -215,7 +217,7 @@ LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opx
                           '__ZN4opxy8platform19player_kept_installEmm', '__ZN4opxy8platform17player_kept_shortEv',
                           '__ZN4opxy8platform16player_kept_moreEm')
 # And for an extension's slot (ExtensionRuntime.cpp).
-LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
+LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_grow', 'sdk_extensions_hold', 'sdk_extensions_activate',
                           'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')
 
 
