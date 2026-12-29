@@ -246,11 +246,6 @@ STATE_EXTRA_MOST = 4096
 # player with more stages its own in its own memory.
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
-# The project companion (ProjectCompanion.cpp): the .oxy every reader takes at most, and the
-# players' part (song@players.oxy) that holds open-xy.players when it does not fit beside open-xy.locks
-# (kCompanionLimit, kPartLimit). The companion lists only the machines a project uses, so every
-# collection fits (kLocksMost); machines.check_players_part holds a collection's players within the part.
-PLAYERS_PART_LIMIT = 256 * 1024
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
 # (opxy/device_identity.hpp, the device_identity service). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.30" text in the docs,

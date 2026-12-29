@@ -1494,26 +1494,6 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         quiet = build('wholebig', None, ('--profiling', 'off'))
         self.assertEqual(quiet['wholebig'], big['wholebig'])
 
-    def test_a_collection_whose_players_could_outgrow_their_part_is_refused(self):
-        # A save writes every track's bytes and every kept copy, in the companion or all in its
-        # players' part (256 KiB); a collection that could need more is refused, never cut short.
-        from tooling.definitions import PLAYERS_PART_LIMIT
-        from tooling.machines import check_players_part, players_part_bytes
-        self.assertEqual(PLAYERS_PART_LIMIT, 256 * 1024)
-        def roomed(name, room):
-            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
-            return self.player(name=name, sdk='1.44', values=values)
-        # One player at 3728, two at 1024 and two at 64 (the shape of a real five-player collection).
-        five = [roomed('partbig', 3728), roomed('partone', 1024), roomed('parttwo', 1024),
-                roomed('partsmall', 64), roomed('partless', 64)]
-        check_players_part(five)
-        self.assertEqual(players_part_bytes(five), 512 + 8 * (96 + 4972 + (192 + 4972) + 2 * (192 + 1368) + 2 * (192 + 88)))
-        # Six players at 4096: each track could keep all six, more than the part takes.
-        six = [roomed('partmax%d' % i, 4096) for i in range(6)]
-        with self.assertRaisesRegex(Exception, 'could keep more with a project than its companion holds: .* need up to'):
-            check_players_part(six)
-        self.assertEqual(players_part_bytes([self.player(name='partlife', values=dict(lifecycle=1), source=LIFE_PLAYER)]), 0)
-
     def test_extra_state_is_refused_with_global_state(self):
         # save_global runs on a State outside any track, where state_extra would give another
         # State's bytes: the two are not declared together.
