@@ -1,7 +1,7 @@
 /// @file
 /// Four LFOs on the GUI and audio roles, linked only with multi_lfo.
 #include "../runtime/Barrier.hpp"
-#include "MultiLfo.hpp"
+#include "MultiLfoInternal.hpp"
 
 namespace opxy {
 namespace platform {
@@ -9,62 +9,30 @@ namespace multi_lfo {
 /// Per-track storage shared by the assembly gates and the audio renderer.
 AudioGate gates[tracks];
 
-namespace {
+Automation automation;
+Field scratch[kRowLocks];
+Field copiedFields[kRowLocks];
+u32 copiedCount;
+
 // GUI role.
 /// Background settings for each track on the GUI processor.
 Settings slots_gui[tracks][copies];
 // The LFO stock's storage holds, and the LFO each slot holds.
 /// Logical LFO number occupying the stock page on each track.
 unsigned char visible[tracks];
-/// Initial logical numbers assigned to the three background copies.
-const unsigned char kHolders[copies] = {1, 2, 3};
 /// Logical LFO numbers currently held in the background.
 unsigned char holders[tracks][copies] = {
     {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3},
     {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3},
 };
-// One set per bank of eight. No 64-bit shifts or helper calls on the DSP.
-/// Bit set of copy indices across instrument and Aux tracks.
-struct Slots {
-    /// One 24-bit mask per group of eight tracks.
-    u32 bank[2];
-    /// Mark a copy for publication.
-    /// @param t Track number.
-    /// @param c Background copy index.
-    void mark(u32 t, u32 c)
-    {
-        bank[t / 8] |= 1u << ((t % 8) * copies + c);
-    }
-    /// @param i Flat copy index.
-    /// @return Whether the copy is marked.
-    bool has(u32 i) const
-    {
-        return bank[i / 24] & (1u << (i % 24));
-    }
-    /// @return Whether either bank contains a marked copy.
-    bool any() const
-    {
-        return bank[0] || bank[1];
-    }
-    /// Clear a published copy.
-    /// @param i Flat copy index.
-    void remove(u32 i)
-    {
-        bank[i / 24] &= ~(1u << (i % 24));
-    }
-};
-/// Companion row for one pattern. An empty row has no valid permutation.
-struct PatternRow {
-    /// The same representation is used in memory and on disk.
-    unsigned char data[track_bytes];
-};
-#include "MultiLfoLocks.hpp"
 /// Rows awaiting one indivisible board packet.
 u32 boundaries;
 /// Pattern switches whose native controls can be read on the GUI tick.
 u32 switched;
 /// Tracks whose background controls currently have step overrides.
 u32 locked;
+/// Last step overrode the linked sound's native controls. Restore on release.
+u32 linkedFront;
 /// Latest step settings, used for the same loss recovery as manual edits.
 Settings effective[tracks][copies];
 /// Snapshots for inactive patterns. The GUI arrays own each active row.
@@ -125,8 +93,6 @@ Settings copies_audio[tracks][copies];
 // after the FIFO drains. Never inspect the renderer's live copy here.
 /// Latest accepted updates used by the receiver to suppress duplicate messages.
 Settings queued[tracks][copies];
-/// Maximum queued updates for one track.
-const u32 kPending = 8;
 /// Single producer and single consumer queue per track.
 Change pending[tracks][kPending];
 // The transaction being received.
@@ -528,7 +494,6 @@ bool synchronize()
     view = next;
     return true;
 }
-} // namespace
 
 /// @param track Track number.
 /// @return Logical number of the visible LFO, starting at zero.
@@ -638,19 +603,20 @@ bool show(u32 track, u32 lfo)
 /// @param track Source or destination track.
 /// @param pattern Actual pattern addressed by the stock copy.
 /// @param paste True for clipboard to pattern.
-void patternClipboard(u32 track, u32 pattern, bool paste)
+/// @return Whether stock may copy the corresponding pattern bytes.
+bool patternClipboard(u32 track, u32 pattern, bool paste)
 {
     if (!paste) {
         copiedCount = 0;
         clipboard = PatternRow{};
     }
     if (track >= tracks || !synchronize() || pattern >= view.count[track]) {
-        return;
+        return false;
     }
     PatternRow& row = rows[track][pattern];
     const u32 id = rowId(track, pattern);
     if (paste) {
-        if (!automation.replace(id, copiedFields, copiedCount)) automation.replace(id, nullptr, 0);
+        if (!automation.replace(id, copiedFields, copiedCount)) return false;
         row = clipboard;
         if (pattern == view.current[track]) {
             forgetDisplay();
@@ -662,21 +628,21 @@ void patternClipboard(u32 track, u32 pattern, bool paste)
         copiedCount = automation.count(id);
         for (u32 i = 0; i < copiedCount; ++i) copiedFields[i] = automation.fields[automation.base[id] + i];
     }
+    return true;
 }
 
 /// Reset every slot and schedule the changes for publication.
 void clear()
 {
     // A new project supersedes a completed load still waiting for a GUI tick.
-    locked = boundaries = switched = 0;
+    linkedFront = locked = boundaries = switched = 0;
     adopted = loads;
     loading = false;
     forgetDisplay();
     idle_ticks = 0;
-    clipboard = PatternRow{};
+    // Stock carries the clipboard across project loads. The independent
+    // pattern and sound copies contain values only, never project pointers.
     for (u32& offset : automation.base) offset = 0;
-    copiedCount = 0;
-    soundSource = tracks;
     view = PatternView{};
     for (u32 t = 0; t < tracks; ++t) {
         for (PatternRow& row : rows[t]) {
@@ -731,7 +697,6 @@ void loadEnd(u32 version, bool loaded, const void* project)
     ++loads;
 }
 
-#include "MultiLfoFrame.hpp"
 
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
@@ -824,7 +789,6 @@ bool any()
     return false;
 }
 
-#include "MultiLfoRecall.hpp"
 
 /// @param id Virtual parameter number.
 /// @param value Encoded field.
@@ -871,8 +835,9 @@ bool receive(u32 id, i32 value)
             Settings& last = queued[staged_track][staged.slot];
             // Identical refreshes need no render work. Swaps always exchange
             // state, even when the two LFOs have identical settings.
-            // A full ring (the render has not run for 8 changes) drops the newest.
-            if (at - gate.consumed < kPending && (staged.swap || !same(last, staged.next))) {
+            // Reserve a complete row for step releases. Beyond this limit
+            // the tail is always a full row and can be superseded as a unit.
+            if (at - gate.consumed < kEditLimit && (staged.swap || !same(last, staged.next))) {
                 pending[staged_track][at % kPending] = staged;
                 last = staged.next;
                 barrier(); // Publish only after the complete change is visible.
@@ -909,6 +874,20 @@ bool take(u32 track, Change& out)
     }
     barrier();
     out = pending[track][at % kPending];
+    if (out.boundary) {
+        // Two complete rows can arrive before one block. Only compare the
+        // newest against stock, otherwise our own first write looks like an edit.
+        const u32 end = gate.produced;
+        barrier();
+        for (u32 i = at + copies; i != end; ++i) {
+            const Change& later = pending[track][i % kPending];
+            if (later.swap) break;
+            if (later.boundary) {
+                out.boundary = nullptr;
+                break;
+            }
+        }
+    }
     copies_audio[track][out.slot] = out.next;
     const u32 mask = 1u << out.slot;
     gate.active = out.next.on ? gate.active | mask : gate.active & ~mask;

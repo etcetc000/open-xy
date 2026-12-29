@@ -1,7 +1,12 @@
 /// @file
-/// Sparse hidden step locks. Included once inside the GUI state namespace.
+/// Sparse hidden step locks. Storage belongs to the GUI state.
 /// The visible page always uses the native lock editor and pattern storage.
 #pragma once
+#include "MultiLfo.hpp"
+
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
 
 /// Number of stock sequencer steps in a pattern.
 constexpr u32 kSteps = 128;
@@ -22,10 +27,16 @@ struct Automation {
     Field fields[lock_limit];
 
     /// @return Number of occupied fields.
-    u32 size() const { return base[tracks * patterns]; }
+    u32 size() const
+    {
+        return base[static_cast<__SIZE_TYPE__>(tracks) * patterns];
+    }
     /// @param id Flat pattern number.
     /// @return Number of fields in this pattern.
-    u32 count(u32 id) const { return base[id + 1] - base[id]; }
+    u32 count(u32 id) const
+    {
+        return base[id + 1] - base[id];
+    }
     /// Replace a row using external scratch storage, without allocation.
     /// @param id Flat pattern number.
     /// @param data Sorted input or null for a clear.
@@ -58,49 +69,64 @@ struct Automation {
     }
 };
 /// Working pool for the current project.
-Automation automation;
+extern Automation automation;
 /// One row of scratch space, never on the event task stack.
-Field scratch[kRowLocks];
+extern Field scratch[kRowLocks];
 /// Locks last placed on the full-pattern clipboard.
-Field copiedFields[kRowLocks];
+extern Field copiedFields[kRowLocks];
 /// Number of clipboard fields.
-u32 copiedCount;
+extern u32 copiedCount;
 
 /// @param t Track number.
 /// @param p Pattern number.
 /// @return Index into the pool.
-u32 rowId(u32 t, u32 p) { return t * patterns + p; }
+inline u32 rowId(u32 t, u32 p)
+{
+    return t * patterns + p;
+}
 
 /// @param p Stock pattern.
 /// @param step Sequencer step.
 /// @return Byte of the step mask covering words 24 through 31.
-unsigned char& lockMask(unsigned char* p, u32 step) { return p[0x2c58 + step * 8 + 3]; }
+inline unsigned char& lockMask(unsigned char* p, u32 step)
+{
+    return p[0x2c58 + step * 8 + 3];
+}
 /// @param p Stock pattern.
 /// @param step Sequencer step.
 /// @param i Control number.
 /// @return Address of the native two-byte locked value.
-unsigned char* lockWord(unsigned char* p, u32 step, u32 i)
+inline unsigned char* lockWord(unsigned char* p, u32 step, u32 i)
 {
-    return p + 0x258 + step * 0x54 + (first_word + i) * 2;
+    const u32 offset = 0x258 + step * 0x54 + (first_word + i) * 2;
+    return p + offset;
 }
 
 /// @param t Track number.
 /// @param index Sound pattern number.
 /// @param slot Physical background slot to exchange.
 /// @return Whether the entire exchange fits, before changing any stock data.
-bool exchangeLocks(u32 t, u32 index, u32 slot)
+inline bool exchangeLocks(u32 t, u32 index, u32 slot)
 {
     unsigned char* p = patternData(t, index);
-    if (!p) return false;
+    if (!p) {
+        return false;
+    }
     const u32 id = rowId(t, index);
-    const u32 first = automation.base[id], end = automation.base[id + 1];
+    const u32 first = automation.base[id];
+    const u32 end = automation.base[id + 1];
     const u32 width = settingWords(t);
     const u32 allowed = (1u << width) - 1;
-    if (first == end && !(p[0x305b] & allowed)) return true;
-    u32 at = first, n = 0;
+    if (first == end && !(p[0x305b] & allowed)) {
+        return true;
+    }
+    u32 at = first;
+    u32 n = 0;
     for (u32 k = 0; k < kSteps; ++k) {
         const u32 key = k * 32 + slot * 8;
-        while (at < end && automation.fields[at].key < key) scratch[n++] = automation.fields[at++];
+        while (at < end && automation.fields[at].key < key) {
+            scratch[n++] = automation.fields[at++];
+        }
         for (u32 i = 0; i < width; ++i) {
             if (lockMask(p, k) & (1u << i)) {
                 const unsigned char* v = lockWord(p, k, i);
@@ -108,15 +134,23 @@ bool exchangeLocks(u32 t, u32 index, u32 slot)
                                 static_cast<unsigned short>(v[0] | (v[1] << 8))};
             }
         }
-        while (at < end && automation.fields[at].key < key + 8) ++at;
+        while (at < end && automation.fields[at].key < key + 8) {
+            ++at;
+        }
     }
-    while (at < end) scratch[n++] = automation.fields[at++];
-    if (automation.size() - (end - first) + n > lock_limit) return false;
+    while (at < end) {
+        scratch[n++] = automation.fields[at++];
+    }
+    if (automation.size() - (end - first) + n > lock_limit) {
+        return false;
+    }
     u32 combined = 0;
     at = first;
     for (u32 k = 0; k < kSteps; ++k) {
         const u32 key = k * 32 + slot * 8;
-        while (at < end && automation.fields[at].key < key) ++at;
+        while (at < end && automation.fields[at].key < key) {
+            ++at;
+        }
         u32 mask = 0;
         for (u32 i = 0; i < width; ++i) {
             unsigned char* v = lockWord(p, k, i);
@@ -138,21 +172,26 @@ bool exchangeLocks(u32 t, u32 index, u32 slot)
 
 /// @param p Source bytes.
 /// @return Unsigned little-endian halfword.
-u32 half(const unsigned char* p) { return p[0] | (static_cast<u32>(p[1]) << 8); }
+inline u32 half(const unsigned char* p)
+{
+    return p[0] | (static_cast<u32>(p[1]) << 8);
+}
 /// @param out Destination bytes.
 /// @param v Value to serialize.
-void writeHalf(unsigned char* out, u32 v)
+inline void writeHalf(unsigned char* out, u32 v)
 {
     out[0] = static_cast<unsigned char>(v);
     out[1] = static_cast<unsigned char>(v >> 8);
 }
 /// @param p First byte of a complete bank.
 /// @return Size of its version 4 prefix after the presence masks have been checked.
-u32 prefixSize(const unsigned char* p)
+inline u32 prefixSize(const unsigned char* p)
 {
     u32 size = mask_bytes;
     for (u32 i = 0; i < mask_bytes; ++i) {
-        for (u32 bits = p[i]; bits; bits &= bits - 1) size += track_bytes;
+        for (u32 bits = p[i]; bits; bits &= bits - 1) {
+            size += track_bytes;
+        }
     }
     return size;
 }
@@ -161,25 +200,39 @@ u32 prefixSize(const unsigned char* p)
 /// @param n Bytes received.
 /// @param version Companion section version.
 /// @return Whether the bounded, ordered records are complete and unambiguous.
-bool completeBank(const unsigned char* p, u32 n, u32 version)
+inline bool completeBank(const unsigned char* p, u32 n, u32 version)
 {
-    if (n < mask_bytes || n > save_bytes) return false;
+    if (n < mask_bytes || n > save_bytes) {
+        return false;
+    }
     u32 at = prefixSize(p);
-    if (version == 4) return at == n;
-    u32 total = 0, next = 0;
+    if (version == 4) {
+        return at == n;
+    }
+    u32 total = 0;
+    u32 next = 0;
     while (at < n) {
-        if (n - at < 3) return false;
-        const u32 id = p[at], count = half(p + at + 1);
+        if (n - at < 3) {
+            return false;
+        }
+        const u32 id = p[at];
+        const u32 count = half(p + at + 1);
         at += 3;
-        if (id < next || !count || count > kRowLocks || count > (n - at) / 4) return false;
+        if (id < next || !count || count > kRowLocks || count > (n - at) / 4) {
+            return false;
+        }
         next = id + 1;
         total += count;
-        if (total > lock_limit) return false;
+        if (total > lock_limit) {
+            return false;
+        }
         u32 minimum = 0;
         for (u32 i = 0; i < count; ++i, at += 4) {
             const u32 key = half(p + at);
             if (key < minimum || key >= kSteps * 32 || ((key >> 3) & 3) >= copies ||
-                (key & 7) >= settingWords(id / patterns)) return false;
+                (key & 7) >= settingWords(id / patterns)) {
+                return false;
+            }
             minimum = key + 1;
         }
     }
@@ -189,10 +242,12 @@ bool completeBank(const unsigned char* p, u32 n, u32 version)
 /// @param out Complete output buffer.
 /// @param at Offset after the settings rows.
 /// @return Total size with the sparse automation tail.
-u32 writeFields(unsigned char* out, u32 at)
+inline u32 writeFields(unsigned char* out, u32 at)
 {
     for (u32 id = 0; id < tracks * patterns; ++id) {
-        if (!automation.count(id)) continue;
+        if (!automation.count(id)) {
+            continue;
+        }
         out[at++] = static_cast<unsigned char>(id);
         writeHalf(out + at, automation.count(id));
         at += 2;
@@ -205,10 +260,14 @@ u32 writeFields(unsigned char* out, u32 at)
 }
 /// @param fields Start of the row, already validated.
 /// @param count Number of fields.
-void decodeFields(const unsigned char* fields, u32 count)
+inline void decodeFields(const unsigned char* fields, u32 count)
 {
     for (u32 i = 0; i < count; ++i, fields += 4) {
         scratch[i] = {static_cast<unsigned short>(half(fields)),
                       static_cast<unsigned short>(half(fields + 2))};
     }
 }
+
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

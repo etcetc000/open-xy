@@ -288,7 +288,7 @@ class MultiLfo(unittest.TestCase):
         services = PROFILE['services']
         self.assertEqual(services['multi_lfo'], ['multi_lfo'])
         for unit in ('multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_send',
-                     'multi_lfo_state', 'multi_lfo_control', 'page_layer_hooks'):
+                     'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_control', 'page_layer_hooks'):
             self.assertEqual(native.UNIT_SERVICES[unit], 'multi_lfo')
         from tooling.firmware import hook_symbol
         receiver = next(p for p in PROFILE['patches'] if p.get('address') == '0x8d5b145e')

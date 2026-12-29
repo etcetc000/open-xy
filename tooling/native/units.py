@@ -413,7 +413,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'voice_recount', 'audio_relief', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'dev_tools', 'stock_browser',
-             'multi_lfo_state', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
+             'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
@@ -582,7 +582,7 @@ UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
-UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))
+UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
 # machines loaded from files.

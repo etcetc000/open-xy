@@ -2,6 +2,7 @@
 #define OPXY_MULTI_LFO 1
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
+void opxy::platform::multi_lfo::readAudioFront(opxy::u32, Settings& out) { out = {}; }
 namespace opxy { namespace platform { namespace multi_lfo {
 void send(u32, i32) {}
 void readStock(u32, Settings& out) { out = {}; }

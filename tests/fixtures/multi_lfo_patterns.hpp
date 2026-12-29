@@ -1,3 +1,5 @@
+#include <MultiLfoFrame.cpp>
+#include <MultiLfoRecall.cpp>
 // Stock GUI double. Most fixtures use one pattern per track.
 namespace opxy { namespace platform { namespace multi_lfo {
 PatternView testView = {nullptr, {}, {}, {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}};
@@ -13,7 +15,8 @@ void sendFrame(const unsigned char* data, u32 bytes) {
     receiveFrame(data, bytes);
 }
 unsigned char testPattern[tracks][0x53f4];
-unsigned char* patternData(u32 t, u32) { return testPattern[t]; }
+unsigned char testSecondPattern[tracks][0x53f4];
+unsigned char* patternData(u32 t, u32 p) { return p == 1 ? testSecondPattern[t] : testPattern[t]; }
 bool patternView(PatternView& out)
 {
     out = testView;

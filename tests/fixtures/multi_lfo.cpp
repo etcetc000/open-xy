@@ -424,6 +424,126 @@ static int automationCases() {
     CHECK(!ml::hasCopies(5));
     blocks();
     CHECK(ml::gates[5].active==7 && stockOn[5] && types[5]==1);
+    auto* front = packet + 4 + 3 * ml::kUnit;
+    front[1] = 19;
+    front[5] = 21;
+    CHECK(ml::receiveFrame(packet, sizeof(packet)));
+    trackWords[5][25] = 42;
+    stockOn[5] = false;
+    blocks();
+    CHECK(!stockOn[5] && trackWords[5][24] == 19 && trackWords[5][25] == 42);
+    // Back-to-back rows across ring wrap must use the latest front.
+    front[1] = 22;
+    CHECK(ml::receiveFrame(packet, sizeof(packet)));
+    front[1] = 23;
+    CHECK(ml::receiveFrame(packet, sizeof(packet)));
+    blocks();
+    CHECK(stockOn[5] && trackWords[5][24] == 23 && trackWords[5][25] == 21);
+    ml::clear();
+    publish();
+    return 0;
+}
+
+static int linkedLocks() {
+    ml::clear();
+    constexpr u32 t = 6;
+    auto& v = ml::testView;
+    v.count[t] = 2;
+    publish();
+    // Sequence A has the default page order. Its native lock belongs to
+    // oscillator 1, regardless of the linked sound's current editor page.
+    auto* p = ml::patternData(t, 0);
+    ml::lockMask(p, 0) = p[0x305b] = 2;
+    ml::writeHalf(ml::lockWord(p, 0, 1), 40);
+    ml::testLinked = true;
+    v.current[t] = 1;
+    v.selected[t] = 0;
+    publish();
+    stock_gui[t] = lfo(1, 1, 70, 0);
+    CHECK(ml::show(t, 1));
+    ml::deliver(t);
+    publish();
+    // Even with no hidden automation, stock has just applied A's native
+    // value to the wrong page. The row must put it on LFO 1.
+    trackWords[t][25] = 40 << 16;
+    ml::step(t, 0);
+    blocks();
+    CHECK(ml::audio(t, 0).words[1] == 40 << 16 && trackWords[t][25] == 70);
+    const ml::Field locks[] = {{1,41}, {9,42}, {17,43}};
+    CHECK(ml::automation.replace(ml::rowId(t, 0), locks, 3));
+    const u32 pages[] = {3,2,0,1};
+    for (u32 page : pages) {
+        CHECK(ml::show(t, page));
+        ml::deliver(t);
+        publish();
+        trackWords[t][25] = 40 << 16;
+        ml::step(t, 0);
+        blocks();
+        CHECK(trackWords[t][25] == static_cast<i32>((40 + page) << 16));
+        for (u32 c = 0; c < 3; ++c)
+            CHECK(ml::audio(t,c).words[1] == static_cast<i32>((40 + ml::holder(t,c)) << 16));
+        CHECK(ml::half(ml::lockWord(p, 0, 1)) == 40);
+    }
+    // More rows than fit before a single audio block. A linked step
+    // release must supersede the outstanding lock, including at stop.
+    for (u32 i = 0; i < 6; ++i) ml::step(t, 0);
+    ml::step(t, 480);
+    blocks();
+    CHECK(trackWords[t][25] == 70);
+    for (u32 i = 0; i < 6; ++i) ml::step(t, 0);
+    ml::testPlaying = false;
+    publish();
+    CHECK(trackWords[t][25] == 70);
+    ml::testPlaying = true;
+    ml::testLinked = false;
+    v.current[t] = 0;
+    v.count[t] = 1;
+    ml::lockMask(p, 0) = p[0x305b] = 0;
+    ml::clear();
+    publish();
+    return 0;
+}
+
+static int clipboardLimits() {
+    ml::clear();
+    publish();
+    const ml::Field source[] = {{1,11},{9,12}};
+    const ml::Field destination[] = {{17,13}};
+    CHECK(ml::set(0, 0, lfo(1, 1, 31, 0)));
+    CHECK(ml::automation.replace(0, source, 2));
+    CHECK(ml::patternClipboard(0,0,false));
+    ml::soundClipboard(0,0,false);
+    ml::loadBegin();
+    ml::loadEnd(0,true);
+    publish();
+    CHECK(ml::patternClipboard(1,0,true));
+    CHECK(ml::automation.count(16) == 2 && ml::get(1,0).words[1] == 31);
+    ml::soundClipboard(2,0,true);
+    CHECK(ml::get(2,0).words[1] == 31 && !ml::automation.count(32));
+    CHECK(ml::set(3,0,lfo(1,1,99,0)));
+    CHECK(ml::automation.replace(48, destination, 1));
+    stock_gui[4] = lfo(1,1,40,0);
+    CHECK(ml::show(4, 1));
+    auto* p = ml::patternData(4,0);
+    ml::lockMask(p, 0) = p[0x305b] = 2;
+    ml::writeHalf(ml::lockWord(p, 0, 1), 77);
+    for (u32 i = 0; i < ml::kRowLocks; ++i)
+        ml::scratch[i] = {static_cast<unsigned short>(32 * (i / 24) + i % 24), 99};
+    for (u32 id = 80; ml::automation.size() < ml::lock_limit; id += 16) {
+        const u32 left = ml::lock_limit - ml::automation.size();
+        CHECK(id < 128 && ml::automation.replace(id, ml::scratch, left < ml::kRowLocks ? left : ml::kRowLocks));
+    }
+    CHECK(!ml::patternClipboard(3,0,true));
+    CHECK(ml::get(3,0).words[1] == 99 && ml::automation.count(48) == 1);
+    CHECK(ml::automation.fields[ml::automation.base[48]].value == 13);
+    CHECK(!ml::show(4,0));
+    ml::importSound(4,nullptr);
+    CHECK(ml::shown(4) == 1 && ml::automation.size() == ml::lock_limit);
+    for (u32 c = 0; c < 3; ++c) CHECK(!ml::get(4,c).on);
+    ml::soundClipboard(4,0,true);
+    CHECK(ml::shown(4) == 1 && ml::get(4,0).words[1] == 31);
+    CHECK(ml::half(ml::lockWord(p,0,1)) == 77 && ml::lockMask(p,0) == 2);
+    ml::lockMask(p,0) = p[0x305b] = 0;
     ml::clear();
     publish();
     return 0;
@@ -1035,5 +1155,7 @@ int main() {
     if (const int failure = passCombinations()) return failure;
     if (const int failure = cutoffEdges()) return failure;
     if (const int failure = patternCases()) return failure;
-    return automationCases();
+    if (const int failure = automationCases()) return failure;
+    if (const int failure = linkedLocks()) return failure;
+    return clipboardLimits();
 }

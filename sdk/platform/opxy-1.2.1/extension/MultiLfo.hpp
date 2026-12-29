@@ -144,7 +144,7 @@ struct PatternView {
     unsigned char count[tracks];
 };
 bool patternView(PatternView& out);
-void patternClipboard(u32 track, u32 pattern, bool paste);
+bool patternClipboard(u32 track, u32 pattern, bool paste);
 // Version 1 (multi-lfo-001): per track and slot on, type and eight words; LFO 1 shown.
 const u32 v2_bytes = instruments * track_bytes;
 const u32 v1_bytes = instruments * copies * (2 + 4 * words);
@@ -156,6 +156,7 @@ u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // stock's setters (MultiLfoSend.cpp, or a test's doubles).
 void send(u32 id, i32 value);
 void readStock(u32 track, Settings& out);
+void readAudioFront(u32 track, Settings& out);
 void loadStock(u32 track, const Settings& settings);
 
 // Audio role: a B3 message; true when it was one of ours. A complete
@@ -165,8 +166,9 @@ bool receive(u32 id, i32 value);
 struct Change {
     /// True when the two oscillators must also exchange phase.
     bool swap;
-    /// Visible settings accompany this row at a pattern boundary.
-    bool boundary;
+    /// Stock controls at receipt, valid through application of this entry.
+    /// Points into the next entry of the same row, or null for a copy or swap.
+    const Settings* boundary;
     /// Background copy index on the receiving track.
     u32 slot;
     /// Settings the background copy will use.

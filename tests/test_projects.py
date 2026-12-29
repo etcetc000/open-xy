@@ -134,8 +134,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'PlayerProject.cpp',
                  'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
-    (folder / 'CodeCache.hpp').write_text('#pragma once\nnamespace opxy::platform { struct InterruptsMasked { InterruptsMasked() {} }; }\n',
-                                         encoding='utf-8')
+    # Use the SDK's host implementation of InterruptsMasked in all included units.
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,

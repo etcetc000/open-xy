@@ -1,9 +1,7 @@
 // The frame task receives stock's own display buffer, then adds the indicators.
 #include <Stock.hpp>
 #include <MultiLfo.hpp>
-namespace opxy { namespace platform { namespace multi_lfo {
-#include <MultiLfoDots.hpp>
-}}}
+#include <MultiLfoDots.cpp>
 using namespace opxy;
 using namespace opxy::platform;
 namespace ml = opxy::platform::multi_lfo;
@@ -79,7 +77,7 @@ int main() {
         selected = screen ? 15 : 2;
         kind = page == 30 ? 6 : page - 26;
         CHECK(ml::sdkLfoDots(buffer) == 123 && drawn == page - 25);
-        const auto* c = pixels + dots::origin;
+        const auto* c = pixels + dots::kOrigin;
         CHECK(!c[0] && c[5] && !c[10]);
         CHECK(c[30] == dots::gray(164) && c[40]);
         CHECK(c[60] == dots::gray(72) && !c[70]);
@@ -102,14 +100,38 @@ int main() {
     target = 0x17fff;
     samples[2] = 0x7ff80000u | (4095u << 6) | 1u;
     CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(164));
-    CHECK(pixels[dots::origin + 60] == dots::gray(255));
+    CHECK(pixels[dots::kOrigin + 30] == dots::gray(164));
+    CHECK(pixels[dots::kOrigin + 60] == dots::gray(255));
     wave = 0x7fffffff;
-    CHECK(dots::draw(buffer) && pixels[dots::origin + 30] == dots::gray(255));
+    CHECK(dots::draw(buffer) && pixels[dots::kOrigin + 30] == dots::gray(255));
     wave = 0x80000000;
-    CHECK(dots::draw(buffer) && pixels[dots::origin + 30] == dots::gray(72));
+    CHECK(dots::draw(buffer) && pixels[dots::kOrigin + 30] == dots::gray(72));
     for (u32 i = 0; i < 120; ++i) CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(164));
+    CHECK(pixels[dots::kOrigin + 30] == dots::gray(164));
+    // A shallow Value wave should be visible on both the selected and
+    // background dots. Preserve polarity, the center and the Amount ceiling.
+    controls[2] = {1, 1, {0, 0x40000000}};
+    target = 0x14000;
+    wave = 0x20000000;
+    samples[2] = wave | (2048u << 6) | 1u;
+    CHECK(dots::draw(buffer));
+    const auto bright = pixels[dots::kOrigin + 30];
+    CHECK(bright == pixels[dots::kOrigin + 60] && bright > dots::gray(dots::pulse(1024, 2048)));
+    wave = 0xe0000000;
+    samples[2] = wave | (2048u << 6) | 1u;
+    CHECK(dots::draw(buffer));
+    const auto dim = pixels[dots::kOrigin + 30];
+    CHECK(dim == pixels[dots::kOrigin + 60] && dim < dots::gray(dots::pulse(-1024, 2048)));
+    u32 prior = 72;
+    for (i32 w = -4096; w <= 4095; ++w) {
+        const u32 level = dots::liveLevel(controls[2], true, w, 2048);
+        CHECK(level >= prior && level <= dots::intensity(controls[2], true));
+        CHECK(dots::liveLevel(controls[2], false, w, 2048) == dots::pulse(w, 2048));
+        CHECK(dots::liveLevel(controls[2], true, w, 0) == 72);
+        if (w != -4096) CHECK(dots::liveLevel(controls[2], true, -w, -2048) == level);
+        prior = level;
+    }
+    CHECK(prior == 164 && dots::liveLevel(controls[2], true, 0, 2048) == dots::pulse(0, 2048));
     // Random's destination gain may be zero throughout a short note.
     // Both the selected and background dots must still follow their own waves.
     kind = 2;
@@ -120,13 +142,13 @@ int main() {
     CHECK(dots::draw(buffer));
     wave = 0x7fffffff;
     CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(164) && pixels[dots::origin + 40]);
-    CHECK(pixels[dots::origin + 60] == dots::gray(72));
+    CHECK(pixels[dots::kOrigin + 30] == dots::gray(164) && pixels[dots::kOrigin + 40]);
+    CHECK(pixels[dots::kOrigin + 60] == dots::gray(72));
     samples[2] = 0x7ff80001u;
     wave = 0x80000000;
     CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(72));
-    CHECK(pixels[dots::origin + 60] == dots::gray(255));
+    CHECK(pixels[dots::kOrigin + 30] == dots::gray(72));
+    CHECK(pixels[dots::kOrigin + 60] == dots::gray(255));
     CHECK(dots::liveLevel(controls[2], false, 4095, 0) == 72);
     live = 0;
     samples[2] = 0;
@@ -134,7 +156,7 @@ int main() {
     selected = 15;
     active = 0;
     page = 31;
-    CHECK(ml::sdkLfoDots(buffer) == 123 && !pixels[dots::origin + 30] && pixels[dots::origin + 40]);
+    CHECK(ml::sdkLfoDots(buffer) == 123 && !pixels[dots::kOrigin + 30] && pixels[dots::kOrigin + 40]);
     const u32 before = reads;
     for (page = 0; page < 100; ++page)
         if (page != 31) CHECK(!dots::draw(buffer));

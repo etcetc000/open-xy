@@ -61,7 +61,6 @@ extern "C" void* sdkMultiLfoPattern(void*, const void*, u32) __asm__("sdk_multi_
 /// @return The destination, just like the replaced ROM copy.
 static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
 {
-    void* result = __builtin_memcpy(dst, src, size);
     const u32 project = word(OPXY_STOCK(840a0524));
     const bool paste = reinterpret_cast<Address>(src) == OPXY_STOCK(84ffd208);
     const Address at = reinterpret_cast<Address>(paste ? dst : src);
@@ -70,11 +69,16 @@ static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
         const u32 track = offset / 0x53f44;
         const u32 within = offset % 0x53f44;
         if (track < tracks && within % 0x53f4 == 0) {
-            if (sound) soundClipboard(track, within / 0x53f4, false);
-            else patternClipboard(track, within / 0x53f4, paste);
+            if (sound) {
+                soundClipboard(track, within / 0x53f4, false);
+            } else if (!patternClipboard(track, within / 0x53f4, paste) && paste) {
+                // The entire stock record is still intact on capacity failure.
+                stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))("LFO paste full", 1, 0, 0x3f000000u);
+                return dst;
+            }
         }
     }
-    return result;
+    return __builtin_memcpy(dst, src, size);
 }
 
 extern "C" void* sdkMultiLfoPattern(void* dst, const void* src, u32 size)
@@ -149,8 +153,6 @@ void sendFrame(const unsigned char* data, u32 bytes)
     stock_whole<Send, 0x11a00ec0>()(OPXY_STOCK(841460b4), frame_type, data, bytes, 0, 255, 255);
 }
 
-#include "MultiLfoPresets.hpp"
-#include "MultiLfoDots.hpp"
 
 unsigned char* patternData(u32 t, u32 index)
 {

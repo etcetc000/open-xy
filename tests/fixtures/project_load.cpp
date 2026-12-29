@@ -14,6 +14,7 @@
 #ifdef OPXY_MULTI_LFO
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
+void opxy::platform::multi_lfo::readAudioFront(opxy::u32, Settings& out) { out = {}; }
 // The copies' B3 transport: counted, not sent.
 namespace { opxy::u32 lfo_messages; }
 void opxy::platform::multi_lfo::send(opxy::u32, opxy::i32) { ++lfo_messages; }

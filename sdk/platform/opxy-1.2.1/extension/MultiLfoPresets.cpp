@@ -1,6 +1,11 @@
 /// @file
 /// Stock JSON boundary. The ordinary LFO object stays intact for older readers.
-#pragma once
+#include "MultiLfo.hpp"
+#include "Stock.hpp"
+
+namespace opxy {
+namespace platform {
+namespace multi_lfo {
 
 namespace {
 /// Additional optional ASCII string, named independently of stock controls.
@@ -11,8 +16,12 @@ constexpr char kDigits[] = "0123456789abcdef";
 /// @return Nibble or 16 if invalid.
 u32 nibble(char c)
 {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
     return 16;
 }
 /// @param text Value returned by the stock JSON string reader.
@@ -20,12 +29,18 @@ u32 nibble(char c)
 /// @return True only for the exact row length.
 bool presetRow(const char* text, unsigned char* row)
 {
-    if (!text) return false;
+    if (!text) {
+        return false;
+    }
     for (u32 i = 0; i < track_bytes; ++i) {
         const u32 high = nibble(*text++);
-        if (high > 15) return false;
+        if (high > 15) {
+            return false;
+        }
         const u32 low = nibble(*text++);
-        if (low > 15) return false;
+        if (low > 15) {
+            return false;
+        }
         row[i] = static_cast<unsigned char>((high << 4) | low);
     }
     return !*text;
@@ -52,10 +67,10 @@ extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
         exportSound(track, row);
         char text[track_bytes * 2 + 1];
         for (u32 i = 0; i < track_bytes; ++i) {
-            text[2 * i] = kDigits[row[i] >> 4];
+            text[static_cast<__SIZE_TYPE__>(i) * 2] = kDigits[row[i] >> 4];
             text[2 * i + 1] = kDigits[row[i] & 15];
         }
-        text[track_bytes * 2] = 0;
+        text[sizeof(text) - 1] = 0;
         // The writer constructs a temporary JSON string, assigns it, then
         // releases it. No pointer to the text survives the call.
         u32 value[4] = {};
@@ -89,3 +104,7 @@ extern "C" u32 sdkLfoImport(unsigned char* preset)
     }
     return track;
 }
+
+} // namespace multi_lfo
+} // namespace platform
+} // namespace opxy

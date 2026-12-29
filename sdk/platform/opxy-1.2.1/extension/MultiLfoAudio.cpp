@@ -418,6 +418,16 @@ struct AuxState {
 };
 static AuxState aux[tracks - instruments];
 
+/// @param track Validated track receiving a pattern row.
+/// @param[out] out Native controls before subsequent stock edits and locks.
+void readAudioFront(u32 track, Settings& out)
+{
+    out.type = track < instruments ? stock_lfo::type(track) : 0;
+    out.on = stock_lfo::onFlag(track) ? 1 : 0;
+    const i32* source = stock_lfo::words(track) + first_word;
+    for (u32 i = 0; i < settingWords(track); ++i) out.words[i] = source[i];
+}
+
 void apply(u32 track, u32* auxPhase)
 {
     // take writes the entire record on success. Skip clearing it on every idle audio block.
@@ -431,10 +441,20 @@ void apply(u32 track, u32* auxPhase)
             mask |= stock_lfo::passBits(change.next.type, change.next.words) << change.slot;
         }
         if (change.boundary) {
-            if (track < instruments) stock_lfo::type(track) = change.stock.type;
-            stock_lfo::onFlag(track) = change.stock.on ? 1 : 0;
+            // Stock delivers controls independently. A later type change owns
+            // the whole instrument. Preserve individual newer locks and edits.
+            const Settings& before = *change.boundary;
+            if (track < instruments) {
+                u32& type = stock_lfo::type(track);
+                if (type != before.type && type != change.stock.type) continue;
+                type = change.stock.type;
+            }
+            unsigned char& on = stock_lfo::onFlag(track);
+            if ((on ? 1u : 0u) == before.on) on = change.stock.on ? 1 : 0;
             i32* target = stock_lfo::words(track) + first_word;
-            for (u32 i = 0; i < settingWords(track); ++i) target[i] = change.stock.words[i];
+            for (u32 i = 0; i < settingWords(track); ++i) {
+                if (target[i] == before.words[i]) target[i] = change.stock.words[i];
+            }
         }
         if (!change.swap) {
             continue;

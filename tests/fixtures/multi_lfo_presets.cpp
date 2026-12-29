@@ -2,9 +2,7 @@
 #include <MultiLfo.hpp>
 #include <Stock.hpp>
 #include <cstring>
-namespace opxy { namespace platform { namespace multi_lfo {
-#include <MultiLfoPresets.hpp>
-}}}
+#include <MultiLfoPresets.cpp>
 using namespace opxy;
 using namespace opxy::platform;
 namespace ml = opxy::platform::multi_lfo;
