@@ -1330,7 +1330,7 @@ def toolchain():
 
 def blackfin_tools():
     home = Path(os.environ.get('OPXY_TEST_COMPILER') or Path(__file__).parents[1] / 'local/toolchain') / 'bin'
-    tools = {name: home / f'bfin-elf-{name}' for name in ('as', 'ld')}
+    tools = {name: home / f'bfin-elf-{name}{".exe" if os.name == "nt" else ""}' for name in ('as', 'ld')}
     return tools if all(p.is_file() for p in tools.values()) else None
 
 
