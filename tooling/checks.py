@@ -58,11 +58,17 @@ def fixture_environment(options, inherited):
     return env, True
 
 
-# A hang guard, not a budget: with every fixture the suite compiles and links whole collections and runs stock code
-# on a simulator. On the release host it once took about 31 minutes; with nothing to reuse it now runs past an hour,
-# so each step gets two. The parallel suite ends its processes, and whatever they started, a minute before.
+# The parallel suite needs a minute to stop its process trees before the outer guard expires.
 STEP_TIMEOUT = 7200
-SUITE_TIMEOUT = STEP_TIMEOUT - 60
+CLEANUP_SECONDS = 60
+SUITE_TIMEOUT = STEP_TIMEOUT - CLEANUP_SECONDS
+
+
+def suite_deadline(native):
+    """The Mac release fixtures rebuild several complete browser kits and their native counterparts."""
+    return 6 * 3600 if native and sys.platform == 'darwin' else STEP_TIMEOUT
+
+
 # The default number of processes at most: the tests' own subprocess timeouts were set for one module at a time,
 # and four is what the suite is checked with (a few modules dominate it beyond that).
 DEFAULT_JOBS = 4
@@ -580,7 +586,8 @@ def suite_cache(kind, reuse, jobs):
 def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False, reuse=False, report=None):
     if jobs > 1:
         kind = 'native' if require_all else 'public'
-        ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, name_skips=require_all, fail_fast=fail_fast,
+        ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, timeout=suite_deadline(require_all) - CLEANUP_SECONDS,
+                                           name_skips=require_all, fail_fast=fail_fast,
                                            order=(ORDER, kind), cache=suite_cache(kind, reuse, jobs), report=report)
     else:  # one process: unittest's own failfast stops at the first failing test
         suite = unittest.TestLoader().discover(str(TESTS), pattern=pattern)
@@ -627,10 +634,10 @@ def main(argv=None, fresh_package=False, reuse=False):
             raise ValueError('A fresh package check requires all native qualification inputs')
         # Only a package just built and compared (sdk.py build) may skip the independent rebuild.
         require(fresh_package or not reuse, 'Reusing a native pass needs a freshly built package')
-        def run(label, command):
+        def run(label, command, timeout=STEP_TIMEOUT):
             print(f'\n{label}', flush=True)
             subprocess.run([str(x) for x in command], cwd=ROOT, env=env,
-                           check=True, timeout=STEP_TIMEOUT)
+                           check=True, timeout=timeout)
 
         if native and not args.compiler:
             raise ValueError('Native verification needs --compiler')
@@ -665,7 +672,8 @@ def main(argv=None, fresh_package=False, reuse=False):
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--jobs', str(args.jobs),
                               *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else []),
                               *([] if args.full else ['--reuse']),
-                              *(['--report', args.report.resolve()] if args.report else [])])
+                              *(['--report', args.report.resolve()] if args.report else [])],
+            timeout=suite_deadline(native))
         if record and suite_record(args) != record:
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this tree reuses it
