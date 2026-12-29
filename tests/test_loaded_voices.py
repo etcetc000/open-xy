@@ -84,10 +84,10 @@ DRIVER = r'''#include "voice.cpp"
 opxy::u32 sdk_voice_ticks() { return 0; }
 int main() {
     void* handle = probe_factory(3);
-    typedef int (*Method)(void*);
+    typedef int (*Start)(void*, opxy::u32, opxy::u32);
     typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
     const void* const* table = *static_cast<const void* const* const*>(handle);
-    reinterpret_cast<Method>(const_cast<void*>(table[4]))(handle);
+    reinterpret_cast<Start>(const_cast<void*>(table[4]))(handle, 60, 127);
     opxy::i32 output[64], controls[8] = {6};
     reinterpret_cast<Render>(const_cast<void*>(table[2]))(handle, output, controls);
     std::printf("%d\n", static_cast<int>(output[0]));
@@ -136,6 +136,17 @@ class LoadedVoices(unittest.TestCase):
         (folder / 'engine.cpp').write_text(engine, encoding='utf-8')
         generate_loaded_voice(folder, m).rename(folder / 'stub.cpp')
         return folder / 'stub.cpp'
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_split_audio_cannot_silently_drop_a_note_hook(self):
+        hook = 'namespace probe { void note(Voice& v, Shared&, opxy::u32 velocity) { v.notes = velocity; } }'
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            stub = self.stub(folder, probe(2), ENGINE + hook)
+            result = run([HOST_CXX, PORTABLE_STD, '-fsyntax-only',
+                          *('-I' + str(p) for p in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)), stub])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Synth note velocity requires a built-in machine', result.stderr)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_adapter_trace_runs_through_the_base_pool(self):

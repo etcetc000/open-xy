@@ -226,7 +226,7 @@ inline int destroy(void* self)
 /// @brief Stock's start method.
 /// @param self The handle.
 /// @return 0.
-inline int start(void* self)
+inline int start(void* self, u32 /*key*/, u32 /*velocity*/)
 {
     machineOf(self).pool.start(handleOf(self));
     return 0;

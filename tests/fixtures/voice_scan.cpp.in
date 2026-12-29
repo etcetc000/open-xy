@@ -185,7 +185,7 @@ static void acquire(Handle* handle, opxy::u32 now, bool steal) {
 extern "C" {
 extern const void* const @PREFIX@_vtable[];
 @IDLE_SETTLED@// A note keeps its handle's voice or takes one (see acquire).
-int @PREFIX@_start(void* self) {
+int @PREFIX@_start(void* self, opxy::u32, opxy::u32) {
 @VOICE_START_GUARD@    Handle* handle = static_cast<Handle*>(self);
 @RELEASE_CLEAR@
     const opxy::u32 now = sdk_voice_ticks();

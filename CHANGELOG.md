@@ -1,5 +1,11 @@
 # SDK changelog
 
+## Unreleased
+
+- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
+  for strike velocity in browser previews and statically linked synths.
+  The OS 1.2.1 mapping has emulator evidence only, not hardware confirmation.
+
 ## 0.9.3 beta
 
 - Offer Four LFOs (experimental) as a file, off by default: up to four LFOs on every instrument and Aux LFO page,

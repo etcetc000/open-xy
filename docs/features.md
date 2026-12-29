@@ -1,7 +1,9 @@
 # Choosing capabilities
 
-Use `"sdk": "^2.0"` or `"sdk": ">=2.0 <3"` for a v2 machine. The manifest
-schema stays at 1. A definition can use schema 2 independently. Legacy
+Use `"sdk": "^2.0"` or `"sdk": ">=2.0 <3"` for a v2 machine. If the machine
+requires the [synth `note` callback](machines/synth.md#lifecycle), use
+`"sdk": "^2.1"` or `"sdk": ">=2.1 <3"`. The manifest schema stays at 1.
+A definition can use schema 2 independently. Legacy
 machines can share an image with these machines during the transition.
 Consult the [migration guide](migration/v1-to-v2.md) before switching.
 

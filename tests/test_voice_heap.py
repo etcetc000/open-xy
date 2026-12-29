@@ -407,6 +407,10 @@ typedef int (*Method)(void*);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 static int method(void* handle, unsigned entry) {
     const void* const* table = *static_cast<const void* const* const*>(handle);
+    if (entry == 4) {
+        using Start = int (*)(void*, opxy::u32, opxy::u32);
+        return reinterpret_cast<Start>(const_cast<void*>(table[entry]))(handle, 60, 127);
+    }
     return reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
 }
 // Notes on many indices, rendered for blocks: every output word silent, no voice owned.
@@ -453,7 +457,7 @@ int main() {
 opxy::u32 sdk_synth_title_slot(opxy::u32, opxy::u32 index) { return index; }
 unsigned long long cycles = 1ull << 40;
 opxy::u32 sdk_voice_ticks() { return static_cast<opxy::u32>(cycles >> 17); }
-typedef int (*Method)(void*);
+typedef int (*Start)(void*, opxy::u32, opxy::u32);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 int main() {
     if (heap_reserved != 1) return 1;
@@ -469,7 +473,7 @@ int main() {
             sounding[count++] = index;
             handle[index] = voiceheap_factory(index);
             const void* const* table = *static_cast<const void* const* const*>(handle[index]);
-            reinterpret_cast<Method>(const_cast<void*>(table[4]))(handle[index]);
+            reinterpret_cast<Start>(const_cast<void*>(table[4]))(handle[index], 60, 127);
         }
         for (unsigned i = 0; i < count; ++i) {
             opxy::i32 output[64];

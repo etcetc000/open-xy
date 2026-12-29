@@ -1,10 +1,14 @@
 """The CPU estimate sdk.py test prints: its control sweep, its benchmarks and its advice."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
 import re
 import tempfile
 import unittest
 from unittest import mock
 
-from tooling import cpu
+from tooling import cpu, custom_preview, machine_test
+from tooling.machines import machine_at
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
 
@@ -36,8 +40,43 @@ class Advice(unittest.TestCase):
             self.assertIn(ending, line)
 
 
+# Each start consumes one strike. The eight-control sound check must also
+# restart the voice: that version of the probe is silent until the second note.
+STRIKE = '''#include "core.h"
+#include <cstdlib>
+namespace strike {
+static unsigned starts;
+inline void initialize(Voice& v, Shared&, opxy::u32) { starts = 0; v.phase = 0; }
+inline void note(Voice& v, Shared&, opxy::u32 velocity) {
+    if (v.phase) std::exit(1);
+    v.phase = velocity;
+}
+inline void start(Voice& v, Shared&, opxy::u32) {
+    if (v.phase != 127) std::exit(2);
+    v.phase = 0;
+    ++starts;
+}
+inline void render(Voice&, Shared&, opxy::u32, opxy::Output output, opxy::Parameters, opxy::Pitch) {
+    for (unsigned i = 0; i < opxy::block_frames; ++i) output[i] = starts >= @STARTS@ ? 65536 : 0;
+}
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class Benchmarks(unittest.TestCase):
+    def test_sound_checks_and_cpu_runs_strike_before_each_start(self):
+        for controls, starts in ((4, 1), (8, 2)):
+            with self.subTest(controls=controls), tempfile.TemporaryDirectory() as scratch:
+                root = Path(scratch) / 'machine'
+                with redirect_stdout(io.StringIO()):
+                    custom_preview.scaffold(root, 'strike', 'Strike', controls=controls)
+                m = machine_at(root)
+                (root / 'engine.cpp').write_text(STRIKE.replace('@STARTS@', str(starts)), encoding='utf-8')
+                self.assertEqual(machine_test.host_tests(m, HOST_CXX, Path(scratch)), 1)
+                if controls == 8:
+                    self.assertGreater(cpu.block_cost(m, HOST_CXX, scratch), 0)
+
     def test_synth_and_effect_benchmarks_build_and_run(self):
         with tempfile.TemporaryDirectory() as scratch:
             cpu._reference.clear()

@@ -8,6 +8,7 @@
 #include "SynthControls.hpp"
 #include "VoiceZero.hpp"
 #include <opxy/q31.hpp>
+#include <opxy/voice_note.hpp>
 #include "VoicePool.hpp"
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
@@ -56,15 +57,23 @@ extern "C" {
 extern const void* const @PREFIX@_vtable[];
 @IDLE_SETTLED@}
 inline bool SdkVoices::startable() const { return @VOICE_STARTABLE@; }
+// A pending note can start during another handle's render. Read the new owner's
+// velocity here, not the fading voice's or the most recent start on the track.
+static inline void sdk_onset(Voice& voice, opxy::u32 id) {
+    if constexpr (sdk_voice_hook::declared<Voice, Shared>()) {
+        sdk_voice_note::call(voice, shared, sdk_pool.handles[id - 1].velocity);
+    }
+    @NAMESPACE@::start(voice, shared, id);
+}
 // Gives a voice to a note: zeroed (its declared zeroed prefix), initialized and started.
 inline void SdkVoices::begin(Slot& slot, opxy::u32 id) {
     opxy::platform::zero_voice(@VOICE_OF_SLOT@);
 @IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
-    @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);
+    sdk_onset(@VOICE_OF_SLOT@, id);
 }
 inline void SdkVoices::restart(Slot& held, opxy::u32 id) {
     Slot* slot = &held;
-@IDLE_START@    @NAMESPACE@::start(@VOICE_OF_HELD@, shared, id);
+@IDLE_START@    sdk_onset(@VOICE_OF_HELD@, id);
 }
 inline void SdkVoices::destroy(Slot& slot, opxy::u32 owner) { @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, owner); }
 inline void SdkVoices::release(Slot& slot, opxy::u32 owner) { @RELEASE_CALL@ }
@@ -75,8 +84,14 @@ inline void SdkVoices::render(Slot& held, opxy::u32 owner, opxy::i32* output, co
 @AUDIO_END@@IDLE_FOLLOW@    }
 }
 extern "C" {
-int @PREFIX@_start(void* self) {
-    sdk_pool.start(static_cast<Handle*>(self));
+// Experimental: treat stock slot 4's third word (R2) as velocity, pending hardware confirmation.
+int @PREFIX@_start(void* self, opxy::u32 /*key*/ = 0, opxy::u32 velocity = sdk_voice_note::kFullVelocity) {
+    Handle* handle = static_cast<Handle*>(self);
+    if constexpr (sdk_voice_hook::declared<Voice, Shared>()) {
+        // A second start while waiting replaces the pending onset before Pool::start returns.
+        handle->velocity = static_cast<opxy::u8>(sdk_voice_note::clampVelocity(velocity));
+    }
+    sdk_pool.start(handle);
     return 0;
 }
 int @PREFIX@_destroy(void* self) {

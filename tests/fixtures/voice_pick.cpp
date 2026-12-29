@@ -97,7 +97,10 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 int call(void* handle, unsigned entry) {
     count_stale();
     const void* const* table = *static_cast<const void* const* const*>(handle);
-    const int result = reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
+    using Start = int (*)(void*, opxy::u32, opxy::u32);
+    const int result = entry == 4
+        ? reinterpret_cast<Start>(const_cast<void*>(table[entry]))(handle, 60, 127)
+        : reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
     state(handle);
     return result;
 }

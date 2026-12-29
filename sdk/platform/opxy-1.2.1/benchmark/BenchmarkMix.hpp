@@ -80,6 +80,8 @@ const u32 kRecordWords = 12, /**< Record words reserved for on-device block meas
 typedef void* (*Factory)(u32);
 /// Local name for `int(*)` in on-device block measurements.
 typedef int (*Method)(void*);
+/// Synth start: handle, key, velocity.
+typedef int (*Start)(void*, u32, u32);
 /// Local name for `int(*)` in on-device block measurements.
 typedef int (*Render)(void*, i32*, const i32*);
 
@@ -233,7 +235,7 @@ opxy::benchmark::Stats run(const Member* members, u32 count, opxy::benchmark::St
             made = voice != nullptr;
             if (!made) break;
             voices[p][n] = voice;
-            reinterpret_cast<Method>(const_cast<void*>(methods(voice)[4]))(voice);
+            reinterpret_cast<Start>(const_cast<void*>(methods(voice)[4]))(voice, n ? 76u : 69u, 127u);
         }
     static i32 output[2 * opxy::block_frames];
     volatile u32* pitch = at<volatile u32>(kPitchIncrements);

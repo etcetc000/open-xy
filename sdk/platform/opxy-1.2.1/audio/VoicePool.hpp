@@ -65,8 +65,12 @@ struct Handle {
     u8 wants;
     /// Its note was released before it had a voice.
     u8 released;
-    /// Loaded synth slot, in the last byte of the stock handle. Unused by built-in voices.
-    u8 machine;
+    union {
+        /// Loaded synth slot, used only by the loader's method table.
+        u8 machine;
+        /// Built-in synth's last onset, 1..127, retained across waits and reacquisition.
+        u8 velocity;
+    };
 };
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 
