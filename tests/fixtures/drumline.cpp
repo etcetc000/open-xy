@@ -81,6 +81,8 @@ extern "C" opxy::u32 sdk_project_locks_held_set(opxy::u32 track, opxy::u32 key, 
     return opxy::platform::step_locks::held_set(track, key, field, present != 0, value) ? 1 : 0;
 }
 extern "C" void sdk_project_locks_frame() {}
+extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
+void sdk_project_notice_frame() {}
 
 namespace {
 using namespace opxy;

@@ -11,32 +11,32 @@
 #include <cstring>
 #include <string>
 #include <vector>
-#include <ProjectCompanion.cpp>
+#include "project_units.hpp"
 #include "player_machines.hpp"
 #include "project_master.hpp"
 #include "LockHandles.hpp"
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
 extern "C" opxy::u32 sdk_project_locks_size(void* p, opxy::u32 b) { return sdk_step_locks_size(p, b); }
 extern "C" void sdk_project_locks_write(void* f) { sdk_step_locks_write(f); }
-extern "C" void sdk_project_locks_begin() { sdk_step_locks_begin(); }
-extern "C" void sdk_project_locks_byte(opxy::u32 b) { sdk_step_locks_byte(b); }
-extern "C" void sdk_project_locks_loaded(void* p, opxy::u32 v) { sdk_step_locks_loaded(p, v); }
+extern "C" void sdkProjectLocksBegin() { sdk_step_locks_begin(); }
+extern "C" void sdkProjectLocksByte(opxy::u32 b) { sdk_step_locks_byte(b); }
+extern "C" opxy::u32 sdkProjectLocksLoaded(void* p, opxy::u32 v) { return sdk_step_locks_loaded(p, v); }
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
 extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdk_project_players_begin() {}
-extern "C" void sdk_project_players_entry(opxy::u32) {}
-extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
-extern "C" void sdk_project_players_state() {}
-extern "C" void sdk_project_players_byte(opxy::u32) {}
-extern "C" void sdk_project_players_end(opxy::u32) {}
-extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectPlayersBegin() {}
+extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
+extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersState() {}
+extern "C" void sdkProjectPlayersByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
+extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
 extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
 extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdk_project_players_kept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdk_project_players_words() {}
+extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersWords() {}
 
 using opxy::platform::Address;
 using opxy::u32;
@@ -189,6 +189,7 @@ u32 deserialize_project(void* p, const char*) {
 }
 
 Address opxy::platform::host_stock_address(Address address) {
+    if (const Address at = host_heap::at(address)) return at;
     switch (address) {
     case 0x840a0524: return reinterpret_cast<Address>(&active);
     case 0x8d586f40: return reinterpret_cast<Address>(&lock_writer);
@@ -547,7 +548,7 @@ int main(int argc, char** argv) {
 
     // Loading it back into the other buffer: staged, nothing swept, then active.
     hold(~0u);
-    CHECK(sdk_project_load(buffers[1], path) == 1);
+    CHECK(sdkProjectLoad(buffers[1], path) == 1);
     const Address q = pattern_at(reinterpret_cast<Address>(buffers[1]), 0, 0);
     CHECK(handle(q, 4) == h3 && handle(q, 12) == h && handle(q, 20));
     make_active(1);
@@ -578,7 +579,7 @@ int main(int argc, char** argv) {
     };
     // A missing companion (saved by a build without these locks, or by stock).
     remove_companion();
-    CHECK(sdk_project_load(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1);
     all_kept();
     // A newer version of the section, which this firmware can't read.
     {
@@ -588,11 +589,11 @@ int main(int argc, char** argv) {
         newer.replace(at, std::strlen("\"version\": 1"), "\"version\": 2");
         write_companion_text(newer);
     }
-    CHECK(sdk_project_load(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1);
     all_kept();
     // A malformed pool, from a companion that matches.
     write_companion_text(with_pool(text, {1, 2, 3}));
-    CHECK(sdk_project_load(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1);
     all_kept();
     // A mismatched companion (the project saved again since, by other firmware).
     write_companion_text(text);
@@ -601,7 +602,7 @@ int main(int argc, char** argv) {
         std::fputs("changed elsewhere\n", file);
         std::fclose(file);
     }
-    CHECK(sdk_project_load(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1);
     all_kept();
     // A load that never becomes active changes nothing for the active project.
     hold(4);
@@ -630,7 +631,7 @@ int main(int argc, char** argv) {
     }
     {
         const u32 before = unions;
-        CHECK(sdk_project_load(buffers[0], path) == 1);
+        CHECK(sdkProjectLoad(buffers[0], path) == 1);
         CHECK(handle(r, 4) == handle(q, 4) && !handle(r, 12) && handle(q, 12));
         CHECK(unions == before + 1);
         for (Address o : {pattern_at(reinterpret_cast<Address>(buffers[0]), 1, 0),
@@ -673,7 +674,7 @@ full:
     CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
     text = companion_text();
     CHECK(text.size() < 64 * 1024 && text.find("open-xy.locks") != std::string::npos);
-    CHECK(sdk_project_load(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1);
     make_active(0);
     u32 kept = 0;
     for (u32 t = 0; t < 8; ++t)

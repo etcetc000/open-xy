@@ -77,37 +77,17 @@ bool ZipReader::check()
     });
 }
 
-u32 ZipReader::count(const char* first, const char* last)
-{
-    u32 found = 0;
-    const u32 firstBytes = lengthOf(first);
-    const u32 lastBytes = lengthOf(last);
-    each([&](const Entry& entry) {
-        // sum() has just read the name, the end of a longer one than the buffer holds.
-        bool same = entry.nameBytes >= firstBytes + lastBytes && entry.nameBytes <= room_;
-        for (u32 i = 0; same && i < firstBytes; ++i) {
-            same = buffer_[i] == static_cast<unsigned char>(first[i]);
-        }
-        for (u32 i = 0; same && i < lastBytes; ++i) {
-            same = buffer_[entry.nameBytes - lastBytes + i] == static_cast<unsigned char>(last[i]);
-        }
-        found += same ? 1 : 0;
-        return true;
-    });
-    return found;
-}
-
 ZipReader::Found ZipReader::find(const char* name)
 {
     left_ = 0;
     failed_ = false;
     const u32 length = lengthOf(name);
     const u32 crc = crc32(0, name, length);
-    Entry found = {};
+    found_ = {};
     u32 times = 0;
     const bool whole = each([&](const Entry& entry) {
         if (entry.nameBytes == length && entry.nameCrc == crc) {
-            found = entry;
+            found_ = entry;
             ++times;
         }
         return true;
@@ -115,7 +95,7 @@ ZipReader::Found ZipReader::find(const char* name)
     if (whole && !times) {
         return Found::Missing;
     }
-    return whole && times == 1 && select(found) ? Found::Ready : Found::Damaged;
+    return whole && times == 1 && select(found_) ? Found::Ready : Found::Damaged;
 }
 
 u32 ZipReader::read(void* to, u32 bytes)

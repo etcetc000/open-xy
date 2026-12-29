@@ -34,7 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
-#include <ProjectCompanion.cpp>
+#include "project_units.hpp"
 #include "project_master.hpp"
 #include <PlayerProject.cpp>
 #include <PlayerMachines.cpp>
@@ -47,12 +47,12 @@ using opxy::u32;
 using opxy::u8;
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdk_project_locks_begin() {}
-extern "C" void sdk_project_locks_byte(opxy::u32) {}
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectLocksBegin() {}
+extern "C" void sdkProjectLocksByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
 // What startup.cpp gives a build with players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
 void between();  // FIXTURE_BETWEEN: what the track update does between the save's size() and write()
@@ -60,17 +60,17 @@ extern "C" opxy::u32 sdk_project_players_write(void* f) {
     between();
     return sdk_player_project_write(f);
 }
-extern "C" void sdk_project_players_begin() { sdk_player_project_begin(); }
-extern "C" void sdk_project_players_entry(opxy::u32 t) { sdk_player_project_entry(t); }
-extern "C" void sdk_project_players_id(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
-extern "C" void sdk_project_players_state() { sdk_player_project_state(); }
-extern "C" void sdk_project_players_byte(opxy::u32 b) { sdk_player_project_byte(b); }
-extern "C" void sdk_project_players_end(opxy::u32 ok) { sdk_player_project_end(ok); }
-extern "C" void sdk_project_players_loaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
+extern "C" void sdkProjectPlayersBegin() { sdk_player_project_begin(); }
+extern "C" void sdkProjectPlayersEntry(opxy::u32 t) { sdk_player_project_entry(t); }
+extern "C" void sdkProjectPlayersId(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
+extern "C" void sdkProjectPlayersState() { sdk_player_project_state(); }
+extern "C" void sdkProjectPlayersByte(opxy::u32 b) { sdk_player_project_byte(b); }
+extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32 ok) { return sdk_player_project_end(ok); }
+extern "C" void sdkProjectPlayersLoaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
 extern "C" opxy::u32 sdk_project_players_room(opxy::u32 r) { return sdk_player_project_room(r); }
 extern "C" void sdk_project_players_part(opxy::u32 n) { sdk_player_project_part(n); }
-extern "C" void sdk_project_players_kept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
-extern "C" void sdk_project_players_words() { sdk_player_project_words(); }
+extern "C" void sdkProjectPlayersKept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
+extern "C" void sdkProjectPlayersWords() { sdk_player_project_words(); }
 extern "C" void sdk_project_players_publish(opxy::u32 p) { sdk_player_project_publish(p); }
 extern "C" void sdk_project_players_restore(opxy::u32 t, opxy::u32 type, void* o) { sdk_player_project_restore(t, type, o); }
 extern "C" void sdk_project_players_install() { sdk_player_project_install(); }
@@ -150,6 +150,7 @@ void maestro_all_off(void*) {}
 }
 
 Address opxy::platform::host_stock_address(Address address) {
+    if (const Address at = host_heap::at(address)) return at;
     switch (address) {
     case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
     case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
@@ -426,7 +427,7 @@ void start_builtin() {
 // With `lazy`, stock builds no player before publishing (so the publication rebuilds none): each track's player is
 // built only at its next update (`update`), as when a save comes first.
 bool open(const char* path, bool lazy) {
-    if (!sdk_project_load(project, path)) return false;
+    if (!sdkProjectLoad(project, path)) return false;
     for (u32 t = 0; t < 8; ++t)
         for (u32 k = 0; k < pattern_count(t) && k < 4; ++k)
             if ((pattern_type(t, k) >= 5 || pattern_type(t, k) == 1) && !opxy::platform::player_owned(pattern_type(t, k)))
@@ -623,6 +624,6 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    sdk_project_notice_frame();
+    sdkProjectNoticeFrame();
     return 0;
 }

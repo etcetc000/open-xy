@@ -19,12 +19,12 @@ u32 stock_catalog_insert(void*, const void*, u32) __asm__("stock_catalog_insert"
 u32 stock_gui_role() __asm__("stock_gui_role");
 int sdk_screen_owned(u32) __asm__("sdk_screen_owned");
 u32 sdk_project_kept(void*) __asm__("sdk_project_kept");
-void sdk_project_loaded(const char*) __asm__("sdk_project_loaded");
+u32 sdk_project_loaded(void*, const char*) __asm__("sdk_project_loaded");
 u32 sdk_project_locks_size(void*, u32) __asm__("sdk_project_locks_size");
 void sdk_project_locks_write(void*) __asm__("sdk_project_locks_write");
 void sdk_project_locks_begin() __asm__("sdk_project_locks_begin");
 void sdk_project_locks_byte(u32) __asm__("sdk_project_locks_byte");
-void sdk_project_locks_loaded(void*, u32) __asm__("sdk_project_locks_loaded");
+u32 sdk_project_locks_loaded(void*, u32) __asm__("sdk_project_locks_loaded");
 u32 sdk_project_locks_held_value(u32, u32, u32, i32*) __asm__("sdk_project_locks_held_value");
 u32 sdk_project_locks_held_set(u32, u32, u32, u32, i32) __asm__("sdk_project_locks_held_set");
 void sdk_project_locks_frame() __asm__("sdk_project_locks_frame");

@@ -36,7 +36,7 @@
 // the pattern and saves. Stock keeps 18 there on aux tracks, and its readers on
 // them only compare it with stock engines (MIDI 29, Drumline 4, sample
 // engines). The project companion maps those numbers on load as it does tracks
-// 1-8's (ProjectCompanion.cpp), and a machine the build lacks becomes 18: the
+// 1-8's (ProjectLoad.cpp), and a machine the build lacks becomes 18: the
 // stock role. Taking a pattern over keeps the stock role's eight controls aside
 // and gives the machine its defaults, through stock's set (8d5acf28), which
 // stores and publishes them; giving it back restores them. The role's controls

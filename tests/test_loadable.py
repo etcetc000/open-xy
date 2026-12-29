@@ -872,7 +872,7 @@ class Glue(unittest.TestCase):
         self.assertIn('    if (const u32 own = sdk_loader_sample_screen(engine)) return own;\n    return 0;', text)
         self.assertIn('    sdk_machine_tables();\n    if (stock_gui_role()) sdk_loader_event(2);\n', text)
         self.assertIn('void sdk_project_locks_frame() { sdk_loader_frame();', text)
-        self.assertIn('void sdk_project_locks_loaded(void* a0, u32 a1) { sdk_loader_project(a0);', text)
+        self.assertIn('u32 sdk_project_locks_loaded(void* a0, u32 a1) { sdk_loader_project(a0);', text)
 
     def test_a_build_with_a_loaded_synth_generates_startup_with_the_hooks(self):
         from tooling import native

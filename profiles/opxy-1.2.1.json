@@ -1723,6 +1723,16 @@
     },
     {
       "kind": "hook",
+      "name": "Stock reads its project from our file",
+      "address": "0x8d590d7c",
+      "file_offset": "0x1c7fd8",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_project_open",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8d572f70",
       "file_offset": "0x1aa1cc",
       "length": 4,

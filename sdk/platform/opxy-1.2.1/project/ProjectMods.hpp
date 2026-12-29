@@ -40,6 +40,8 @@ inline const char* keyOf(ModKind kind)
 }
 /// Below it, a player's number is one of stock's, which no mod has.
 constexpr u32 kFirstPlayerType = 6;
+/// Tracks whose player keeps data with a project.
+constexpr u32 kPlayerTracks = 8;
 /// The most bytes a name or version has.
 constexpr u32 kNameBytes = project_json::Text::kBytes;
 
@@ -97,6 +99,12 @@ public:
     /// @param number It.
     /// @param id The mod's ID, ended by a NUL.
     void use(ModKind kind, u32 number, const char* id);
+    /// Add the players of a companion that doesn't list them: the type in a track's current pattern
+    /// is the player whose data the track has. Where another track says something else, neither
+    /// counts.
+    /// @param project Stock's project buffer.
+    /// @param players Each instrument track's player, or an empty text.
+    void addPlayers(const void* project, const project_json::Text (&players)[kPlayerTracks]);
     /// Say who wrote the data of a mod that is being saved.
     /// @param id The mod's ID.
     /// @param itself Whether the mod did, not another build that had the data before.

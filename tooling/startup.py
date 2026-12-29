@@ -18,7 +18,7 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
               ('void', 'write', ('void*',), ''),
               ('void', 'begin', (), ''),
               ('void', 'byte', ('u32',), ''),
-              ('void', 'loaded', ('void*', 'u32'), ''),
+              ('u32', 'loaded', ('void*', 'u32'), 'return 0;'),
               ('u32', 'held_value', ('u32', 'u32', 'u32', 'i32*'), 'return 0;'),
               ('u32', 'held_set', ('u32', 'u32', 'u32', 'u32', 'i32'), 'return 0;'),
               ('void', 'frame', (), ''))
@@ -37,7 +37,7 @@ PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
                 ('void', 'id', ('const char*', 'u32'), ''),
                 ('void', 'state', (), ''),
                 ('void', 'byte', ('u32',), ''),
-                ('void', 'end', ('u32',), ''),
+                ('u32', 'end', ('u32',), 'return 0;'),
                 ('void', 'loaded', ('void*', 'u32'), ''),
                 ('void', 'publish', ('u32',), ''),
                 ('void', 'restore', ('u32', 'u32', 'void*'), ''),
@@ -99,11 +99,13 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         load.append('sdk_checkpoint_discard();')
     if control:
         declarations += ['u32 sdk_control_kept_write(void*) __asm__("sdk_control_kept_write");',
-                         'void sdk_control_kept_load(const char*) __asm__("sdk_control_kept_load");']
+                         'u32 sdk_control_kept_load(void*, const char*) __asm__("sdk_control_kept_load");']
         kept = 'u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }'
-        load.append('sdk_control_kept_load(path);')
-    kept += '\nvoid sdk_project_loaded(const char*' + (' path' if control else '') + ') {'
-    kept += (' ' + ' '.join(load) + ' ' if load else '') + '}'
+        load.append('return sdk_control_kept_load(section, path);')
+    else:
+        load.append('return 0;')
+    kept += '\nu32 sdk_project_loaded(void*' + (' section, const char* path' if control else ', const char*') + ') {'
+    kept += ' ' + ' '.join(load) + ' }'
     loader = {'loaded': 'sdk_loader_project(a0);', 'frame': 'sdk_loader_frame();'} if loadable else {}
     if loadable:
         declarations += ['void sdk_loader_project(void*) __asm__("sdk_loader_project");',

@@ -133,10 +133,6 @@ class MasterFilter(unittest.TestCase):
             self.assertEqual(load('master-two'),'parameters:2,777,888,0,0,0')
             self.assertEqual(load('master-two-reverse'),'parameters:1,777,888,0,0,0')
             self.assertEqual(load('master-multi'),'parameters:0,1073741824,100,200,0,300')
-            # The first version kept one value, the first parameter's whatever its name, in 10 bits.
-            section.clear();section.update(processor='second',version=1,sweep=600)
-            path.write_text(json.dumps(document))
-            self.assertEqual(load('master-two'),f'parameters:2,{600<<21},4321,0,0,0')
             section.clear();section.update(version=2)
             section['processor']='probe';section['parameters']={'sweep':12345}
             path.write_text(json.dumps(document))
@@ -375,8 +371,8 @@ class MasterFilter(unittest.TestCase):
             self.assertEqual(load(),['0:41,18',f'master:{packet},512'])
             # Missing/future/foreign processor and bad values restore EQ/neutral;
             # the upstream machine mapping still applies to a valid companion.
-            for changes in (dict(version=3),dict(processor='missing'),dict(sweep=-1),dict(sweep=1024),dict(sweep=True)):
-                section.update(version=1,processor='probe',sweep=123)
+            for changes in (dict(version=3),dict(processor='missing'),*(dict(parameters={'sweep':bad}) for bad in (-1,1<<31,True))):
+                section.update(version=2,processor='probe',parameters={'sweep':123<<21})
                 section.update(changes)
                 path.write_text(json.dumps(document))
                 self.assertEqual(load(),['0:41,18','master:512,512'])

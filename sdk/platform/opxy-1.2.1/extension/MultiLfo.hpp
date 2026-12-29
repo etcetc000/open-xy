@@ -78,7 +78,7 @@ void clear() __asm__("sdk_multi_lfo_clear");
 // changes nothing.
 void loadBegin() __asm__("sdk_multi_lfo_load_begin");
 void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
-void loadEnd(u32 version, bool loaded, const void* project = nullptr) __asm__("sdk_multi_lfo_load_end");
+bool loadEnd(u32 version, bool loaded, const void* project = nullptr) __asm__("sdk_multi_lfo_load_end");
 // The GUI tick: after a project load, take its copies (or clear them: one saved
 // without them). Send pattern changes by track and isolated edits in pairs. Every
 // four idle ticks revisit one slot (all 48 in turn). Retry slots used

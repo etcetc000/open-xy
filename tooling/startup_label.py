@@ -40,11 +40,12 @@ def label(version):
 
 
 def generate(directory, version):
-    """The label unit's assembly, showing this release."""
+    """The label unit's assembly, showing this release, and the release for project files."""
     source = (ROOT / TEMPLATE).read_text(encoding='utf-8')
-    require(source.count('@LABEL@') == 1, 'Startup label template placeholder missing')
+    require(source.count('@LABEL@') == source.count('@VERSION@') == 1, 'Startup label template placeholder missing')
     destination = Path(directory) / 'startup_label.s'
-    destination.write_text(source.replace('@LABEL@', label(version)[:-1].decode('ascii')), encoding='utf-8', newline='\n')
+    destination.write_text(source.replace('@LABEL@', label(version)[:-1].decode('ascii'))
+                           .replace('@VERSION@', checked(version)), encoding='utf-8', newline='\n')
     return destination
 
 

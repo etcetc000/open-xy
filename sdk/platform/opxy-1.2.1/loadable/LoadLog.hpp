@@ -52,7 +52,7 @@ enum Kind : u32 {
     EventSynthGui,
     /// The screen initializer ran.
     EventScreens,
-    /// A project was loaded: value is how many slots it uses, more the companion's outcome.
+    /// A project was loaded: value is how many slots it uses, more what its numbers mean.
     EventProject,
     /// Stock's preset scan asked first: value is the slots, and from bit 16 how many were
     /// registered then.
@@ -62,7 +62,7 @@ enum Kind : u32 {
 const char* const kKinds[] = {
     "", "synth-init audio", "synth-init gui", "screen-init", "project-load", "preset-check"};
 /// sdk_companion_outcome (ProjectCompanion.hpp).
-const char* const kCompanions[5] = {"none", "ignored", "stale", "other", "applied"};
+const char* const kCompanions[] = {"none", "other", "applied"};
 /// Something that happened where no log line can be written, kept until formatEvents writes one.
 struct Event {
     /// @var Event::kind

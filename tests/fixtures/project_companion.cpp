@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <ProjectCompanion.cpp>
+#include "project_units.hpp"
 #ifdef OPXY_MULTI_LFO
 #define OPXY_MULTI_LFO_ROOM
 #include <MultiLfoState.cpp>
@@ -31,7 +31,7 @@ extern "C" opxy::u32 sdk_project_kept(void* file) {
 #endif
     return sdk_control_kept_write(file);
 }
-extern "C" void sdk_project_loaded(const char* path) { sdk_control_kept_load(path); }
+extern "C" opxy::u32 sdkProjectLoaded(void* section, const char* path) { return sdk_control_kept_load(section, path); }
 // What startup.cpp gives a build without the step-lock handles.
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
 #ifdef OPXY_MULTI_LFO
@@ -42,23 +42,23 @@ extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
     return 0;
 }
 extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdk_project_locks_begin() {}
-extern "C" void sdk_project_locks_byte(opxy::u32) {}
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectLocksBegin() {}
+extern "C" void sdkProjectLocksByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
 extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdk_project_players_begin() {}
-extern "C" void sdk_project_players_entry(opxy::u32) {}
-extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
-extern "C" void sdk_project_players_state() {}
-extern "C" void sdk_project_players_byte(opxy::u32) {}
-extern "C" void sdk_project_players_end(opxy::u32) {}
-extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectPlayersBegin() {}
+extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
+extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersState() {}
+extern "C" void sdkProjectPlayersByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
+extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
 extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
 extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdk_project_players_kept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdk_project_players_words() {}
+extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersWords() {}
 
 using opxy::platform::Address;
 
@@ -183,6 +183,11 @@ opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
 }
 opxy::u32 stock_rename(const char* from, const char* to) { std::remove(to); return std::rename(from, to) == 0; }
 opxy::i32 stock_unlink(const char* path) { return std::remove(path); }
+opxy::u32 stock_exists(const char* path) {
+    std::FILE* const file = std::fopen(path, "rb");
+    if (file) std::fclose(file);
+    return file != nullptr;
+}
 }
 
 static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
@@ -209,6 +214,7 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d5be290: return reinterpret_cast<Address>(&stock_time);
     case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
     case 0x8c040c78: return reinterpret_cast<Address>(&stock_rename);
+    case 0x8c040c24: return reinterpret_cast<Address>(&stock_exists);
     case 0x8c0bd666: return reinterpret_cast<Address>(&stock_unlink);
     case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
@@ -270,7 +276,7 @@ int main(int argc, char** argv) {
     }
     host_heap::full = std::getenv("FULL") != nullptr;
     if (mode == "again" || mode == "next") {
-        sdk_control_kept_load(saving);
+        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
         std::printf("held %d\n", host_heap::blocks);
         if (mode == "next") sdk_project_clear(0, 0, 0);
         const bool saved = sdk_project_save(nullptr, saving) == save_result;
@@ -281,20 +287,20 @@ int main(int argc, char** argv) {
         // <path> to TO: stock's duplicate of a project that isn't open, its rename, its save as.
         const char* const to = std::getenv("TO");
         // CLEAR: a new project is made in between.
-        if (mode == "as") sdk_control_kept_load(saving);
+        if (mode == "as") sdkProjectLoad(std::calloc(0x54076c, 1), saving);
         if (std::getenv("CLEAR")) sdk_project_clear(0, 0, 0);
         loaded = 99, copied = 0;
         const opxy::u32 done = mode == "copy" ? sdk_project_copy(saving, to, 0)
                                : mode == "rename" ? sdk_project_rename(saving, to) : sdk_project_save(nullptr, to);
         std::printf("%d\n", loaded == 99 ? -1 : copied != 0);
-        if (notice) std::printf("%s\n", notice);
+        if (const char* const text = opxy::platform::project_file::notice) std::printf("%s\n", text);
         forget_kept();
         return done ? 0 : 1;
     }
     if (mode == "heard") {
         // What the machine hears when the project is opened, with SAVE saving it there again afterwards; LATE turns
         // the machine on after the load.
-        sdk_control_kept_load(saving);
+        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
         if (std::getenv("LATE")) give_held(sdk_control_machines[0]);
         std::printf("%08x/%u\n", copied, loaded == 99 ? 0 : loaded);
         const bool saved = !std::getenv("SAVE") || sdk_project_save(nullptr, saving);
@@ -304,7 +310,7 @@ int main(int argc, char** argv) {
     if (mode == "read") {
         // The companion's load hook (project_load.cpp tests it) gives track control
         // the path after a load that succeeds, and nothing after one that fails.
-        if (save_result) sdk_control_kept_load(saving);
+        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
     } else if (mode == "clear" || mode == "busy") {
         sdk_project_clear(0, 0, 0);
         if (clears != (loading ? 0u : 1u)) return 1;

@@ -68,7 +68,6 @@ u32 sdk_player_count =0;
 u32 (*sdk_screen_substitute)(u32) __asm__("sdk_screen_substitute")=nullptr;
 void (*sdk_player_press)(u32) __asm__("sdk_player_press")=nullptr;
 void sdk_player_global_frame() __asm__("sdk_player_global_frame");
-void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 // The compositor's step (screen_order.cpp.in), which the track instrument's entry goes on to.
@@ -135,4 +134,3 @@ int main() {
 
 // Players.cpp calls the device-wide state service once a GUI frame (PlayerGlobal.cpp).
 extern "C" void sdk_player_global_frame() {}
-extern "C" void sdk_project_notice_frame() {}

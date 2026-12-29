@@ -177,6 +177,8 @@ extern "C" u32 sdk_project_locks_held_value(u32 selected, u32 note, u32 field, i
 }
 u32 frames;
 extern "C" void sdk_project_locks_frame() { ++frames; }
+extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
+void sdk_project_notice_frame() {}
 extern "C" u32 sdk_project_locks_held_set(u32 selected, u32 note, u32 field, u32 present, i32 value) {
     require(selected == track && held);
     u32& h = step_handle[held_at()];

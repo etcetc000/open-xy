@@ -648,13 +648,14 @@ void sdk_step_locks_byte(u32 byte) { pools[1 - active_pool].byte(static_cast<opx
 /// @brief Commit the validated payload after stock finishes loading (step locks).
 /// @param project Current project binding, invalidated on project change.
 /// @param valid Success indicator propagated to the caller.
-void sdk_step_locks_loaded(void* project, u32 valid) {
+/// @return Whether the staged pool is taken.
+u32 sdk_step_locks_loaded(void* project, u32 valid) {
     Pool& staged = pools[1 - active_pool];
     // `valid`: the companion matches the project and its open-xy.locks is version 1.
     const bool whole = valid && staged.finish();
     if (!whole) staged.clear();
     const Address loaded = reinterpret_cast<Address>(project);
-    if (!loaded) return;
+    if (!loaded) return 0;
     // Only a whole pool from a matching companion says which handles have values: each
     // the loaded project holds that it lacks is cleared, and each pattern's union
     // recomputed once. Without one the handles stay (LockHandles.hpp).
@@ -673,4 +674,5 @@ void sdk_step_locks_loaded(void* project, u32 valid) {
         union_of(sweep.dirty);
     }
     pending = loaded;
+    return whole;
 }

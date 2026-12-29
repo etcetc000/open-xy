@@ -61,7 +61,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
-#include <ProjectCompanion.cpp>
+#include "project_units.hpp"
 #include "player_machines.hpp"
 #include "project_master.hpp"
 // The sequencer's turn in the middle of the save's copy (PlayerProject.cpp copy_state).
@@ -88,7 +88,7 @@ opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
 // With FIXTURE_LOCKS (the worst mode), open-xy.locks at its most: the step-lock pool's whole
 // saved form (LockPool.hpp kSavedBytes, 24 KiB), as LockHandles.cpp writes it, given its budget.
 #ifdef FIXTURE_LOCKS
@@ -108,30 +108,30 @@ extern "C" void sdk_project_locks_write(void* file) {
     for (opxy::u32 i = 0; i < kLocksPool / 3 * 4; ++i) std::fputc("ABCD"[i % 4], static_cast<std::FILE*>(file));
     std::fputs(kLocksClose, static_cast<std::FILE*>(file));
 }
-extern "C" void sdk_project_locks_begin() { locks_read = 0; }
-extern "C" void sdk_project_locks_byte(opxy::u32) { ++locks_read; }
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32 valid) { locks_valid = valid; }
+extern "C" void sdkProjectLocksBegin() { locks_read = 0; }
+extern "C" void sdkProjectLocksByte(opxy::u32) { ++locks_read; }
+extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32 valid) { return locks_valid = valid; }
 #else
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdk_project_locks_begin() {}
-extern "C" void sdk_project_locks_byte(opxy::u32) {}
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectLocksBegin() {}
+extern "C" void sdkProjectLocksByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
 #endif
 // What startup.cpp gives a build with players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
 extern "C" opxy::u32 sdk_project_players_write(void* f) { return sdk_player_project_write(f); }
-extern "C" void sdk_project_players_begin() { sdk_player_project_begin(); }
-extern "C" void sdk_project_players_entry(opxy::u32 t) { sdk_player_project_entry(t); }
-extern "C" void sdk_project_players_id(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
-extern "C" void sdk_project_players_state() { sdk_player_project_state(); }
-extern "C" void sdk_project_players_byte(opxy::u32 b) { sdk_player_project_byte(b); }
-extern "C" void sdk_project_players_end(opxy::u32 ok) { sdk_player_project_end(ok); }
-extern "C" void sdk_project_players_loaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
+extern "C" void sdkProjectPlayersBegin() { sdk_player_project_begin(); }
+extern "C" void sdkProjectPlayersEntry(opxy::u32 t) { sdk_player_project_entry(t); }
+extern "C" void sdkProjectPlayersId(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
+extern "C" void sdkProjectPlayersState() { sdk_player_project_state(); }
+extern "C" void sdkProjectPlayersByte(opxy::u32 b) { sdk_player_project_byte(b); }
+extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32 ok) { return sdk_player_project_end(ok); }
+extern "C" void sdkProjectPlayersLoaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
 extern "C" opxy::u32 sdk_project_players_room(opxy::u32 r) { return sdk_player_project_room(r); }
 extern "C" void sdk_project_players_part(opxy::u32 n) { sdk_player_project_part(n); }
-extern "C" void sdk_project_players_kept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
-extern "C" void sdk_project_players_words() { sdk_player_project_words(); }
+extern "C" void sdkProjectPlayersKept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
+extern "C" void sdkProjectPlayersWords() { sdk_player_project_words(); }
 
 using opxy::platform::Address;
 using opxy::u32;
@@ -367,6 +367,7 @@ void* player_track_slot(u32 track) { return track < kTracks ? slots[track] : nul
 }}
 
 Address opxy::platform::host_stock_address(Address address) {
+    if (const Address at = host_heap::at(address)) return at;
     switch (address) {
     case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
     case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
@@ -511,7 +512,7 @@ int kept(int argc, char** argv, u8* project) {
     if (std::strcmp(argv[2], "load")) return 2;
     std::memset(kept_bits, 0, sizeof kept_bits);
     std::memset(kept_word_bits, 0, sizeof kept_word_bits);
-    if (!sdk_project_load(project, argv[3])) return 1;
+    if (!sdkProjectLoad(project, argv[3])) return 1;
     static u8 other[16];
     const bool elsewhere = argc > 4 && !std::strcmp(argv[4], "other");
     sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(elsewhere ? other : project)));
@@ -589,12 +590,12 @@ int worst(const char* how, const char* path, u8* project, const char* shape) {
         const char* busy = std::getenv("FIXTURE_POPUP_BUSY");
         popup_busy = busy ? static_cast<u32>(std::strtoul(busy, nullptr, 10)) : 2;
         const u32 frames = popup_busy + 2;
-        for (frame = 0; frame < frames; ++frame) sdk_project_notice_frame();
+        for (frame = 0; frame < frames; ++frame) sdkProjectNoticeFrame();
         return 0;
     }
     std::memset(kept_bits, 0, sizeof kept_bits);
     std::memset(kept_word_bits, 0, sizeof kept_word_bits);
-    if (!sdk_project_load(project, path)) return 1;
+    if (!sdkProjectLoad(project, path)) return 1;
     sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
         std::memset(state_of(track), 0, opxy::player::state_bytes);
@@ -687,7 +688,7 @@ int big(int argc, char** argv, u8* project) {
     live[4] = live[5] = beta.vtable;
     // Loaded, published (for this project, or another one stock opens) and built, its kept copies installed.
     const auto open = [&](const char* path, bool ours) {
-        if (!sdk_project_load(project, path)) return false;
+        if (!sdkProjectLoad(project, path)) return false;
         static u8 elsewhere[16];
         sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(ours ? project : elsewhere)));
         std::memset(state_of(0), 0, opxy::player::state_bytes);
@@ -733,11 +734,11 @@ int big(int argc, char** argv, u8* project) {
         }
         sdk_player_project_end(1);
         sdk_player_project_loaded(project, 1);
-    } else if (!sdk_project_load(project, argv[3])) {
+    } else if (!sdkProjectLoad(project, argv[3])) {
         return 1;
     }
 #else
-    if (!sdk_project_load(project, argv[3])) return 1;
+    if (!sdkProjectLoad(project, argv[3])) return 1;
 #endif
     sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
     std::memset(state_of(0), 0, opxy::player::state_bytes);
@@ -816,7 +817,7 @@ int types(int argc, char** argv, u8* project) {
     if (std::strcmp(argv[2], "load")) return 2;
     std::memset(kept_bits, 0, sizeof kept_bits);
     std::memset(kept_word_bits, 0, sizeof kept_word_bits);
-    if (!sdk_project_load(project, argv[3])) return 1;
+    if (!sdkProjectLoad(project, argv[3])) return 1;
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
         u32 patterns;
         std::memcpy(&patterns, project + 0xd7c + track * 0x53f44 + 0x53f40, 4);
@@ -883,7 +884,7 @@ int main(int argc, char** argv) {
                     argc > 4 ? static_cast<u32>(std::strtoul(argv[4], nullptr, 10)) : 0);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
-    if (!sdk_project_load(project, argv[2])) return 1;
+    if (!sdkProjectLoad(project, argv[2])) return 1;
     static u8 other[16];  // another project's address
     const bool elsewhere = argc > 3 && !std::strcmp(argv[3], "other");
     if (argc > 3 && !std::strcmp(argv[3], "moved"))  // stock refused it; another project there now

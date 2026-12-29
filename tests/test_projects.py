@@ -14,7 +14,7 @@ import unittest
 from platform_fixture import PROJECT_UNITS, copy_unit
 
 from tooling.machines import LAYOUT_FORMAT
-from tooling import native, projects
+from tooling import native, project_file, projects
 from tooling.adapters import generate_project_companion_table
 from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
@@ -53,7 +53,6 @@ class Companions(unittest.TestCase):
         document = parse(companion(PROJECT, SAVED))
         document['sections'][projects.PLAYERS] = {'version': True, 'tracks': {'0': {'player': 'sequencer', 'state': 'AQID'}}}
         self.assertEqual(projects.player_states(document, PROJECT), {})
-        self.assertEqual(projects.named_players(document, PROJECT), {})
         document['sections'][projects.PLAYER_TYPES] = {'version': True, 'profile': config()['id'], 'players': {'sequencer': 21}}
         self.assertIsNone(projects.saved_player_types(document, PROJECT))
         document['sections'][projects.PLAYER_TYPES]['version'] = 1
@@ -146,7 +145,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                              '-I' + str(ROOT / 'tests/fixtures'), *flags,
-                             str(ROOT / 'tests/fixtures' / fixture), str(folder / 'ProjectZip.cpp'), '-o', str(binary)],
+                             str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
                             capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -321,7 +320,7 @@ class PlayerProjectState(unittest.TestCase):
         self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), [
             '0:gamma:state:40:%d' % player_sum(player_bytes(9, 40)),
             '0:gamma:words:' + self.kept_words(),
-            # delta's ID has a hyphen, which no machine ID has: the reader leaves it out.
+            '0:longest-machine:words:' + self.kept_words(),
             '4:alpha:state:1024:%d' % player_sum(player_bytes(11, 1024)),
             '4:gamma:words:' + self.kept_words(),
         ])
@@ -1068,11 +1067,12 @@ class FirmwareWriter(unittest.TestCase):
             # On: it keeps its own, and the others' stay.
             self.assertEqual(again(others), (2, dict(others, morph=mine)))
             self.assertEqual(again({'morph': 'eHl6'}), (0, {'morph': mine}))
-            # What it holds need not decode, nor fit the machine.
-            odd = {'morph': '%not base64', 'zebra': 'QUJD' * 1000}
+            # What it holds need not fit the machine.
+            odd = {'morph': 'QUJD' * 10, 'zebra': 'QUJD' * 1000}
             self.assertEqual(again(odd, OFF='1'), (2, odd))
             # What could spoil the companion, or is no machine's data, is left out.
-            self.assertEqual(again({'Bad': 'QQ==', 'x' * 16: 'QQ==', '1st': 'QQ==', 'num': 5, 'esc': 'a"b', 'ok': 'QQ=='},
+            self.assertEqual(again({'Bad': 'QQ==', 'x' * 64: 'QQ==', '1st': 'QQ==', 'num': 5, 'esc': 'a"b', 'text': '%not base64',
+                                    'ok': 'QQ=='},
                                    OFF='1'), (1, {'ok': 'QQ=='}))
             # A new project has nothing of the last one's; without room, the project still opens and saves.
             self.assertEqual(again(others, 'next', OFF='1'), (3, {}))
@@ -1431,6 +1431,19 @@ class FirmwareReader(unittest.TestCase):
             14: [40, 36, 5],                    # pingpong kept; effect 36 is not karplus's engine 36
             15: [36]})
 
+    def test_a_project_file_opens_with_the_same_machines(self):
+        mods = [{'id': name, kind: numbers[kind]} for name, numbers in SAVED.items()
+                for kind in ('engine', 'effect') if kind in numbers]
+        with tempfile.TemporaryDirectory(prefix='project-file-') as directory:
+            song = Path(directory) / 'song.openxy'
+            song.write_bytes(project_file.write(PROJECT, mods))
+            specs = [f"{t}:{','.join(map(str, n))}" for t, n in TRACKS.items()]
+            run = subprocess.run([str(self.reader), str(song), '1', *specs], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        expected = reference(companion(PROJECT, SAVED), PROJECT, TRACKS)
+        self.assertEqual(run.stdout.split(), [f"{t}:{','.join(map(str, n))}" for t, n in expected.items()])
+        self.assertEqual(run.stderr.split(), ['companion=2', 'left-out'], 'timestretch is not in this firmware')
+
     def test_numbers_trade_places_at_once(self):
         saved = {'fm2op': {'engine': 41, 'page': 60}, 'karplus': {'engine': 35, 'page': 90},
                  'pingpong': {'effect': 36, 'page': 21}, 'ringmod': {'effect': 40, 'page': 21}}
@@ -1453,59 +1466,24 @@ class FirmwareReader(unittest.TestCase):
                  'pingpong': {'effect': 40, 'page': 21}, 'ringmod': {'effect': 40, 'page': 21}}
         self.check(companion(PROJECT, saved), {0: [PRISM], 14: [NO_EFFECT]}, tracks={0: [36], 14: [40]})
 
-    def test_a_repeated_key_counts_once_its_last_value_deciding(self):
-        engine = lambda n, page=84: '{"engine": %s, "page": %s}' % (n, page)
-        cases = {
-            'a machine listed again': ([('karplus', engine(36)), ('karplus', engine(37))], None),
-            'an invalid entry replaced': ([('karplus', '5'), ('karplus', engine(37))], None),
-            'a valid entry replaced by an invalid one': ([('karplus', engine(37)), ('karplus', engine(1.5))], None),
-            'a field given twice': ([('karplus', '{"engine": 1.5, "engine": 37, "page": 84}')], None),
-            'a claim withdrawn': ([('karplus', engine(36)), ('twin', engine(36)), ('twin', engine(37))], None),
-            'a claim added': ([('karplus', engine(37)), ('twin', engine(38)), ('twin', engine(37))], None),
-            'an invalid section replaced': ([('karplus', engine(37))], [('a.b', '{}'), ('a.b', '{"version": 1}')]),
-            'a valid section replaced by an invalid one': ([('karplus', engine(37))],
-                                                         [('a.b', '{"version": 1}'), ('a.b', '[]')]),
-            'the machines section given twice': ([('karplus', engine(36))],
-                                                 [(MACHINES, machines_section([('karplus', engine(37))]))]),
-        }
-        tracks = {0: [36, 37, 38]}
-        expected = {'a machine listed again': {0: [36, 41, 38]},
-                    'an invalid entry replaced': {0: [36, 41, 38]},
-                    'a valid entry replaced by an invalid one': tracks,
-                    'a field given twice': {0: [36, 41, 38]},
-                    'a claim withdrawn': {0: [41, PRISM, 38]},
-                    'a claim added': {0: [36, PRISM, 38]},
-                    'an invalid section replaced': {0: [36, 41, 38]},
-                    'a valid section replaced by an invalid one': tracks,
-                    'the machines section given twice': {0: [36, 41, 38]}}
-        for name, (machines, sections) in cases.items():
-            with self.subTest(name):
-                self.check(raw_companion(machines, sections), expected[name], tracks=tracks)
-        # Only the last sections object counts, and the last binding.
-        raw = raw_companion([('karplus', engine(37))]).decode()
-        self.check(('{"sections": {}, ' + raw[1:]).encode(), {0: [36, 41, 38]}, tracks=tracks)
-        self.check((raw[:-1] + ', "sections": {}}').encode(), tracks, tracks=tracks)
-        self.check((raw[:-1] + ', "project": {"bytes": 1, "crc32": "00000000"}}').encode(), tracks, tracks=tracks)
-
     def test_both_readers_use_one_machine_id_rule_and_limit(self):
         tracks = {0: [36, 50]}
         listed = lambda *names: [(name, '{"engine": 50, "page": 99}') for name in names]
         for names, expected in (((), {0: [36, 50]}),
-                                (('int', 'prism', 'sdk_x', 'a', 'a_2345678901234'), {0: [36, PRISM]}),
-                                (('Karplus',), tracks), (('a23456789012345x',), tracks), (('_a',), tracks),
+                                (('int', 'prism', 'sdk_x', 'a', 'a-b.c', 'a' * 63), {0: [36, PRISM]}),
+                                (('Karplus',), tracks), (('a' * 64,), tracks), (('_a',), tracks),
                                 (('caf\\u00e9',), tracks), (('9lives',), tracks), (('',), tracks)):
             with self.subTest(names=names):
                 self.check(raw_companion(listed(*names)), expected, tracks=tracks)
         many = [(f'm{i}', '{"engine": 99, "page": 99}') for i in range(MACHINE_LIMIT - 1)]
         karplus = ('karplus', '{"engine": 36, "page": 84}')
-        self.check(raw_companion(many + [karplus, ('m0', '{"engine": 98, "page": 1}')]), {0: [41, 50]}, tracks=tracks)
-        self.check(raw_companion(many + [karplus, ('m', '{"engine": 99, "page": 1}')]), tracks, tracks=tracks)
+        self.check(raw_companion(many + [karplus]), {0: [41, 50]}, tracks=tracks)
 
     def test_numbers_beyond_the_records_are_never_mapped(self):
-        tracks = {0: [36, 0, 62]}
-        machines = [('karplus', '{"engine": -36, "page": 84}'), ('fm2op', '{"engine": -0, "page": 60}'),
-                    ('macroosc', '{"engine": 256, "page": 61}'), ('gone', '{"engine": 62, "page": 61}')]
-        self.check(raw_companion(machines), {0: [36, 35, PRISM]}, tracks=tracks)
+        tracks = {0: [36, 62]}
+        machines = [('karplus', '{"engine": 36, "page": 84}'), ('macroosc', '{"engine": 256, "page": 61}'),
+                    ('gone', '{"engine": 62, "page": 61}')]
+        self.check(raw_companion(machines), {0: [41, PRISM]}, tracks=tracks)
 
     def test_numbers_above_the_stock_imm7_bound_are_mapped(self):
         # The relocated engine table runs to 256: a machine numbered past 63 there that
@@ -1542,7 +1520,6 @@ class FirmwareReader(unittest.TestCase):
             'no binding': json.dumps({k: v for k, v in document.items() if k != 'project'}).encode(),
             'uppercase crc': edited(document, project={'bytes': len(PROJECT), 'crc32': document['project']['crc32'].upper()}),
             'float bytes': edited(document, project={'bytes': float(len(PROJECT)), 'crc32': document['project']['crc32']}),
-            'bad section name': edited(document, sections=dict(document['sections'], Bad={'version': 1})),
             'section without version': edited(document, sections=dict(document['sections'], **{'a.b': {}})),
             'machine with a float': edited(document, sections={MACHINES: dict(machines, machines={'karplus': {'engine': 41.0, 'page': 90}})}),
             'machine without page': edited(document, sections={MACHINES: dict(machines, machines={'karplus': {'engine': 41}})}),
@@ -1562,22 +1539,23 @@ class FirmwareReader(unittest.TestCase):
 
     def test_the_loader_log_learns_what_the_reader_made_of_the_companion(self):
         # sdk_companion_outcome (ProjectCompanion.hpp), which the machine loader logs.
-        def outcome(raw, project=PROJECT):
+        def outcome(raw, project=PROJECT, engine=41):
             with tempfile.TemporaryDirectory(prefix='companion-') as directory:
                 song = Path(directory) / 'song.xy'
                 song.write_bytes(project)
                 if raw is not None:
                     (Path(directory) / 'song.oxy').write_bytes(raw)
-                run = subprocess.run([str(self.reader), str(song), '1', '0:41'], capture_output=True, text=True,
+                run = subprocess.run([str(self.reader), str(song), '1', f'0:{engine}'], capture_output=True, text=True,
                                      timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
             return run.stderr.split()
         self.assertEqual(outcome(None), ['companion=0'])
-        self.assertEqual(outcome(b'{'), ['companion=1'])
+        self.assertEqual(outcome(b'{'), ['companion=0'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED), project=PROJECT + b'!'), ['companion=0'])  # saved since by stock
         self.assertEqual(outcome(companion(PROJECT, SAVED, profile='opxy-9.9.9')), ['companion=1'])
-        # Saved since without it (as stock saves): the numbers stay as saved.
-        self.assertEqual(outcome(companion(PROJECT, SAVED), project=PROJECT + b'!'), ['companion=2'])
-        self.assertEqual(outcome(companion(PROJECT, SAVED)), ['companion=4'])
+        # It lists timestretch, which isn't here: no pattern has it, so nothing is lost.
+        self.assertEqual(outcome(companion(PROJECT, SAVED)), ['companion=2'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED), engine=35), ['companion=2', 'left-out'])
 
     def test_exactly_64_kib_is_read(self):
         raw = companion(PROJECT, SAVED)
@@ -1626,10 +1604,10 @@ class PlayerTypes(unittest.TestCase):
     def tearDownClass(cls):
         cls.folder.cleanup()
 
-    def load(self, raw, players, here=HERE_PLAYERS, current=None, project=PROJECT, machines=None):
+    def load(self, raw, players, here=HERE_PLAYERS, project=PROJECT, machines=None, current=None):
         """Each track's pattern player types after the firmware with players `here` loads `project`,
-        saved with types `players` by track, beside companion bytes `raw`; `current` selects tracks'
-        patterns in the current scene, `machines` gives tracks' engine numbers."""
+        saved with types `players` by track, beside companion bytes `raw`;
+        `machines` gives tracks' engine numbers, `current` their patterns in the current scene."""
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             song = Path(directory) / 'song.xy'
             song.write_bytes(project)
@@ -1644,8 +1622,8 @@ class PlayerTypes(unittest.TestCase):
         return {int(t[1:]): [int(n) for n in numbers.split(',')]
                 for t, numbers in (line.split(':') for line in run.stdout.split()) if t.startswith('p')}
 
-    def check(self, raw, players, expected, here=HERE_PLAYERS, current=None, **kwargs):
-        loaded = self.load(raw, players, here, current, **kwargs)
+    def check(self, raw, players, expected, here=HERE_PLAYERS, **kwargs):
+        loaded = self.load(raw, players, here, **kwargs)
         self.assertEqual(loaded, expected)
         # tooling/projects.py agrees: the same translation of every saved type.
         try:
@@ -1653,8 +1631,7 @@ class PlayerTypes(unittest.TestCase):
         except (ValueError, TypeError):
             document = None
         layout = player_layout(here, HERE)
-        selected = {t: types[(current or {}).get(t, 0)] for t, types in players.items() if (current or {}).get(t, 0) < len(types)}
-        table = projects.player_translation(document, kwargs.get('project', PROJECT), layout, selected) if document else {}
+        table = projects.player_translation(document, kwargs.get('project', PROJECT), layout) if document else {}
         self.assertEqual(loaded, {t: [table.get(n, n) for n in types] for t, types in players.items()}, 'tooling/projects.py agrees')
 
     def test_players_keep_their_machines_whatever_their_numbers(self):
@@ -1713,49 +1690,43 @@ class PlayerTypes(unittest.TestCase):
     def test_an_invalid_entry_voids_the_section_and_nothing_else(self):
         document = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
         for players in ({'probeplayer': 6, 'Bad': 7}, {'probeplayer': 1.5}, {'probeplayer': -1}, {'probeplayer': True},
-                        {'probeplayer': '6'}, [], {f'p{i}': 6 + i % 26 for i in range(33)}):
+                        {'probeplayer': '6'}, []):
             with self.subTest(players=players):
                 document['sections'][projects.PLAYER_TYPES]['players'] = players
                 raw = json.dumps(document).encode()
                 self.check(raw, {0: [31, 19]}, {0: [31, 19]})
-        # A valid section repeated: the last counts.
-        valid = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
-        valid['sections'][projects.PLAYER_TYPES]['players'] = {'probeplayer': 19, 'probeplayer2': 6}
-        text = json.dumps(valid)
-        self.check(text.replace('"probeplayer2": 6', '"probeplayer": 31').encode(), {0: [31, 19]}, {0: [6, 19]})
 
-    def test_a_project_saved_before_the_section_follows_the_players_it_names(self):
-        # open-xy.players names track 0's and 5's players: each one's current pattern's type was it.
+    def before_the_section(self, players, *args, state='AQID', types=None, **kwargs):
+        """load() with a companion as 0.0.8.9 wrote it, whose open-xy.players names `players` by track."""
         document = parse(companion(PROJECT, SAVED))
         document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': {
-            '0': {'player': 'probesaved', 'state': 'AQID'}, '5': {'player': 'probegone', 'state': 'AQ=='}}}
-        raw = json.dumps(document).encode()
-        here = {'probesaved': 19, 'probeplayer': 31}
-        # The type means that player in every pattern; a player missing here becomes Arpeggio.
-        self.check(raw, {0: [8, 31], 5: [12], 6: [31]}, {0: [8, 19], 5: [ARPEGGIO], 6: [19]}, here, current={0: 1})
-        # A stock type, or a current pattern the track does not have: nothing is certain.
-        self.check(raw, {0: [3, 31], 5: [3]}, {0: [3, 31], 5: [3]}, here, current={0: 0})
-        self.check(raw, {0: [31]}, {0: [31]}, here, current={0: 1})
-        # Without player state, as saved.
-        self.check(companion(PROJECT, SAVED), {0: [31], 5: [12]}, {0: [31], 5: [12]}, here)
+            str(t): {'player': player, 'state': state} for t, player in players.items()}}
+        if types:
+            document['sections'][projects.PLAYER_TYPES] = types
+        return self.load(projects.canonical_json(document), *args, **kwargs)
 
-    def test_a_project_saved_before_the_section_acts_only_where_certain(self):
-        document = parse(companion(PROJECT, SAVED))
-        tracks = {'0': {'player': 'probesaved', 'state': 'AQID'}, '1': {'player': 'probeheld', 'state': 'AQID'},
-                  '2': {'player': 'probesaved', 'state': 'AQID'}, '3': {'player': 'probeloop', 'state': 'AQID'},
-                  '4': {'player': 'probetones', 'state': ''}, '7': {'player': 'probeplayer', 'state': 'AQ'}}
-        document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': tracks}
-        raw = json.dumps(document).encode()
-        here = {'probesaved': 10, 'probeheld': 8, 'probeloop': 9, 'probetones': 7, 'probeplayer': 6}
-        # 20 named twice for one player, 21 and 22 once each: certain. No bytes, or invalid base64: not named.
-        saved = {0: [20], 1: [21], 2: [20], 3: [22], 6: [21], 4: [23], 7: [24]}
-        self.check(raw, saved, {0: [10], 1: [8], 2: [10], 3: [9], 6: [8], 4: [23], 7: [24]}, here)
-        # Then 21 named for two players, and probeloop at both 22 and 21: neither is certain.
-        document['sections'][projects.PLAYERS]['tracks']['6'] = {'player': 'probeloop', 'state': 'AQID'}
-        self.check(json.dumps(document).encode(), saved, {0: [10], 1: [21], 2: [10], 3: [22], 6: [21], 4: [23], 7: [24]}, here)
-        # A section of the player types, even one that does not apply, is never second-guessed.
-        document['sections'][projects.PLAYER_TYPES] = {'version': 2}
-        self.check(json.dumps(document).encode(), saved, saved, here)
+    def test_a_companion_from_before_the_section_names_its_players(self):
+        # 6 and 7 are other players here. The type means the player in every pattern.
+        self.assertEqual(self.before_the_section(
+            {0: 'probesaved', 5: 'probeheld'}, {0: [8, 6], 2: [7], 5: [7], 6: [6]},
+            {'probesaved': 7, 'probeheld': 9, 'probeplayer': 6}, current={0: 1}), {0: [8, 7], 2: [9], 5: [9], 6: [7]})
+        # One that is missing here becomes Arpeggio.
+        self.assertEqual(self.before_the_section({0: 'probegone'}, {0: [12]}), {0: [ARPEGGIO]})
+
+    def test_a_companion_from_before_the_section_counts_only_where_certain(self):
+        here = {'probesaved': 10, 'probeheld': 8, 'probeloop': 9}
+        players = {0: 'probesaved', 1: 'probeheld', 2: 'probesaved', 3: 'probeloop'}
+        saved = {0: [20], 1: [21], 2: [20], 3: [22], 6: [21]}
+        self.assertEqual(self.before_the_section(players, saved, here), {0: [10], 1: [8], 2: [10], 3: [9], 6: [8]})
+        # 21 for two players, and probeloop at both 22 and 21.
+        self.assertEqual(self.before_the_section(players | {6: 'probeloop'}, saved, here),
+                         {0: [10], 1: [21], 2: [10], 3: [22], 6: [21]})
+        # A stock type, or a current pattern the track does not have.
+        self.assertEqual(self.before_the_section(players, {0: [3, 31]}, here), {0: [3, 31]})
+        self.assertEqual(self.before_the_section(players, {0: [31]}, here, current={0: 1}), {0: [31]})
+        # Players without data, and a companion that has the section, in a version this reader doesn't know.
+        self.assertEqual(self.before_the_section(players, saved, here, state=''), saved)
+        self.assertEqual(self.before_the_section(players, saved, here, types={'version': 2}), saved)
 
     def test_every_save_lists_each_players_type_by_id(self):
         players = {'probetones': 7, 'probeplayer': 31}

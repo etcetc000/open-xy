@@ -9,10 +9,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <MachineRecord.hpp>
+#include <ProjectJson.cpp>
+#include <ProjectMods.cpp>
+#include <ProjectPart.cpp>
+#include <ProjectPaths.cpp>
+#include <ProjectZip.cpp>
 #include "host_heap.hpp"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include <LoadWanted.hpp>
 #include <TrackControlProject.cpp>
+
+const char opxy::platform::project_file::releaseVersion[] = "0.9.9";
+unsigned char opxy::platform::project_json::chunk[kChunkBytes];
 
 typedef opxy::u32 u32;
 typedef opxy::u8 u8;
@@ -22,7 +30,7 @@ using opxy::platform::ControlMachine;
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const ControlMachine&) {}
 opxy::platform::AuxService sdk_aux;
-extern "C" { const char* sdk_project_saving; }
+extern "C" { const char* sdk_project_saving = "/fat32/projects/workspace.xy"; }
 namespace opxy { namespace platform { void barrier() {} } }
 
 namespace {

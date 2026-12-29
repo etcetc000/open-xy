@@ -63,10 +63,11 @@ DOMAINS = {
     ),
     'project': (
         'Checkpoint.cpp', 'Checkpoint.hpp', 'CheckpointControl.cpp', 'CheckpointControl.hpp',
-        'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp',
-        'ProjectFiles.hpp', 'ProjectJson.cpp', 'ProjectJson.hpp', 'ProjectMods.cpp', 'ProjectMods.hpp',
-        'ProjectPart.cpp', 'ProjectPart.hpp', 'ProjectPaths.cpp', 'ProjectPaths.hpp',
-        'ProjectZip.cpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp', 'ProjectZipWriter.hpp',
+        'CompanionReader.hpp', 'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp',
+        'ProjectCompanion.hpp', 'ProjectFiles.hpp', 'ProjectJson.cpp', 'ProjectJson.hpp', 'ProjectLoad.cpp',
+        'ProjectMods.cpp', 'ProjectMods.hpp', 'ProjectNames.hpp', 'ProjectPart.cpp', 'ProjectPart.hpp',
+        'ProjectPaths.cpp', 'ProjectPaths.hpp', 'ProjectSections.hpp',
+        'ProjectZip.cpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp', 'ProjectZipWriter.hpp', 'StockString.hpp',
     ),
     'runtime': (
         'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',

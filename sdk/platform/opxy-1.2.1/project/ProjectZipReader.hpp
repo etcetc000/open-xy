@@ -31,11 +31,19 @@ public:
     /// Check the data of every entry, for a file just written. After open().
     /// @return False when any is damaged.
     [[nodiscard]] bool check();
-    /// Count the entries whose names begin and end with something. After open().
-    /// @param first What they begin with.
-    /// @param last What they end with.
-    /// @return How many there are.
-    [[nodiscard]] u32 count(const char* first, const char* last);
+    /// Go through the names of the entries, whose data may be read meanwhile.
+    /// @param use Called with each name, cut at 255 bytes. False stops.
+    /// @return False when it stopped or the directory can't be read.
+    template <class Use> [[nodiscard]] bool eachName(Use use)
+    {
+        return each([&](const Entry& entry) {
+            char name[256] = {}; // sum() has just read it
+            for (u32 i = 0; i < entry.nameBytes && i < sizeof name - 1 && i < room_; ++i) {
+                name[i] = static_cast<char>(buffer_[i]);
+            }
+            return use(name);
+        });
+    }
     /// Find an entry, check its data and go to its start, for read() or for code that reads the
     /// file itself. After open().
     /// @param name The entry's name.
@@ -128,6 +136,8 @@ private:
     u32 end_ = 0;
     /// The entries it lists.
     u32 count_ = 0;
+    /// The entry find() found.
+    Entry found_ = {};
     /// Bytes left of the entry read() reads.
     u32 left_ = 0;
     /// Whether read() failed.

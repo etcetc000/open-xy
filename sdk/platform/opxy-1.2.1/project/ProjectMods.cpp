@@ -113,15 +113,9 @@ ProjectMods::Read ProjectMods::read(project_json::Parser& p)
     const bool json = p.object([&](const Text& key) {
         if (key.is("schema")) {
             Text text;
-            schema = p.peek() == '"';
-            if (!schema) {
-                return p.skip();
-            }
-            if (!p.string(text)) {
-                return false;
-            }
+            const bool read = p.text(text);
             schema = text.is("open-xy.project");
-            return true;
+            return read;
         }
         if (key.is("schema_version")) {
             return p.natural(version, versioned);
@@ -259,6 +253,38 @@ bool ProjectMods::writeTo(PartWriter& part) const
     return !full_;
 }
 
+void ProjectMods::addPlayers(const void* project,
+                             const project_json::Text (&players)[kPlayerTracks])
+{
+    const auto* const bytes = static_cast<const unsigned char*>(project);
+    const __SIZE_TYPE__ scene = bytes[6];
+    const unsigned char* const current = bytes + 0x98 + scene * 33; // its tracks' patterns
+    const unsigned char* block = bytes + kTrackBlocks;
+    u32 types[kPlayerTracks] = {};
+    for (u32 track = 0; track < kPlayerTracks; ++track, block += kTrackStride) {
+        const __SIZE_TYPE__ pattern = current[track];
+        if (players[track].length &&
+            pattern < *reinterpret_cast<const u32*>(block + kPatternCount)) {
+            const u32 type = *reinterpret_cast<const u32*>(
+                block + pattern * kPatternStride + kPlayerWord);
+            types[track] = type < kFirstPlayerType ? 0 : type;
+        }
+    }
+    for (u32 track = 0; track < kPlayerTracks; ++track) {
+        bool certain = types[track] != 0;
+        for (u32 other = 0; other < kPlayerTracks; ++other) {
+            const bool sameType = types[other] == types[track];
+            if (types[other] && (sameType != players[track].is(players[other].bytes) ||
+                                 (sameType && other < track))) { // one is enough
+                certain = false;
+            }
+        }
+        if (certain) {
+            add(ModKind::Player, types[track], players[track].bytes, players[track].length);
+        }
+    }
+}
+
 bool ProjectMods::translate(void* project) const
 {
     bool whole = true;
@@ -328,14 +354,7 @@ bool ProjectMods::readMod(project_json::Parser& p, bool& good)
                            : key.is("name")    ? &name
                            : key.is("version") ? &version
                                                : nullptr;
-        if (!text) {
-            return p.skip();
-        }
-        if (p.peek() != '"') {
-            valid = valid && text != &id; // the other two are for people
-            return p.skip();
-        }
-        return p.string(*text);
+        return text ? p.text(*text) : p.skip();
     });
     ModKind kind = ModKind::None;
     for (const ModKind k : kNumbered) {

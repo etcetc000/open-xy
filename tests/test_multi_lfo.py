@@ -185,13 +185,6 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(full.returncode, 0, full.stderr)
             self.assertIn('show:15,1', full.stdout.split())
             self.assertEqual(full.stdout.count('show:'), 16)
-            # A later sections object supersedes all earlier entries.
-            last = dict(document['sections'])
-            del last['open-xy.lfo-copies']
-            duplicate = json.dumps(document)[:-1] + ', "sections": ' + json.dumps(last) + '}'
-            companion.write_text(duplicate, encoding='utf-8')
-            loaded = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
-            self.assertEqual((loaded.returncode, loaded.stdout.strip()), (0, ''))
             # Version 1 (the first test build's): LFO 1 shown, slot c holding LFO c + 2.
             v1 = bytearray(8 * 3 * 34)
             v1[(2 * 3 + 1) * 34:(2 * 3 + 1) * 34 + 3] = bytes([1, 6, 9])

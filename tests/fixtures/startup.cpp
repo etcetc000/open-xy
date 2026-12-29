@@ -58,7 +58,7 @@ void sdk_player_project_entry(u32) { kit_absent(); }
 void sdk_player_project_id(const char*, u32) { kit_absent(); }
 void sdk_player_project_state() { kit_absent(); }
 void sdk_player_project_byte(u32) { kit_absent(); }
-void sdk_player_project_end(u32) { kit_absent(); }
+u32 sdk_player_project_end(u32) { return static_cast<u32>(kit_absent()); }
 void sdk_player_project_loaded(void*, u32) { kit_absent(); }
 void sdk_player_project_publish(u32) { kit_absent(); }
 void sdk_player_project_restore(u32, u32, void*) { kit_absent(); }
@@ -67,7 +67,7 @@ void sdk_player_project_part(u32) { kit_absent(); }
 void sdk_player_project_kept(u32, const char*, u32) { kit_absent(); }
 void sdk_player_project_words() { kit_absent(); }
 void sdk_player_project_install() { kit_absent(); }
-void sdk_control_kept_load(const char* path) { calls += path; }
+u32 sdk_control_kept_load(void* section, const char* path) { calls = calls + static_cast<const char*>(section) + path; return 3; }
 u32 stock_catalog_insert(void*, const void*, u32 id) { inserted = id; return 7; }
 int sdk_stock_engine_known(const void*) { return named && std::string(named) == "prism"; }
 const char effect_fx_id[1] = {};
@@ -145,10 +145,10 @@ int main() {
     // The companion writer reaches the control service's kept data.
     calls.clear();
     require(sdk_project_kept(&calls) == 2 && calls == "kept ");
-    // A project load gives the control service the project's path.
+    // A load gives it the project's section and path, and learns whether it took what is in it.
     calls.clear();
-    sdk_project_loaded("song.xy");
-    require(calls == "song.xy");
+    char section[] = "section";
+    require(sdk_project_loaded(section, " song.openxy") == 3 && calls == "section song.openxy");
 
     // Only a ready machine's own page is owned; readiness must be exactly 1.
     calls.clear();

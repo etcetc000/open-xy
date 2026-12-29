@@ -131,6 +131,10 @@ public:
     /// @param text Receives it.
     /// @return False when it isn't one.
     bool string(Text& text);
+    /// Read a value that should be a string.
+    /// @param text Receives it, empty for another value.
+    /// @return False for malformed JSON.
+    bool text(Text& text);
     /// Read a string character by character.
     /// @param use Called with each code point.
     /// @return False when it isn't one.

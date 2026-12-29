@@ -86,7 +86,7 @@ void sdk_step_locks_write(void* file) __asm__("sdk_step_locks_write");
 // held a valid section that matches the loaded project.
 void sdk_step_locks_begin() __asm__("sdk_step_locks_begin");
 void sdk_step_locks_byte(opxy::u32 byte) __asm__("sdk_step_locks_byte");
-void sdk_step_locks_loaded(void* project, opxy::u32 valid) __asm__("sdk_step_locks_loaded");
+opxy::u32 sdk_step_locks_loaded(void* project, opxy::u32 valid) __asm__("sdk_step_locks_loaded");
 // held_value and held_set for units every build links (opxy::i32* for the reference),
 // and once a GUI frame (sdk_send_refresh): a step note's handle no note start took expires.
 opxy::u32 sdk_step_locks_held_value(opxy::u32 track, opxy::u32 key, opxy::u32 field, opxy::i32* value)

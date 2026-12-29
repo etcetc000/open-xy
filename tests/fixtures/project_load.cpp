@@ -3,14 +3,14 @@
 // layout with the patterns the command line gives, or fails.
 // project_load <path> <deserialize result> [<track>:<number>,<number>...]...
 // prints each given track's pattern numbers after the load, as signed integers.
-// and on stderr what the reader made of the companion (sdk_companion_outcome).
+// and on stderr what the numbers meant (sdk_companion_outcome) and whether something was left out.
 // p<track>:<type>,<type>... gives the track's patterns' player types (pattern + 0x34), printed
 // after the load as p<track>:...; s<track>:<pattern> selects the track's pattern in the current
 // scene (scene 3). PLAYERS (player_machines.hpp) names this firmware's players.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ProjectCompanion.cpp>
+#include "project_units.hpp"
 #ifdef OPXY_MULTI_LFO
 #define OPXY_MULTI_LFO_ROOM
 #include <MultiLfoState.cpp>
@@ -29,27 +29,27 @@ void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) { __builti
 
 // What startup.cpp gives a build without the control service.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" void sdk_project_loaded(const char*) {}
+extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
 // What startup.cpp gives a build without the step-lock handles.
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdk_project_locks_begin() {}
-extern "C" void sdk_project_locks_byte(opxy::u32) {}
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectLocksBegin() {}
+extern "C" void sdkProjectLocksByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
 extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdk_project_players_begin() {}
-extern "C" void sdk_project_players_entry(opxy::u32) {}
-extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
-extern "C" void sdk_project_players_state() {}
-extern "C" void sdk_project_players_byte(opxy::u32) {}
-extern "C" void sdk_project_players_end(opxy::u32) {}
-extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
+extern "C" void sdkProjectPlayersBegin() {}
+extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
+extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersState() {}
+extern "C" void sdkProjectPlayersByte(opxy::u32) {}
+extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
+extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
 extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
 extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdk_project_players_kept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdk_project_players_words() {}
+extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
+extern "C" void sdkProjectPlayersWords() {}
 
 using opxy::platform::Address;
 
@@ -67,6 +67,9 @@ opxy::u32 read_file(void* data, opxy::u32 size, opxy::u32 count, void* file) {
 }
 opxy::u32 write_file(const void* data, opxy::u32 size, opxy::u32 count, void* file) {
     return static_cast<opxy::u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
+}
+int seek_file(void* file, opxy::i32 offset, opxy::u32 from) {
+    return std::fseek(static_cast<std::FILE*>(file), offset, static_cast<int>(from));
 }
 int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
 opxy::u32* field(unsigned track, unsigned pattern) {
@@ -122,10 +125,12 @@ static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
 const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_machines_rows;
 
 Address opxy::platform::host_stock_address(Address address) {
+    if (const Address at = host_heap::at(address)) return at;
     switch (address) {
     case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
     case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
     case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
+    case 0x8fed06cc: return reinterpret_cast<Address>(&seek_file);
     case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
     case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
     }
@@ -153,7 +158,7 @@ int main(int argc, char** argv) {
     auto* allocation = static_cast<unsigned char*>(std::calloc(kProjectBytes + 16, 1));
     if (!allocation) return 2;
     project = allocation + (static_cast<opxy::u32>(reinterpret_cast<Address>(allocation)) ? 0 : 16);
-    if (sdk_project_load(project, argv[1]) != deserialize_result) return 1;
+    if (sdkProjectLoad(project, argv[1]) != deserialize_result) return 1;
 #ifdef OPXY_MULTI_LFO
     if (lfo) {
         namespace multi_lfo = opxy::platform::multi_lfo;
@@ -175,7 +180,8 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    std::fprintf(stderr, "companion=%u\n", static_cast<unsigned>(sdk_companion_outcome));
+    std::fprintf(stderr, "companion=%u%s\n", static_cast<unsigned>(sdk_companion_outcome),
+                 opxy::platform::project_file::sections.leftOut ? " left-out" : "");
     for (int i = 0; i < tracks; ++i) {
         if (specs[i][0] == 's') continue;
         const bool players = specs[i][0] == 'p';

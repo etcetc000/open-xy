@@ -18,6 +18,8 @@
 #include "Drumline.hpp"
 
 extern "C" {
+/// What the last project load or save left to say on screen (ProjectLoad.cpp), once a GUI frame.
+void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 /// @brief Route an encoder click to its alternate parameter or page.
 void sdk_synth_press(opxy::u32) __asm__("sdk_synth_press");
 /// @brief Handle a click while the synth's secondary bank is active.
@@ -1035,6 +1037,8 @@ void sdk_send_refresh() {
     if (!word(kProjectLoading) && pad_kit(selected)) drum_lock_store_neutral(kProject, selected);
     // A step note's step-lock handle that no note start took expires (LockHandles.cpp).
     sdk_project_locks_frame();
+    // What the last project load or save left to say on screen (ProjectLoad.cpp).
+    sdk_project_notice_frame();
     for (u32 s = 0; s < 2; ++s) {
         Track* t;
         const u32 track = kSendTracks + s;

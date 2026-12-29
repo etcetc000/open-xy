@@ -294,7 +294,7 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
 
 namespace {
 /// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two
-/// seconds, as ProjectCompanion.cpp's notice does, once stock's own popup has gone.
+/// seconds, as ProjectLoad.cpp's notice does, once stock's own popup has gone.
 void noteRoomsLost()
 {
     if (!rooms_lost || stock<int()>(OPXY_STOCK(8d5492b0))()) {

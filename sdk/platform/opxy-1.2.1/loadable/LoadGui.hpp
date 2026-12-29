@@ -291,7 +291,7 @@ __attribute__((noinline)) void noteExtensions()
             note.add(s.id, kMessages[reason & 63], reason == contract::kConflict ? s.need : "");
         }
     }
-    // For two seconds, as ProjectCompanion.cpp's notice.
+    // For two seconds, as ProjectLoad.cpp's notice.
     if (note.count) {
         stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(extension_note, 1, 0,
                                                                       0x40000000u);

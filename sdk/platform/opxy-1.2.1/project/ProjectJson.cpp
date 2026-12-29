@@ -85,6 +85,12 @@ bool Parser::string(Text& text)
     return read;
 }
 
+bool Parser::text(Text& text)
+{
+    text.length = 0;
+    return peek() == '"' ? string(text) : skip();
+}
+
 bool Parser::number(Number& n)
 {
     n = {true, peek() == '-', 0};

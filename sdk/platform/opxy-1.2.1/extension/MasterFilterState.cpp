@@ -73,7 +73,7 @@ State defaults(u32 type) {
 void loaded_state(u32 project,const Saved& saved) {pending_project=project;pending=saved;}
 /// @brief Take the current project's kept choice, once the processor it names is active. The EQ's values are the
 ///     first processor's: they wait too, until that one has them all. A project saved before a choice named its
-///     parameters (ProjectCompanion.cpp master_section) has one value, "sweep": the first parameter's, whatever its name.
+///     parameters (ProjectLoad.cpp master_section) has one value, "sweep": the first parameter's, whatever its name.
 /// @param state Set to the choice.
 /// @return Whether there was one to take.
 bool adopt(State& state) {

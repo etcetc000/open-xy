@@ -55,7 +55,7 @@ class LockHandles(unittest.TestCase):
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, '-I' + str(ROOT / 'tests/fixtures'),
                          str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'LockHandles.cpp'),
-                         str(folder / 'ProjectZip.cpp'), '-o', str(binary)], timeout=180)
+                         '-o', str(binary)], timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = run([str(binary), str(folder / 'song.xy')], timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -85,7 +85,7 @@ class LockHandles(unittest.TestCase):
             self.assertNotIn(f'sdk_step_locks_{name}', plain)
             self.assertIn(f'sdk_project_locks_{name}(', plain)
         self.assertIn('u32 sdk_project_locks_size(void*, u32) { return 0; }', plain)
-        self.assertIn('void sdk_project_locks_loaded(void*, u32) {}', plain)
+        self.assertIn('u32 sdk_project_locks_loaded(void*, u32) { return 0; }', plain)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
     def test_stock_sites_hold_what_the_handles_rely_on(self):
