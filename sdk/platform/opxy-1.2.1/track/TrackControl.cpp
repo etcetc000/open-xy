@@ -419,12 +419,27 @@ bool return_on_instrument[control::tracks]; ///< Overlay::return_on_instrument, 
 bool instrument_taken; ///< The page took the instrument key's press, so its release too.
 u32 return_from = kNoTrack; ///< The track whose page the user is leaving for the instrument before.
 const u32 kInstrumentKey = 2; ///< KSynth, the top-left 1-8 key
+const u32 kAuxKey = 3; ///< The aux tracks' key, right of it.
+const u32 kAuxScreen = 1; ///< kScreen while the aux tracks show.
+/// The aux tracks selected last, for going back from an aux page that takes the track keys
+/// (Overlay::own_track_keys). Such a page counts only until its first overlay, hence the one before it too.
+u32 last_aux = control::tracks;
+u32 previous_aux = control::tracks; ///< The aux track before last_aux. Both Brain, the first, until others were.
+bool aux_taken; ///< The SDK took the aux key's press, so its release too.
 /// @brief Follow the instrument track selected.
 /// @param track The track selected now.
 void remember_instrument(u32 track) {
     if (track >= control::tracks || track == current_instrument || word(kScreen) != 0 || word(kProjectLoading)) return;
     previous_instrument = current_instrument;
     current_instrument = track;
+}
+/// @brief Follow the aux track selected.
+/// @param track The track selected now.
+void remember_aux(u32 track) {
+    if (track < control::tracks || track >= control::all_tracks || track == last_aux || word(kScreen) != kAuxScreen ||
+        word(kProjectLoading) || owning_track_keys[track]) return;
+    previous_aux = last_aux;
+    last_aux = track;
 }
 /// @brief Whether `track` counts as the keyboard's previous instrument.
 /// @param track The track.
@@ -1045,6 +1060,23 @@ extern "C" __attribute__((optimize("Os"))) u32 sdk_control_record_key(const u32*
         instrument_taken = true;
         return 1;
     }
+    if (event[0] == kAuxKey) {
+        if (aux_taken) {
+            if (!event[1]) aux_taken = false;
+            return 1;   // repeat or release, including after the track changed
+        }
+        // An aux page with the track keys would keep the other aux tracks out of reach: the aux key goes back.
+        const u32 t = byte(kSelectedTrack);
+        if (!event[1] || shift_held() || leave_due || t < control::tracks || t >= control::all_tracks ||
+            word(kScreen) != kAuxScreen || !owning_track_keys[t] || !page_shown(t)) return 0;
+        const u32 dest = last_aux != t ? last_aux : previous_aux;
+        if (dest == t) return 0;
+        return_from = t;
+        leave_key = static_cast<u8>(dest - control::tracks);
+        leave_due = 1;
+        aux_taken = true;
+        return 1;
+    }
     if (event[0] >= kPageKeyFirst && event[0] < kPageKeyFirst + kPageKeys) return page_key_event(event);
     if (event[0] >= kEncoderKeyFirst && event[0] < kEncoderKeyFirst + kEncoderKeys) return encoder_key(event);
     if (event[0] == kPlayKey) return play_key(event);
@@ -1276,6 +1308,7 @@ extern "C" void sdk_control_forget() {
     clear_input_notes();
     sdk_synth_queue_page_key(kNoTrack, 0);
     previous_instrument = current_instrument = last_instrument = kNoTrack;
+    last_aux = previous_aux = control::tracks;
     native_filter_track = shifted_page_track = kNoTrack;
     if (leave_due == 4) leave_due = 5;  // Release the bank key only.
     else if (leave_due != 2 && leave_due != 5) leave_due = 0;
@@ -1326,6 +1359,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         word(kProjectLoading) || (!word(kScreen) && word(kInstrumentPageWord) != 2))) native_filter_track = kNoTrack;
     // the keyboard's previous instrument follows the selection, not only key presses.
     remember_instrument(byte(kSelectedTrack));
+    remember_aux(byte(kSelectedTrack));
     // A project load can briefly select unrelated instruments before Aux 4 returns.
     if (!word(kProjectLoading) && plain_instrument(byte(kSelectedTrack))) last_instrument = byte(kSelectedTrack);
     if (!sdk_control_machine_count && !applied_count) return;
@@ -1611,8 +1645,10 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     // past the SDK's own track key hook (which sits before the handler in the queue drain), unshifted.
     if (leave_due == 1 && return_from != kNoTrack) {
         // A screen change may have won the race between the key queue and this tick.
-        if (return_from != byte(kSelectedTrack) || word(kScreen) != 0 || word(kProjectLoading) ||
-            word(kInstrumentPageWord) || !return_on_instrument[return_from]) leave_due = 0;
+        const bool there = return_from < control::tracks ?
+            !word(kScreen) && !word(kInstrumentPageWord) && return_on_instrument[return_from] :
+            word(kScreen) == kAuxScreen && owning_track_keys[return_from];
+        if (return_from != byte(kSelectedTrack) || word(kProjectLoading) || !there) leave_due = 0;
         return_from = kNoTrack;
     }
     if (leave_due == 4 || leave_due == 5) {

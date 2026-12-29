@@ -10,6 +10,8 @@
   hold: extra LFOs, players' state, machines' own data.
 - A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
   it keeps outside the project.
+- On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
+  first. Before, there was no way to the other aux tracks from there.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.
