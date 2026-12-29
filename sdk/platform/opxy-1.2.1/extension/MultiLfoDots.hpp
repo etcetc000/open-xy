@@ -23,9 +23,11 @@ inline u32 magnitude(i32 value)
     return value < 0 ? 0u - bits : bits;
 }
 
+/// Keep the dimmest live fill visible inside the white selection ring.
+constexpr u32 dim = 72;
 /// @param s Saved controls of an enabled or disabled oscillator.
 /// @param instrument Only instrument type zero has two independent depths.
-/// @return Zero for off, 15 to 100 percent intensity otherwise.
+/// @return Zero for off, 28 to 100 percent intensity otherwise.
 inline u32 intensity(const Settings& s, bool instrument)
 {
     if (!s.on) return 0;
@@ -34,7 +36,7 @@ inline u32 intensity(const Settings& s, bool instrument)
         const u32 volume = magnitude(s.words[2]);
         if (volume > extent) extent = volume;
     }
-    return 38 + (((extent >> 16) * 217u + 16384u) >> 15);
+    return dim + (((extent >> 16) * (255u - dim) + 16384u) >> 15);
 }
 
 /// @param level Monochrome intensity from 0 to 255.
@@ -171,7 +173,19 @@ inline u32 pulse(i32 wave, i32 depth)
 {
     const u32 phase = static_cast<u32>(4096 + (depth < 0 ? -wave : wave));
     const u32 level = (phase * magnitude(depth) + 4096u) >> 13;
-    return 38u + ((217u * level + 2048u) >> 12);
+    return dim + (((255u - dim) * level + 2048u) >> 12);
+}
+
+/// @param s Current controls.
+/// @param instrument Whether the track uses the instrument LFO types.
+/// @param wave Signed Q12 waveform.
+/// @param depth Signed Q12 depth reported by the destination.
+/// @return Brightness driven by the oscillator. Random's destination depth
+/// also contains a per-voice gain that can stay near zero on short notes.
+/// Use Amount directly for Random so its wave stays visible through retriggers.
+inline u32 liveLevel(const Settings& s, bool instrument, i32 wave, i32 depth)
+{
+    return pulse(wave, instrument && s.type == 2 ? s.words[1] >> 19 : depth);
 }
 
 /// Native tables do not identify the track. Require a fresh sample after
@@ -187,9 +201,10 @@ struct FrontMeter {
     /// @param id Pattern identity.
     /// @param value Current waveform from stock.
     /// @param target Packed destination and depth.
-    /// @param base Configured brightness without feedback.
+    /// @param s Current controls.
+    /// @param instrument Whether this is an instrument track.
     /// @return Instantaneous brightness, falling back when telemetry stops.
-    u32 sample(u32 key, u32 id, u32 value, u32 target, u32 base)
+    u32 sample(u32 key, u32 id, u32 value, u32 target, const Settings& s, bool instrument)
     {
         if (!key || key != owner || id != pattern || (target >> 16) >= 58) age = 0;
         else if (value != wave || target != packed) age = 120;
@@ -198,8 +213,8 @@ struct FrontMeter {
         pattern = id;
         wave = value;
         packed = target;
-        return age ? pulse(static_cast<i32>(value) >> 19,
-                           static_cast<i32>(target << 16) >> 19) : base;
+        return age ? liveLevel(s, instrument, static_cast<i32>(value) >> 19,
+                               static_cast<i32>(target << 16) >> 19) : intensity(s, instrument);
     }
 };
 /// Stock publishes one pair for the selected oscillator on the selected track.
@@ -218,11 +233,12 @@ inline void paint(Pixel* pixels, u32 t, const Settings& front, u32 pattern, bool
         const u32 logical = holder(t, c);
         if (logical >= lfos || (used & (1u << logical))) return;
         used |= 1u << logical;
-        const Settings& s = get(t, c);
+        const Settings& s = displaySettings(t, c);
         const u32 sample = active && s.on ? dotReading(t, c) : 0;
-        levels[logical] = sample ? pulse(static_cast<i32>(sample) >> 19,
-                                        static_cast<i32>(sample << 13) >> 19)
-                                 : intensity(s, t < instruments);
+        levels[logical] = sample
+            ? liveLevel(s, t < instruments, static_cast<i32>(sample) >> 19,
+                        static_cast<i32>(sample << 13) >> 19)
+            : intensity(s, t < instruments);
     }
     // The remaining slot is the visible one. Never synchronize or send an
     // edit from the display task, even during a page swap.
@@ -236,7 +252,7 @@ inline void paint(Pixel* pixels, u32 t, const Settings& front, u32 pattern, bool
             const u32 table = OPXY_STOCK(080376e4);
             levels[i] = meter.sample(key, pattern, key ? word(table + 22 * 4) : 0,
                                      key ? word(table + 23 * 4) : 0,
-                                     intensity(front, t < instruments));
+                                     front, t < instruments);
         }
         stamp(center, tiles[i], levels[i], !(used & (1u << i)));
     }

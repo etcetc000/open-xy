@@ -921,6 +921,7 @@ int main() {
         CHECK(ml::animationAmount(t - 1, 1, 6) == 6);
         CHECK(ml::animationAmount(t, 58, 7) == 7);
     }
+    ml::testMillis += 96;
     for (u32 i = 0; i < 8; ++i) ml::tick();
     CHECK(ml::animationAmount(15, 1, 1) == 1);
     {

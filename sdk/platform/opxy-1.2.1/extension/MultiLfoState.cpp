@@ -155,8 +155,13 @@ volatile u32 serial;
 u32 seenSerial;
 /// The track whose display can use the current frame.
 u32 displayTrack = tracks;
-/// Expire the display if the producer or its transport stops.
-u32 remainingTicks;
+/// Timestamp of the last complete frame, in milliseconds.
+u32 displayTime;
+/// Throttle clock reads in the controller loop. Ticks are not video frames.
+u32 checkIn;
+/// One committed waveform per copy. Drawing can run after the next interrupt
+/// but before the next GUI tick, so never read the incoming mailbox there.
+u32 dotSamples[copies];
 /// Parameters affected in the current GUI frame.
 u32 destinations[copies];
 /// Per-copy offsets in Q28 for summation without overflow.
@@ -172,14 +177,14 @@ void forgetDisplay()
 /// Adopt at most one coherent frame. Keep screen drawing free of queue access.
 void refreshDisplay()
 {
-    if (remainingTicks) {
-        --remainingTicks;
-        if (!remainingTicks) {
-            displayTrack = tracks;
-        }
-    }
     const u32 start = serial;
     if (start == seenSerial || (start & 1)) {
+        // The controller can run many times between 32 ms reports.
+        // Bridge two missed reports, then release stale dots and knobs.
+        if (displayTrack != tracks && !--checkIn) {
+            checkIn = 8;
+            if (displayMillis() - displayTime >= 96) displayTrack = tracks;
+        }
         return;
     }
     const u32 t = incomingTrack;
@@ -191,10 +196,12 @@ void refreshDisplay()
         return;
     }
     seenSerial = start;
+    displayTime = displayMillis();
+    checkIn = 8;
     displayTrack = t;
-    remainingTicks = 8;
     for (u32 c = 0; c < copies; ++c) {
         const u32 v = frame[c];
+        dotSamples[c] = v;
         destinations[c] = (v & 63u) - 1;
         // Signed Q12 times Q12 yields Q24. Keep room for four additions.
         const i32 wave = static_cast<i32>(v) >> 19;
@@ -543,6 +550,15 @@ u32 holder(u32 track, u32 slot)
 const Settings& get(u32 track, u32 slot)
 {
     return inRange(track, slot) ? slots_gui[track][slot] : kOff;
+}
+
+/// @param track Track number.
+/// @param slot Background copy index.
+/// @return Current controls, including any step lock for the background slot.
+const Settings& displaySettings(u32 track, u32 slot)
+{
+    if (!inRange(track, slot)) return kOff;
+    return (locked & (1u << track)) ? effective[track][slot] : slots_gui[track][slot];
 }
 
 /// @param track Track number.
@@ -936,10 +952,8 @@ void receiveAnimation(u32 track, const u32* values)
 u32 dotReading(u32 track, u32 slot)
 {
     if (slot >= copies || track >= tracks || displayTrack != track) return 0;
-    const u32 stamp = seenSerial;
-    if (stamp != serial) return 0;
-    const u32 sample = incoming[slot];
-    return stamp == serial && (sample & 63u) ? sample : 0;
+    const u32 sample = dotSamples[slot];
+    return (sample & 63u) ? sample : 0;
 }
 
 /// @param track Track whose page is being drawn.

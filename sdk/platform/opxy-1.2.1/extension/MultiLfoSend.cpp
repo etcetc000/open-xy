@@ -137,6 +137,12 @@ bool stepAllowed(u32 t, u32 index)
 }
 bool playing() { return byte(kPlaying) || byte(kPlaying + 1); }
 
+/// @return Low word of the stock millisecond clock used by telemetry.
+u32 displayMillis()
+{
+    return static_cast<u32>(stock<unsigned long long(u32, u32)>(OPXY_STOCK(8d5be290))(0, 0));
+}
+
 void sendFrame(const unsigned char* data, u32 bytes)
 {
     using Send = u32(u32, u32, const void*, u32, u32, u32, u32);

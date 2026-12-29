@@ -63,6 +63,8 @@ u32 holder(u32 track, u32 slot);
 // A slot's settings, and setting them (false, changing nothing, for
 // out-of-range numbers or an unknown type).
 const Settings& get(u32 track, u32 slot);
+// Current GUI controls including an active background step lock.
+const Settings& displaySettings(u32 track, u32 slot);
 bool set(u32 track, u32 slot, const Settings& settings);
 // Show LFO `lfo` (0-3) in stock's storage: stock's settings go to the slot that
 // held it, and its settings load through stock's setters. An LFO shown for the
@@ -125,6 +127,8 @@ void sendFrame(const unsigned char* data, u32 bytes);
 bool receiveFrame(const unsigned char* data, u32 bytes) __asm__("sdk_multi_lfo_frame");
 bool stepAllowed(u32 t, u32 index);
 bool playing();
+// GUI time for aging the animation display independently of controller speed.
+u32 displayMillis();
 void exportSound(u32 track, unsigned char* row);
 void importSound(u32 track, const unsigned char* row);
 void soundClipboard(u32 t, u32 index, bool paste);

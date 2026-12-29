@@ -31,7 +31,7 @@ u32 live, samples[3], wave, target;
 bool ml::playing() { return false; }
 u32 ml::dotReading(u32, u32 slot) { return samples[slot]; }
 u32 ml::holder(u32, u32 c) { return slots[c]; }
-const ml::Settings& ml::get(u32, u32 c) { return controls[c]; }
+const ml::Settings& ml::displaySettings(u32, u32 c) { return controls[c]; }
 Address opxy::platform::host_stock_address(Address id) {
     switch (id) {
     case 0x08037bb6: return reinterpret_cast<Address>(&live);
@@ -59,12 +59,12 @@ Address opxy::platform::host_stock_address(Address id) {
 }
 int main() {
     ml::Settings test = {1, 0, {0, 0, 0x7fffffff}};
-    CHECK(dots::intensity(test, true) == 255 && dots::intensity(test, false) == 38);
+    CHECK(dots::intensity(test, true) == 255 && dots::intensity(test, false) == 72);
     test.type = 2;
     for (u32 i = 0, last = 0; i <= 32768; ++i) {
         test.words[1] = static_cast<i32>(0u - (i << 16));
         const u32 v = dots::intensity(test, true);
-        CHECK(last <= v && v >= 38 && v <= 255);
+        CHECK(last <= v && v >= 72 && v <= 255);
         if (i < 32768) {
             test.words[1] = static_cast<i32>(i << 16);
             CHECK(dots::intensity(test, true) == v);
@@ -81,35 +81,53 @@ int main() {
         CHECK(ml::sdkLfoDots(buffer) == 123 && drawn == page - 25);
         const auto* c = pixels + dots::origin;
         CHECK(!c[0] && c[5] && !c[10]);
-        CHECK(c[30] == dots::gray(147) && c[40]);
-        CHECK(c[60] == dots::gray(38) && !c[70]);
-        CHECK(c[90] == dots::gray(screen ? 38 : 255) && !c[100]);
+        CHECK(c[30] == dots::gray(164) && c[40]);
+        CHECK(c[60] == dots::gray(72) && !c[70]);
+        CHECK(c[90] == dots::gray(screen ? 72 : 255) && !c[100]);
         for (u32 i = 0; i < 480 * 256; ++i) {
             if (!pixels[i]) continue;
             const u32 x = 479 - i / 256, y = i % 256;
             CHECK(x >= 19 && x <= 41 && y >= 55 && y <= 167);
         }
     }
-    CHECK(dots::pulse(-4096, 4095) == 38 && dots::pulse(4095, 4095) == 255);
-    CHECK(dots::pulse(-4096, -4096) == 255 && dots::pulse(4095, -4096) == 38);
-    CHECK(dots::pulse(4095, 0) == 38);
+    CHECK(dots::pulse(-4096, 4095) == 72 && dots::pulse(4095, 4095) == 255);
+    CHECK(dots::pulse(-4096, -4096) == 255 && dots::pulse(4095, -4096) == 72);
+    CHECK(dots::pulse(4095, 0) == 72);
     live = 1;
     screen = 0;
     selected = 2;
-    page = 28;
-    kind = 2;
+    page = 27;
+    kind = 1;
     wave = 0x80000000;
     target = 0x17fff;
     samples[2] = 0x7ff80000u | (4095u << 6) | 1u;
     CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(147));
+    CHECK(pixels[dots::origin + 30] == dots::gray(164));
     CHECK(pixels[dots::origin + 60] == dots::gray(255));
     wave = 0x7fffffff;
     CHECK(dots::draw(buffer) && pixels[dots::origin + 30] == dots::gray(255));
     wave = 0x80000000;
-    CHECK(dots::draw(buffer) && pixels[dots::origin + 30] == dots::gray(38));
+    CHECK(dots::draw(buffer) && pixels[dots::origin + 30] == dots::gray(72));
     for (u32 i = 0; i < 120; ++i) CHECK(dots::draw(buffer));
-    CHECK(pixels[dots::origin + 30] == dots::gray(147));
+    CHECK(pixels[dots::origin + 30] == dots::gray(164));
+    // Random's destination gain may be zero throughout a short note.
+    // Both the selected and background dots must still follow their own waves.
+    kind = 2;
+    page = 28;
+    target = 0x10000;
+    controls[2] = {1, 2, {0, 0x7fffffff}};
+    samples[2] = 0x80000001u;
+    CHECK(dots::draw(buffer));
+    wave = 0x7fffffff;
+    CHECK(dots::draw(buffer));
+    CHECK(pixels[dots::origin + 30] == dots::gray(164) && pixels[dots::origin + 40]);
+    CHECK(pixels[dots::origin + 60] == dots::gray(72));
+    samples[2] = 0x7ff80001u;
+    wave = 0x80000000;
+    CHECK(dots::draw(buffer));
+    CHECK(pixels[dots::origin + 30] == dots::gray(72));
+    CHECK(pixels[dots::origin + 60] == dots::gray(255));
+    CHECK(dots::liveLevel(controls[2], false, 4095, 0) == 72);
     live = 0;
     samples[2] = 0;
     screen = 1;

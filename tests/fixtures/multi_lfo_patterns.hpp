@@ -4,6 +4,8 @@ PatternView testView = {nullptr, {}, {}, {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1}};
 bool testLoading, testLinked;
 bool testGate = true, testPlaying = true;
 bool playing() { return testPlaying; }
+u32 testMillis;
+u32 displayMillis() { return testMillis; }
 bool stepAllowed(u32, u32) { return testGate; }
 u32 frameCount;
 void sendFrame(const unsigned char* data, u32 bytes) {
