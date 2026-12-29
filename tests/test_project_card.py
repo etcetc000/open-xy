@@ -286,6 +286,74 @@ class Saving(Card):
                 self.assertEqual(self.run_card('load', SONG, 'save', SONG, 'a'), ['a number 41', 'saved'])
                 self.assertEqual(opened(self.path(SONG)).mods, [{**kept, 'engine': 41, 'id': 'karplus'}])
 
+    def test_a_mod_that_isnt_here_stays_as_it_was_through_every_save(self):
+        self.run_card('save', SONG, 'a')
+        project = opened(self.path(SONG))
+        for name, slot in (('gone', 32), ('a-long.mod_id-' + 'x' * 49, 143)):  # the longest a file can have, in the last slot
+            mod = {'id': name, 'name': 'Näme "1"', 'version': '3.1.4-beta+' + 'b' * 40}
+            number = 0x10000 + slot
+            with self.subTest(name):
+                stored(self.path(SONG), project._replace(mods=[{**mod, 'engine': 41}]))  # karplus's number here
+                for _ in range(3):
+                    said = self.run_card('load', SONG, 'save', SONG, 'a', 'save', SONG, 'a', LOADER=slot)
+                    self.assertEqual(said, [f'a number {number}', 'saved', 'saved'])
+                    self.assertEqual(opened(self.path(SONG)).mods, [{**mod, 'engine': number}])
+                    self.assertEqual(opened(self.path(SONG)).data[:4], number.to_bytes(4, 'little'))
+
+    def missing_song(self):
+        """A song whose synth isn't here, which gets the number 0x10020."""
+        self.run_card('save', SONG, 'a')
+        gone = {'engine': 41, 'id': 'gone', 'name': 'Gone Synth', 'version': '1.2.0'}
+        stored(self.path(SONG), opened(self.path(SONG))._replace(mods=[gone]))
+        return {**gone, 'engine': 0x10020}
+
+    def test_a_track_copied_into_another_song_takes_its_mods_version_along(self):
+        gone = self.missing_song()
+        older, two = (SONG.replace('song', name) for name in ('older', 'two'))
+        song = opened(self.path(SONG))
+        stored(self.path(older), song._replace(mods=[{**song.mods[0], 'version': '1.0.0'}]))
+        effect = {'effect': 50, 'id': 'gone', 'name': 'Gone FX', 'version': '0.1'}  # which isn't that mod
+        for mods in ([], [effect]):
+            with self.subTest(mods):
+                stored(self.path(two), song._replace(data=b'\x12' + song.data[1:], mods=mods))
+                self.run_card('load', older, 'load', SONG, 'effect', 50 if mods else 0, 'load', two, 'engine', 0x10020, 'save', two, 'b', LOADER=32)
+                self.assertEqual(opened(self.path(two)).mods, [{**mod, 'effect': 0x10021} for mod in mods] + [gone])
+
+    def test_a_mod_that_an_undo_brings_back_has_its_version(self):
+        gone = self.missing_song()
+        self.run_card('load', SONG, 'engine', 18, 'save', WORKSPACE, 'a', 'engine', 0x10020, 'save', SONG, 'a', LOADER=32)
+        self.assertEqual(opened(self.path(WORKSPACE)).mods, [])
+        self.assertEqual(opened(self.path(SONG)).mods, [gone])
+
+    def test_a_synth_and_an_effect_with_one_id_keep_their_own_versions(self):
+        self.run_card('save', SONG, 'a')
+        project = opened(self.path(SONG))
+        for name, synth in (('gone', 0x10020), ('karplus', 41)):  # the synth is missing too, or runs
+            effect = {'effect': 50, 'id': name, 'name': 'An effect', 'version': '0.1'}
+            engine = {'engine': 41, 'id': name, 'name': 'Karplus', 'version': '1.2.0'}
+            with self.subTest(name):
+                stored(self.path(SONG), project._replace(mods=[effect, engine]))
+                said = self.run_card('effect', 50, 'mod', '1.2.0', 'load', SONG, 'save', SONG, 'a', LOADER=32)
+                self.assertEqual(said, [f'a number {synth}', 'saved'])
+                self.assertEqual(opened(self.path(SONG)).mods, [{**effect, 'effect': 0x10021 - (synth == 41)}, {**engine, 'engine': synth}])
+
+    def test_a_mod_that_is_back_has_its_version_of_now(self):
+        """Its number in the file is from a session in which another mod could have had it."""
+        self.run_card('mod', '1.2.0', 'save', SONG, 'a')
+        project = opened(self.path(SONG))
+        stored(self.path(SONG), project._replace(data=(0x10020).to_bytes(4, 'little') + project.data[4:],
+                                                 mods=[{**project.mods[0], 'engine': 0x10020}]))
+        self.assertEqual(self.run_card('load', SONG, 'mod', '1.3.0', 'save', SONG, 'a', LOADER=32), ['a number 41', 'saved'])
+        self.assertEqual(opened(self.path(SONG)).mods, [{**project.mods[0], 'version': '1.3.0'}])
+
+    def test_a_number_that_nothing_explains_opens_as_no_mod(self):
+        self.run_card('save', SONG, 'a')
+        project = opened(self.path(SONG))
+        for number, shown in ((0x10020, 18), (0x7fffffff, 18), (200, 200)):
+            with self.subTest(number):
+                stored(self.path(SONG), project._replace(data=number.to_bytes(4, 'little') + project.data[4:], mods=[]))
+                self.assertEqual(self.run_card('load', SONG, LOADER=32), [f'a number {shown}'] + [LEFT_OUT] * (shown == 18))
+
     def test_a_save_that_failed_changes_no_version(self):
         self.run_card('mod', '1.2.0', 'save', SONG, 'a')
         said = self.run_card('load', SONG, 'mod', '1.3.0', 'save', SONG, 'a', 'mod', 'off', 'save', SONG, 'a', FAIL=1)
@@ -326,6 +394,25 @@ class OldProjects(Card):
         files.pop(SONG)
         self.assertEqual(files, {moves[name]: data for name, data in before.items()})
         self.assertEqual(self.song_in(BACKUPS + 'song.xy'), 'old number 41')
+
+    def test_a_mod_that_isnt_here_moves_along(self):
+        """Known by its companion, or by state.json alone (player_machines.hpp)."""
+        new = '/fat32/projects/a/song.openxy'
+        for name, number, listed in (('gone', 41, True), ('oldsynth', 200, False)):
+            with self.subTest(name):
+                self.insert_card()
+                self.run_card('save', SONG, 'old')
+                project = opened(self.path(SONG))
+                self.path(SONG).unlink()
+                as_pair(self.path(OLD), project._replace(data=number.to_bytes(4, 'little') + project.data[4:],
+                                                         mods=[{'id': name, 'engine': number}] if listed else []))
+                if not listed:
+                    self.path(OLD).with_suffix('.oxy').unlink()
+                said = self.run_card('load', OLD, 'save-open', 'old', OPEN=OLD, LOADER=32)
+                self.assertEqual((said, self.open), (['old number 65568', 'popup:saved'], new))
+                for _ in range(2):
+                    self.assertEqual(opened(self.path(new)).mods, [{'id': name, 'engine': 0x10020}])
+                    self.assertEqual(self.run_card('load', new, 'save', new, 'old', LOADER=32), ['old number 65568', 'saved'])
 
     def test_only_a_save_moves_it(self):
         self.old_song()
@@ -647,6 +734,15 @@ class Opening(Card):
                     files = self.files()
                     self.assertIn(b'damaged', files.values())
                     self.assertTrue(WORKSPACE in files or WORKSPACE + '.tmp' in files)
+
+    def test_one_with_a_mod_that_the_loader_keeps_stays(self):
+        self.run_card('save', STOCK_WORKSPACE, 'old')
+        gone = [{'id': 'gone', 'engine': 41, 'name': 'Gone', 'version': '1.0'}]
+        stored(self.path(WORKSPACE), opened(self.path(WORKSPACE))._replace(mods=gone))
+        said = self.run_card('load', STOCK_WORKSPACE, 'save', STOCK_WORKSPACE, 'old', LOADER=32)
+        self.assertEqual(said, ['old number 65568', 'saved'])
+        self.assertEqual(set(self.files()), {WORKSPACE})
+        self.assertEqual(opened(self.path(WORKSPACE)).mods, [{**gone[0], 'engine': 0x10020}])
 
     def test_nothing_is_saved_over_one_that_cant_be_copied(self):
         self.path(WORKSPACE).write_bytes(b'damaged')

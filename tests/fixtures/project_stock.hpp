@@ -29,14 +29,14 @@ const opxy::platform::NamedRecord* const sdk_machine_records[] = {nullptr};
 const opxy::u32 sdk_machine_record_count = 0;
 #endif
 
-// What the loader says of a mod: 1 running, 2 stopped, its name and its version. A fixture may set it.
-inline opxy::u32 (*project_loader_mod)(const char* id, const char** name, const char** version);
+// What the loader says of a mod: 1 running, 2 stopped, 3 as the last project had it, its name and its version. A fixture may set it.
+inline opxy::u32 (*project_loader_mod)(opxy::u32 number, const char* id, const char** name, const char** version);
 // What the build's own extensions say of themselves. A fixture may set it.
 inline const opxy::platform::ExtensionMod* project_extension_mods;
 const opxy::platform::ExtensionMod* sdkExtensionsMods() { return project_extension_mods; }
 extern "C" {
-opxy::u32 sdkLoaderMod(const char* id, const char** name, const char** version) {
-    return project_loader_mod ? project_loader_mod(id, name, version) : 0;
+opxy::u32 sdkLoaderMod(opxy::u32 number, const char* id, const char** name, const char** version) {
+    return project_loader_mod ? project_loader_mod(number, id, name, version) : 0;
 }
 void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}

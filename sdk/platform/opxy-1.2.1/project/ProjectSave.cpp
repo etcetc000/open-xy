@@ -80,8 +80,9 @@ void sdkProjectPlayersWrite(void* part) __asm__("sdk_project_players_write");
 /// @param type Set to its type.
 /// @return The ID, or null past the last. kit_absent, which answers null, in a build without them.
 const char* sdkPlayerMachine(u32* index, u32* type) __asm__("sdk_player_machine");
-// What a mod from a file calls itself (LoadStock.hpp). 0 in a build without the loader.
-u32 sdkLoaderMod(const char* id, const char** name, const char** version) __asm__("sdk_loader_mod");
+// The name and version of a mod from a file (LoadStock.hpp). 0 in a build without the loader.
+u32 sdkLoaderMod(u32 number, const char* id, const char** name,
+                 const char** version) __asm__("sdk_loader_mod");
 }
 
 namespace opxy::platform::project_file {
@@ -117,20 +118,21 @@ constexpr ExtensionMod kLfoMod = {OPXY_MULTI_LFO_MOD};
 /// The same, from a file: the loader knows the rest.
 constexpr ExtensionMod kLfoMod = {"multi_lfo", nullptr, nullptr};
 #endif
-/// What a mod that runs here, or has run with the project, says of itself.
-/// @param id Its ID.
+/// The name and version this firmware knows for a mod.
+/// @param mod The mod.
 /// @param name Set to its name.
 /// @param version Set to its version, or null.
 /// @return As sdkLoaderMod.
-u32 runs(const char* id, const char*& name, const char*& version)
+u32 knownNames(const ProjectMod& mod, const char*& name, const char*& version)
 {
-    if (const u32 loaded = sdkLoaderMod(id, &name, &version)) {
+    const u32 loaded = sdkLoaderMod(mod.number, mod.id, &name, &version);
+    if (loaded == 1 || loaded == 2) {
         return loaded;
     }
-    const auto is = [&](const ExtensionMod& mod) {
-        const bool found = same(mod.id, id);
-        name = found ? mod.name : name;
-        version = found ? mod.version : version;
+    const auto is = [&](const ExtensionMod& extension) {
+        const bool found = mod.kind == ModKind::None && same(extension.id, mod.id);
+        name = found ? extension.name : name;
+        version = found ? extension.version : version;
         return found;
     };
 #ifdef OPXY_MULTI_LFO_MOD
@@ -138,23 +140,24 @@ u32 runs(const char* id, const char*& name, const char*& version)
         return 1;
     }
 #endif
-    for (const ExtensionMod* mod = sdkExtensionsMods(); mod && mod->id; ++mod) {
-        if (is(*mod)) {
+    for (const ExtensionMod* e = sdkExtensionsMods(); e && e->id; ++e) {
+        if (is(*e)) {
             return 1;
         }
     }
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
         const NamedRecord& record = *sdk_machine_records[i];
-        if (record.companion && same(record.companion->id, id)) {
+        if (mod.number < kFirstModNumber && record.companion && same(record.companion->id, mod.id)) {
             name = record.name;
             version = record.version;
             return 1;
         }
     }
-    return 0;
+    return loaded;
 }
 /// Name the mods. The name and version go with the data: a mod that wrote it gives both, also when
-/// it has stopped since, and for any other they stay as the project's file had them.
+/// it has stopped since, and for any other they stay as the project's file had them. Data that came
+/// from another project, or back with an undo, has those the loader kept.
 /// @param mods The mods.
 /// @param before What the project's file said.
 void nameMods(ProjectMods& mods, const ProjectMods& before)
@@ -162,11 +165,13 @@ void nameMods(ProjectMods& mods, const ProjectMods& before)
     for (ProjectMod& mod : mods) {
         const char* name = nullptr;
         const char* version = nullptr;
-        const u32 ran = runs(mod.id, name, version);
-        if (ran == 2 || (ran && mod.wrote)) {
+        const u32 known = knownNames(mod, name, version);
+        if (known == 2 || (known == 1 && mod.wrote)) {
             mods.call(mod, name, version);
-        } else if (const ProjectMod* const last = before.find(mod.id)) {
+        } else if (const ProjectMod* const last = before.find(mod.kind, mod.id)) {
             mods.call(mod, last->name, last->version);
+        } else if (known == 3) {
+            mods.call(mod, name, version);
         }
     }
 }

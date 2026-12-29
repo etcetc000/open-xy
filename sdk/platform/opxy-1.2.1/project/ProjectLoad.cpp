@@ -7,10 +7,13 @@
 // place. The numbers of mods in the patterns become this firmware's before stock's check, which
 // would turn a player type nobody has into Arpeggio.
 //
+// A mod that isn't here gets a number from the loader, which keeps its place and what the project has
+// for it (loadable/LoadMissing.hpp). Without the loader, stock's own machine stands in.
+//
 // An `.openxy` is checked and read first, so a file that can't be opened changes nothing. Stock's
 // reader then gets the file at its project (sdkProjectOpen). An `.xy` loads as on stock, and then
-// its companion is looked for: without one the loader is asked for them (loadable/LoadMissing.hpp),
-// and those it doesn't know stay as saved.
+// its companion is looked for. The loader is asked what a number means that none lists, and those it
+// doesn't know stay as saved.
 #include "CompanionReader.hpp"
 #include "MachineRecord.hpp"
 #include "ProjectCompanion.hpp"
@@ -59,30 +62,6 @@ File* handed;
 u32 poolOf(ModKind kind)
 {
     return kind == ModKind::Engine ? 0 : kind == ModKind::Effect ? 1 : 2;
-}
-/// This firmware's number for a mod.
-/// @param kind What the number stands for.
-/// @param id The mod's ID.
-/// @return It, or 0 when the mod isn't here.
-u32 numberHere(ModKind kind, const char* id)
-{
-    if (kind == ModKind::Player) {
-        u32 type = 0;
-        u32 i = 0;
-        while (const char* const here = sdkPlayerMachine(&i, &type)) {
-            if (same(here, id)) {
-                return type;
-            }
-        }
-        return sdkLoaderNumber(poolOf(kind), id);
-    }
-    for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) {
-        const u32 number = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(m->number));
-        if (number && m->effect == (kind == ModKind::Effect) && same(m->id, id)) {
-            return number;
-        }
-    }
-    return sdkLoaderNumber(poolOf(kind), id);
 }
 /// This firmware's number for one that a project from before project files doesn't explain.
 /// @param kind What it stands for.
@@ -240,7 +219,6 @@ void loadCompanion(void* project, const char* path)
     Path from(path);
     ProjectMods& mods = modMemory.next();
     mods.shorten(0);
-    modMemory.swap();
     const bool found = from.whole() && companion::find(path, from, mods);
     if (!found) {
         beginSections(); // forget what one for another save has said
@@ -254,6 +232,7 @@ void loadCompanion(void* project, const char* path)
     translate(project, mods, false);
     publishSections(project);
     loadControl(companion::beside(from.text(), ".oxy"), path);
+    modMemory.swap();
 }
 
 /// What the GUI is to show next.
@@ -263,6 +242,27 @@ u32 noticeWait;
 /// Frames a notice waits at most for stock's own popup, such as "saved", to go.
 constexpr u32 kNoticeWait = 300;
 } // namespace
+
+u32 numberHere(ModKind kind, const char* id, const char* name, const char* version)
+{
+    if (kind == ModKind::Player) {
+        u32 type = 0;
+        u32 i = 0;
+        while (const char* const here = sdkPlayerMachine(&i, &type)) {
+            if (type < kFirstModNumber && same(here, id)) {
+                return type;
+            }
+        }
+        return sdkLoaderNumber(poolOf(kind), id, name, version);
+    }
+    for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) {
+        const u32 number = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(m->number));
+        if (number && number < kFirstModNumber && m->effect == (kind == ModKind::Effect) && same(m->id, id)) {
+            return number;
+        }
+    }
+    return sdkLoaderNumber(poolOf(kind), id, name, version);
+}
 
 void notify(const char* text)
 {

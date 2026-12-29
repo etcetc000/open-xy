@@ -22,6 +22,27 @@ namespace opxy {
 namespace platform {
 /// The first mod's number. Stock's own and the firmware's are below it.
 const u32 kFirstModNumber = 0x10000;
+/// The most characters a mod's ID has in a project. A mod in a file has at most 15.
+const u32 kModIdBytes = 63;
+/// The most bytes a mod's name or version has in a project.
+const u32 kNameBytes = 64;
+/// Copy a name or version.
+/// @param to Receives it. One too long is cut between two characters.
+/// @param text It, or null.
+inline void copyName(char (&to)[kNameBytes + 1], const char* text)
+{
+    u32 length = 0;
+    while (text && length < kNameBytes && text[length]) {
+        to[length] = text[length];
+        ++length;
+    }
+    if (length == kNameBytes) {
+        while ((static_cast<unsigned char>(text[length]) & 0xc0) == 0x80) {
+            --length;
+        }
+    }
+    to[length] = 0;
+}
 
 /// Where a number's record is, for code that adds 48 times the number itself. A mod's number past
 /// the records gives the last one.

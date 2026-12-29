@@ -164,15 +164,17 @@ int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* scr
 {
     return sdk_effect_ready(record, nullptr) == 1 && ownPageReady(record, screen);
 }
-/// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
-/// which counts too.
+// BEGIN page owner
+/// Whether a page is a slot's own, which is painted under stock's popups. A machine that isn't running
+/// or isn't here shows the generic page, which counts too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderOwned(u32 page)
 {
     const u32 k = page - opxy::platform::kFirstModPage;
-    return k < slot_count && slots[k].pool != contract::Players && slots[k].registered &&
-           readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
+    return k < slot_count && slots[k].pool != contract::Players && pageObject(k) &&
+           (!slots[k].running || slots[k].made->page);
 }
+// END page owner
 /// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
 /// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is
 /// still its machine's (startup.cpp.in sdk_engine_waiting).
@@ -315,18 +317,27 @@ void sdkLoaderProject(void* project)
 // BEGIN mod name
 // An ID comes without the padding of a slot's.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-u32 sdkLoaderMod(const char* id, const char** name, const char** version)
+u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version)
 {
+    u32 found = 0;
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
         const bool runs = s.active && !s.away;
-        if ((runs || s.ran) && sameText(s.id, id)) {
+        if ((number && s.number != number) || !sameText(s.id, id)) {
+            continue;
+        }
+        if (runs || s.ran) {
             *name = s.name;
             *version = s.version[0] ? s.version : nullptr;
             return runs ? 1 : 2;
         }
+        if (!found && (s.savedName[0] || s.savedVersion[0])) {
+            *name = s.savedName;
+            *version = s.savedVersion;
+            found = 3;
+        }
     }
-    return 0;
+    return found;
 }
 // END mod name
 

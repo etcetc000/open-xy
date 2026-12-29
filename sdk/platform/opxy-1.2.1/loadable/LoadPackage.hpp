@@ -41,10 +41,10 @@ u32 slotOf(const char* id, u32 n)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         u32 i = 0;
-        while (i < n && i < contract::kIdBytes && slots[k].id[i] == id[i]) {
+        while (i < n && slots[k].id[i] && slots[k].id[i] == id[i]) {
             ++i;
         }
-        if (i == n && (n == contract::kIdBytes || !slots[k].id[n])) {
+        if (i == n && !slots[k].id[n]) {
             return k;
         }
     }

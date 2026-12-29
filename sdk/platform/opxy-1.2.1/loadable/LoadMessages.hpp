@@ -146,7 +146,9 @@ void compare()
 #endif
     const unsigned char* c = assembly.tail;
     const u32 blamed = assembly.tailBytes == kCrashBytes ? get16(c) : 0;
-    if (blamed && blamed <= slot_count && assembly.total == slot_count) {
+    // Results sent again may have more slots, behind the start's: machines a project names that aren't here
+    // (LoadMissing.hpp).
+    if (blamed && blamed <= slot_count && assembly.total >= slot_count) {
         persistSkip(slots[blamed - 1].id, get32(c + 2));
     }
     // The GUI role read the files before it sent its results: a one-shot request is consumed.

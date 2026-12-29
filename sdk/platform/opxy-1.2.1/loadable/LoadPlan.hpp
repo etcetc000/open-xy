@@ -85,6 +85,19 @@ const contract::Kind* packageKind(const char* id, void*)
     unsigned char head[kHead];
     return packageHead(id, head) ? kindOf(head) : nullptr;
 }
+/// Whether it has a file, also one that can't be read as a package.
+/// @param id The mod's ID.
+/// @return True when there is one.
+bool packageInstalled(const char* id, void*)
+{
+    Path path;
+    modulePath(id, path);
+    File* const file = fileOpen(path, "rb");
+    if (file) {
+        fileClose(file);
+    }
+    return file != nullptr;
+}
 /// The machines that had the same small number in every firmware.
 const contract::Fixed kFixedNumbers[] = {OPXY_LOAD_FIXED_NUMBERS};
 /// The small numbers state.json has, in the slot block (GUI role).
@@ -329,8 +342,9 @@ bool readContract()
         contract::plan(o, planned, kSlots, &packageCrc, &packageKind, nullptr);
     recordAttempt(prior, o, planned, count);
     noModules = o.noModules;
-    // Every planned slot and every enabled mod left out, else none: each left out with why.
-    const bool taken = slotsTake(count, o.enabledCount, audio_role ? 0 : o.heldCount);
+    // Every planned slot and every enabled mod left out, else none: each left out with why. The GUI role, which opens
+    // the projects, has room for the machines they name that aren't here (LoadMissing.hpp).
+    const bool taken = slotsTake(audio_role ? count : kSlots, o.enabledCount, audio_role ? 0 : o.heldCount);
     if (!taken && !slotsTake(0, o.enabledCount, 0)) {
         emit(put(0, "slots no-room"));
     }

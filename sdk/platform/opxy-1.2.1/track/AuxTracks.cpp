@@ -823,7 +823,10 @@ bool owns_page(u32 track) {
 /// @return Page assigned to this auxiliary machine, subject to shared LFO handling.
 i32 sdk_aux_page() {
     const u32 track = byte(kSelectedTrack);
-    const ControlMachine* m = waiting(track) ? named(track) : holder(track);  // a waiting one's page says why
+    const bool waits = waiting(track);
+    const ControlMachine* m = waits ? named(track) : holder(track);  // a waiting one's page says why
+    // One that isn't installed has no row: its page is its engine number's, as on tracks 1-8.
+    if (waits && !m) return stock<i32(u32)>(OPXY_STOCK(8d505290))(word(current_block(track) + 0x18));
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
 }
 

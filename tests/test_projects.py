@@ -1056,7 +1056,7 @@ class FirmwareReader(unittest.TestCase):
                 (Path(directory) / 'song.oxy').write_bytes(raw)
             specs = [f"{t}:{','.join(map(str, n))}" for t, n in tracks.items()]
             run = subprocess.run([str(self.reader), str(song), str(result), *specs], capture_output=True, text=True,
-                                 timeout=30, env={**os.environ, **({'LOADER': '1'} if loader else {})})
+                                 timeout=30, env={**os.environ, **({'LOADER': '32'} if loader else {})})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {int(t): [int(n) for n in numbers.split(',')]
                 for t, numbers in (line.split(':') for line in run.stdout.split())}
@@ -1306,7 +1306,7 @@ class PlayerTypes(unittest.TestCase):
 
     def test_the_loader_numbers_players_that_are_missing(self):
         raw = companion(PROJECT, player_layout({'probeplayer': 7, 'probegone': 8, 'probelost': 9}))
-        with mock.patch.dict(os.environ, LOADER='1'):
+        with mock.patch.dict(os.environ, LOADER='32'):
             self.assertEqual(self.load(raw, {0: [7, 8, 9, 3], 4: [8]}), {0: [6, 0x10020, 0x10021, 3], 4: [0x10020]})
             self.assertEqual(self.load(None, {0: [0x10001, 3]}), {0: [ARPEGGIO, 3]})  # no companion says whose
         self.check(raw, {0: [7, 8, 9, 3]}, {0: [6, ARPEGGIO, ARPEGGIO, 3]})
@@ -1504,7 +1504,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
 
     # Five players as a built-in image numbers them. A loader base goes by their slots.
     BUILT = 'probeplayer:31:64,probetones:30:1024,probeheld:29:3728,probeloop:27:1024,probesaved:19:64'
-    REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory')
+    REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory', 'absent')
 
     @classmethod
     def setUpClass(cls):
@@ -1573,6 +1573,16 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                     before, after = self.trip('edit', reason, first)
                     self.assertIn('5:probeheld:3728:3003069944', before)
                     self.assertEqual(after, before)
+
+    def test_a_player_only_a_track_has_keeps_its_bytes(self):
+        self.edited()
+        project = self.saved('song')
+        del project.parts[projects.PLAYERS]['kept']
+        stored(Path(self.work) / 'song.openxy', project)
+        before = self.reopened()
+        self.assertIn('5:probeheld:3728:3003069944', before)
+        self.run_build(self.loader, self.BUILT, 'loader:absent:0', 'open', 'song.openxy', 'save', 'song.openxy')
+        self.assertEqual(self.reopened(), before)
 
     def test_a_copy_of_every_player_on_every_track_comes_back(self):
         for reason in self.REASONS:

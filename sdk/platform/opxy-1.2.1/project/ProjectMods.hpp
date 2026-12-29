@@ -10,8 +10,8 @@ namespace opxy::platform::project_file {
 /// The version of this Open-XY (startup_label.s).
 /// @return Linker-supplied address of its text.
 extern "C" const char releaseVersion[] __asm__("sdk_release_version");
-/// The most characters an ID has.
-constexpr u32 kModIdBytes = 63;
+using platform::kModIdBytes;
+using platform::kNameBytes;
 /// Whether text is a mod's ID: a lowercase letter, then lowercase letters, digits, underscores,
 /// hyphens or periods.
 /// @param text Its characters. They need no end.
@@ -43,8 +43,7 @@ inline const char* keyOf(ModKind kind)
 constexpr u32 kFirstPlayerType = 6;
 /// Tracks whose player keeps data with a project.
 constexpr u32 kPlayerTracks = 8;
-/// The most bytes a name or version has.
-constexpr u32 kNameBytes = project_json::Text::kBytes;
+static_assert(kNameBytes == project_json::Text::kBytes);
 
 /// A mod of a project.
 struct ProjectMod {
@@ -66,8 +65,8 @@ struct ProjectMod {
 
 /// What numbers are in this firmware, or 0 for a mod that isn't here.
 struct NumbersHere {
-    /// A mod's.
-    u32 (*of)(ModKind kind, const char* id);
+    /// A mod's (numberHere).
+    u32 (*of)(ModKind kind, const char* id, const char* name, const char* version);
     /// That of a number the project doesn't list. Null when it lists all it uses.
     u32 (*unlisted)(ModKind kind, u32 number);
 };
@@ -155,10 +154,11 @@ public:
     {
         return mods_ + count_;
     }
-    /// Find what is said of a mod, whatever its kind.
+    /// Find what is said of a mod.
+    /// @param kind Its kind. An entry without a number is any kind's, and None finds any.
     /// @param id Its ID.
     /// @return It, or null.
-    [[nodiscard]] const ProjectMod* find(const char* id) const;
+    [[nodiscard]] const ProjectMod* find(ModKind kind, const char* id) const;
 
 private:
     /// Read one mod.
@@ -217,4 +217,12 @@ struct ModMemory {
 };
 /// What the firmware remembers (ProjectLoad.cpp).
 extern ModMemory modMemory;
+/// This firmware's number for a mod (ProjectLoad.cpp). The loader gives one that isn't here its
+/// own, so that what the project has for it stays.
+/// @param kind What the number stands for.
+/// @param id The mod's ID.
+/// @param name What the project calls it, or null.
+/// @param version The version the project has for it, or null.
+/// @return It, or 0 when it isn't here and there is no loader or no room.
+u32 numberHere(ModKind kind, const char* id, const char* name, const char* version);
 } // namespace opxy::platform::project_file

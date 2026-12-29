@@ -186,8 +186,9 @@ player's unit.
 Player types remain stable when a subsequent build uses the saved layout.
 Stock firmware replaces an unknown saved player with Arpeggio. A
 [project](../project-file.md) records each player type by machine ID, so it
-opens with its players in a build that numbers them differently; a player the
-build lacks becomes Arpeggio.
+opens with its players in a build that numbers them differently. A build with
+the loader keeps a player it lacks, silent, with what the project holds for it;
+another makes it Arpeggio.
 
 ### A player's Shift layer
 

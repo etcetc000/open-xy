@@ -67,11 +67,18 @@ saves that as the workspace, so a workspace that can't be opened is first copied
 to `/projects/user/`, and stays in its place until that save has replaced it. When
 there is no room for the copy, nothing is saved over it.
 
-**A mod that isn't here** has Prism, no effect or Arpeggio in its place. Then, as
-for a part that this firmware can't use, the screen says "saving drops mod data":
-the next save is without it. The version from before that save is in the
-project's history. A start saves the workspace right away, so such a workspace
-is copied to `/projects/user/` in the same way.
+**A mod that isn't here** (off, removed or never installed) stays the track's: it
+is silent, and its page shows its name and why. Every save writes its values, its
+parts, and the `name` and `version` the project had for it, so it plays again once
+it is back. This needs the [loader](loadable.md#numbers).
+
+**What can't be kept** is a mod that isn't here when there is no loader, or no room
+in it for one more; a number from 65536 up that `openxy.json` doesn't list; and a
+part that this firmware can't use. The pattern gets Prism, no effect or Arpeggio,
+and the screen says "saving drops mod data": the next save is without it. The
+version from before that save is in the project's history. A start saves the
+workspace right away, so such a workspace is copied to `/projects/user/` in the
+same way.
 
 ## Parts
 
@@ -96,10 +103,10 @@ decode, or is longer than it keeps, as nothing, and its next save replaces it.
 (`"0"` to `"15"`), the stock role's eight controls kept aside for each pattern
 a machine [took over](machines/track-control.md#aux-tracks), as base64 of eight little-endian
 32-bit words. The project itself holds which machine each pattern runs, in its
-engine number. A pattern whose loadable machine is off or refused stays that
+engine number. A pattern whose loadable machine is off, refused or not installed stays that
 machine's: its values and the kept controls stay, the stock role is silent and
 its page changes nothing, until the machine runs again or `cv` is chosen for it.
-After a load, a pattern whose machine the firmware has no number for is the
+After a load in firmware without the loader, a pattern whose machine it lacks is the
 stock role again and gets those controls back; that pattern's machine and values
 are then lost with the next save. Early test builds of aux tracks wrote one entry per
 track instead (`"machine"` and `"controls"`); the reader skips it, so such a
@@ -289,14 +296,14 @@ also looks at the companion beside the project itself: after stock has saved ove
 a song in "backups", whose history is in `backups/backups/song.xy/`.
 
 - **`open-xy.machines`**: the numbers of engines and effects by machine ID, for one
-  firmware `profile`. A section for another profile is ignored. A machine this
-  firmware doesn't have, and a number two machines claim, become Prism or no
-  effect.
+  firmware `profile`. A section for another profile is ignored. A machine that
+  isn't here is kept as [any other mod](#files) is. A number two machines claim
+  becomes Prism or no effect.
 - **`open-xy.player-types`**: the same for the note players' type numbers from 6 to
-  31, in `players`. What isn't here becomes Arpeggio. A companion from before this
-  section says it only for tracks whose player has an entry in `open-xy.players`:
-  the type in that track's current pattern meant that player, unless another track
-  says something else.
+  31, in `players`. A type two players claim becomes Arpeggio. A companion from
+  before this section says it only for tracks whose player has an entry in
+  `open-xy.players`: the type in that track's current pattern meant that player,
+  unless another track says something else.
 - **`open-xy.parts`**: `open-xy.players` is in a file of its own,
   `song@players.oxy`, because it didn't fit. `players` has that file's `bytes` and
   `crc32`, or is `"unwritten"` when the save had no room for it. The file is a

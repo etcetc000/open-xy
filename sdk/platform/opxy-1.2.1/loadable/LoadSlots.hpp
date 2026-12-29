@@ -107,10 +107,10 @@ struct Slot {
     /// The record stock's registry gets for it: name, number, page, factory and flag (prepareSlot).
     Record record; // built from the file and state.json's numbers
     /// @var Slot::id
-    /// The mod's ID, padded with NULs.
+    /// The mod's ID, padded with NULs. Only one that a project names can be longer than a file's.
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
-    char id[contract::kIdBytes], name[16];
+    char id[opxy::platform::kModIdBytes + 1], name[16];
     /// Its version as its manifest states it, empty until the file has been read.
     char version[24];
     /// @var Slot::number
@@ -179,6 +179,12 @@ struct Slot {
     /// GUI: it has run since the open project was loaded, and stopped (stopGui): what it kept for the
     /// project is its own.
     bool ran;
+    /// @var Slot::savedName
+    /// GUI: the name that goes with the data the last project had of it, or empty. A save uses it where the project
+    /// that is open has none, as after pasting a track from another.
+    /// @var Slot::savedVersion
+    /// GUI: the version, or empty.
+    char savedName[opxy::platform::kNameBytes + 1], savedVersion[opxy::platform::kNameBytes + 1];
     /// GUI: a pattern named it, or a track held it, at the last scan (followUse).
     bool used; // GUI: something used it since the last scan that found nothing
     /// @var Slot::usedAt
@@ -281,7 +287,8 @@ struct Slot {
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;
-/// How many slots there are, at most kSlots; 0 until the plan is read.
+/// How many slots there are, at most kSlots; 0 until the plan is read. On the GUI role a project adds one for a machine
+/// that isn't here (LoadMissing.hpp).
 u32 slot_count;
 /// How many the slot block has room for.
 u32 slot_room;

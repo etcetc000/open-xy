@@ -160,7 +160,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool active, bool a
 void writeStatus(bool (*stop)())
 {
     status_due = false;
-    const u32 room = 4096 + 256 * (slot_count + left_count) + 28 * installed_count;
+    const u32 room = 4096 + 300 * (slot_count + left_count) + 28 * installed_count;
     char* const json = static_cast<char*>(heapTake(room));
     if (!json) {
         return;

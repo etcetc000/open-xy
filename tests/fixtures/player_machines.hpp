@@ -1,7 +1,7 @@
 // The players a fixture's firmware holds, by machine ID and type, as PlayerMachines.cpp answers the
 // project companion: PLAYERS="id:type,id:type..." in the environment; none without it (a build without
-// players, whose sdk_player_machine is kit_absent). LOADER=1: a loader answers for the mods it lacks
-// (loadable/LoadMissing.hpp), with 0x10020 for the first, 0x10021 for the next...; without it, kit_absent.
+// players, whose sdk_player_machine is kit_absent). LOADER=32: a loader answers for the mods it lacks
+// (loadable/LoadMissing.hpp), the first in slot 32, the next in 33...; without it, kit_absent.
 #pragma once
 #include <cstdlib>
 #include <cstring>
@@ -30,11 +30,18 @@ const char* sdk_player_machine(opxy::u32* index, opxy::u32* type) {
     return ids[(*index)++];
 }
 
-extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id) __asm__("sdk_loader_number");
-opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id) {
-    static struct { opxy::u32 pool; char id[64]; } missing[32];
+inline opxy::u32 first_missing() {
+    const char* const slot = std::getenv("LOADER");
+    return slot ? 0x10000 + static_cast<opxy::u32>(std::atoi(slot)) : 0;
+}
+// What a fixture does with a mod that got a number, as the loader lists it for the next save.
+inline void (*mod_missing)(opxy::u32 pool, const char* id, opxy::u32 number);
+// The mods that got one, with the name and version of the last project that had them.
+inline struct { opxy::u32 pool; char id[64], name[65], version[65]; } missing[32];
+extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, const char* version) __asm__("sdk_loader_number");
+opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, const char* version) {
     static opxy::u32 count;
-    if (!std::getenv("LOADER")) return 0;
+    if (!first_missing()) return 0;
     opxy::u32 k = 0;
     while (k < count && (missing[k].pool != pool || std::strcmp(missing[k].id, id))) ++k;
     if (k == 32 || std::strlen(id) > 63) std::abort();
@@ -42,11 +49,14 @@ opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id) {
         ++count;
         missing[k].pool = pool;
         std::strcpy(missing[k].id, id);
+        if (mod_missing) mod_missing(pool, missing[k].id, first_missing() + k);
     }
-    return 0x10020 + k;
+    std::strcpy(missing[k].name, name ? name : "");
+    std::strcpy(missing[k].version, version ? version : "");
+    return first_missing() + k;
 }
 // What a number no companion lists means: engine 200 is oldsynth's in state.json.
 extern "C" opxy::u32 sdkLoaderUnlisted(opxy::u32 pool, opxy::u32 number) __asm__("sdk_loader_unlisted");
 opxy::u32 sdkLoaderUnlisted(opxy::u32 pool, opxy::u32 number) {
-    return pool == 0 && number == 200 ? sdkLoaderNumber(pool, "oldsynth") : 0;
+    return pool == 0 && number == 200 ? sdkLoaderNumber(pool, "oldsynth", nullptr, nullptr) : 0;
 }

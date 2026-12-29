@@ -2438,8 +2438,10 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual([(p['address'], p['before'], p['service']) for p in hook],
                          [('0x8d5b79f0', '980d00e80000', 'drums')])
         asm = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
-        self.assertIn('    IF CC JUMP .Lclassify;\n    DRUM_ALIAS_R0\n.Lclassify:\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
-                      '    JUMP.L stock_drum_classify_tail;', asm)
+        # The project reader's own question (extensions_drum_classify_file) starts at stock's instructions.
+        self.assertRegex(asm, r'    IF CC JUMP \.Lclassify;\n    DRUM_ALIAS_R0\n(?:/\*(?:.|\n)*?\*/\n)?(?:\..*\n)*'
+                         r'extensions_drum_classify_file:\n\.Lclassify:\n    CC = R0 < 3 \(IU\);\n    LINK 0;\n'
+                         r'    JUMP\.L stock_drum_classify_tail;')
 
     def test_enum_turn_hook_matches_stock_frame_and_continuations(self):
         from tooling.formats import sha

@@ -1569,10 +1569,12 @@ store no page number. The reader maps every pattern's number on tracks 0–7 and
 once, so two machines can trade numbers. A number the file does not list,
 a stock machine's, stays. The loader is asked for one that an `.xy` holds without saying whose
 ([numbers](loadable.md#numbers)). One from `0x10000` on is never read as saved, as here it is another
-mod's: it gets the fallback below.
+mod's: it gets the fallback below. A mod that isn't here gets a
+number of its own from the loader; only without the loader, or room for one more, is it the fallback too.
 
 A listed machine this firmware lacks (absent, left out of a kit, or now the
-other kind) gets stock's own fallback written into every pattern: Prism (18)
+other kind) gets a slot of its own from the loader ([numbers](loadable.md#numbers)). Without the loader it gets stock's own
+fallback written into every pattern: Prism (18)
 on an instrument track, which on the CV track is stock's own value, so the
 pattern is CV again, and no effect (0) on a send. No pattern is left with a
 number stock would have to correct, and none can open the machine this
@@ -1592,7 +1594,7 @@ the players service; `kit_absent` without it): each row of the player table with
 its type, the ID from a built-in player's record (its companion row, which the
 machine tables keep out of `sdk_companion_machines`) or from the loader's slot
 (`sdk_loader_player_id`, for a file that is off, refused or missing too). A listed
-player this firmware lacks, and a type two listed players claim, become Arpeggio.
+player without a number, and a type two listed players claim, become Arpeggio.
 A companion from before `open-xy.player-types` takes the types its
 `open-xy.players` names: the current scene is the byte at project `+ 6` and track
 `t`'s current pattern its record's byte `+ 0x98 + scene * 33 + t`. The loader then loads the slots

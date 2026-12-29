@@ -94,10 +94,30 @@ static const char* playerRoom(const Json& j, u32& room, u32& extra)
     }
     return nullptr;
 }
-/// The display name, 1-15 printable ASCII characters, none of them '"' or '\\', into nameOut (16
-/// bytes): false without one.
+/// A text as a display name, 1-15 printable ASCII characters, none of them '"' or '\\'.
+/// @param text The text.
+/// @param n Its bytes.
+/// @param nameOut Set to the name, padded with zeros to 16 bytes.
+/// @return Whether it is one.
+static bool displayName(const char* text, u32 n, char* nameOut)
+{
+    if (n < 1 || n > 15) {
+        return false;
+    }
+    for (u32 i = 0; i < n; ++i) {
+        const char c = text[i];
+        if (c < 32 || c > 126 || c == '\\' || c == '"') {
+            return false;
+        }
+    }
+    for (u32 i = 0; i < 16; ++i) {
+        nameOut[i] = i < n ? text[i] : 0;
+    }
+    return true;
+}
+/// A mod's display name.
 /// @param j The manifest.
-/// @param nameOut Set to the name, padded with zeros.
+/// @param nameOut Set to the name, padded with zeros to 16 bytes.
 /// @return Whether it has a valid one.
 static bool displayName(const Json& j, char* nameOut)
 {
@@ -105,21 +125,8 @@ static bool displayName(const Json& j, char* nameOut)
     if (!name || j.tokens[name].type != String) {
         return false;
     }
-    const u32 start = j.tokens[name].start;
-    const u32 n = j.tokens[name].end - start;
-    if (n < 1 || n > 15) {
-        return false;
-    }
-    for (u32 i = 0; i < n; ++i) {
-        const u32 c = j.text[start + i];
-        if (c < 32 || c > 126 || c == '\\' || c == '"') {
-            return false;
-        }
-    }
-    for (u32 i = 0; i < 16; ++i) {
-        nameOut[i] = i < n ? static_cast<char>(j.text[start + i]) : 0;
-    }
-    return true;
+    const contract::Token& t = j.tokens[name];
+    return displayName(reinterpret_cast<const char*>(j.text) + t.start, t.end - t.start, nameOut);
 }
 /// The mod's version, which a project file states with the mod's data.
 /// @param j The manifest.

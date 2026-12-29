@@ -1598,33 +1598,97 @@ int main() {
 '''
 
 
-NUMBERS_HARNESS = r'''#include <cstdio>
+MISSING_HARNESS = r'''#include <cstdio>
 #include <cstring>
 #include "LoadManifest.hpp"
 #include "ModNumbers.hpp"
-typedef opxy::u32 u32;
+#include "ProjectCompanion.hpp"
+using opxy::u32;
 namespace contract = opxy::platform::contract;
+namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
-struct Slot { char id[contract::kIdBytes]; u32 number, pool; };
-Slot slots[] = {{"first", 0x10000, contract::Engines}, {"karplus", 0x10001, contract::Engines},
-                {"oldkit", 0x10002, contract::Engines}, {"first", 0x10003, contract::Players}};
-const u32 slot_count = 4, saved_count = 2;
-bool audio_role;
+struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect;
+              char savedName[65], savedVersion[65]; };
+Slot slots[10];
+u32 slot_count = 3, slot_room = 10, rows, left_count = 1, left_reason[2] = {19};
+char left_out[2][contract::kIdBytes] = {"late"};
+bool audio_role, status_due;
+struct Placed {};
+void prepareSlot(u32, Placed&, u32&) {}
+void registerPage(u32) {}
+void addCompanion(const Slot&) { ++rows; }
+void addPlayer(u32) {}
+struct { char name[32]; } mod_records[10];
+bool packageInstalled(const char* id, const void*) { return !std::strcmp(id, "here"); }
+const char* const kWhy[32] = {};
+u32 put(u32, const char*) { return 0; }
+u32 put(u32, u32) { return 0; }
+void emit(u32) {}
 contract::Held saved_numbers[2] = {};
+const u32 saved_count = 2;
 const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
 const u32 kTakenNumbers[4][8] = {{1u << 18}};
 #include "section.cpp"
-u32 named(u32 pool, const char* id) { return sdkLoaderNumber(pool, id); }
-u32 unlisted(u32 number) { return sdkLoaderUnlisted(contract::Engines, number); }
+void ask(const char* what, u32 number) { std::printf("%s %#x\n", what, number); }
+u32 named(u32 pool, const char* id, const char* name = nullptr, const char* version = nullptr) {
+    return sdkLoaderNumber(pool, id, name, version);
+}
+void unlisted(const char* what, u32 number) {
+    const u32 here = sdkLoaderUnlisted(contract::Engines, number);
+    std::printf("%s %#x %s\n", what, here, slots[here - 0x10000].id);
+}
 int main() {
+    std::strcpy(slots[0].id, "first"), slots[0].number = 0x10000, slots[0].pool = contract::Engines;
+    slots[1].pool = slots[2].pool = contract::Players;
     std::strcpy(saved_numbers[0].id, "karplus"), saved_numbers[0].pool = contract::Engines, saved_numbers[0].number = 36;
-    std::strcpy(saved_numbers[1].id, "gone"), saved_numbers[1].pool = contract::Engines, saved_numbers[1].number = 37;
-    std::printf("named %#x %#x %#x %#x\n", named(contract::Engines, "first"), named(contract::Players, "first"),
-                named(contract::Effects, "first"), named(contract::Engines, "gone"));
-    std::printf("unlisted %#x %#x %#x %#x %#x %#x\n", unlisted(36), unlisted(45), unlisted(37), unlisted(18), unlisted(77),
-                unlisted(0x10001));
+    std::strcpy(saved_numbers[1].id, "wrong"), saved_numbers[1].pool = contract::Engines, saved_numbers[1].number = 18;  // stock's
+    ask("first", named(contract::Engines, "first"));
+    ask("gone", named(contract::Engines, "gone", "Long Gone"));
+    ask("gone", named(contract::Engines, "gone"));
+    ask("gone as an effect", named(contract::Effects, "gone"));
+    unlisted("state.json", 36);
+    unlisted("fixed", 45);
+    ask("taken", sdkLoaderUnlisted(contract::Engines, 18));
+    ask("not known", sdkLoaderUnlisted(contract::Engines, 77));
+    ask("another session's", sdkLoaderUnlisted(contract::Engines, 0x10000));
+    named(contract::Players, "here");
+    named(contract::Engines, "late");
+    const char* const longest = "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1";
+    ask("long", named(contract::Engines, longest, "A \"long\" name"));
+    ask("long", named(contract::Engines, longest));
+    ask("full", named(contract::Engines, "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2"));
+    for (u32 k = 3; k < 10; ++k)
+        std::printf("%u %s, %s, %s\n", slots[k].off, slots[k].id, slots[k].name, mod_records[k].name);
+    std::printf("left out %u\n", left_count);
+    std::printf("rows %u\n", rows + 3);
+    // What the last project said of one goes with its slot.
+    named(contract::Engines, "gone", "Long Gone, its whole name", "1.2.0");
+    named(contract::Effects, "gone", "Gone FX", "0.1");
+    for (u32 k = 3; k < 5; ++k) std::printf("saved %s, %s\n", slots[k].savedName, slots[k].savedVersion);
+    named(contract::Engines, "gone");
+    std::printf("saved %s, %s\n", slots[3].savedName, slots[3].savedVersion);
     audio_role = true;
-    std::printf("audio %#x\n", named(contract::Engines, "first"));
+    ask("audio", named(contract::Engines, "first"));
+}
+'''
+
+OWNER_HARNESS = r'''#include <cstdio>
+#include "ModPages.hpp"
+using opxy::u32;
+namespace contract { enum { Engines, Effects, Players }; }
+int sdkLoaderOwned(u32 page);
+namespace {
+struct { u32 page; } part{1}, sampler{};
+struct { u32 pool; bool running, registered; decltype(part)* made; } slots[] = {
+    {contract::Engines, true, true, &part}, {contract::Engines, true, true, &sampler},
+    {contract::Effects, false, true, nullptr}, {contract::Engines, false, false, nullptr},
+    {contract::Players, false, true, nullptr}, {contract::Engines, false, false, nullptr}};
+const u32 slot_count = 6;
+const void* pageObject(u32 k) { return k == 5 ? nullptr : &slots[k]; }
+}
+#include "section.cpp"
+int main() {
+    for (u32 k = 0; k < 7; ++k) std::printf("%d ", sdkLoaderOwned(opxy::platform::kFirstModPage + k));
 }
 '''
 
@@ -1714,11 +1778,26 @@ class RuntimeMachines(unittest.TestCase):
         # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
         self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
 
-    def test_the_project_reader_gets_this_starts_numbers(self):
-        run = self.program('slot lookup, missing', NUMBERS_HARNESS)
-        # By ID and kind; a small number by what state.json has, then by the fixed ones. The base's own (18), one that
-        # nobody had (77), one whose machine has no slot (37) and an earlier start's (0x10001) mean nothing.
-        self.assertEqual(run().splitlines(), ['named 0x10000 0x10003 0 0', 'unlisted 0x10001 0x10002 0 0 0 0', 'audio 0'])
+    def test_a_machine_that_is_not_here_gets_a_slot_until_the_restart(self):
+        run = self.program('slot lookup, missing', MISSING_HARNESS)
+        self.assertEqual(run().splitlines(), [
+            # Three slots of the start, then one for each ID and kind that is asked for, the same one every time.
+            'first 0x10000', 'gone 0x10003', 'gone 0x10003', 'gone as an effect 0x10004',
+            # A number nobody lists: one from state.json or of old; the firmware's and stock's own; nobody's.
+            'state.json 0x10005 karplus', 'fixed 0x10006 oldkit', 'taken 0', 'not known 0', "another session's 0",
+            'long 0x10009', 'long 0x10009', 'full 0',
+            # Off is why when its file is here; the start's own reason when it left it out. The project's name is shown when
+            # a display takes it. A preset's record holds an ID whole or not at all.
+            '1 gone, Long Gone, gone', '1 gone, gone, gone', '1 karplus, karplus, karplus', '1 oldkit, oldkit, oldkit',
+            '22 here, here, here', '19 late, late, late', f'1 a-long.mod_id-{"x" * 48}1, a-long.mod_id-x, ',
+            'left out 0', 'rows 10',
+            # The name and version of the last project that had it, by kind; nothing when it said nothing.
+            'saved Long Gone, its whole name, 1.2.0', 'saved Gone FX, 0.1', 'saved , ', 'audio 0'])
+
+    def test_the_page_of_a_machine_that_is_not_here_is_painted_under_stocks_popups(self):
+        # A part's page, a sampler's part on stock's page, one that is only off, one that isn't here; not a player's, a
+        # page without its object, or nobody's.
+        self.assertEqual(self.program('page owner', OWNER_HARNESS)(), '1 0 1 1 0 0 0 ')
 
     def test_a_track_waits_for_its_player(self):
         lines = self.program('waiting player', PLAYER_HARNESS)().splitlines()

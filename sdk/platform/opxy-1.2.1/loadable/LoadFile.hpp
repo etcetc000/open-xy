@@ -3,9 +3,17 @@
 /// processor's budget.
 #pragma once
 
+#include "../audio/AudioOwner.hpp"
+#include "../drum/DrumKitControls.hpp"
 #include "../drum/DrumMachines.hpp"
+#include "../drum/DrumModelEdit.hpp"
+#include "../drum/DrumSend.hpp"
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/Registration.hpp"
+#include "../sample/SampleMachines.hpp"
+#include "../synth/Lfo.hpp"
+#include "../synth/TrackStage.hpp"
+#include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
@@ -14,6 +22,7 @@
 #include "LoadOnChip.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
+#include "LoadRooms.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
 #include "LoadedVoices.hpp"

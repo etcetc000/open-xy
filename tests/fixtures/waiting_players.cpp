@@ -12,7 +12,8 @@
 // waiting_players <build> <steps...>, run in one session (one boot):
 //   build: `builtin` (every player linked in), or, compiled with FIXTURE_LOADER, `loader:<reason>:<first slot>`,
 //   each player a slot of a loader base from <first slot> on (the slots before it of no player), its type the slot's
-//   number:   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
+//   number: absent (it has no slot: the project's loading gives it one, LoadMissing.hpp),
+//   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
 //   missing (its file is not there), refused (refused after its manifest stated its room), crash (24, skipped
 //   after a crash), nomemory (its file states its room and the heap gives no block that large).
 //   steps: `edit` puts each player on its track 3.. with bytes of its room (seed = track) and makes track 0 keep
@@ -257,14 +258,15 @@ namespace {
 using opxy::platform::MachineRecord;
 const u32 kSlots = 16;
 struct Slot {
-    char id[contract::kIdBytes], name[contract::kIdBytes];
+    char id[opxy::platform::kModIdBytes + 1], name[16];
     u32 number, page, pool, off, reason, playerRoom, playerExtra;
     bool running, placed, playerKnown, effect;
+    char savedName[65], savedVersion[65];
     const MachineRecord* made;
     const opxy::platform::Player* player;  // the placed file's own
 };
 Slot slots[kSlots];
-u32 slot_count;
+u32 slot_count, slot_room = kSlots;
 u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
 u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
 u32 player_rooms_apart;
@@ -324,8 +326,21 @@ void addPlayer(u32 k) {
     waitForPlayer(k, &ready);
     player_rows[sdk_player_count++] = {kPlayerRows[k]};
 }
-// What the project reader's questions take from the loader's other files.
+// What a slot added while a project loads takes from the loader's other files.
+struct Placed {};
+void prepareSlot(u32 k, Placed&, u32&) { slots[k].page = 200 + k; }
+void registerPage(u32) {}
+void addCompanion(const Slot&) {}
+struct { char name[32]; } mod_records[kSlots];
+bool packageInstalled(const char*, const void*) { return false; }
+const char* const kWhy[32] = {};
+u32 put(u32, const char*) { return 0; }
+u32 put(u32, u32) { return 0; }
+void emit(u32) {}
 const bool audio_role = false;
+bool status_due;
+u32 left_count, left_reason[1];
+char left_out[1][contract::kIdBytes];
 const u32 saved_count = 0;
 const contract::Held saved_numbers[1] = {};
 const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
@@ -343,10 +358,11 @@ void start_loader(const char* reason, u32 first) {
     }
     waiting_players = waiting_rows;
     slot_count = first;
+    if (!std::strcmp(reason, "absent")) return;
     for (u32 i = 0; i < spec_count; ++i) {
         Slot& s = slots[first + i];
-        std::memcpy(s.id, specs[i].id, sizeof s.id);
-        std::memcpy(s.name, specs[i].id, sizeof s.name);
+        std::strcpy(s.id, specs[i].id);
+        std::strcpy(s.name, specs[i].id);
         s.number = specs[i].type;
         s.pool = contract::Players;
         s.page = 200 + i;
@@ -376,7 +392,7 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char*, u32, u32) 
 u32 sdk_loader_player_extra(const Player*, u32, const u8**, u8**) { return 0; }
 u8* sdk_loader_player_spill(const char*, u32, u8*, u32) { return nullptr; }
 const char* sdk_loader_player_id(u32) { return nullptr; }
-u32 sdkLoaderNumber(u32, const char*) { return 0; }
+u32 sdkLoaderNumber(u32, const char*, const char*, const char*) { return 0; }
 u32 sdkLoaderUnlisted(u32, u32) { return 0; }
 #endif
 

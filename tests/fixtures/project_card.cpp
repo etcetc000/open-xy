@@ -32,9 +32,13 @@ using opxy::platform::Address;
 
 namespace {
 const char* number(unsigned n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
-const opxy::platform::CompanionMachine rows[] = {
-    {"karplus", number(41), number(90), false}, {"strings", number(42), number(91), false},
-    {"wordy", number(43), number(92), false}, {nullptr, nullptr, nullptr, false}};
+opxy::platform::CompanionMachine rows[8] = {
+    {"karplus", number(41), number(90), false}, {"strings", number(42), number(91), false}, {"wordy", number(43), number(92), false}};
+void add_row(u32 pool, const char* id, u32 at) {  // a mod the loader keeps
+    static u32 count = 3;
+    if (count == 7) std::abort();
+    rows[count++] = {id, number(at), number(93), pool == 1};
+}
 
 // Built in.
 opxy::platform::NamedRecord built_in(u32 row, const char* name, const char* version) {
@@ -57,6 +61,7 @@ alignas(8) unsigned char project[0x54076c];
 std::string text;
 u32& patterns() { return *reinterpret_cast<u32*>(project + 0xd7c + 0x53f40); }
 u32& engine() { return *reinterpret_cast<u32*>(project + 0xd7c + 0x18); }
+u32* send() { return reinterpret_cast<u32*>(project + 0xd7c + 14 * 0x53f44); }  // its first send's pattern, which the file doesn't have
 std::string project_bytes(void*) { return std::string(reinterpret_cast<const char*>(&engine()), 4) + text; }
 u32 read_project(void*, std::FILE* file) {
     u32 length = 0;
@@ -68,7 +73,12 @@ u32 read_project(void*, std::FILE* file) {
 }
 const char* loaded;  // the version of karplus
 bool stopped;        // it has run with this project
-u32 running(const char* id, const char** name, const char** version) {
+u32 running(u32 number, const char* id, const char** name, const char** version) {
+    if (first_missing() && number >= first_missing()) {
+        *name = missing[number - first_missing()].name;
+        *version = missing[number - first_missing()].version;
+        return 3;
+    }
     *name = "Karplus";
     *version = loaded;
     return !loaded || std::strcmp(id, "karplus") ? 0 : stopped ? 2 : 1;
@@ -224,6 +234,7 @@ int main(int argc, char** argv) {
     project_stock::read = read_project;
     project_loader_mod = running;
     project_extension_mods = extension_mods;
+    mod_missing = add_row;
     patterns() = 1;
     engine() = 41;
     for (int i = 2; i < argc; ++i) {
@@ -257,6 +268,9 @@ int main(int argc, char** argv) {
             held = first;
         } else if (step == "engine") {
             engine() = static_cast<u32>(std::atoi(first));
+        } else if (step == "effect") {
+            send()[0x18 / 4] = static_cast<u32>(std::atoi(first));
+            send()[0x53f40 / 4] = 1;
         } else if (step == "full") {
             more = static_cast<u32>(std::atoi(first));
         } else if (step == "heap") {

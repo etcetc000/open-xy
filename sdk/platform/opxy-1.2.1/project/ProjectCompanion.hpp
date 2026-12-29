@@ -34,11 +34,17 @@ extern "C" opxy::u32 sdk_companion_outcome __asm__("sdk_companion_outcome");
 // The machine loader's answers (loadable/LoadMissing.hpp), on the GUI role's worker; kit_absent,
 // which answers 0, in a build without it. `pool` is 0 for an engine, 1 for an effect and 2 for a
 // player.
-/// This session's number for a mod from a file.
+/// This session's number for a mod from a file. One that isn't here (it is off, was removed or was
+/// never installed) gets one, the same until the restart: it is silent, and keeps what the project
+/// has for it.
 /// @param pool What the number is.
 /// @param id The mod's ID, ended by a NUL.
-/// @return The number, or 0 when it has no slot.
-extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id) __asm__("sdk_loader_number");
+/// @param name What the project calls it, or null. The loader keeps it, for a project that gets the
+/// mod's data without it (sdkLoaderMod).
+/// @param version The version the project has for it, or null. It is kept too.
+/// @return The number, or 0 when there is no room for another.
+extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name,
+                                     const char* version) __asm__("sdk_loader_number");
 /// This session's number for one below 256 that an old project holds without saying whose. It is
 /// the mod's that state.json has it for.
 /// @param pool What the number is.

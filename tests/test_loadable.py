@@ -1020,6 +1020,7 @@ class Glue(unittest.TestCase):
         # A mod that ran with the open project is known to have, before a save can miss it running.
         stops = body('void stopGui(u32 k) {')
         self.assertLess(stops.index('s.ran = true;'), stops.index('stopMachine(s);'))
+        self.assertIn('copyName(s.savedVersion, s.version);', stops)  # its data may still be copied into another project
         self.assertIn('slots[k].ran = false;', body('void sdkLoaderProject(void* project) {'))
         show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
@@ -2359,6 +2360,28 @@ class RuntimeStartTests(unittest.TestCase):
         self.assertNotIn('settleStartup', body('void sdkLoaderFrame() {'))
         self.assertRegex(body('void sdkLoaderFrame() {'), r'followAudio\(\);[^;]*if \(!startup_agreed && answered && frames >= 2\) \{'
                          r'\s*startup_agreed_at = sdk_voice_ticks\(\);\s*startup_agreed = true;')
+
+    def test_a_start_leaves_the_gui_processor_room_for_what_a_project_misses(self):
+        text = loadable_source.unit()
+        function = lambda head: head + text.split('\n' + head)[1].split('\n}\n')[0] + '\n}\n'
+        platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'loadable_contract.inc').write_text('\n'.join((
+                function('bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {'),
+                function('bool readContract() {'), loadable_source.piece('slot lookup'), loadable_source.piece('missing'))), encoding='utf-8')
+            program = root / ('contract.exe' if os.name == 'nt' else 'contract')
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{root}', f'-I{xymod.ROOT / "sdk/include"}',
+                                    *(f'-I{p}' for p in platform.iterdir() if p.is_dir()), '-o', str(program),
+                                    str(xymod.ROOT / 'tests/fixtures/loadable_contract.cpp')], capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            state = json.dumps({'schema': 'open-xy.state', 'schema_version': 1, 'numbers': {'oldsynth': {'engine': 200, 'page': 90}}})
+            def start(enabled, *audio):
+                settings = json.dumps({'schema': 'open-xy.settings', 'schema_version': 1, 'modules': {name: {'enabled': True} for name in enabled}})
+                return subprocess.run([str(program), settings, state, *audio], capture_output=True, text=True, timeout=10).stdout.strip()
+            self.assertEqual(start([]), '1 slots=0 room=256 gone=0x10000 old=0x10001 oldsynth')
+            self.assertEqual(start(['on']), '1 slots=1 room=256 gone=0x10001 old=0x10002 oldsynth')
+            self.assertEqual(start(['on'], 'audio'), '1 slots=1 room=1 gone=0 old=0')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
         text = loadable_source.unit()

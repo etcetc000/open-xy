@@ -46,23 +46,6 @@ u32 standIn(ModKind kind)
     static constexpr u32 kArpeggio = 2;
     return kind == ModKind::Engine ? kPrism : kind == ModKind::Player ? kArpeggio : 0;
 }
-/// Copy a name or version.
-/// @param to Receives it. One too long is cut between two characters.
-/// @param text It, or null.
-void copyName(char (&to)[kNameBytes + 1], const char* text)
-{
-    u32 length = text ? lengthOf(text) : 0;
-    if (length > kNameBytes) {
-        length = kNameBytes;
-        while ((static_cast<unsigned char>(text[length]) & 0xc0) == 0x80) {
-            --length;
-        }
-    }
-    for (u32 i = 0; i < length; ++i) {
-        to[i] = text[i];
-    }
-    to[length] = 0;
-}
 /// Go over the numbers of mods in a project's patterns.
 /// @param project Stock's project buffer.
 /// @param use Called with what each stands for and the number, which it may change.
@@ -214,7 +197,7 @@ void ProjectMods::useNumbers(void* project, const char* (*idOf)(ModKind kind, u3
 
 void ProjectMods::wrote(const char* id, bool itself)
 {
-    if (!find(id)) {
+    if (!find(ModKind::None, id)) {
         use(ModKind::None, 0, id);
     }
     for (ProjectMod& mod : *this) {
@@ -226,8 +209,8 @@ void ProjectMods::wrote(const char* id, bool itself)
 
 void ProjectMods::call(ProjectMod& mod, const char* name, const char* version)
 {
-    copyName(mod.name, name);
-    copyName(mod.version, version);
+    platform::copyName(mod.name, name);
+    platform::copyName(mod.version, version);
 }
 
 bool ProjectMods::writeTo(PartWriter& part) const
@@ -326,21 +309,29 @@ bool ProjectMods::translate(ModKind kind, u32& number, const NumbersHere& number
         return known != 0;
     }
     if (certain && !mod->here) {
-        mod->here = numbers.of(kind, mod->id);
+        mod->here = numbers.of(kind, mod->id, mod->name, mod->version);
     }
     const bool here = certain && mod->here;
     number = here ? mod->here : standIn(kind);
     return here;
 }
 
-const ProjectMod* ProjectMods::find(const char* id) const
+const ProjectMod* ProjectMods::find(ModKind kind, const char* id) const
 {
+    const ProjectMod* other = nullptr;
     for (u32 i = 0; i < count_; ++i) {
-        if (same(id, mods_[i].id)) {
-            return &mods_[i];
+        const ProjectMod& mod = mods_[i];
+        if (!same(id, mod.id)) {
+            continue;
+        }
+        if (mod.kind == kind) {
+            return &mod;
+        }
+        if (kind == ModKind::None || mod.kind == ModKind::None) {
+            other = &mod;
         }
     }
-    return nullptr;
+    return other;
 }
 
 bool ProjectMods::readMod(project_json::Parser& p, bool& good)

@@ -145,12 +145,14 @@ void* sdkLoaderDirOpen(const char* path) __asm__("sdk_loader_dir_open");
 /// @param folder The listing.
 /// @return A directory entry as stock's, its name at byte 11; null past the last.
 const unsigned char* sdkLoaderDirNext(void* folder) __asm__("sdk_loader_dir_next");
-/// Tells a save what a mod calls itself that runs, or has run with the open project.
+/// Tells a save the name and version of a mod.
+/// @param number The mod's number, or 0 to find it by its ID alone.
 /// @param id The mod's ID.
 /// @param name Set to its name.
 /// @param version Set to its version, or null.
-/// @return 1 when it is running, 2 when it has stopped since the project was loaded, else 0.
-u32 sdkLoaderMod(const char* id, const char** name, const char** version) __asm__("sdk_loader_mod");
+/// @return 1 when it is running, 2 when it has stopped since the project was loaded: both are its own. 3 when they are
+/// those that the last project with it had. Else 0.
+u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version) __asm__("sdk_loader_mod");
 /// Closes a listing.
 /// @param folder The listing.
 /// @return 0.

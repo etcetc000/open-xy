@@ -128,7 +128,8 @@ folder that holds machine files (`candidate/content/open-xy/`).
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbers)).
 The base provides stock callbacks and a voice pool pointer for each of 256 slots
-(`xymod.SLOTS`), as many as can be enabled. Each processor allocates one block for its slot data and SDK
+(`xymod.SLOTS`), as many as can be enabled. The audio processor stores the
+slots of the start's plan, the GUI processor all 256, for [machines that aren't here](#numbers). Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
 interrupt search these tables without a lock, so a row never moves: one that goes has its number
@@ -149,6 +150,13 @@ number means the same on both.
   stock every number from `0x10000` is valid.
 - **The SDK's tables.** What the audio path asks of a number is an array index with a bound check, also for kits
   (`sdk_mod_marks`) and players (`slotNumbered`).
+- **A machine a project names that has no slot** is one that is off, was removed or was never installed here. It gets the
+  next slot on the GUI processor when the project opens, until the restart, and the same ID gets the same one
+  ([`LoadMissing.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadMissing.hpp)). Its number is past the audio processor's slots, so silent
+  there. Its page shows its name in the project, its ID, why it isn't here and its values. A save lists it again with
+  the name and version the project had, and with its controls, its player's state and its step locks. The slot keeps that
+  name and version too, for a track that is pasted into another project or comes back with an undo. With no slot left
+  the track gets Prism, no effect or Arpeggio, and the screen says that saving drops mod data.
 - **A small number no machine of the base has**, in an `.xy` whose [companion](projects.md#companions) doesn't list it,
   means what `state.json` or the [fixed numbers](rules.md#identity) say.
 
@@ -227,9 +235,10 @@ the selection and use **Build & copy to XY** in the [builder](builder.md#expert-
 `open-xy/settings.json`. To start once with every machine off, copy
 [`next-start.json`](loadable-standard.md#device-files) to `open-xy/`.
 
-**A machine turned off** has no slot and its file is not read. A project using it opens that track as stock opens one
-whose machine it doesn't know: Prism, no effect, or Arpeggio. So does one whose file was removed. Its factory presets stay
-hidden.
+**A machine turned off** has no slot at the start and its file is not read. When a project names it, it gets one
+([numbers](#numbers)): the project opens that track with the machine, whose page says `<id>: turned off`, and saving keeps
+it. So does one whose file was removed or never here, and its page says `<id>: not installed`. The GUI's status file then lists
+it as `off`. Its factory presets stay hidden.
 
 ## Loading
 
