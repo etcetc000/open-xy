@@ -610,7 +610,7 @@ const char kOtherPlayersLost[] = "players overwritten";
 /// The companion didn't all reach the card: the project would open without what is in it. It is all still there to save.
 const char kDiskFull[] = "disk full, save again";
 /// Likewise a copied project's.
-const char kDiskFullCopy[] = "disk full, copy failed";
+const char kDiskFullCopy[] = "no room, copy failed";
 /// No longer than stock's longest popup text (tests/test_projects.py).
 const char* volatile notice;
 /// Delay before displaying the project status.

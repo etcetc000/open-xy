@@ -989,7 +989,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         # Each notice no longer than the longest text stock's popup shows (21 characters).
         source = (ROOT / 'sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp').read_text(encoding='utf-8')
         texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost|DiskFull|DiskFullCopy)\[\] = "([^"]*)";', source)
-        self.assertEqual(texts, ['players not saved', 'players overwritten', 'disk full, save again', 'disk full, not copied'])
+        self.assertEqual(texts, ['players not saved', 'players overwritten', 'disk full, save again', 'no room, copy failed'])
         for text in texts:
             self.assertLessEqual(len(text), 21, text)
 
@@ -1174,7 +1174,7 @@ class FirmwareWriter(unittest.TestCase):
             # On a full card the copy says so, and a rename keeps the companion there is.
             size = (folder / 'later.oxy').stat().st_size
             for room in (0, 9, size - 1):
-                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\ndisk full, copy failed')
+                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\nno room, copy failed')
             self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=size), '-1')
             before = (folder / 'later.oxy').read_bytes()
             run('later', 'rename', TO=name('cramped'), ROOM=9)
@@ -1766,12 +1766,13 @@ class PlayerTypes(unittest.TestCase):
             self.assertEqual(run.returncode, 0)
             raw = (folder / 'song.oxy').read_bytes()
             # The reference writer's bytes, from the same layout: sorted by ID, in canonical form.
-            self.assertEqual(raw, companion(project.read_bytes(), player_layout(players), kept={'morph': b'stat\xff'}))
+            self.assertEqual(raw, companion(project.read_bytes(), player_layout(players), kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
             self.assertLess(raw.index(b'"open-xy.player-types"'), len(raw))
             # Without players, no section: the companion before it.
             run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env({}))
-            self.assertEqual((folder / 'song.oxy').read_bytes(), companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}))
-            self.assertNotIn(b'player-types', (folder / 'song.oxy').read_bytes())
+            raw = (folder / 'song.oxy').read_bytes()
+            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
+            self.assertNotIn(b'player-types', raw)
 
     def test_a_control_reads_the_open_projects_name(self):
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
