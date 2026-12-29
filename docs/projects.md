@@ -168,8 +168,9 @@ they mean.
 
 The firmware lists no track whose player answered nothing or more than its room
 (1024 bytes, or what the player declares). When it loads a project, each valid
-entry waits for that track's first player build after the project becomes
-active, and reaches it only if that player has the entry's ID. An entry with
+entry becomes the track's copy of that player, as those in `kept` do, once the project
+becomes active. The player has it from its next build on that track, also when the
+project opens on a scene whose pattern has another player there. An entry with
 another track key, an invalid ID, no bytes, more bytes than that player's room
 or invalid base64 is skipped whole, never cut short; the other entries still
 apply. Without the part, every player gets a zeroed state.

@@ -15,6 +15,8 @@
 - A project keeps every mod it uses that isn't on this OP–XY: one that was never installed, was removed or is turned off.
   Its track is silent, its page shows its name and why, and saving keeps its settings, step locks and what its player
   stored. Before, a mod this OP–XY had no number for became Prism, no effect or Arpeggio, and saving made that final.
+- What a player stored is still there when a project was saved on one scene and opens on another. Before, it was lost if
+  the track has another player on that scene.
 - When a project has something that this version can't use, the screen says that saving drops it. If it is the
   project that was open when the OP-XY was turned off, a whole copy first goes to the user folder.
 - An edit of a step's locks while the project is being saved no longer loses the locks of the whole project.

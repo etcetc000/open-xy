@@ -20,7 +20,8 @@
 //   a copy of every player and track 3 one of the last player (seed 100 + i); `open <song>` loads the project
 //   as stock does (deserialize, check, publication); `open-lazy <song>` the same with no player built before the
 //   publication, and `update` builds each track's player then; `refuse <song>` opens one that can't be opened; `pick <track> <i>` chooses player i on the track
-//   in the player menu; `change <track> <seed>` edits the track's player (its bytes made anew); `save <song>` (with
+//   in the player menu; `menu <track> <i>` the same with the menu's defaults (1..8) for its words, then prints
+//   "menu<track>:<id>:<its words>"; `knobs <track> <n>` turns all eight to n; `change <track> <seed>` edits the track's player (its bytes made anew); `save <song>` (with
 //   FIXTURE_BETWEEN=update or pick:<track>:<i>, that happens once between stock's copy of the project and the write of its players); `print` prints "<track>:<id>:<count>:<sum>" for each track's player's
 //   bytes and "kept<track>:<id>:<count>:<sum>" for each kept copy, as its own save would give them (a
 //   stand-in's: what it holds); `edit-all` as `edit`, every track 1..7 also keeping a copy of every player not its
@@ -28,8 +29,11 @@
 //   `seqpick <track> <i>` (or FIXTURE_BETWEEN=seqpick:<track>:<i>) is the sequencer's pattern change to player i,
 //   during which the loader's heap double ends the run (exit 3) if a block is taken or given; `heap` prints
 //   "heap:<n>", the loader's blocks held; `leave <i>` (a loader base) gives player i's room back as the worker does
-//   once its file has left (freeRoom), `place <i>` takes it again (placeRoom); `arm` lets FIXTURE_TAKING or
-//   FIXTURE_GIVING preempt the worker from there on (during).
+//   once its file has left (freeRoom), `place <i>` takes it again (placeRoom), the heap having room by now; `arm` lets FIXTURE_TAKING or
+//   FIXTURE_GIVING preempt the worker from there on (during); `on-scene-1` after an edit: the tracks
+//   are on their second pattern, and the first of 3.. names the next player; `scene <n>` is the sequencer's change to
+//   every track's pattern n; `open` starts on 0, as a save does not keep where the tracks were.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -112,12 +116,17 @@ void stock_remove(u32 track) {
 }
 // Stock's track update: the current pattern's player built when the track has none (the factory hook enters
 // PlayerLifecycle.cpp).
+u32 scene;  // the pattern every track is on; a save does not keep it
 void stock_update(u32 track) {
     if (track_object[track] || track >= 8 || !pattern_count(track)) return;
-    const u32 type = pattern_type(track, 0);
+    const u32 type = pattern_type(track, scene);
     if (type >= 5 || type == 1) sdk_life_build(track, type, 0);
 }
 u32 active_project() { return static_cast<u32>(reinterpret_cast<Address>(project)); }
+// Each track's parameter words.
+opxy::i32 track_words[16][8];
+const opxy::i32* stock_parameters(u32 track) { return track_words[track]; }
+void stock_set_parameter(u32 track, u32 k, opxy::i32 value) { track_words[track][k] = value; }
 void maestro_reset(void*) {}
 void maestro_all_off(void*) {}
 }
@@ -127,6 +136,8 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d57ed9a: return reinterpret_cast<Address>(&stock_remove);
     case 0x8d57f004: return reinterpret_cast<Address>(&stock_update);
     case 0x8d584210: return reinterpret_cast<Address>(&active_project);
+    case 0x8d5863d8: return reinterpret_cast<Address>(&stock_parameters);
+    case 0x8d586474: return reinterpret_cast<Address>(&stock_set_parameter);
     case 0x8d57d9a2: return reinterpret_cast<Address>(&maestro_reset);
     case 0x8d57d414: return reinterpret_cast<Address>(&maestro_all_off);
     }
@@ -194,10 +205,14 @@ const PlayerEntry kOwnRows[8] = {{own_row<0>}, {own_row<1>}, {own_row<2>}, {own_
                                  {own_row<4>}, {own_row<5>}, {own_row<6>}, {own_row<7>}};
 u32 (*const kOwnTypes[8])(void*) = {own_type<0>, own_type<1>, own_type<2>, own_type<3>,
                                      own_type<4>, own_type<5>, own_type<6>, own_type<7>};
+// Its adapter's reset keeps a copy (player_object.cpp.in).
+void own_reset(void* object) {
+    opxy::platform::player_keep_state(object, (*static_cast<u32 (*const* const*)(void*)>(object))[2](object));
+}
 void make_players() {
     for (u32 i = 0; i < spec_count; ++i) {
         own_tables[i][2] = reinterpret_cast<const void*>(kOwnTypes[i]);
-        own_tables[i][7] = reinterpret_cast<const void*>(&maestro_reset);
+        own_tables[i][7] = reinterpret_cast<const void*>(&own_reset);
         own_tables[i][10] = reinterpret_cast<const void*>(&maestro_all_off);
         // A big room built in brings its buffers (player_object.cpp.in); the build lists it (OPXY_PLAYER_PROJECT_SIZES).
         own_rooms[i] = specs[i].room > opxy::player::project_state_bytes
@@ -451,6 +466,7 @@ bool open(const char* path, bool lazy) {
 #ifdef FIXTURE_LOADER
     missing_loaded = missing_asks;  // LoadEntries.hpp sdkLoaderProject
 #endif
+    scene = 0;
     for (u32 t = 0; t < 8; ++t)
         for (u32 k = 0; k < pattern_count(t) && k < 4; ++k)
             if ((pattern_type(t, k) >= 5 || pattern_type(t, k) == 1) && !opxy::platform::player_owned(pattern_type(t, k)))
@@ -474,6 +490,14 @@ void pick(u32 track, u32 i) {
     stock_remove(track);
     sdk_life_build(track, specs[i].type, 1);
 }
+// And the menu's defaults for its words, which follow the build.
+void menu(u32 track, u32 i) {
+    pick(track, i);
+    for (u32 k = 0; k < 8; ++k) sdk_life_menu_parameter(track, k, static_cast<opxy::i32>(k + 1));
+    std::printf("menu%u:%s", track, specs[i].id);
+    for (const opxy::i32 word : track_words[track]) std::printf(":%d", static_cast<int>(word));
+    std::printf("\n");
+}
 // The sequencer's pattern change to player `i` on `track`: stock's track update there removes the track's player
 // and builds the pattern's (no menu flag).
 void sequencer_pick(u32 track, u32 i) {
@@ -482,6 +506,16 @@ void sequencer_pick(u32 track, u32 i) {
     pattern_type(track, 0) = specs[i].type;
     stock_remove(track);
     stock_update(track);
+    on_sequencer = false;
+}
+// Scene `to`, one pattern of every track: the sequencer's change of each track's player.
+void change_scene(u32 to) {
+    on_sequencer = true;
+    scene = to;
+    for (u32 track = 0; track < 8; ++track) {
+        stock_remove(track);
+        stock_update(track);
+    }
     on_sequencer = false;
 }
 // A player's edit: its State made anew, with bytes of its room and `seed`.
@@ -636,9 +670,15 @@ int main(int argc, char** argv) {
             freeRoom(specs[std::strtoul(argv[++i], nullptr, 10)].type - opxy::platform::kFirstModNumber);
         else if (!std::strcmp(argv[i], "arm")) armed = true;
         else if (!std::strcmp(argv[i], "place") && i + 1 < argc)
-            placeRoom(specs[std::strtoul(argv[++i], nullptr, 10)].type - opxy::platform::kFirstModNumber);
+            heap_most = 0xffffffffu, placeRoom(specs[std::strtoul(argv[++i], nullptr, 10)].type - opxy::platform::kFirstModNumber);
 #endif
         else if (!std::strcmp(argv[i], "print")) print();
+        else if (!std::strcmp(argv[i], "scene") && i + 1 < argc)
+            change_scene(static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
+        else if (!std::strcmp(argv[i], "on-scene-1")) {
+            scene = 1;
+            for (u32 n = 0; n < spec_count; ++n) pattern_type(3 + n, 0) = specs[(n + 1) % spec_count].type;
+        }
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
             const bool lazy = !std::strcmp(argv[i], "open-lazy");
             if (!open(argv[++i], lazy)) return 1;
@@ -646,11 +686,14 @@ int main(int argc, char** argv) {
             if (open(argv[++i], false)) return 1;
         } else if (!std::strcmp(argv[i], "update")) {
             for (u32 t = 0; t < 8; ++t) stock_update(t);
-        } else if ((!std::strcmp(argv[i], "pick") || !std::strcmp(argv[i], "seqpick") || !std::strcmp(argv[i], "change")) &&
+        } else if ((!std::strcmp(argv[i], "pick") || !std::strcmp(argv[i], "menu") || !std::strcmp(argv[i], "knobs") ||
+                    !std::strcmp(argv[i], "seqpick") || !std::strcmp(argv[i], "change")) &&
                    i + 2 < argc) {
             const u32 track = static_cast<u32>(std::strtoul(argv[i + 1], nullptr, 10));
             const u32 n = static_cast<u32>(std::strtoul(argv[i + 2], nullptr, 10));
             if (!std::strcmp(argv[i], "pick")) pick(track, n);
+            else if (!std::strcmp(argv[i], "menu")) menu(track, n);
+            else if (!std::strcmp(argv[i], "knobs")) std::fill_n(track_words[track], 8, static_cast<opxy::i32>(n));
             else if (!std::strcmp(argv[i], "seqpick")) sequencer_pick(track, n);
             else change(track, static_cast<u8>(n));
             i += 2;

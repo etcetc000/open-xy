@@ -58,7 +58,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](extensions/drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
+| Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build there after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
 | Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only in a [loader base](loadable.md#note-players) or with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 6 + 16 hooks | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation. Where stock finds a record by number, a hook gives the table's base or bound for that number: a mod's records are in a table of their own ([numbers](loadable.md#numbers)) |
@@ -3356,7 +3356,11 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   refuses after deserialize (its validation `8d589024`) leaves the entries
   staged; the next project stock places in that buffer without a load does not
   match the hash. A later load starts by dropping them.
-- **Build.** The lifecycle service's build entry, after any kept copy, passes
+  Once the players are removed and the old kept copies forgotten, each pending
+  entry goes through its player's `load` into the track's kept copy of it, which
+  the next build of that player there takes, whichever scene the project opens on.
+- **Build.** An entry is pending in a build only without an area for that copy,
+  or when the build comes before it is made. The lifecycle service's build entry, after any kept copy, passes
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build

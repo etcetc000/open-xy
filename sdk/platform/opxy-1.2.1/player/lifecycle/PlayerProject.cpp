@@ -12,9 +12,7 @@
 // overlapped (copy_state), into a buffer of opxy::player::project_state_bytes. An answer of
 // 0 saves nothing for the track; one larger than the buffer says the state does not fit,
 // and the track is saved without it, never cut short. When no whole copy can be had, the
-// track keeps the bytes last saved or loaded for that player there, if any. A track whose
-// entry the open project gave it waits for its player's next build: until then a save writes
-// that entry as it came. open-xy.players (docs/projects.md) lists each saved track's player
+// track keeps the bytes last saved or loaded for that player there, if any. open-xy.players (docs/projects.md) lists each saved track's player
 // ID and bytes, base64.
 //
 // Load (inside stock's deserialize, ProjectSections.hpp): each listed track's ID and bytes
@@ -22,9 +20,10 @@
 // the newly active project (PlayerLifecycle.cpp sdk_life_project, before it removes every
 // SDK player) makes the staged entries pending when they were loaded for that project (the
 // same buffer, its instrument tracks' patterns and machine numbers as loaded), and drops
-// them otherwise. The track's next build of a player with that ID (the track update
-// rebuilding it) gives it the bytes through its load, on its zeroed State; any other build
-// on the track drops them. A project without the section, or a companion that does not
+// them otherwise. Once every old kept copy is forgotten, install() makes each the track's kept
+// copy of that player (entry_to_kept), which the track's next build of it takes: the scene the
+// project opens on may have another player there. One without an area for it stays pending until
+// the track's next build, which takes it or, of another player, drops it. A project without the section, or a companion that does not
 // match, leaves every player zeroed.
 //
 // Kept copies: a track keeps a copy of each player the player menu switched away
@@ -855,6 +854,38 @@ void forget_kept() {
 #endif
     kept_reading = false;
 }
+
+/// @brief What the open project gave a track's player becomes the track's kept copy of it, which the player's next build
+///     there takes: the track may be on a pattern with another player by now. Without an area for it the entry goes on
+///     waiting for the track's next build.
+/// @param track Zero-based stock track index.
+void entry_to_kept(u32 track) {
+    Entry& e = entries[track];
+    const Player* const p = e.stage == kPending ? player_owned(e.type) : nullptr;
+    void* const state = p && p->saved ? player_kept_install(track, e.type) : nullptr;
+    if (!state) return;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (KeptSpill* const s = live_spill(track, e.type)) {  // the file's kept copy of the same player
+        give_words(*s, e.type);
+        give_spill(s->block);
+        s->stage = kNoSpill;
+    }
+    if (spilled(e, p)) {  // the player can't take them yet: a record's, the area only says that there are some
+        entry_to_spill(e, track);
+        if (!e.spill) e.stage = kEmpty;
+        return;
+    }
+#endif
+    if (p->saved->load(state, OPXY_ENTRY_BYTES(e, track), e.count)) {
+        e.stage = kSaved;
+        return;
+    }
+    __builtin_memset(state, 0, opxy::player::state_bytes);
+    e.stage = kEmpty;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    unspill(e);
+#endif
+}
 }}}
 
 namespace pp = opxy::platform::player_project;
@@ -1195,7 +1226,8 @@ void sdk_player_project_loaded(void* project, u32 valid) {
         pp::staged_hash = pp::pattern_hash(project);
         pp::kept_staged = true;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-        for (u32 track = 0; track < kTracks; ++track) opxy::platform::player_kept_reserve(track, pp::kept_given[track]);
+        for (u32 track = 0; track < kTracks; ++track)  // one more for its own player's (entry_to_kept)
+            opxy::platform::player_kept_reserve(track, pp::kept_given[track] + 1);
 #endif
         return;
     }
@@ -1235,7 +1267,7 @@ void sdk_player_project_publish(u32 project) {
 /// @brief After the publication forgot every old copy: the published project's kept copies, each as its
 ///     player's load makes it from the saved bytes (on failure, a zeroed State, as a build starts), and its
 ///     words for the menu to give back.
-void sdk_player_project_install() {
+static void install_kept() {
     if (!pp::kept_pending) return;
     pp::kept_pending = false;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
@@ -1293,6 +1325,12 @@ void sdk_player_project_install() {
         for (u32 track = 0; track < kTracks; ++track) pp::install_big(sized, track);
     });
 #endif
+}
+
+/// @brief After the publication forgot every old copy: the published project's, and what it has for each track's player.
+void sdk_player_project_install() {
+    install_kept();
+    for (u32 track = 0; track < kTracks; ++track) pp::entry_to_kept(track);  // last: they win over a kept copy
 }
 
 #ifdef OPXY_PLAYER_PROJECT_LOADED
