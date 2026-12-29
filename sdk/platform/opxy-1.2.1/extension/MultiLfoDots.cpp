@@ -184,11 +184,24 @@ inline void stamp(Pixel* center, Tile& tile, u32 level, bool selected)
 /// wave's two halves distinct. Depth sets the upper bound, including locks.
 /// @param wave Signed Q12 wave sample.
 /// @param depth Signed Q12 modulation depth.
+/// @param peak Configured Value Amount magnitude in Q12, zero for linear brightness.
 /// @return Brightness in the same range as a nonzero configured slot.
-inline u32 pulse(i32 wave, i32 depth)
+inline u32 pulse(i32 wave, i32 depth, u32 peak = 0)
 {
     const u32 phase = static_cast<u32>(4096 + (depth < 0 ? -wave : wave));
-    const u32 level = (phase * magnitude(depth) + 4096u) >> 13;
+    u32 level = (phase * magnitude(depth) + 4096u) >> 13;
+    if (level < peak) {
+        // A positive Value wave at reduced gain can occupy just the middle
+        // third of the brightness range. Expand the displayed level around
+        // half the configured Amount, retaining a quarter of the slope at
+        // the edges. Stronger step locks above that Amount pass through.
+        const u32 room = peak - level;
+        const u32 edge = level < room ? level : room;
+        const u32 limit = (edge * 3) >> 2;
+        const u32 distance = peak - 2 * edge;
+        const u32 shift = distance < limit ? distance : limit;
+        level = level < room ? level - shift : level + shift;
+    }
     return kDim + (((255u - kDim) * level + 2048u) >> 12);
 }
 
@@ -201,14 +214,8 @@ inline u32 pulse(i32 wave, i32 depth)
 /// Use Amount directly for Random so its wave stays visible through retriggers.
 inline u32 liveLevel(const Settings& s, bool instrument, i32 wave, i32 depth)
 {
-    if (instrument && s.type == 1) {
-        // Value can stay near the midpoint across a whole cycle. Give
-        // the middle quarter more contrast, keeping both ends and the
-        // signed Amount limit. This curve only affects the slot marker.
-        const i32 boost = wave < -1024 ? -2048 : wave > 1024 ? 2048 : 2 * wave;
-        wave = wave / 2 + boost;
-    }
-    return pulse(wave, instrument && s.type == 2 ? s.words[1] >> 19 : depth);
+    const u32 peak = instrument && s.type == 1 ? magnitude(s.words[1]) >> 19 : 0;
+    return pulse(wave, instrument && s.type == 2 ? s.words[1] >> 19 : depth, peak);
 }
 
 /// Native tables do not identify the track. Require a fresh sample after
