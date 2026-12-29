@@ -278,10 +278,8 @@ or recovery, and do not guarantee a recoverable device.
 
 ## Release verification
 
-Published packages and browser kits come from the release host named in
-[`profiles/toolchains.json`](../profiles/toolchains.json), whose compiler
-reproduces the reference bytes ([hosts](toolchain.md#hosts)). There, the
-maintainer runs:
+Build and verify a published package on the same [release platform](toolchain.md#hosts),
+either Windows x86_64 or Apple-silicon macOS. To check an existing package, run
 
 ```sh
 python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/os.ldr --stock-content profiles/opxy-1.2.1/content

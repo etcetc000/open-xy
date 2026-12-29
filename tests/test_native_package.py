@@ -111,6 +111,23 @@ class PackageVerification(unittest.TestCase):
         self.assertTrue(result['fresh_source_rebuild_matches'])
         self.assertFalse(result['hardware_tested'])
 
+    def test_verification_requires_the_original_build_platform(self):
+        name = 'analysis/compile-report.json'
+        other = 'windows-x86_64' if self.report['host'] == 'darwin-arm64' else 'darwin-arm64'
+        save_json(self.copy / name, dict(self.report, host=other))
+        self.change_hash(name)
+        with patch.object(native, 'compile_collection') as compile_collection, self.assertRaisesRegex(
+                ValueError, 'original build platform'):
+            native.verification(self.stock, self.catalog, self.copy, None, None)
+        compile_collection.assert_not_called()
+
+    def test_malformed_compile_report_is_rejected(self):
+        name = 'analysis/compile-report.json'
+        save_json(self.copy / name, [])
+        self.change_hash(name)
+        with self.assertRaisesRegex(ValueError, 'Unexpected compile report'):
+            self.verify()
+
     def test_profiling_mode_is_part_of_verified_provenance(self):
         path = self.copy / 'manifest.json'
         manifest = document(path)
