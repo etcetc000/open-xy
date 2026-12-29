@@ -146,6 +146,9 @@ i32* sdkLfoAuxWords(Address, u32, u32*) __asm__("sdk_lfo_aux_words");
 void sdkLfoAuxRestore(Address, u32) __asm__("sdk_lfo_aux_restore");
 void sdkLfoAuxReset(u32) __asm__("sdk_lfo_aux_reset");
 void sdkLfoAuxReport(u32, u32, i32, i32) __asm__("sdk_lfo_aux_report");
+#ifdef OPXY_MULTI_LFO_AUX
+void sdk_lfo_aux_publish(u32, u32, i32, i32) __asm__("sdk_lfo_aux_publish");
+#endif
 }
 #ifdef OPXY_MULTI_LFO_AUX
 namespace {
@@ -157,7 +160,7 @@ i32* sdkLfoAuxWords(Address base, u32 track, u32* phase)
 {
     i32* params = stock<i32*(Address, u32)>(OPXY_STOCK(8d518d94))(base, track);
 #ifdef OPXY_MULTI_LFO_AUX
-    if (track == 11) {
+    if (track == 11 && multi_lfo::enabled()) {
         for (u32 i = 0; i < 4; ++i) {
             cv_before[i] = params[i];
         }
@@ -175,7 +178,7 @@ i32* sdkLfoAuxWords(Address base, u32 track, u32* phase)
 void sdkLfoAuxRestore(Address, u32 track)
 {
 #ifdef OPXY_MULTI_LFO_AUX
-    if (track == 11) {
+    if (track == 11 && multi_lfo::enabled()) {
         const u32 packed = multi_lfo::heldPack(cv_before, multi_lfo::stock_lfo::words(track));
         stock<u32(u32, u32)>(OPXY_STOCK(8d4d666a))(25, packed);
     }
@@ -191,8 +194,15 @@ void sdkLfoAuxReset(u32 track)
 {
     multi_lfo::auxReset(track);
 }
-/// Route each Aux reading to stock or the background display service.
+/// Route each Aux reading to stock or the background display service. While Four LFOs is off, to
+/// what the Aux service publishes without it.
 void sdkLfoAuxReport(u32 track, u32 index, i32 wave, i32 amount)
 {
+#ifdef OPXY_MULTI_LFO_AUX
+    if (!multi_lfo::enabled()) {
+        sdk_lfo_aux_publish(track, index, wave, amount);
+        return;
+    }
+#endif
     multi_lfo::telemetry(track, index, wave, amount);
 }

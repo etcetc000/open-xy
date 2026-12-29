@@ -64,11 +64,20 @@ static void* mirrorPattern(void* dst, const void* src, u32 size, bool sound)
     const u32 project = word(OPXY_STOCK(840a0524));
     const bool paste = reinterpret_cast<Address>(src) == OPXY_STOCK(84ffd208);
     const Address at = reinterpret_cast<Address>(paste ? dst : src);
-    if (project && size == 0x53f4 && at >= project + 0xd7c) {
+    if (enabled() && project && size == 0x53f4 && at >= project + 0xd7c) {
         const Address offset = at - project - 0xd7c;
         const u32 track = offset / 0x53f44;
         const u32 within = offset % 0x53f44;
         if (track < tracks && within % 0x53f4 == 0) {
+            const Turn turn(Turn::Short);
+            if (!turn) {
+                if (paste) {
+                    stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))("LFO busy", 1, 0, 0x3f000000u);
+                    return dst;
+                }
+                (sound ? missedSound : missedPattern) = true;
+                return __builtin_memcpy(dst, src, size);
+            }
             if (sound) {
                 soundClipboard(track, within / 0x53f4, false);
             } else if (!patternClipboard(track, within / 0x53f4, paste) && paste) {
@@ -100,7 +109,12 @@ extern "C" void* sdkLfoCopy(void* dst, const void* src, u32 size)
 /// Stock has copied the destination controls and is publishing the oscillator.
 extern "C" u32 sdkLfoPaste(u32 t, u32 type, u32 on)
 {
-    soundClipboard(t, 0, true);
+    if (enabled()) {
+        const Turn turn(Turn::Short);
+        if (turn) {
+            soundClipboard(t, 0, true);
+        }
+    }
     return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d4dc794))(t, type, on);
 }
 /// Keep stock's change cache in sync, then publish the matching row.
@@ -140,6 +154,12 @@ bool stepAllowed(u32 t, u32 index)
         word(OPXY_STOCK(840a04ec)), t, index) != 0;
 }
 bool playing() { return byte(kPlaying) || byte(kPlaying + 1); }
+
+/// vTaskDelay(1).
+void sleepTick()
+{
+    stock<void(u32)>(OPXY_STOCK(8c040188))(1);
+}
 
 /// @return Low word of the stock millisecond clock used by telemetry.
 u32 displayMillis()

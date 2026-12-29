@@ -99,7 +99,7 @@ struct Part {
 /// Heap blocks a slot may hold: on the audio role its audio part, voice pool and L2 blob; on the
 /// GUI role its descriptor, GUI part and renderer, and with --loadable-preload the audio role's
 /// three too.
-const u32 kTaken = 6;
+const u32 kTaken = 7;
 /// What one processor knows of one planned mod. Each processor has its own; the plan sets the ID,
 /// numbers and kind.
 struct Slot {

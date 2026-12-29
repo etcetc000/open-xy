@@ -944,7 +944,7 @@ The split is fixed. The loader has 319 KiB for instrument and effect code, compr
 stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 512 KiB for buffers. Neither
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
-In native development builds with [Four LFOs](extensions.md#four-lfos-development-builds)
+In builds with [Four LFOs](extensions.md#four-lfos-experimental)
 and fast memory, the audio processor can reserve the first 24 KiB of the data pool at boot.
 It does so only after the board checks pass and before any buffer is offered. The reservation
 lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB

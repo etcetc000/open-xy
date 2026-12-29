@@ -735,6 +735,21 @@ class Browser(unittest.TestCase):
         self.assertEqual(got['digests'], [expected['sha256']])
         self.assertRegex(got['unfilled'], 'generated content has not been made')
 
+    def test_a_synth_for_an_aux_track_is_listed_as_a_controller_and_opens(self):
+        path = self.directory / 'index.json'
+        index = json.loads(path.read_text(encoding='utf-8'))
+        index['packages'][0]['features'] = ['auxTrack']
+        path.write_text(json.dumps(index), encoding='utf-8')
+        bundle = seal(self.directory)
+        self.assertEqual(site_bundle.listing(bundle)['machines'][0]['kind'], 'controller')
+        got = self.unlock(site_kit(), bundle, {**FOLDER, KEY: UNLOCK})
+        self.assertNotIn('error', got)
+        self.assertEqual([got['packages'][1][k] for k in ('kind', 'features')], ['synth', ['auxTrack']])
+        index['packages'][0]['features'] = ['other']
+        path.write_text(json.dumps(index), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'invalid features in the index'):
+            seal(self.directory)
+
     def test_the_builder_refuses_another_folder_a_kit_that_cannot_take_it_and_a_taken_id(self):
         bundle = seal(self.directory)
         other = dict(FOLDER, **{'content/presets.json': json.dumps(dict(PRESETS, default=dict(PRESETS['default'], version=5))).encode()})

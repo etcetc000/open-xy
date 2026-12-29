@@ -45,10 +45,10 @@ using opxy::platform::stock;
 /// Stock address for project loading in this firmware profile.
 OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
-/// The whole companion, as large as the companion's own reader takes (kCompanionLimit).
-const u32 kReadBytes = 144 * 1024;
-/// Extra pattern rows have their own allowance outside the normal write budget.
-const u32 kWriteBytes = 64 * 1024;
+/// The companion, less Four LFOs' patterns (read_text), which have an allowance of their own.
+const u32 kReadBytes = 64 * 1024;
+/// What a save writes at most, so that this can read it back.
+const u32 kWriteBytes = kReadBytes;
 /// One more, to tell a longer file.
 char project_text[kReadBytes + 1];
 /// One machine's kept bytes, as it saved them or as read back.
@@ -472,6 +472,37 @@ void give_held(const opxy::platform::ControlMachine& m) {
     m.load(kept, count);
 }
 
+/// @brief Read the companion without the long text of its open-xy.lfo-copies section, which this
+///     reader has no use for and may be larger than all the rest: a string there keeps its first
+///     characters.
+/// @param file The open companion.
+/// @return Characters read into project_text, or kReadBytes + 1 for a companion too long.
+u32 read_text(kept_files::File* file) {
+    static const char name[] = "\"open-xy.lfo-copies\"";
+    const u32 name_length = sizeof name - 1, kept_length = 16;
+    char chunk[512];
+    u32 length = 0, matched = 0, string = 0;  // string: 1 + characters since its opening quote
+    bool inside = false;                      // the section, from its name to the end of its object
+    for (u32 count; (count = kept_files::file_read(chunk, 1, sizeof chunk, file)) != 0;)
+        for (u32 i = 0; i < count; ++i) {
+            const char c = chunk[i];
+            if (!inside) {
+                matched = c == name[matched] ? matched + 1 : c == name[0] ? 1 : 0;
+                inside = matched == name_length;
+                if (inside) matched = string = 0;
+            } else if (c == '"') {
+                string = string ? 0 : 1;
+            } else if (string) {
+                if (string++ > kept_length) continue;
+            } else if (c == '}') {
+                inside = false;
+            }
+            if (length > kReadBytes) return length;
+            project_text[length++] = c;
+        }
+    return length;
+}
+
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
@@ -483,7 +514,7 @@ void load_kept(const char* path) {
     bool found = false;
     if (kept_files::companion_path(path)) {
         if (kept_files::File* file = kept_files::file_open(kept_files::companion, "rb")) {
-            length = kept_files::file_read(project_text, 1, kReadBytes + 1, file);
+            length = read_text(file);
             kept_files::file_close(file);
         }
         const Reader r = {length <= kReadBytes ? length : 0};

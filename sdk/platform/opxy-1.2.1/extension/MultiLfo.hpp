@@ -111,6 +111,8 @@ struct Snapshot {
     /// One complete, bounded bank.
     unsigned char data[save_bytes];
 };
+/// The checkpoint service's snapshot `index` of three, or null while off.
+Snapshot* checkpoint(u32 index) __asm__("sdk_multi_lfo_checkpoint");
 bool capture(Snapshot& out) __asm__("sdk_multi_lfo_capture");
 bool compare(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_compare");
 bool canRestore(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_can_restore");
@@ -147,6 +149,68 @@ bool patternClipboard(u32 track, u32 pattern, bool paste);
 const u32 v2_bytes = instruments * track_bytes;
 const u32 v1_bytes = instruments * copies * (2 + 4 * words);
 bool enabled() __asm__("sdk_multi_lfo_enabled");
+// The GUI processor's state is changed by four of stock's tasks: its main loop, the file worker
+// (loads and saves), the events task (presets) and the sequencer, which can stop the others
+// anywhere. So one of them has it at a time: what a hook calls takes a turn, and nothing inside
+// the state's own units does.
+/// @return Whether the state is this caller's now, without waiting.
+bool takeTurn();
+/// Give it back, after the steps the sequencer reached meanwhile.
+void endTurn();
+/// Sleep for one tick of the OS (MultiLfoSend.cpp, or a test's double).
+void sleepTick();
+/// One caller's turn.
+class Turn {
+public:
+    /// How long a caller may sleep until the state is free: the sequencer not at all, what a person
+    /// waits for up to 200 ticks, and what would lose a project's data until it is.
+    enum Wait : u32 {
+        Never = 0,          ///< Not at all.
+        Short = 200,        ///< Up to 200 ticks.
+        Always = 0xffffffff ///< Until it is free.
+    };
+    /// @param wait The most ticks to sleep.
+    explicit Turn(Wait wait) : held(takeTurn())
+    {
+        for (u32 n = 0; !held && n < wait; n += wait != Always) { // no turn waits for another, so each ends
+            sleepTick();
+            held = takeTurn();
+        }
+    }
+    /// Gives the state back, if this has it.
+    ~Turn()
+    {
+        if (held) {
+            endTurn();
+        }
+    }
+    /// A turn is one caller's.
+    Turn(const Turn&) = delete;
+    /// A turn is one caller's.
+    Turn& operator=(const Turn&) = delete;
+    /// @return Whether the state is the caller's.
+    explicit operator bool() const { return held; }
+
+private:
+    bool held; ///< Whether this caller has the state.
+};
+/// Stock copied a pattern whose LFOs could not be: a paste of it clears them, rather than bringing an
+/// earlier copy's.
+extern volatile bool missedPattern;
+/// The same for a sound.
+extern volatile bool missedSound;
+// Four LFOs is on in a build with the capability built in, or from when an extension's file turns
+// it on until it is given back. Its memory is the GUI processor's alone.
+bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");
+void turnOff(const void* owner) __asm__("sdk_multi_lfo_turn_off");
+/// A block of stock's heap that a loader base keeps, or null (loadable/LoadHeap.hpp).
+void* keepBlock(u32 bytes) __asm__("sdk_multi_lfo_keep_block");
+void giveBlock(void* block) __asm__("sdk_multi_lfo_give_block");
+/// The version of the section `save` wrote.
+u32 sectionVersion(const unsigned char* data, u32 size) __asm__("sdk_multi_lfo_section_version");
+/// Around a companion's write: the bytes `save` gives stay until it ends.
+unsigned char* saveBuffer(const void* project) __asm__("sdk_multi_lfo_save_buffer");
+void saveDone() __asm__("sdk_multi_lfo_save_done");
 bool any() __asm__("sdk_multi_lfo_any");
 u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's

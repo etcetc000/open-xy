@@ -171,5 +171,26 @@
   {
     "exports": 287,
     "detectable": true
+  },
+  {
+    "exports": 287,
+    "detectable": true,
+    "package": [
+      "uses multi_lfo"
+    ],
+    "links": [
+      "multi_lfo"
+    ],
+    "shown": {
+      "multi_lfo": [
+        "uses multi_lfo"
+      ],
+      "common/extension/ExtensionRecord.hpp ExtensionRecord, longer": [
+        "uses multi_lfo"
+      ],
+      "common/extension/ExtensionRecord.hpp const lfo_room_bytes": [
+        "uses multi_lfo"
+      ]
+    }
   }
 ]

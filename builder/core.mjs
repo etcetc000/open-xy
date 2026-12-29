@@ -1479,7 +1479,8 @@ export async function openKit(kit) {
           (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))) &&
         // What the lists show without its preview file (tooling/package_preview.py list_fields).
         (pkg.controls === undefined || Array.isArray(pkg.controls) && pkg.controls.every(c => typeof c === 'string')) &&
-        (pkg.icon === undefined || typeof pkg.icon === 'string'),
+        (pkg.icon === undefined || typeof pkg.icon === 'string') &&
+        (pkg.features === undefined || pkg.kind === 'synth' && Array.isArray(pkg.features) && pkg.features.length === 1 && pkg.features[0] === 'auxTrack'),
         'Invalid loadable package entry: ' + (pkg?.id ?? 'unknown'));
       checkStockId(kit.profile, pkg.id, pkg.name ?? pkg.id);
       packageIds.add(pkg.id);
@@ -2447,6 +2448,7 @@ export function packageMachine(pkg) {
     id: pkg.id,
     name: pkg.title ?? pkg.name ?? pkg.id,
     kind: pkg.kind,
+    ...(pkg.features ? {features: [...pkg.features]} : {}),  // an aux track machine's role (browseKind)
     description: pkg.description ?? '',
     origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
@@ -2485,7 +2487,7 @@ export const LOADER_BASE_USERS = ['loadable', 'trackControl', 'auxTrack', 'contr
   'sample',
   'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
   'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page', 'sampleStudio', 'romFloat', 'controlInteraction',
-  'deviceIdentity', 'tape'];
+  'deviceIdentity', 'tape', 'multi_lfo'];
 
 // Every selectable machine in a kit: compiled-in machines followed by loadable packages. Packaged extensions are none
 // (loadableExtensions).

@@ -72,12 +72,15 @@ def document(m, work, preview_cxx):
 
 
 def list_fields(m):
-    """What the index row carries for the builder's lists without the preview file: the controls' labels and the
-    machine's own icon."""
+    """What the index row carries for the builder's lists without the preview file: the controls' labels, the
+    machine's own icon, and `features` for a synth that plays on an aux track (builder/core.mjs browseKind)."""
+    from .adapters import track_control
     from .browser_kit import machine_controls
     if m.kind == 'extension':
         return {}
-    return dict(controls=machine_controls(m)['controls'], **({'icon': m.icon} if m.icon else {}))
+    control = track_control(m) if m.kind == 'synth' else None
+    return dict(controls=machine_controls(m)['controls'], **({'icon': m.icon} if m.icon else {}),
+                **({'features': ['auxTrack']} if control and control.get('aux') else {}))
 
 
 def row_fields(m, data):

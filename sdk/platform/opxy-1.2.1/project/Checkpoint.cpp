@@ -58,7 +58,7 @@ struct Record {
 struct Snapshot {
 #ifdef OPXY_MULTI_LFO
     /// Stock stores the visible controls and locks. These follow the same pattern refs.
-    multi_lfo::Snapshot lfo;
+    multi_lfo::Snapshot* lfo;
     /// Bit set of pattern indices covered by the transaction on each track.
     u32 lfoPatterns[kTracks];
 #endif
@@ -265,7 +265,8 @@ bool capture(Snapshot& s, u32 start, const Snapshot* affected = nullptr) {
             const PatternRef& ref = s.records[i].ref;
             s.lfoPatterns[ref.track] |= 1u << ref.index;
         }
-        if (!multi_lfo::capture(s.lfo)) {
+        s.lfo = multi_lfo::checkpoint(static_cast<u32>(&s - snapshots));
+        if (!s.lfo || !multi_lfo::capture(*s.lfo)) {
             release(s);
             return false;
         }
@@ -325,7 +326,7 @@ CheckpointResult validate(const Snapshot& s, const Snapshot* baseline) {
     if (start > kPoolWords || s.storage.words != pool + start || extent(s) > kPoolWords - start)
         return CheckpointResult::changed;
 #ifdef OPXY_MULTI_LFO
-    if (multi_lfo::enabled() && !multi_lfo::canRestore(s.lfo, s.lfoPatterns))
+    if (multi_lfo::enabled() && !multi_lfo::canRestore(*s.lfo, s.lfoPatterns))
         return CheckpointResult::changed;
 #endif
     if (support().validate && !support().validate(extra(s), s.extra_bytes)) return CheckpointResult::changed;
@@ -357,7 +358,7 @@ bool matches_live(const Snapshot& s) {
         })) return false;
     }
 #ifdef OPXY_MULTI_LFO
-    if (multi_lfo::enabled() && !multi_lfo::compare(s.lfo, s.lfoPatterns)) return false;
+    if (multi_lfo::enabled() && !multi_lfo::compare(*s.lfo, s.lfoPatterns)) return false;
 #endif
     if (support().matches) {
         PatternRef refs[kRecords];
@@ -385,7 +386,7 @@ void apply(const Snapshot& s, const Snapshot* baseline = nullptr) {
     // and advances its edit revision, without touching transport or the clipboard.
     stock<void(const void*)>(OPXY_STOCK(8d585b90))(s.scene_data);
 #ifdef OPXY_MULTI_LFO
-    if (multi_lfo::enabled()) multi_lfo::recall(s.lfo, s.lfoPatterns);
+    if (multi_lfo::enabled()) multi_lfo::recall(*s.lfo, s.lfoPatterns);
 #endif
     if (support().load) support().load(extra(s), s.extra_bytes);
     for (u32 t = 0; t < kTracks; ++t) {

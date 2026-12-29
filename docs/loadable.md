@@ -711,6 +711,19 @@ use, its `hooks`, and its motion callback, live input processor, master processo
 
 A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
+### Four LFOs
+
+`multi_lfo` is a part of every loader base, off: its hooks ask first and otherwise do what stock does. An extension's file
+only turns it on (`ExtensionRecord::lfos`, `uses` in the manifest). The GUI processor's loader then takes the memory it works
+in, `lfo_room_bytes`, from the slot's heap budget; the audio processor needs none. A second such file conflicts with the first
+(29). The capability can't be built into a base as well: `sdk.py build` refuses it beside the startup loader. A firmware
+without the loader can have it built in, and then also uses the CPU extension's on-chip memory for it.
+
+While it is off, the GUI processor keeps a project's `open-xy.lfo-copies` section as it was read, and a save writes it back.
+
+Several tasks of the GUI processor change the feature's state, so each takes it in turn (`multi_lfo::Turn`). The sequencer
+never waits: a step it reaches meanwhile runs when the turn ends.
+
 ### Note players
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.

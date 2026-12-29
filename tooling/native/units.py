@@ -195,7 +195,13 @@ LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'sy
                      'sample',
                      'player', 'trackInstrument', 'lifecycle', 'projectState', 'noteSource', 'patternLoop', 'shiftButtons', 'tonePitch',
                      'motion', 'inputMonitor', 'live_input', 'master_filter', 'drumline_page',
-                     'sampleStudio', 'romFloat', 'controlInteraction', 'deviceIdentity', 'tape')
+                     'sampleStudio', 'romFloat', 'controlInteraction', 'deviceIdentity', 'tape', 'multi_lfo')
+
+
+def lfo_built_in(machines):
+    """Whether an extension built in turns Four LFOs on. Otherwise a file's does (extensions.ROOMS): the unit then keeps
+    no memory for it, and none of the CPU extension's."""
+    return any('multi_lfo' in e.capabilities for e in extensions_of(machines))
 
 
 def is_loader_base(machines):
@@ -652,7 +658,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         # Use L1 only alongside the reviewed data moves, and L2 only with
         # the wide loader's data checks and allocator. Keep other builds unchanged.
-        fast_lfo = {'multi_lfo', 'fast_memory', l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= set(services)
+        fast_lfo = lfo_built_in(machines) and {'multi_lfo', 'fast_memory', l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= set(services)
         fast_flags = ('-DOPXY_MULTI_LFO_FAST=1',) if fast_lfo else ()
         if fast_lfo and step == 'multi_lfo_audio':
             return 'cxx', TEMPLATES + platform_files.relative(step + '.cpp'), includes(), (*defines, *fast_flags, *data)
@@ -688,6 +694,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 return 'cxx', TEMPLATES + 'project/ProjectCompanion.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO')
             if step == 'multi_lfo_audio_stock' and 'aux' in services:
                 return 'cxx', TEMPLATES + 'extension/MultiLfoAudioStock.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO_AUX')
+        if step == 'multi_lfo_state' and lfo_built_in(machines):
+            return 'cxx', TEMPLATES + 'extension/MultiLfoState.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO_ROOM')
         if step == 'extension_stock':
             return extension_cxx(TEMPLATES + 'extension/ExtensionStock.cpp')
         if step == 'extension_collection':

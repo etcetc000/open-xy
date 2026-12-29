@@ -114,6 +114,8 @@ def verify_preview(directory, entry, stem=None):
     controls = entry.get('controls', [])
     require(isinstance(controls, list) and all(isinstance(c, str) for c in controls) and
             isinstance(entry.get('icon', ''), str), f'{pid}: invalid controls or icon in the index')
+    require('features' not in entry or entry['features'] == ['auxTrack'] and entry.get('kind', 'synth') == 'synth',
+            f'{pid}: invalid features in the index')
     preview = entry.get('preview')
     if preview is None:
         return
