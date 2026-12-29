@@ -305,7 +305,7 @@ collides with its own: then the first by ID keeps it. Only a layout guarantees
 numbers.
 A sample engine's own screen takes a page as a synth's does, and one that
 gains a screen keeps its engine number and is given a page.
-A [project companion](projects.md) records what a project's numbers meant by
+A [project](projects.md) records what a project's numbers meant by
 machine ID, so Open-XY firmware with another layout opens the project with the
 same machines.
 

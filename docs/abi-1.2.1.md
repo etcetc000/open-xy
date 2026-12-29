@@ -3357,8 +3357,7 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   its own units with `OPXY_PLAYER_PROJECT_ROOM` and its adapter holds the service's
   buffers for it (`project_room_bytes(n)`: eight entries, the output, the kept copy
   being read and eight staged kept copies, each 44 bytes more), which its `PlayerSavedMore`
-  (`Players.hpp`) gives the service. That player's `save` gets its room, its tracks are
-  sized at it (87 bytes plus its room in base64), an entry or kept copy is staged only
+  (`Players.hpp`) gives the service. That player's `save` gets its room, an entry or kept copy is staged only
   within its room, and its kept copies wait in its buffers, not the slot's pool. Every
   other player is given 1024 and read back to 1024. Without such a player the service's
   object is the one built before the option.

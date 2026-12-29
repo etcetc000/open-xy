@@ -739,8 +739,8 @@ never waits: a step it reaches meanwhile runs when the turn ends.
 
 A player registers nothing with stock: a row in the shared player table (`sdk_players`) and its page are all of it.
 Its slot has that row from the moment the start's plan is read, before stock reads a project, and whether or not its
-file is there: stock replaces a player type no row has with Arpeggio. A project's companion records each type by the
-slot's ID ([`open-xy.player-types`](projects.md#open-xyplayer-types)), so a project saved where the player had another
+file is there: stock replaces a player type no row has with Arpeggio. A [project](project-file.md) records each type by the
+slot's ID, so a project saved where the player had another
 number opens with it.
 
 - **While it is not active**, and for good in a refused slot, the row gives a player of the base's own
@@ -942,11 +942,8 @@ reads), `head` for one read no further than its manifest, then `screen= register
 <message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
 manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
 with the answer, for an extension or a player with `active` too, or with `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
-`project-load uses=<bit per slot> companion=<none | ignored | stale | other | applied>`, the
-slots its patterns name after its companion, and what the companion reader made of it: no
-companion, invalid or nothing for this firmware, the project saved since without it (by stock,
-which opens every engine above 32 as Prism and keeps that), a machines section for other
-firmware, or applied), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
+`project-load uses=<bit per slot> companion=<none | other | applied>`, the slots its patterns name, and what its numbers meant: as
+saved, for another OS version, or translated), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
 128 KiB, then `full`) and rewritten whole.
 
 The audio processor writes both files at the start, before and after its first set. From then on each processor writes its

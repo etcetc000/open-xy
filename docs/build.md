@@ -113,7 +113,7 @@ Every build command takes the collection:
 
 | Option | Machines built |
 | --- | --- |
-| `--collection <file>` | The file's `{"path": "<folder>"}` entries, relative to the file. `sdk.py catalog fetch` writes one with every [published machine](catalog.md) |
+| `--collection <file>` | The file's `{"path": "<folder>"}` entries, relative to the file. An entry may have `"version": "<text>"`, which projects saved with that mod's data name. `sdk.py catalog fetch` writes one with every [published machine](catalog.md) |
 | `--machine <folder>` | The machine in `<folder>`, after the collection's; repeatable |
 
 A build needs at least one machine; the SDK holds none of its own.
@@ -244,7 +244,7 @@ Each of these cost someone a round of installing:
 - **Build from the device's layout.** Pass the `layout.json` of the firmware
   the OP-XY is running, which a builder install leaves at the device's root,
   not one from another build. Otherwise machines get other numbers, and
-  projects saved without a [companion](projects.md) open the wrong machines.
+  projects that [don't say which machines they use](projects.md#companions) open the wrong ones.
 - **Write the OS from a fresh boot menu** ([not with XY Forever](#with-xy-forever)). A plain restart keeps the old OS,
   and writing straight from file transfer can fail once soundpacks are
   installed. After copying, switch off, hold COM while switching on,

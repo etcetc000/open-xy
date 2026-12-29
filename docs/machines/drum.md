@@ -157,15 +157,13 @@ The locks behave as stock's: copying and pasting a step or a pattern, page
 duplication, nudge, clearing a step or its locks and the take's undo all carry
 them, and they are saved with the project. A step keeps a handle to them in a
 lock word of its own (37); the values live in an SDK pool kept in the project's
-companion, `open-xy.locks` ([projects](../projects.md#open-xylocks)), behind a
+[`open-xy.locks`](../projects.md#open-xylocks), behind a
 storage interface (`DrumLockStore.hpp`). A pasted copy is a copy: editing it
 leaves the original. Limits and what is not kept:
 
 - A project holds 2,457 locked steps with one field for one key (24 KiB of
   values; a step with four fields takes 16 bytes). Once the pool is full a turn
   locks nothing more; unlocking makes room again.
-- The values are saved in the companion, before track control's state, which
-  gets the room the locks leave.
 - Saved on firmware without these locks (stock, or a build without a `padMix`
   kit), a project keeps its steps' handles but not their values, which play
   nothing from then on. Opened there and not saved, it keeps both.

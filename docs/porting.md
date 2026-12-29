@@ -120,7 +120,7 @@ With the user's go-ahead, install it and walk the hardware list: boot label;
 stock engines, effects, sequencer, projects and MTP; each custom synth's screen,
 sound, controls and fine turns; page switching; LFO destinations; custom send
 effects, including one with a delay buffer; several machines and stock engines
-across tracks; project companions after a power cycle. Photograph any exception
+across tracks; projects after a power cycle. Photograph any exception
 screen: its fault address, `RETX` and call stack point at the code.
 
 ## 6. Compare CPU

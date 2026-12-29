@@ -8,8 +8,8 @@ one that was being written. The reference is
 [`tooling/project_file.py`](../tooling/project_file.py), and
 [`project_files.json`](../tests/fixtures/project_files.json) has sample files.
 
-The firmware doesn't save or open these files yet. It uses `.xy` files with
-[companions](projects.md).
+[What a project keeps](projects.md) describes how the firmware uses these files and
+what each part holds.
 
 ## Contents
 
@@ -22,7 +22,7 @@ The file is an ordinary ZIP file whose entries aren't compressed.
 | `parts/<name>.json` | One kind of data each, such as `parts/open-xy.locks.json` |
 
 The first two are always there. All JSON is UTF-8. `project.xy` is stock's
-format and not described here; [the firmware's notes](abi-1.2.1.md#project-companions)
+format and not described here; [the firmware's notes](abi-1.2.1.md#projects)
 say where its patterns hold the numbers of machines and players.
 
 ### `openxy.json`
@@ -76,12 +76,9 @@ number that ID has on its own device. A number that isn't listed is stock's.
 ### Parts
 
 A part is an object with a positive integer `version`. Its name is
-`owner.name` as for a companion's [sections](projects.md#sections), which also
-describes what each holds. A part's `version` goes up only when an older reader
-would misread it. A mod's ID in a part follows the same rule as in `openxy.json`,
-up to 63 characters, also where a companion allows only 15. A companion's lists of numbers and its links to other files
-(`open-xy.machines`, `open-xy.player-types`, `open-xy.parts`) have no part:
-`openxy.json` and the ZIP file do their work.
+`owner.name`, and [its page](projects.md#parts) says what each holds. A part's
+`version` goes up only when an older reader would misread it. A mod's ID in a
+part follows the same rule as in `openxy.json`.
 
 ## Reading
 
@@ -123,9 +120,12 @@ compress.
 - Write `project.xy` first, then the parts sorted by `<name>`, then `openxy.json`.
 - Sort `mods` by ID, and one ID's entries by `effect`, `engine`, `player`, the one
   without a number first.
-- Write JSON as a companion's [canonical form](projects.md#canonical-form),
-  with other characters than ASCII as `\u` escapes, and date every entry
-  1 January 1980. Then the same project is the same file.
+- Write JSON with sorted keys, an indentation of two spaces, LF line endings, a
+  newline at the end and `\u` escapes for characters other than ASCII, and date
+  every entry 1 January 1980. Then the same project is the same file.
 - Nest values at most eight deep below a field: readers don't look deeper.
+- A program that copies a project writes a new
+  [`home-stamp`](projects.md#open-xycontrol) into the copy, if there is one. Only
+  that tells it from an earlier copy of the same save that had the same name.
 - Write to another name, close the file, read it back and only then replace the
   old one.

@@ -5,8 +5,15 @@
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable
   the experimental `synthVelocity` feature in the machine manifest.
-- A project's companion lists only the machines and players the project uses, not every one installed. Installed
-  machines no longer take room from its step locks, so a build with step locks may hold any number of machines.
+- Projects are saved as one file, `song.openxy`, with everything mods keep with them. There is no limit any more on how
+  much that is, and no second file to copy. Projects saved before open as they did; saving one makes an `.openxy` file
+  beside it and leaves the old files as they are. Stock's firmware and older Open-XY don't see the new files, so they
+  can't save over them.
+- A save that fails, on a full card for example, leaves the project on the card as it was and says "not saved". A power
+  cut during a save leaves the old project or the new one.
+- When a project has something of a mod that isn't installed, or that this version can't use, the screen says that saving
+  drops it. If it is the project that was open when the OP-XY was turned off, a whole copy first goes to the user folder.
+- An edit of a step's locks while the project is being saved no longer loses the locks of the whole project.
 
 ## 0.9.8 beta
 

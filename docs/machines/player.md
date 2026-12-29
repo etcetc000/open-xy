@@ -184,9 +184,8 @@ compositor path with the synth renderer's frame application, compiled into the
 player's unit.
 
 Player types remain stable when a subsequent build uses the saved layout.
-Stock firmware replaces an unknown saved player with Arpeggio. Project
-companions record each player type by machine ID
-([`open-xy.player-types`](../projects.md#open-xyplayer-types)), so a project
+Stock firmware replaces an unknown saved player with Arpeggio. A
+[project](../project-file.md) records each player type by machine ID, so it
 opens with its players in a build that numbers them differently; a player the
 build lacks becomes Arpeggio.
 
@@ -428,20 +427,18 @@ bool load(State& state, const u8* in, u32 size);
   player on each instrument track (0..7) that declares the option, on a copy
   of its `State` taken just before. `capacity` is
   `opxy::player::project_state_bytes`, 1024. The bytes go into the project's
-  [companion](../projects.md#open-xyplayers). A track whose `save` answers 0, or
+  [`open-xy.players`](../projects.md#open-xyplayers). A track whose `save` answers 0, or
   more than the capacity, is saved without state: its bytes are never cut
   short. The copies `lifecycle` keeps of other declaring players
   the menu switched away from on the track are saved too (their `save` on the
-  kept `State`, and their eight words), in the room the companion has left
-  ([kept copies](../projects.md#open-xyplayers)), and a load makes them the
+  kept `State`, and their eight words), and a load makes them the
   project's kept copies again: switching back after a reopen or a project
   change restores them as a switch within the session does.
-- **Loading.** When a project whose companion matches it becomes active, the
+- **Loading.** When a project becomes active, the
   first build of each track's player (the SDK rebuilds every SDK player for the
   new project, [lifecycle](#a-players-lifecycle)) calls `load` with the
   bytes that track saved, if the player there has the saved player's ID. A
-  project saved without them (before the player declared the option, by stock,
-  or with a companion that no longer matches) opens with a zeroed `State`, as
+  project saved without them (before the player declared the option, or by stock) opens with a zeroed `State`, as
   every player did before.
 - **Format.** The bytes are the player's own: put a version byte first if the
   layout may change, and have `load` refuse what it cannot read. Keep only what
@@ -469,12 +466,8 @@ more than 1024 brings the service's buffers for it in its own object: each track
 bytes, its save's output, the kept copy being read and each track's staged kept
 copy, about 18 times its room (67 KiB at 3728). That memory counts as the player's
 own, in the builder's and the site's figures for it, and only a build with the
-player has it; the service itself keeps its 1024-byte buffers. In the project's
-companion each track takes the bytes its player saved, not its room. When the
-players and their kept copies do not fit beside the step locks, they all go to
-the project's [players' part](../projects.md#players-part) (`song@players.oxy`), never cut
-short; a build refuses a collection whose players could outgrow that part, or
-whose machines would leave the step locks less than their most. A player cannot
+player has it; the service itself keeps its 1024-byte buffers. In the project
+each track takes the bytes its player saved, not its room. A player cannot
 declare `stateExtraBytes` with `globalState`: `save_global` runs on a `State`
 outside any track, whose extra bytes would be another `State`'s.
 
@@ -534,9 +527,7 @@ The SDK links the `player_project` service only with a declaring player
 ([firmware](../abi-1.2.1.md#players-project-state)); every other player, and
 every build without one, keeps its code as without the option: the shared
 startup object is the same either way, its calls into the service resolving to
-a no-op at link time, so a build without a declaring player pays no RAM and no
-companion bytes. The companion takes at most about 11.4 KiB for eight such
-tracks; the service keeps about 11 KiB of RAM (the loaded bytes of eight
+a no-op at link time, so a build without a declaring player pays no RAM. The service keeps about 11 KiB of RAM (the loaded bytes of eight
 tracks, one `State` copy and one output buffer).
 
 #### A player's pattern loop
