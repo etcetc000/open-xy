@@ -265,6 +265,9 @@ bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *words = track < kTracks && kept_word_bits[track] >> type & 1 ? kept_words_of(track, type) : nullptr;
     return *state || *words;
 }
+u32 player_kept_type(u32 track, u32 area) {
+    return (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
+}
 void* player_kept_install(u32 track, u32 type) {
     std::memset(kept_area(track, type), 0, opxy::player::state_bytes);
     kept_bits[track] |= 1u << type;

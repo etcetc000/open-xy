@@ -46,6 +46,7 @@ const void* stock_address(u32 address) {
     if(address==0x8d584210) return reinterpret_cast<const void*>(&active_project);
     if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);
     if(address==0x8d5863d8) return reinterpret_cast<const void*>(&parameters);
+    if(address-0x84efc7a8<0x20000) return slots+(address-0x84efc7a8);
     require(address==0x8d586474); return reinterpret_cast<const void*>(&set_parameter);
 }
 namespace opxy { namespace platform {
@@ -158,9 +159,10 @@ int main() {
     require(object[0x800]==0x11 && static_cast<unsigned char>(object[0x801])==0x5a);
     object=static_cast<char*>(sdk_life_build(1,7,0));
     require(object[0x800]==0x11);
-    // Types outside the owned range are never kept.
+    // Stock's types are never kept.
     *reinterpret_cast<u32*>(object+4)=1;
-    player_keep_state(object,5); player_keep_state(object,32);
+    player_keep_state(object,5);
+    require(!opxy::platform::player_kept_type(1,2) && opxy::platform::player_kept_type(1,0)==7);
     // Shift + a turn on a saveShift player edits word 4 + k through stock's setter, one
     // choice a detent, and sums its detents as Players.cpp does; nothing else passes on.
     // (The restored input's Shift turns start from zero here.)
@@ -243,6 +245,23 @@ int main() {
     require(object[0x800]==0);
     menu(7);
     for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    // A project forgets whose the areas were. Whatever their types, the first 26 players of a track each keep their
+    // own copy; one more keeps none and takes no other's.
+    using opxy::platform::kKeptPlayers;
+    sdk_life_project();
+    const void* state; const i32* kept;
+    for(u32 pass=0;pass<2;++pass)
+        for(u32 i=0;i<=kKeptPlayers;++i) {
+            object[0x800]=static_cast<char>(i+pass);
+            player_keep_state(object,0x10000+3*i);
+        }
+    for(u32 i=0;i<kKeptPlayers;++i) {
+        require(opxy::platform::player_kept_type(1,i)==0x10000+3*i && !opxy::platform::player_kept_type(0,i));
+        require(opxy::platform::player_kept(1,0x10000+3*i,&state,&kept) && *static_cast<const char*>(state)==static_cast<char>(i+1));
+    }
+    require(!opxy::platform::player_kept(1,0x10000+3*kKeptPlayers,&state,&kept) && !opxy::platform::player_kept(1,7,&state,&kept));
+    sdk_life_project();
+    require(!opxy::platform::player_kept_type(1,0) && !opxy::platform::player_kept(1,0x10000,&state,&kept));
     std::free(slots);
     std::puts("player lifecycle service: builds, kept copies, menu words, project loads and the saved shift row");
 }

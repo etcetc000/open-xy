@@ -424,6 +424,10 @@ const u8* player_global_bytes(u32 type, u32& count, u32& generation);
 // The kept copy of `type` on `track`: its State, if a reset kept one, and its eight parameter
 // words, if the player menu kept them (each null otherwise). False when neither.
 bool player_kept(u32 track, u32 type, const void** state, const i32** words);
+/// How many players a track keeps a copy of at most.
+const u32 kKeptPlayers = 26;
+// The type of each player a track keeps, 0 past them.
+u32 player_kept_type(u32 track, u32 area);
 // A loaded project's copy of `type` on `track`, as a build would start it (State zeroed, the
 // input at its shift row's defaults), marked kept; answers its State for the player's load.
 void* player_kept_install(u32 track, u32 type);

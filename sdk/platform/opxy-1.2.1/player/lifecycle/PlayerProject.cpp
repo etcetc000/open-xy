@@ -543,22 +543,19 @@ bool after(const char* a, const char* b) {
     return static_cast<u8>(*a) > static_cast<u8>(*b);
 }
 
-/// The players declaring projectState sorted by ID, as indices into sdk_players.
-const u32 kMostPlayers = 32;
-/// @brief Resolve sorted players for project-scoped player storage.
-/// @param order Borrowed order for this call.
-/// @return Number of entries placed in identifier order.
-u32 sorted_players(u32* order) {
+/// @brief The players declaring projectState that a track keeps a copy of, its own too, sorted by ID.
+/// @param track Zero-based stock track index.
+/// @param order Set to the players.
+/// @return How many.
+u32 kept_players(u32 track, const Player* (&order)[kKeptPlayers]) {
     u32 count = 0;
-    for (u32 i = 0; i < sdk_player_count && count < kMostPlayers; ++i) {
-        const Player* p = sdk_players[i].player();
+    for (u32 area = 0; area < kKeptPlayers; ++area) {
+        const u32 type = player_kept_type(track, area);
+        const Player* p = type ? player_owned(type) : nullptr;
         if (!p || !p->saved) continue;
         u32 at = count++;
-        while (at && after(sdk_players[order[at - 1]].player()->saved->id, p->saved->id)) {
-            order[at] = order[at - 1];
-            --at;
-        }
-        order[at] = i;
+        for (; at && after(order[at - 1]->saved->id, p->saved->id); --at) order[at] = order[at - 1];
+        order[at] = p;
     }
     return count;
 }
@@ -616,13 +613,13 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
 /// @brief Write the copies the tracks keep of players that are not their own.
 /// @param part The part being written.
 void write_kept(PartWriter& part) {
-    u32 order[kMostPlayers];
-    const u32 players = sorted_players(order);
+    const Player* order[kKeptPlayers];
     part.open("kept");
     for (u32 track = 0; track < kTracks; ++track) {
         part.open(kTrackKeys[track]);
+        const u32 players = kept_players(track, order);
         for (u32 n = 0; n < players; ++n) {
-            const Player* p = sdk_players[order[n]].player();
+            const Player* p = order[n];
             u32 count;
             bool has_words;
             i32 words[8];
