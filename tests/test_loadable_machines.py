@@ -1660,7 +1660,7 @@ u32 room, refused, heap;  // what the tables may take, the smallest block the he
 bool full;
 bool fullMemory() { return full; }
 u32 guiBudget() { return 2 * room; }  // they get half
-u32 player_rooms_apart;
+u32 player_rooms_apart, live_count, live[1];
 struct SlotRoom { u32 planned, missing, left, saved; };
 struct SlotTables { char* records; u8* marks; int synths, companions, machines; u32 end; };
 // 100 bytes a slot, 60 one that isn't here, 24 an ID left out: more on the GUI processor's.
@@ -1717,7 +1717,7 @@ int main() {
     missingTake();
     std::printf("asked %d %s %s\n", slot_room == kMissingSlots, left_out[0], saved_numbers[0].id);
     // What a processor's budget holds: a loaded mod, and this processor's tables in standard memory.
-    slots[0].placed = true, slots[0].counted = 10, slots[0].countedGui = 20, slot_count = 1, player_rooms_apart = 5;
+    slots[0].placed = true, slots[0].counted = 10, slots[0].countedGui = 20, live_count = 1, player_rooms_apart = 5;
     slot_block_bytes = 1000;
     for (const bool f : {false, true})
         for (const bool audio : {false, true}) full = f, audio_role = audio, std::printf("%u %u ", countedNow(false), countedNow(true));

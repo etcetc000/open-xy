@@ -326,13 +326,12 @@ void sdkLoaderProject(void* project)
         });
     });
     record(EventProject, count, sdk_companion_outcome);
-    waitLoaded([] {
-        for (u32 k = 0; k < slot_count; ++k) {
-            if (slots[k].named && loading(k)) {
-                return true;
-            }
-        }
-        return false;
+    waitLoaded([&] {
+        bool waits = false;
+        eachPattern(project, [&](u32 track, const u32* block) {
+            eachNamed(track, block, [&](u32 k) { waits = waits || loading(k); });
+        });
+        return waits;
     });
 }
 
@@ -496,8 +495,8 @@ bool loadWaits()
     if (audio_role) {
         return newest.heard != handled;
     }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].asked) {
+    for (u32 i = 0; i < live_count; ++i) {
+        if (slots[live[i]].asked) {
             return true;
         }
     }

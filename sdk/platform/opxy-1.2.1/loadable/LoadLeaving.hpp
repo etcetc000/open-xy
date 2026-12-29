@@ -235,8 +235,8 @@ void look(u32 now)
     looked_at = now;
     Sounding voices{};
     readVoices(voices);
-    for (u32 k = 0; k < slot_count; ++k) {
-        Slot& s = slots[k];
+    for (u32 i = 0; i < live_count; ++i) {
+        Slot& s = slots[live[i]];
         if (s.hidden) {
             leave_due = true;
         }
@@ -361,6 +361,9 @@ u32 workSlot(u32 k, bool wanted)
     Slot& s = slots[k];
     if (s.reason) {
         return s.reason;
+    }
+    if (wanted) {
+        enlist(k);
     }
     s.wanted = wanted;
     if (s.hidden) {

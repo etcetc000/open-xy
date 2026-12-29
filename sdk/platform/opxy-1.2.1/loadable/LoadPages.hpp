@@ -295,6 +295,7 @@ SlotTables slotsLay(u32 at, const SlotRoom& room, bool gui)
     const u32 count = room.planned + room.missing;
     SlotTables t;
     slots = carve<Slot>(at, count);
+    live = carve<u32>(at, count);
     labels = carve<char[8][16]>(at, count);
     waiting_players = carve<WaitingPlayer>(at, count);
     left_out = carve<char[contract::kIdBytes]>(at, room.left);

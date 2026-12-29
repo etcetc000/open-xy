@@ -95,6 +95,7 @@ bool leaves(const Slot&) { return false; }
 bool inUse(const Slot&) { return true; }
 void hide(Slot&) {}
 bool leave(Slot&) { return true; }
+void enlist(u32) {}
 #include "work_slots.inc"
 }
 

@@ -3,6 +3,7 @@
 /// what a processor knows of it.
 #pragma once
 
+#include "../runtime/Barrier.hpp"
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/ModNumbers.hpp"
 #include "LoadExtensions.hpp"
@@ -268,6 +269,8 @@ struct Slot {
     bool named;
     /// GUI: the last scan of the open project that found it in use (followUse).
     u32 foundBy;
+    /// It is in `live`.
+    bool isLive;
     /// Its head and manifest are good, so the start registers it without reading the rest of the
     /// file.
     volatile bool headed;
@@ -309,6 +312,47 @@ u32 slotNumbered(u32 pool, u32 number)
     return k < slot_count && slots[k].pool == pool ? k : slot_count;
 }
 // END slot lookup
+// BEGIN live slots
+// Most mods are never used in a session. What is done every frame, tick or load goes over the slots something is going
+// on with: every one that is placed, asked for, wanted or on its way out, and none of the rest. A slot joins from any
+// task. Only the worker, the lowest one, takes slots out, so its own loops never miss one, and the last one is in its
+// new place before the count goes down, so nor does a loop that interrupts it.
+/// The slots something is going on with, in no order.
+u32* live;
+/// How many there are.
+volatile u32 live_count;
+/// Puts a slot among them, before what it joins for shows.
+/// @param k The slot.
+void enlist(u32 k)
+{
+    const opxy::platform::InterruptsMasked masked;
+    if (slots[k].isLive) {
+        return;
+    }
+    slots[k].isLive = slots[k].away = true; // the other processor doesn't have it yet
+    live[live_count] = k;
+    opxy::platform::barrier();
+    live_count = live_count + 1;
+}
+/// Takes out the ones nothing is going on with any more. On the worker.
+/// @param wanted What this role wants of each slot, or null where the slot says so itself.
+void unlist(const volatile unsigned char* wanted)
+{
+    for (u32 i = live_count; i-- > 0;) {
+        const opxy::platform::InterruptsMasked masked;
+        Slot& s = slots[live[i]];
+        if (s.placed || s.asked || s.coming || s.leaving || s.active || s.hidden || s.wanted ||
+            (wanted && wanted[live[i]])) {
+            continue;
+        }
+        s.isLive = false;
+        // The count first: for live[live_count - 1] the compiler adds 0x3fffffff and shifts, which
+        // is right only where that wraps around, and the emulator's saturates.
+        live_count = live_count - 1;
+        live[i] = live[live_count];
+    }
+}
+// END live slots
 // BEGIN slot names
 /// Orders a slot's ID and another, bytewise.
 /// @param own The slot's ID, NUL-padded.
@@ -402,9 +446,10 @@ u32 countedNow(bool gui)
     if (!fullMemory() && gui != audio_role) {
         n += slot_block_bytes;
     }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].placed) {
-            n += gui ? slots[k].countedGui : slots[k].counted;
+    for (u32 i = 0; i < live_count; ++i) {
+        const Slot& s = slots[live[i]];
+        if (s.placed) {
+            n += gui ? s.countedGui : s.counted;
         }
     }
     return n;

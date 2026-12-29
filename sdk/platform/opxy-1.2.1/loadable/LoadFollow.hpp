@@ -34,6 +34,7 @@ void ask(u32 k)
     if (s.reason || s.pool == contract::Extensions) {
         return;
     }
+    enlist(k);
     s.coming = true;
     if (s.active) {
         return;
@@ -196,23 +197,12 @@ void followUse()
         const bool room = room_again;
         room_again = false;
         ++scans;
-        eachPattern(atAddress(project), [&](u32 track, const u32* block) {
-            eachNamed(track, block, [](u32 k) { slots[k].foundBy = scans; });
-        });
-        for (u32 k = 0; k < slot_count; ++k) {
+        const auto found = [&](u32 k) {
             Slot& s = slots[k];
-            if (s.pool == contract::Extensions) {
-                continue;
+            if (s.foundBy == scans) {
+                return;
             }
-            if (s.foundBy != scans) {
-                const bool held =
-                    s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
-                if (held || s.used) {
-                    s.usedAt = now;
-                }
-                s.used = held;
-                continue;
-            }
+            s.foundBy = scans;
             s.used = true;
             s.usedAt = now;
             const u32 refused = why(s);
@@ -220,9 +210,24 @@ void followUse()
                 (!refused || (room && (refused == kNoRoom || refused == kOverBudget)))) {
                 ask(k);
             }
+        };
+        eachPattern(atAddress(project),
+                    [&](u32 track, const u32* block) { eachNamed(track, block, found); });
+        for (u32 i = 0; i < live_count; ++i) {
+            Slot& s = slots[live[i]];
+            if (s.pool == contract::Extensions || s.foundBy == scans) {
+                continue;
+            }
+            const bool held =
+                s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
+            if (held || s.used) {
+                s.usedAt = now;
+            }
+            s.used = held;
         }
     }
-    for (u32 k = 0; k < slot_count; ++k) {
+    for (u32 i = 0; i < live_count; ++i) {
+        const u32 k = live[i];
         Slot& s = slots[k];
         if (s.coming) {
             s.used = true, s.usedAt = now;
@@ -293,12 +298,13 @@ void workGui(u32 k)
     }
     status_due = true;
 }
-/// The GUI processor's worker job: workGui for every slot, and this start's marker once it is good.
+/// The GUI processor's worker job: workGui for every live slot, and this start's marker once it is good.
 void guiJob(void*)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        workGui(k);
+    for (u32 i = 0; i < live_count; ++i) {
+        workGui(live[i]);
     }
+    unlist(wants.wanted);
     if (startupSettles()) {
         settleStartup();
         status_due = true;
@@ -314,8 +320,9 @@ void postGui()
         return;
     }
     bool work = startupSettles();
-    for (u32 k = 0; k < slot_count; ++k) {
-        work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
+    for (u32 i = 0; i < live_count; ++i) {
+        const Slot& s = slots[live[i]];
+        work = work || (s.leaving ? mayGo(s) : s.asked);
     }
     if (!work && !writesDue(sdk_voice_ticks())) {
         return;
@@ -333,7 +340,8 @@ void postGui()
 /// both roles, and a player, as a track that has begun to use one keeps it, refused or not.
 void startPlaced()
 {
-    for (u32 k = 0; k < slot_count; ++k) {
+    for (u32 i = 0; i < live_count; ++i) {
+        const u32 k = live[i];
         Slot& s = slots[k];
         if (!s.placed || s.active || s.leaving || why(s) || s.pool == contract::Extensions ||
             s.pool == contract::Players) {

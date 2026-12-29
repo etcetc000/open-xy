@@ -25,6 +25,7 @@ struct Slot {
 const u32 kSlots = 8;
 Slot slots[kSlots];
 u32 slot_count = kSlots;
+u32 live[kSlots] = {0, 1, 2, 3, 4, 5, 6, 7}, live_count = kSlots;
 struct { const void* record; } displays[kSlots];
 u32 why(const Slot& s) { return s.reason ? s.reason : s.refused; }
 u32 now = 100000, started, lines;

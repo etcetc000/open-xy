@@ -167,6 +167,7 @@ void wantJob(void*)
     if (nowHeard) {
         const u32 number = contract::work(newest, states, workWanted);
         setMixerBypass();
+        unlist(nullptr);
         sendSet(kAnswer, states, contract::kResting, number);
         if (first) {
             emit(put(put(put(0, "wanted set ", number), " done t=", sdk_voice_ticks()),
@@ -209,7 +210,8 @@ bool unused(const Slot& s, u32 now)
 void sendWants()
 {
     const u32 now = sdk_voice_ticks();
-    for (u32 k = 0; k < slot_count; ++k) {
+    for (u32 i = 0; i < live_count; ++i) {
+        const u32 k = live[i];
         Slot& s = slots[k];
         const bool on = s.placed && !s.leaving && !unused(s, now);
         if (!on) {

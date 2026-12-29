@@ -189,6 +189,7 @@ void showSlot(u32 k, const Placed& o)
         addRows(k, o);
     }
     opxy::platform::barrier();
+    enlist(k);
     s.placed = true;
 }
 /// GUI publishes the page before the record. Keep failed slots registered so projects keep their
@@ -204,6 +205,7 @@ int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
     Slot& s = slots[k];
     if (s.pool == contract::Extensions) { // nothing in stock's tables, on either role
         s.reason = reason;
+        enlist(k);
         s.placed = !reason;
         return 0;
     }
