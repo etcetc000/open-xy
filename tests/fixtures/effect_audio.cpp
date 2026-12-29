@@ -126,5 +126,13 @@ int main() {
     host::synth_number = 0;
     if (resolve_bank(nullptr, 5, 2) || configuration(5, words, mode, reset, prefix) || !resolve_bank(nullptr, effect_key | 5, 0))
         return 19;
+    // Loaded, both have numbers past what a packet's key holds: it still finds each, and no stock machine's key does.
+    host::synth_number = host::engines[2] = host::screen_engines[2] = 0x10005; host::effect_number = 0x10006;
+    const wire::u16 synth = packet_key(0x10005), effect = packet_key(effect_key | 0x10006);
+    if (full_key(synth) != 0x10005 || full_key(effect) != (effect_key | 0x10006) || full_key(tape_key) != tape_key) return 20;
+    if (resolve_bank(nullptr, synth, 2) != synth_audio.resolve(2) || resolve_bank(nullptr, effect, 0) != bank ||
+        resolve_bank(nullptr, 5, 2) || resolve_bank(nullptr, effect_key | 6, 0)) return 21;
+    if (wire_track(0x10005, 2) != 2 || !audio_owner(0x10005, 2) || wire_track(effect_key | 0x10006, 15) != 1 ||
+        !audio_owner(effect_key | 0x10006, 0) || !configuration(full_key(effect), words, mode, reset, prefix)) return 22;
     return 0;
 }

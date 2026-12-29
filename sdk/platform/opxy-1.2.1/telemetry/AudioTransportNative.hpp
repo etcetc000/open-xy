@@ -3,6 +3,7 @@
 #pragma once
 #include <opxy/audio_transport.hpp>
 #include "../audio/AudioOwner.hpp"
+#include "../runtime/ModNumbers.hpp"
 #include "AudioTelemetry.hpp"
 #include "../telemetry/Protocol.hpp"
 namespace opxy { namespace platform { namespace telemetry {
@@ -32,6 +33,18 @@ const u32 effect_key = 0x8000;
 /// one bank, on wire track 0. The tape (tape/TapeHost.cpp) is the first.
 const u32 service_key = 0x4000;
 const u32 tape_key = service_key | 1; ///< The tape's.
+/// In a packet, whose keys have 16 bits, the bit of a loaded mod's number (ModNumbers.hpp) stands here.
+const u32 mod_key = 0x2000;
+/// @brief A machine's key as packets have it.
+/// @param engine Its number, with effect_key for an effect's.
+/// @return The 16-bit key.
+inline wire::u16 packet_key(u32 engine) {
+    return static_cast<wire::u16>((engine & kFirstModNumber ? mod_key : 0) | (engine & 0xffff));
+}
+/// @brief The key a packet's stands for.
+/// @param key As packet_key gives it.
+/// @return The machine's number, with effect_key for an effect's.
+inline u32 full_key(wire::u16 key) { return key & mod_key ? kFirstModNumber | (key & ~mod_key) : key; }
 const u32 effect_first_send = 14, /**< Track index of the first send. */
     effect_sends = 2; /**< Number of effect sends. */
 /// @brief Stock's effect object per track on the audio processor; 14 and 15 are the sends.
@@ -141,10 +154,11 @@ const Owner* owner(u32 engine);
 // send holds, resolves to a role-local bank. No author-provided pointers.
 /// @brief Only a listed synth matching the current audio track owner, or a listed effect its send holds,
 ///     resolves to a role-local bank.
-/// @param engine Firmware engine assigned by this layout.
+/// @param key The machine's key, as packets have it.
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
-inline wire::Bank* resolve_bank(void*, wire::u16 engine, wire::u8 track) {
+inline wire::Bank* resolve_bank(void*, wire::u16 key, wire::u8 track) {
+    const u32 engine = full_key(key);
     const Owner* o = owner(engine);
     if (!o) return nullptr;
     if (engine & service_key) return track == 0 ? o->bank(0) : nullptr;
@@ -181,7 +195,7 @@ inline u32 wire_track(u32 owner, u32 track) {
 /// @param track Zero-based stock track index.
 /// @return Whether the audio owner check succeeded.
 inline bool audio_owner(u32 owner, u32 track) {
-    if (owner & (effect_key | service_key)) return resolve_bank(nullptr, static_cast<wire::u16>(owner), static_cast<wire::u8>(track)) != nullptr;
+    if (owner & (effect_key | service_key)) return resolve_bank(nullptr, packet_key(owner), static_cast<wire::u8>(track)) != nullptr;
     return track < 8 && audio_track_engine(track) == owner;
 }
 }}}

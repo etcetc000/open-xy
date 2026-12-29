@@ -141,7 +141,7 @@ Snapshot capture(u32 engine, u32 track, u32* output, u32 capacity) {
     wire::GuiEndpoint& endpoint = gui_endpoint();
     if (selected_engine != engine || selected_track != track || reset_selection) {
         generation = advance(generation);
-        if (!endpoint.select(wire::Key{static_cast<wire::u16>(engine), static_cast<wire::u8>(track), generation},
+        if (!endpoint.select(wire::Key{packet_key(engine), static_cast<wire::u8>(track), generation},
                              static_cast<wire::u16>(words), static_cast<wire::Mode>(mode), reset, prefix)) return result;
         selected_engine = engine; selected_track = track; requested_command = 0; reset_selection = false;
     }
@@ -229,7 +229,7 @@ void audio_service() {
     for (u32 i = 0; i < 8 && current_inbox().pop(packet); ++i) {
         wire::Header h;
         if (wire::decode(packet.bytes, packet.size, h) && endpoint.receive(packet.bytes, packet.size, now) &&
-            h.kind == wire::Kind::Request) { active_audio_engine = h.key.engine; active_audio_track = h.key.track; }
+            h.kind == wire::Kind::Request) { active_audio_engine = full_key(h.key.engine); active_audio_track = h.key.track; }
     }
     if (active_audio_engine && !audio_owner(active_audio_engine, active_audio_track)) {
         endpoint.deactivate(); active_audio_engine = 0;
@@ -241,9 +241,9 @@ void audio_service() {
 #endif
 }
 /// @brief Drop what the audio endpoint holds of a machine whose memory is about to go.
-/// @param engine Its wire key.
+/// @param engine Its number, with effect_key for an effect's.
 void forget(u32 engine) {
-    if (audio) audio->forget(engine);
+    if (audio) audio->forget(packet_key(engine));
 }
 /// @brief Returns true for every packet with the full SDK header, including malformed versions; false
 ///     forwards it to stock with the original registers (telemetry_hooks.s).
@@ -263,7 +263,7 @@ bool receive(const wire::u8* bytes, u32 length) {
     }
 #endif
     u32 words, mode, prefix; bool reset;
-    if (!configuration(h.key.engine, words, mode, reset, prefix) || words != h.total || mode != u32(h.mode) ||
+    if (!configuration(full_key(h.key.engine), words, mode, reset, prefix) || words != h.total || mode != u32(h.mode) ||
         (mode == 2 && bytes[29] != prefix) ||
         (!reset && h.command)) return true;
     current_inbox().push(bytes, length);
