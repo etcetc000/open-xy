@@ -56,7 +56,11 @@ int main() {
     multi_lfo::testOn = false;
     sdkPageTurn(&top, 0, event);
     CHECK(passed == 1 && !current[0] && !multi_lfo::testTurns);
-    multi_lfo::testOn = true;
+    // While another task has the state, it is nobody's.
+    multi_lfo::testOn = multi_lfo::testTaken = true;
+    sdkPageTurn(&top, 0, event);
+    CHECK(passed == 1 && !current[0]);
+    multi_lfo::testTaken = false;
     passed = 0;
     for (selected = 0; selected < 8; ++selected) {
         event[1] = 1;

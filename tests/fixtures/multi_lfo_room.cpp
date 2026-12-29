@@ -25,7 +25,7 @@ int main() {
     ml::testView.count[2] = 2;
     ml::PatternView seen;
     // Off: nothing is kept, sent, saved or received, whatever stock calls.
-    CHECK(!ml::enabled() && !ml::any() && !ml::saveBuffer() && !ml::checkpoint(0) && !ml::save(nullptr));
+    CHECK(!ml::enabled() && !ml::any() && !ml::saveBuffer(&project) && !ml::checkpoint(0) && !ml::save(nullptr));
     ml::clear();
     ml::tick();
     ml::loadBegin();
@@ -50,17 +50,39 @@ int main() {
     rowBytes[0] = 1;
     rowBytes[1] = 0, rowBytes[1 + 34] = 2, rowBytes[1 + 68] = 3;
     read(sizeof bankBytes, 4, true);
-    CHECK(blocks == 1 && ml::any() && ml::saveBuffer() && ml::save(ml::saveBuffer()) == sizeof bankBytes);
-    CHECK(!std::memcmp(ml::saveBuffer(), bankBytes, sizeof bankBytes) && ml::sectionVersion(ml::saveBuffer(), sizeof bankBytes) == 4);
+    CHECK(blocks == 1 && ml::any() && ml::saveBuffer(&project) && ml::save(ml::saveBuffer(&project)) == sizeof bankBytes);
+    CHECK(!std::memcmp(ml::saveBuffer(&project), bankBytes, sizeof bankBytes) && ml::sectionVersion(ml::saveBuffer(&project), sizeof bankBytes) == 4);
     read(sizeof bankBytes, 4, false);  // a load that failed: the open project keeps its own
-    CHECK(blocks == 1 && ml::save(ml::saveBuffer()) == sizeof bankBytes);
+    CHECK(blocks == 1 && ml::save(ml::saveBuffer(&project)) == sizeof bankBytes);
     read(ml::v1_bytes, 1, true);
-    CHECK(blocks == 1 && ml::save(ml::saveBuffer()) == ml::v1_bytes && ml::sectionVersion(ml::saveBuffer(), ml::v1_bytes) == 1);
+    CHECK(blocks == 1 && ml::save(ml::saveBuffer(&project)) == ml::v1_bytes && ml::sectionVersion(ml::saveBuffer(&project), ml::v1_bytes) == 1);
     read(sizeof bankBytes - 1, 4, true);  // not whole, and one without a section
     CHECK(!blocks && !ml::any());
     read(sizeof bankBytes, 4, true);
     read(0, 0, true);
-    CHECK(!blocks && !ml::saveBuffer());
+    CHECK(!blocks && !ml::saveBuffer(&project));
+    read(sizeof bankBytes, 4, true);
+    // Stock refuses the next project after it was read: the open one keeps its own.
+    int refused;
+    const auto buffer = [&](const void* p) { unsigned char* b = ml::saveBuffer(p); const u32 n = b ? ml::save(b) : 0; ml::saveDone(); return n; };
+    const auto readInto = [&](const void* p, u32 bytes, u32 version) {
+        ml::loadBegin();
+        for (u32 i = 0; i < bytes; ++i) ml::loadByte(i < sizeof bankBytes ? bankBytes[i] : 0);
+        ml::loadEnd(version, true, p);
+    };
+    readInto(&refused, ml::v1_bytes, 1);
+    CHECK(blocks == 2 && buffer(&project) == sizeof bankBytes && blocks == 1);
+    // Else its own replaces it.
+    readInto(&refused, ml::v1_bytes, 1);
+    CHECK(blocks == 2 && buffer(&refused) == ml::v1_bytes && blocks == 1);
+    read(sizeof bankBytes, 4, true);
+    CHECK(blocks == 2 && buffer(&project) == sizeof bankBytes && blocks == 1);
+    // A new project while the companion is written: the bytes stay until it is.
+    unsigned char* const held = ml::saveBuffer(&project);
+    ml::clear();
+    CHECK(blocks == 1 && ml::save(held) == sizeof bankBytes && held[0] == 4);
+    ml::saveDone();
+    CHECK(!blocks && !ml::any() && !buffer(&project));
     read(sizeof bankBytes, 4, true);
     ml::clear();  // a new project
     CHECK(!blocks && !ml::any());
@@ -103,10 +125,17 @@ int main() {
     ml::step(2, 5 * 480);
     ml::endTurn();
     CHECK(!ml::late && !ml::locked && ml::takeTurn());
-    // A task that may wait sleeps until the state is free, and gives up in the end.
+    // A task that may wait sleeps until the state is free.
     ml::testSleep = [] { if (ml::testSleeps == 3) ml::endTurn(); };
     static unsigned char bank[ml::save_bytes];
     CHECK(ml::save(bank) && ml::testSleeps == 3);
+    // One a person waits for gives up; one that would lose data does not.
+    ml::testSleep = nullptr;
+    CHECK(ml::takeTurn());
+    ml::testSleeps = 0;
+    CHECK(!ml::Turn(ml::Turn::Short) && ml::testSleeps == ml::Turn::Short && !ml::Turn(ml::Turn::Never));
+    ml::testSleep = [] { if (ml::testSleeps == 1000) ml::endTurn(); };
+    CHECK(ml::save(bank) && ml::testSleeps == 1000);
     ml::testSleep = nullptr;
     // A pattern change the sequencer brings meanwhile is sent as the state is given back.
     ml::testView.count[2] = 2;

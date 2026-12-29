@@ -65,7 +65,10 @@ extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
     if (enabled() && object && track < tracks) {
         unsigned char row[track_bytes] = {};
         {
-            const Turn turn;
+            const Turn turn(Turn::Short);
+            if (!turn) {
+                return property(object, name); // a plain preset, rather than one that clears LFOs
+            }
             exportSound(track, row);
         }
         char text[track_bytes * 2 + 1];
@@ -103,8 +106,10 @@ extern "C" u32 sdkLfoImport(unsigned char* preset)
                 ok = presetRow(*static_cast<const char* const*>(value), row);
             }
         }
-        const Turn turn;
-        importSound(track, ok ? row : nullptr);
+        const Turn turn(Turn::Short);
+        if (turn) {
+            importSound(track, ok ? row : nullptr);
+        }
     }
     return track;
 }

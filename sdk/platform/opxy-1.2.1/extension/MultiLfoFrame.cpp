@@ -140,7 +140,7 @@ void refreshTrack(u32 t)
     if (!room || t >= tracks) {
         return;
     }
-    const Turn turn(false);
+    const Turn turn(Turn::Never);
     if (turn) {
         refreshNow(t);
         return;
@@ -182,7 +182,7 @@ void step(u32 t, u32 position)
     if (!room || t >= tracks) {
         return;
     }
-    const Turn turn(false);
+    const Turn turn(Turn::Never);
     if (turn) {
         stepNow(t, position);
         return;

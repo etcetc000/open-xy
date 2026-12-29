@@ -235,7 +235,7 @@ def service_fallbacks(services, shared=False):
         fallbacks['multi_lfo'] = dict.fromkeys(
             ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
                                                     'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount',
-                                                    'save_buffer', 'section_version', 'checkpoint')),
+                                                    'save_buffer', 'save_done', 'section_version', 'checkpoint')),
             'kit_absent')
         fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
         fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}

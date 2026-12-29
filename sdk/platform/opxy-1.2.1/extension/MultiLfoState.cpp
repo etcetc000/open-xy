@@ -24,12 +24,18 @@ bool on;
 const void* turned_on_by;
 /// While off, a project's section as it was read, for its next save.
 struct Kept {
+    const void* project; ///< The buffer it was loaded for.
     u32 size, version;
     unsigned char data[save_bytes];
 };
+/// The last load's, and the one before: stock can still refuse a project it has read, and the one
+/// that was open stays open.
 Kept* kept;
-/// The one being read, which takes its place when the load is whole.
+Kept* kept_before;
+/// The one being read.
 Kept* reading;
+/// A companion is being written from `kept`, and it was cleared meanwhile.
+bool writing, cleared;
 void drop(Kept*& k)
 {
     if (k) {
@@ -665,12 +671,17 @@ void wipe()
 
 void clear()
 {
-    const Turn turn;
+    const Turn turn(Turn::Always);
     if (room) {
         wipe();
     }
 #ifndef OPXY_MULTI_LFO_ROOM
-    drop(kept);
+    drop(kept_before);
+    if (writing) {
+        cleared = true;
+    } else {
+        drop(kept);
+    }
 #endif
 }
 
@@ -768,13 +779,23 @@ static u32 wholeVersion(const unsigned char* data, u32 version)
 /// @param project Buffer that stock will publish after deserialization.
 void loadEnd(u32 version, bool loaded, const void* project)
 {
-    const Turn turn; // the main loop may be adopting the load before this one, or clearing
+    const Turn turn(Turn::Always); // the main loop may be adopting the load before this one, or clearing
 #ifndef OPXY_MULTI_LFO_ROOM
     if (!room) {
         if (loaded) {
+            // The buffer it is loaded in has no other section now.
+            if (kept_before && kept_before->project == project) {
+                drop(kept_before);
+            }
+            if (kept && kept->project != project) {
+                drop(kept_before);
+                kept_before = kept;
+                kept = nullptr;
+            }
             drop(kept);
             const u32 whole = reading ? wholeVersion(reading->data, version) : 0;
             if (whole) {
+                reading->project = project;
                 reading->size = loaded_count;
                 reading->version = whole;
                 kept = reading;
@@ -806,7 +827,7 @@ void tick()
     if (!room) {
         return;
     }
-    const Turn turn(false); // the next pass of the main loop is soon enough
+    const Turn turn(Turn::Never); // the next pass of the main loop is soon enough
     if (!turn || !synchronize()) {
         return;
     }
@@ -877,7 +898,7 @@ void turnOff(const void* owner)
 {
 #ifndef OPXY_MULTI_LFO_ROOM
     if (on && owner == turned_on_by) {
-        const Turn turn;
+        const Turn turn(Turn::Always);
         on = loading = false;
         room = nullptr;
     }
@@ -885,15 +906,43 @@ void turnOff(const void* owner)
     (void)owner;
 }
 
-/// @return Where a project save writes its section, or null when it has none.
-unsigned char* saveBuffer()
+/// @param project The project being saved, whose buffer is the open one.
+/// @return Where its section is or goes, until saveDone, or null when it has none.
+unsigned char* saveBuffer(const void* project)
 {
 #ifndef OPXY_MULTI_LFO_ROOM
     if (!room) {
-        return kept ? kept->data : nullptr;
+        const Turn turn(Turn::Always);
+        if (kept_before && kept_before->project == project) { // stock refused the last load
+            drop(kept);
+            kept = kept_before;
+            kept_before = nullptr;
+        }
+        drop(kept_before);
+        if (!kept) {
+            return nullptr;
+        }
+        writing = true;
+        return kept->data;
     }
 #endif
+    (void)project;
     return room->saved;
+}
+
+/// The companion is written.
+void saveDone()
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (writing) {
+        const Turn turn(Turn::Always);
+        writing = false;
+        if (cleared) {
+            cleared = false;
+            drop(kept);
+        }
+    }
+#endif
 }
 
 /// @param index A snapshot of the checkpoint service.
@@ -908,12 +957,12 @@ Snapshot* checkpoint(u32 index)
 ///     project was loaded with.
 u32 save(unsigned char* out)
 {
-    const Turn turn;
 #ifndef OPXY_MULTI_LFO_ROOM
     if (!room) {
-        return kept && out == kept->data ? kept->size : 0;
+        return writing && out == kept->data ? kept->size : 0;
     }
 #endif
+    const Turn turn(Turn::Always);
     return encodeBank(out);
 }
 
@@ -923,7 +972,7 @@ u32 save(unsigned char* out)
 u32 sectionVersion(const unsigned char* data, u32 size)
 {
 #ifndef OPXY_MULTI_LFO_ROOM
-    if (!room && kept) {
+    if (!room && writing) {
         return kept->version;
     }
 #endif
@@ -954,11 +1003,21 @@ u32 encodeBank(unsigned char* out)
     return size == mask_bytes ? 0 : size;
 }
 
+/// @return Whether a project's section is kept while off.
+static bool hasKept()
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    return kept != nullptr;
+#else
+    return false;
+#endif
+}
+
 /// @return Whether any active or inactive pattern has extra settings.
 bool any()
 {
     if (!room) {
-        return saveBuffer() != nullptr;
+        return hasKept();
     }
     if (room->automation.size()) return true;
     for (u32 t = 0; t < tracks; ++t) {

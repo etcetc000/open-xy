@@ -11,8 +11,8 @@ namespace multi_lfo {
 /// @return False when stock is changing the open project.
 bool capture(Snapshot& out)
 {
-    const Turn turn;
-    if (!synchronize()) {
+    const Turn turn(Turn::Short);
+    if (!turn || !synchronize()) {
         return false;
     }
     out.size = encodeBank(out.data);
@@ -109,23 +109,23 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
 /// @return Whether the retained settings and hidden locks match.
 bool compare(const Snapshot& saved, const u32* masks)
 {
-    const Turn turn;
-    return checkpointRows(saved, masks, Action::Compare);
+    const Turn turn(Turn::Short);
+    return turn && checkpointRows(saved, masks, Action::Compare);
 }
 /// @param saved Stored checkpoint.
 /// @param masks Affected patterns.
 /// @return Whether the complete restore will fit.
 bool canRestore(const Snapshot& saved, const u32* masks)
 {
-    const Turn turn;
-    return checkpointRows(saved, masks, Action::Check);
+    const Turn turn(Turn::Short);
+    return turn && checkpointRows(saved, masks, Action::Check);
 }
 /// @param saved Validated checkpoint.
 /// @param masks Affected patterns after stock has restored its scene assignments.
 void recall(const Snapshot& saved, const u32* masks)
 {
-    const Turn turn;
-    if (checkpointRows(saved, masks, Action::Check)) {
+    const Turn turn(Turn::Short);
+    if (turn && checkpointRows(saved, masks, Action::Check)) {
         forgetDisplay();
         checkpointRows(saved, masks, Action::Apply);
     }

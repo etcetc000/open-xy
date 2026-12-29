@@ -162,11 +162,13 @@ void sleepTick();
 /// One caller's turn.
 class Turn {
 public:
-    /// @param wait Whether the caller may sleep until the state is free, and so always gets it. The
-    ///     sequencer may not.
-    explicit Turn(bool wait = true) : held(takeTurn())
+    /// How long a caller may sleep until the state is free: the sequencer not at all, what a person
+    /// waits for up to 200 ticks, and what would lose a project's data until it is.
+    enum Wait : u32 { Never = 0, Short = 200, Always = 0xffffffff };
+    /// @param wait The most ticks to sleep.
+    explicit Turn(Wait wait) : held(takeTurn())
     {
-        while (wait && !held) { // a turn never waits for another, so each ends
+        for (u32 n = 0; !held && n < wait; n += wait != Always) { // no turn waits for another, so each ends
             sleepTick();
             held = takeTurn();
         }
@@ -194,7 +196,9 @@ void* keepBlock(u32 bytes) __asm__("sdk_multi_lfo_keep_block");
 void giveBlock(void* block) __asm__("sdk_multi_lfo_give_block");
 /// The version of the section `save` wrote.
 u32 sectionVersion(const unsigned char* data, u32 size) __asm__("sdk_multi_lfo_section_version");
-unsigned char* saveBuffer() __asm__("sdk_multi_lfo_save_buffer");
+/// Around a companion's write: the bytes `save` gives stay until it ends.
+unsigned char* saveBuffer(const void* project) __asm__("sdk_multi_lfo_save_buffer");
+void saveDone() __asm__("sdk_multi_lfo_save_done");
 bool any() __asm__("sdk_multi_lfo_any");
 u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's
