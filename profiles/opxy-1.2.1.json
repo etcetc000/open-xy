@@ -644,40 +644,40 @@
       "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505292",
       "file_offset": "0x13c4ee",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_page",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d50533e",
       "file_offset": "0x13c59a",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_name",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505366",
       "file_offset": "0x13c5c2",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_valid",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d50652a",
       "file_offset": "0x13d786",
       "length": 8,
       "before": "08da0308fc940000",
-      "after": "08da4c8d50cf0000"
+      "symbol": "sdk_engine_add",
+      "call": true
     },
     {
       "kind": "table",
@@ -689,22 +689,22 @@
       "after": "00da4c8d50cf0000"
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506c74",
       "file_offset": "0x13ded0",
       "length": 8,
       "before": "01da0308fc940000",
-      "after": "01da4c8d50cf0000"
+      "symbol": "sdk_engine_parameter",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506e9e",
       "file_offset": "0x13e0fa",
       "length": 8,
       "before": "08da0308fc940000",
-      "after": "08da4c8d50cf0000"
+      "symbol": "sdk_engine_factory",
+      "call": true
     },
     {
       "kind": "hook",
@@ -761,58 +761,58 @@
       "after": "27e10001"
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505276",
       "file_offset": "0x13c4d2",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_page",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d5052b6",
       "file_offset": "0x13c512",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_name",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505314",
       "file_offset": "0x13c570",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_valid",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d5066ba",
       "file_offset": "0x13d916",
       "length": 8,
       "before": "08da03086c910000",
-      "after": "08da4c8d80c30000"
+      "symbol": "sdk_effect_add",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506cb8",
       "file_offset": "0x13df14",
       "length": 8,
       "before": "01da03086c910000",
-      "after": "01da4c8d80c30000"
+      "symbol": "sdk_effect_parameter",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506f28",
       "file_offset": "0x13e184",
       "length": 8,
       "before": "08da03086c910000",
-      "after": "08da4c8d80c30000"
+      "symbol": "sdk_effect_factory",
+      "call": true
     },
     {
       "kind": "hook",
@@ -826,31 +826,31 @@
       "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d505304",
       "file_offset": "0x13c560",
-      "length": 2,
-      "before": "9960",
-      "after": "f961"
+      "length": 4,
+      "before": "99608808",
+      "symbol": "sdk_effect_bound",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d506f20",
       "file_offset": "0x13e17c",
-      "length": 2,
-      "before": "9960",
-      "after": "f961"
+      "length": 4,
+      "before": "99600109",
+      "symbol": "sdk_effect_factory_bound",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d50e768",
       "file_offset": "0x1459c4",
-      "length": 2,
-      "before": "9860",
-      "after": "f861"
+      "length": 4,
+      "before": "9860380a",
+      "symbol": "sdk_effect_set_bound",
+      "call": true
     },
     {
       "kind": "hook",

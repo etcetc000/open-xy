@@ -4,6 +4,7 @@
 // Stock state is single-threaded on these paths. Stock calls may allocate, log
 // or fail without rolling back, so each result is checked again afterwards.
 #include "Registration.hpp"
+#include "ModNumbers.hpp"
 #include <opxy/detail/abi/Companion.hpp>
 
 // The native link treats writable definitions in different units as distinct.
@@ -49,17 +50,17 @@ bool page_valid(const Pages& pages, u32 page) {
 /// @param pages Read-only pages borrowed for this call.
 /// @param id Identifier used to resolve the registered entry.
 /// @param page Assigned firmware screen number.
-/// @return True when `id < registry.limit && page_valid(pages, page)`.
+/// @return True when `id < registry.limit(id) && page_valid(pages, page)`.
 bool ids_valid(const Registry& registry, const Pages& pages, u32 id, u32 page) {
-    return id < registry.limit && page_valid(pages, page);
+    return id < registry.limit(id) && page_valid(pages, page);
 }
 
 /// @brief Record at during binding machine IDs to firmware layout slots.
 /// @param registry Read-only registry borrowed for this call.
 /// @param id Identifier used to resolve the registered entry.
-/// @return The encoded result `at<const volatile u32>(registry.records) + id * kRecordWords`.
+/// @return The encoded result `at<const volatile u32>(registry.base(id) + id * kRecordWords * 4)`.
 const volatile u32* record_at(const Registry& registry, u32 id) {
-    return at<const volatile u32>(registry.records) + id * kRecordWords;
+    return at<const volatile u32>(registry.base(id) + id * kRecordWords * 4);
 }
 /// @brief Resolve the current record for binding machine IDs to firmware layout slots.
 /// @param registry Read-only registry borrowed for this call.
@@ -121,8 +122,11 @@ int add(const Registry& registry, const Pages& pages, const Record& r) {
     const u32 id = value(r.id), page = value(r.page), length = name_length(r.name);
     if (!ids_valid(registry, pages, id, page) || !length) return -1;
     const volatile u32* record = record_at(registry, id);
-    const bool ours = !empty(record);
-    if (ours && !owned(record, r, page)) return -2;
+    // A mod's record is its slot's, there before it registers (loadable/LoadRows.hpp) and kept when stock clears its own
+    // with the name map, so the name can be missing; a small number's record is empty until then.
+    const bool slot = id >= kFirstModNumber;
+    const bool ours = slot ? owned(record, r, page) : !empty(record);
+    if (!slot && ours && !owned(record, r, page)) return -2;
     if (!at<const volatile u32>(registry.map)[1]) return -3;
     StockString key = {};
     for (u32 i = 0; i < length; ++i) key.text[i] = r.name[i];
@@ -133,7 +137,7 @@ int add(const Registry& registry, const Pages& pages, const Record& r) {
         if (ours) return 2;
     } else if (mapped != registry.missing) {
         return -4;
-    } else if (ours) {
+    } else if (ours && !slot) {
         return -5;
     }
     registry.add(r, id, page);

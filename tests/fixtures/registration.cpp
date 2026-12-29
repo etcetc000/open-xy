@@ -15,7 +15,7 @@ static const char* address(Address value) { return reinterpret_cast<const char*>
 
 // Stock doubles: a record table, a name map and the page slots.
 static u32 records[63 * 12], effect_records[19 * 12], map_state[2] = {0, 1};
-static const char* names[63];
+static const char *names[63], *mod_name;
 static u32 missing = 33, resolves, adds;
 static bool registrar_works = true, ctor_fills = true;
 static unsigned char initialized = 1;
@@ -27,6 +27,7 @@ static u32 lookup(const StockString* key, u32 limit) {
     require(key->zero == 0 && key->capacity == 15 && key->length < 16 && key->text[key->length] == 0);
     for (u32 id = 0; id < limit; ++id)
         if (names[id] && std::strcmp(names[id], key->text) == 0) return id;
+    if (mod_name && std::strcmp(mod_name, key->text) == 0) return kFirstModNumber + 1;
     return missing;
 }
 static u32 stock_resolve(const StockString* key) { return lookup(key, 63); }
@@ -36,15 +37,22 @@ static void write_record(u32* record, const Record& r, u32 id, u32 page) {
     record[0] = value(r.factory); record[1] = value(r.parameter_name); record[2] = r.flag; record[3] = page;
     std::memset(record + 4, 0, 32);
     std::memcpy(record + 4, r.name, std::strlen(r.name));
-    names[id] = r.name;
+    (id < kFirstModNumber ? names[id] : mod_name) = r.name;
+}
+static u32 mods[3 * 12];  // two slots' and the one for every number past them
+const char* sdk_mod_records = nullptr;
+u32 sdk_mod_record_count = 2;
+static void add_engine(const Record& r, u32 id, u32 page) {
+    write_record(id < kFirstModNumber ? records + 12 * id : mods + 12 * (id - kFirstModNumber), r, id, page);
 }
 static char* mod_pages[2];
 char** sdk_mod_pages = mod_pages;
 u32 sdk_mod_page_count = 2;
-static void add_engine(const Record& r, u32 id, u32 page) { write_record(records + 12 * id, r, id, page); }
 static char* volatile* get_slots() { ++slot_reads; return slots; }
 
-static const Registry engines = {reinterpret_cast<Address>(records), 63, 33, reinterpret_cast<Address>(map_state),
+static Address engine_base(u32 id) { return recordBase(id, reinterpret_cast<const char*>(records)); }
+static u32 engine_limit(u32 id) { return recordLimit(id, 63); }
+static const Registry engines = {engine_base, engine_limit, 33, reinterpret_cast<Address>(map_state),
                                  reinterpret_cast<Address>(&stock_resolve), add_engine};
 static const Pages pages = {128, reinterpret_cast<Address>(&get_slots), reinterpret_cast<Address>(slots),
                             reinterpret_cast<Address>(&initialized)};
@@ -134,6 +142,26 @@ int main() {
         require(ready(engines, pages, other, nullptr) == 0);
     }
 
+    // A mod's record holds its slot's stand-in before it registers, which it replaces, and stays when stock clears the
+    // name map.
+    reset();
+    const Record mod = record("mod", kFirstModNumber + 1);
+    mods[12] = 7;
+    sdk_mod_records = reinterpret_cast<const char*>(mods);
+    require(ready(engines, pages, mod, nullptr) == 0);
+    require(add(engines, pages, mod) == 1 && adds == 1 && mods[12] == 0x1000 && !mods[0]);
+    require(add(engines, pages, mod) == 2 && ready(engines, pages, mod, nullptr) == 1 && adds == 1);
+    mod_name = nullptr;
+    require(add(engines, pages, mod) == 1 && adds == 2);
+    mod_name = nullptr;
+    // Every number past the slots has the last record, and is valid; without mods none is.
+    const auto row = [](u32 id) { return (recordBase(id, nullptr) + Address{48} * id - recordBase(0, sdk_mod_records)) / 48; };
+    require(row(kFirstModNumber) == 0 && row(kFirstModNumber + 1) == 1 && row(kFirstModNumber + 2) == 2);
+    require(row(kFirstModNumber + 3) == 2 && row(0x7ffffffe) == 2);
+    require(recordLimit(0x7ffffffe, 63) > 0x7ffffffe && recordLimit(62, 63) == 63);
+    sdk_mod_records = nullptr;
+    require(recordLimit(kFirstModNumber, 63) == 63);
+
     // The name map must be ready and must not name another engine.
     reset();
     map_state[1] = 0;
@@ -154,7 +182,7 @@ int main() {
     // Effects: the same checks against another table, limit and miss value.
     reset();
     missing = 19;
-    static const Registry effects = {reinterpret_cast<Address>(effect_records), 19, 19,
+    static const Registry effects = {[](u32) { return reinterpret_cast<Address>(effect_records); }, [](u32) { return 19u; }, 19,
                                      reinterpret_cast<Address>(map_state), reinterpret_cast<Address>(&stock_resolve),
                                      [](const Record& r, u32 id, u32 page) { write_record(effect_records + 12 * id, r, id, page); }};
     require(add(effects, pages, record("fx", 19, 21)) == -1);

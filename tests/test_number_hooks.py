@@ -1,0 +1,64 @@
+"""The hooks that find a machine by its number, run in the instruction model (blackfin_model.py) from their own text:
+stock's record lookups (registration_stock.cpp.in). That the sites are hooked, and what they replace, is
+test_stock_tables.py's; that stock goes on from there is seen on the device or in an emulator."""
+import unittest
+
+from blackfin_model import MASK, Machine, expand
+from tooling import stock_tables as tables
+from tooling.definitions import ROOT
+
+PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
+SAVE = (PLATFORM / 'runtime/hook.s').read_text(encoding='utf-8')
+MODS, SLOTS = 0x10000, 4
+STOCK_RECORDS, MOD_RECORDS, MEMORY = 0x2000, 0x4000, 0x1000
+# What each hook stands for: stock's instructions there, to the getter's end for one that is jumped to.
+STOCK = dict(
+    page='R2 = {base}; R0 *= R1; R0 = R2 + R0; P1 = R0; R0 = [P1 + 12]; RTS;',
+    name='R2 = {base}; R0 *= R1; R0 = R2 + R0; R0 += 16; RTS;',
+    valid='R2 = {base}; RTS;',
+    add='P0 = {base}; RTS;',
+    parameter='R1 = {base}; RTS;',
+    factory='P0 = {base}; RTS;',
+    bound='R1 = {bound}; CC = R0 < R1; RTS;',
+    factory_bound='R1 = {bound}; CC = R1 <= R0; RTS;',
+    set_bound='R0 = {bound}; CC = R0 <= R7 (IU); RTS;')
+IN_R7 = ('add', 'parameter', 'set_bound')
+
+
+def base(number):
+    """As recordBase (ModNumbers.hpp), whose own test is fixtures/registration.cpp."""
+    if number < MODS:
+        return STOCK_RECORDS
+    return (MOD_RECORDS + 48 * min(number - MODS, SLOTS) - 48 * number) & MASK
+
+
+def run(text, label, registers, **links):
+    machine = Machine(text, MEMORY, 0x6000, **links)
+    for at in range(0, len(machine.memory), 4):
+        machine.memory[at:at + 4] = (0x5e000000 + at).to_bytes(4, 'little')
+    machine.call(label, **registers)
+    return {name: value for name, value in machine.reg.items() if name[0] in 'RP' or name in ('FP', 'SP')}, machine.cc
+
+
+class RecordHooks(unittest.TestCase):
+    def test_each_does_what_stocks_instructions_do_with_the_numbers_own_table(self):
+        source = (PLATFORM / 'runtime/registration_stock.cpp.in').read_text(encoding='utf-8')
+        text = expand(source[source.index('asm(R"(') + 7:source.index(')");')]) + '\n' + SAVE
+        for site in tables.NUMBER_SITES:
+            kind, what = site.symbol.split('_', 2)[1:]
+            limit = lambda number: 0x7fffffff if number >= MODS else site.table.count
+            for number in (0, 5, site.table.count, MODS, MODS + 2, MODS + SLOTS, 0x7ffffffe):
+                with self.subTest(site.symbol, number=number):
+                    # The register the site doesn't have the number in has another machine's.
+                    other = MODS + 1 if number != MODS + 1 else 5
+                    registers = dict(R0=other, R7=number) if what in IN_R7 else dict(R0=number, R7=other)
+                    if what in ('page', 'name'):
+                        registers['R1'] = 48
+                    stock = STOCK[what].format(base=base(number), bound=limit(number))
+                    self.assertEqual(
+                        run(text, site.symbol, registers, compiled={f'sdk_{kind}_base': base, f'sdk_{kind}_limit': limit}),
+                        run('stock: ' + stock, 'stock', registers))
+
+
+if __name__ == '__main__':
+    unittest.main()

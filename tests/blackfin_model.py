@@ -1,8 +1,9 @@
 """A small model of the Blackfin instructions the SDK's hand-written runtime helpers use
 (sdk/platform/blackfin/divide_fast.s and MemoryFast.cpp, the fast_helpers capability's units;
-divide.s's ___udivsi3 too), for host tests.
+divide.s's ___udivsi3 too) and the hooks that find a machine by number (tests/test_number_hooks.py),
+for host tests.
 
-It reads the helpers' own assembly text and runs it, so a test exercises the code that
+It reads their own assembly text and runs it, so a test exercises the code that
 ships. It is independent of the code under test: its semantics come from the Blackfin
 Processor Programming Reference (and, for DIVS/DIVQ, the GNU simulator's reading of it),
 not from the helpers. It knows only the instruction forms those files use and rejects
@@ -21,6 +22,37 @@ REG = r'(R[0-7]|P[0-5]|SP|RETS)'
 def signed(value):
     value &= MASK
     return value - (1 << 32) if value & 0x80000000 else value
+
+
+def expand(text):
+    """Assembly text with its .macro definitions applied, as the GNU assembler reads them (no defaults, no \\@)."""
+    macros, out, name = {}, [], None
+    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.S)
+
+    def emit(line):
+        words = line.split(None, 1)
+        if not words or words[0] not in macros:
+            return out.append(line)
+        names, body = macros[words[0]]
+        values = [v.strip() for v in words[1].split(',')] if len(words) > 1 else []
+        assert len(names) == len(values), line
+        for part in body:
+            for argument, given in zip(names, values):
+                part = re.sub(r'\\' + argument + r'(?!\w)', lambda _: given, part)
+            emit(part.replace('\\()', ''))
+
+    for line in text.split('\n'):
+        line = line.strip()
+        if line.startswith('.macro '):
+            name, *names = line.split()[1:]
+            macros[name] = names, []
+        elif line == '.endm' or line == '.endm;':
+            name = None
+        elif name:
+            macros[name][1].append(line)
+        else:
+            emit(line)
+    return '\n'.join(out)
 
 
 def statements(text):
@@ -44,7 +76,10 @@ def statements(text):
 
 
 class Machine:
-    def __init__(self, text, memory_base=0x1000, memory_size=0x1000):
+    def __init__(self, text, memory_base=0x1000, memory_size=0x1000, compiled=None, symbols=None):
+        """`compiled`: by symbol, compiled functions the text calls: each takes R0 and gives R0.
+        `symbols`: the addresses of the data it names."""
+        self.compiled, self.symbols = compiled or {}, symbols or {}
         self.program, self.labels = [], {}
         for label, statement in statements(text):
             if label is not None:
@@ -129,10 +164,17 @@ class Machine:
         m = re.fullmatch
         if s == 'RTS':
             return 'return'
+        if (x := m(r'CALL (\S+)', s)) and x.group(1) in self.compiled:
+            result = self.compiled[x.group(1)](g('R0'))
+            for index, name in enumerate(('R0', 'R1', 'R2', 'R3', 'P0', 'P1', 'P2', 'RETS')):
+                st(name, 0xc1c10000 + index)  # a callee may leave anything in these
+            st('R0', result)
+            self.cc ^= 1
+            return None
         if (x := m(r'CALL (\S+)', s)):
             st('RETS', pc + 1)
             return self.labels[x.group(1)]
-        if (x := m(r'JUMP(?:\.S)? (\S+)', s)):
+        if (x := m(r'JUMP(?:\.[SL])? (\S+)', s)):
             return self.labels[x.group(1)]
         if (x := m(r'IF (!?)CC JUMP (\S+)', s)):
             return self.labels[x.group(2)] if bool(self.cc) != bool(x.group(1)) else None
@@ -158,13 +200,55 @@ class Machine:
             self.aq = ((high >> 15) ^ (divisor >> 15)) & 1
             st(x.group(1), (((high << 16) | (dividend & 0xffff)) << 1) | (self.aq ^ 1))
             return None
+        # Frames, and the registers a hook saves (sdk/platform/opxy-1.2.1/runtime/hook.s).
+        if s == 'LINK 0':
+            for name in ('RETS', 'FP'):
+                st('SP', g('SP') - 4)
+                self.store(g('SP'), 4, g(name))
+            st('FP', g('SP'))
+            return None
+        if s == 'UNLINK':
+            st('SP', g('FP'))
+            for name in ('FP', 'RETS'):
+                st(name, self.load(g('SP'), 4))
+                st('SP', g('SP') + 4)
+            return None
+        if (x := m(r'\[--SP\] = (ASTAT|P[0-5]|A[01]\.[XW]|L[CTB][01]|[IMBL][0-3])', s)):
+            st('SP', g('SP') - 4)
+            self.store(g('SP'), 4, self.cc if x.group(1) == 'ASTAT' else self.reg.get(x.group(1), 0))
+            return None
+        if (x := m(r'(ASTAT|P[0-5]|A[01]\.[XW]|L[CTB][01]|[IMBL][0-3]) = \[SP\+\+\]', s)):
+            value = self.load(g('SP'), 4)
+            st('SP', g('SP') + 4)
+            if x.group(1) == 'ASTAT':
+                self.cc = value & 1
+            else:
+                st(x.group(1), value)
+            return None
+        if (x := m(r'\[SP \+ \(?(\d+)\)?\] = (R[0-7])', s)):
+            self.store(g('SP') + int(x.group(1)), 4, g(x.group(2)))
+            return None
+        if (x := m(r'(SP|P[0-5]) \+= (-?\d+)', s)):
+            st(x.group(1), g(x.group(1)) + int(x.group(2)))
+            return None
+        if (x := m(r'(P[0-5])\.([HL]) = (\w+)', s)):  # a symbol's halves
+            half, old = self.symbols[x.group(3)], g(x.group(1))
+            st(x.group(1), old & 0xffff | half & 0xffff0000 if x.group(2) == 'H' else old & 0xffff0000 | half & 0xffff)
+            return None
         # Condition codes.
+        if (x := m(r'CC = (R[0-7]) (<=|<) (R[0-7])', s)):
+            a, b = signed(g(x.group(1))), signed(g(x.group(3)))
+            self.cc = int(a <= b if x.group(2) == '<=' else a < b)
+            return None
+        if (x := m(r'CC = (R[0-7]) < (\d+) \(IU\)', s)):
+            self.cc = int(g(x.group(1)) < int(x.group(2)))
+            return None
         if (x := m(r'CC = (R[0-7]) (<=|<) (R[0-7]) \(IU\)', s)):
             a, b = g(x.group(1)), g(x.group(3))
             self.cc = int(a <= b if x.group(2) == '<=' else a < b)
             return None
-        if (x := m(r'CC = (R[0-7]) == 0', s)):
-            self.cc = int(g(x.group(1)) == 0)
+        if (x := m(r'CC = ([RP][0-7]) == (\d+)', s)):
+            self.cc = int(g(x.group(1)) == int(x.group(2)))
             return None
         if (x := m(r'CC = (R[0-7]) < 0', s)):
             self.cc = int(signed(g(x.group(1))) < 0)
@@ -179,6 +263,9 @@ class Machine:
             self.store(g(x.group(2)), n, g(x.group(4)))
             if x.group(3):
                 st(x.group(2), g(x.group(2)) + n)
+            return None
+        if (x := m(r'([RP][0-7]) = \[(P[0-5])(?: \+ (\d+))?\]', s)):
+            st(x.group(1), self.load(g(x.group(2)) + int(x.group(3) or 0), 4))
             return None
         if (x := m(r'(R[0-7]) = (B|W|)\[(P[0-5])(\+\+)?\](?: \((Z|X)\))?', s)):
             n = size[x.group(2)]
@@ -216,6 +303,9 @@ class Machine:
         if (x := m(r'(R[0-7]) = -(R[0-7])', s)):
             st(x.group(1), -g(x.group(2)))
             return None
+        if (x := m(r'(P[0-5]) = (P[0-5]) \+ (P[0-5])', s)):
+            st(x.group(1), g(x.group(2)) + g(x.group(3)))
+            return None
         if (x := m(r'(R[0-7]) = (R[0-7]) ([-+|^&]) (R[0-7])', s)):
             a, b = g(x.group(2)), g(x.group(4))
             st(x.group(1), {'-': a - b, '+': a + b, '|': a | b, '^': a ^ b, '&': a & b}[x.group(3)])
@@ -235,7 +325,7 @@ class Machine:
         if (x := m(r'(R[0-7]) \*= (R[0-7])', s)):
             st(x.group(1), g(x.group(1)) * g(x.group(2)))
             return None
-        if (x := m(r'(R[0-7]) = (-?(?:0x[0-9a-fA-F]+|\d+))(?: \((X|Z)\))?', s)):
+        if (x := m(r'([RPL][0-7]) = (-?(?:0x[0-9a-fA-F]+|\d+))(?: \((X|Z)\))?', s)):
             value = int(x.group(2), 0)
             if x.group(3) == 'X':
                 assert -32768 <= value <= 32767

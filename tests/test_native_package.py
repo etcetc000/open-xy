@@ -24,6 +24,7 @@ from tooling.firmware import hook_symbol
 from tooling.formats import elf32, elf_sections, sha
 from tooling.machines import sample_path
 from tooling.pipeline import document, read, save_json
+from tooling.stock_tables import NUMBER_SITES
 
 
 # The build capabilities whose units a machine's own objects reach in a build that selects them: idle only.
@@ -233,7 +234,8 @@ class PackageVerification(unittest.TestCase):
         for m in self.linked:
             suffix = '_player' if m.kind == 'player' else '_fx_factory' if m.kind == 'effect' else '_factory'
             self.assertIn(m.prefix + suffix, symbols)
-        factories = {name for name in symbols if name.endswith('_factory')}
+        # Stock's factory dispatch enters hooks of its own (stock_tables.py), which are no machine's factory.
+        factories = {name for name in symbols if name.endswith('_factory')} - {site.symbol for site in NUMBER_SITES}
         self.assertEqual(factories, {m.prefix + ('_fx_factory' if m.kind == 'effect' else '_factory')
                                      for m in self.linked if m.kind != 'player'})
         original = json.loads(self.catalog)
