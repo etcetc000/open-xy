@@ -85,7 +85,8 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
-            ['drumSynth' for e in extensions_of(machines) if getattr(e, 'instrument', None) is not None] +
+            # The extension's private slot owns the voice object, including in a one-object dependency check.
+            ['drumSynth' for m in machines if getattr(m, 'drum_synth', False)] +
             ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +

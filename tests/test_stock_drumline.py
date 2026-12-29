@@ -64,6 +64,8 @@ class StockDrumline(unittest.TestCase):
             self.assertEqual(slot.preset_defaults['amp']['release'], 16384)
             self.assertFalse(native.linked_extensions(collection))
             self.assertIn('drumSynth', native.service_users(collection))
+            self.assertIn('drumSynth', native.service_users([slot]))
+            self.assertNotIn('drumSynth', native.service_users(native.subset(collection, [])))
             self.assertIn('stock_voices', native.selected_services(config(), collection))
             self.assertNotIn('stock_voices', native.selected_services(config(), [fixture('probesynth')]))
             self.assertIn('built-in', disqualified(owner))
