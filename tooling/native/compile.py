@@ -459,10 +459,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                 continue
             if step == 'loadable':
                 # The startup loader, with this build's development options (tooling/loadable/loader_source.py generate).
-                sdk_how[name] = ('cxx', str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
-                                                                   loadable_disagree, heap_budget=loadable_heap_budget,
-                                                                   drop=loadable_drop, leave=loadable_leave)),
-                                 includes(), defines)
+                kind, _generated, paths, flags = sdk_unit(obj.parent, step)
+                sdk_how[name] = (kind, str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
+                                                                  loadable_disagree, heap_budget=loadable_heap_budget,
+                                                                  drop=loadable_drop, leave=loadable_leave)),
+                                 paths, flags)
                 continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
             if step == 'shared_pool' and loadable_leave:  # with the fill, its own check too

@@ -13,6 +13,7 @@
   (`extraShiftPresses`, `padReleaseMask`). A sample machine's file packed with this SDK needs Open-XY 0.9.3 or later;
   an older one refuses it by its interface version.
 - A synth can read the project's tempo and transport (`transport`, SDK 2).
+- List a machine file that plays on an Aux track with the Aux controllers, not the synths.
 - Publish TX Kit 1.1.0 and eleven Found Motive machines.
 - Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
 

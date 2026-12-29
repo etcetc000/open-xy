@@ -3,6 +3,9 @@
 /// and the changes to stock's code that come and go with an extension.
 #pragma once
 
+#ifdef OPXY_MULTI_LFO
+#include "../extension/MultiLfo.hpp"
+#endif
 #include "../runtime/CodeCache.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"

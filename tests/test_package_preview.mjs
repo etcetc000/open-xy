@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {allMachines, createFileLooks, graphicsForMachine, keepsColour, loadPackagePreview, lookedKit, packageMachine, pendingPreview, previewModule, previewMissing, readPackagePreview, retryPackagePreview, sha256, xymodCrc32} from '../builder/core.mjs';
+import {allMachines, browseKind, createFileLooks, graphicsForMachine, keepsColour, loadPackagePreview, lookedKit, packageMachine, pendingPreview, previewModule, previewMissing, readPackagePreview, retryPackagePreview, sha256, xymodCrc32} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import {packagePreviews, packageScreens, showcaseFiles} from '../builder/showcase.mjs';
 import {listedPackages} from '../tools/site_packages.mjs';
@@ -30,6 +30,14 @@ const served = (files, status = undefined) => {
   };
   return {urls, fetchBytes};
 };
+
+test('a synth file for an aux track is an aux controller in the lists, with and without its preview', async () => {
+  const tape = await listed('gem'), synth = await listed('synth');
+  const [machine, other] = [{...tape.pkg, features:['auxTrack']}, synth.pkg].map(packageMachine);
+  assert.deepEqual([machine.kind, browseKind(machine), browseKind(other), other.features], ['synth', 'controller', 'synth', undefined]);
+  await loadPackagePreview(machine, served({'packages/gem.preview.json':tape.preview}).fetchBytes);
+  assert.equal(browseKind(machine), 'controller');
+});
 
 test('a listed machine fetches its preview once, when asked, and keeps it', async () => {
   const gem = await listed('gem');
