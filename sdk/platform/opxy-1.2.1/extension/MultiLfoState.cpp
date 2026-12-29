@@ -1,6 +1,7 @@
 /// @file
 /// Four LFOs on the GUI and audio roles, linked only with multi_lfo.
 #include "../runtime/Barrier.hpp"
+#include "../runtime/CodeCache.hpp"
 #include "MultiLfoInternal.hpp"
 
 namespace opxy {
@@ -9,9 +10,47 @@ namespace multi_lfo {
 /// Per-track storage shared by the assembly gates and the audio renderer.
 AudioGate gates[tracks];
 
-Automation automation;
-Field scratch[kRowLocks];
-Field copiedFields[kRowLocks];
+#ifdef OPXY_MULTI_LFO_ROOM
+/// The memory of a build with the capability built in, where Four LFOs is always on.
+Room own_room;
+Room* room = &own_room;
+bool on = true;
+#else
+/// Null until an extension's file turns Four LFOs on, before stock reads the first project. Always
+/// null on the audio processor.
+Room* room;
+/// Whether one did, on either processor.
+bool on;
+/// The file that did.
+const void* turned_on_by;
+/// While off, a project's section as it was read, for its next save.
+struct Kept {
+    const void* project; ///< The buffer it was loaded for.
+    u32 size;            ///< Bytes of data in use.
+    u32 version;         ///< The format they are in.
+    unsigned char data[save_bytes]; ///< The section as it was read.
+};
+/// The last load's.
+Kept* kept;
+/// The one before: stock can still refuse a project it has read, and the one that was open stays open.
+Kept* kept_before;
+/// The one being read.
+Kept* reading;
+/// A companion is being written from `kept`. Saves and loads are one task's, the file worker's, so
+/// only a clear can come between.
+bool writing;
+/// It was cleared meanwhile.
+bool cleared;
+/// Give a kept section back.
+/// @param[in,out] k The block, or null. Null afterwards.
+void drop(Kept*& k)
+{
+    if (k) {
+        giveBlock(k);
+        k = nullptr;
+    }
+}
+#endif
 u32 copiedCount;
 
 // GUI role.
@@ -35,8 +74,6 @@ u32 locked;
 u32 linkedFront;
 /// Latest step settings, used for the same loss recovery as manual edits.
 Settings effective[tracks][copies];
-/// Snapshots for inactive patterns. The GUI arrays own each active row.
-PatternRow rows[tracks][patterns];
 /// Last snapshot synchronized with the GUI.
 PatternView view;
 /// Mirrors the full-pattern clipboard independently of subsequent edits.
@@ -64,9 +101,6 @@ u32 idle_ticks;
 u32 refresh_next;
 // The last load's section. Stock loads every project into one buffer, so a
 // load is told apart by its count, not by the project's address.
-/// Buffer for the incoming section and the previous successful load. An
-/// unsuccessful second load must leave a pending first load intact.
-unsigned char sections[2][save_bytes];
 /// Index of the completed section.
 u32 completed;
 /// Stock must publish this buffer before the GUI can consume its patterns.
@@ -348,7 +382,7 @@ void encodeRow(u32 t, unsigned char* out)
 /// @param t Track whose live controls belong to the outgoing pattern.
 void remember(u32 t)
 {
-    PatternRow& row = rows[t][view.current[t]];
+    PatternRow& row = room->rows[t][view.current[t]];
     if (used(t)) {
         encodeRow(t, row.data);
     } else {
@@ -381,9 +415,9 @@ void restore(u32 t, const unsigned char* p)
 /// @param next Pattern counts and selections in the incoming project.
 void adopt(const PatternView& next)
 {
-    clear();
+    wipe();
     view = next;
-    const unsigned char* loaded_bytes = sections[completed];
+    const unsigned char* loaded_bytes = room->sections[completed];
     const unsigned char* p = loaded_bytes;
     if (loaded_version >= 4) {
         p += mask_bytes;
@@ -391,7 +425,7 @@ void adopt(const PatternView& next)
             for (u32 i = 0; i < patterns; ++i) {
                 if (loaded_bytes[2 * t + i / 8] & (1u << (i % 8))) {
                     if (i < view.count[t]) {
-                        for (unsigned char& b : rows[t][i].data) {
+                        for (unsigned char& b : room->rows[t][i].data) {
                             b = *p++;
                         }
                     } else {
@@ -399,14 +433,14 @@ void adopt(const PatternView& next)
                     }
                 }
             }
-            restore(t, rows[t][view.current[t]].data);
+            restore(t, room->rows[t][view.current[t]].data);
         }
         while (p < loaded_bytes + completed_count) {
             const u32 id = *p++, n = half(p);
             p += 2;
             if (id % patterns < view.count[id / patterns]) {
                 decodeFields(p, n);
-                automation.replace(id, scratch, n);
+                room->automation.replace(id, room->scratch, n);
             }
             p += n * 4;
         }
@@ -426,7 +460,7 @@ void adopt(const PatternView& next)
             }
             remember(t);
             for (u32 i = 0; i < view.count[t]; ++i) {
-                rows[t][i] = rows[t][view.current[t]];
+                room->rows[t][i] = room->rows[t][view.current[t]];
             }
         }
     }
@@ -437,7 +471,7 @@ void adopt(const PatternView& next)
 bool synchronize()
 {
     PatternView next;
-    if (loading || !patternView(next)) {
+    if (!room || loading || !patternView(next)) {
         return false;
     }
     if (adopted != loads) {
@@ -461,29 +495,29 @@ bool synchronize()
         // Arrange edits the scene pattern even when another supplies its sound.
         const u32 selected = view.selected[t];
         for (u32 i = count; count && i < next.count[t]; ++i) {
-            rows[t][i] = rows[t][selected];
+            room->rows[t][i] = room->rows[t][selected];
             // New patterns inherit the sound but start without sequencer events.
-            automation.replace(rowId(t, i), nullptr, 0);
+            room->automation.replace(rowId(t, i), nullptr, 0);
         }
         if (next.count[t] < count) {
             // Stock compacts later records over the deleted scene pattern.
             const u32 removed = count - next.count[t];
             for (u32 i = selected; i < next.count[t]; ++i) {
-                rows[t][i] = rows[t][i + removed];
+                room->rows[t][i] = room->rows[t][i + removed];
                 const u32 from = rowId(t, i + removed);
-                const u32 n = automation.count(from);
-                for (u32 j = 0; j < n; ++j) scratch[j] = automation.fields[automation.base[from] + j];
-                automation.replace(from, nullptr, 0);
-                automation.replace(rowId(t, i), scratch, n);
+                const u32 n = room->automation.count(from);
+                for (u32 j = 0; j < n; ++j) room->scratch[j] = room->automation.fields[room->automation.base[from] + j];
+                room->automation.replace(from, nullptr, 0);
+                room->automation.replace(rowId(t, i), room->scratch, n);
             }
         }
         for (u32 i = next.count[t]; i < count; ++i) {
-            rows[t][i] = PatternRow{};
-            automation.replace(rowId(t, i), nullptr, 0);
+            room->rows[t][i] = PatternRow{};
+            room->automation.replace(rowId(t, i), nullptr, 0);
         }
         if (old != next.current[t] || next.count[t] < count) {
             forgetDisplay();
-            restore(t, rows[t][next.current[t]].data);
+            restore(t, room->rows[t][next.current[t]].data);
             switched |= boundaries & (1u << t);
         }
     }
@@ -585,6 +619,9 @@ bool show(u32 track, u32 lfo)
     return true;
 }
 
+volatile bool missedPattern;
+volatile bool missedSound;
+
 /// Mirror a complete stock pattern copy or paste. A partial cross-family
 /// paste leaves the destination sound in place.
 /// @param track Source or destination track.
@@ -593,17 +630,18 @@ bool show(u32 track, u32 lfo)
 /// @return Whether stock may copy the corresponding pattern bytes.
 bool patternClipboard(u32 track, u32 pattern, bool paste)
 {
-    if (!paste) {
+    if (!paste || missedPattern) {
+        missedPattern = false;
         copiedCount = 0;
         clipboard = PatternRow{};
     }
     if (track >= tracks || !synchronize() || pattern >= view.count[track]) {
         return false;
     }
-    PatternRow& row = rows[track][pattern];
+    PatternRow& row = room->rows[track][pattern];
     const u32 id = rowId(track, pattern);
     if (paste) {
-        if (!automation.replace(id, copiedFields, copiedCount)) return false;
+        if (!room->automation.replace(id, room->copiedFields, copiedCount)) return false;
         row = clipboard;
         if (pattern == view.current[track]) {
             forgetDisplay();
@@ -612,14 +650,14 @@ bool patternClipboard(u32 track, u32 pattern, bool paste)
     } else {
         remember(track);
         clipboard = row;
-        copiedCount = automation.count(id);
-        for (u32 i = 0; i < copiedCount; ++i) copiedFields[i] = automation.fields[automation.base[id] + i];
+        copiedCount = room->automation.count(id);
+        for (u32 i = 0; i < copiedCount; ++i) room->copiedFields[i] = room->automation.fields[room->automation.base[id] + i];
     }
     return true;
 }
 
 /// Reset every slot and schedule the changes for publication.
-void clear()
+void wipe()
 {
     // A new project supersedes a completed load still waiting for a GUI tick.
     linkedFront = locked = boundaries = switched = 0;
@@ -629,10 +667,10 @@ void clear()
     idle_ticks = 0;
     // Stock carries the clipboard across project loads. The independent
     // pattern and sound copies contain values only, never project pointers.
-    for (u32& offset : automation.base) offset = 0;
+    for (u32& offset : room->automation.base) offset = 0;
     view = PatternView{};
     for (u32 t = 0; t < tracks; ++t) {
-        for (PatternRow& row : rows[t]) {
+        for (PatternRow& row : room->rows[t]) {
             row = PatternRow{};
         }
         resetTrack(t);
@@ -642,28 +680,144 @@ void clear()
     dirty = refresh_mask;
 }
 
+/// A new project: every LFO is as it starts, and nothing is kept of the one before.
+void clear()
+{
+    const Turn turn(Turn::Always);
+    if (room) {
+        wipe();
+    }
+#ifndef OPXY_MULTI_LFO_ROOM
+    drop(kept_before);
+    if (writing) {
+        cleared = true;
+    } else {
+        drop(kept);
+    }
+#endif
+}
+
+/// Whether a task has the state (Turn).
+volatile u32 taken;
+/// The tracks whose step the sequencer reached while another task had it.
+volatile u32 late;
+/// Where each of them was, in stock ticks.
+u32 lateAt[tracks];
+/// The tracks it asked to refresh then.
+volatile u32 lateRefresh;
+
+bool takeTurn()
+{
+    const InterruptsMasked masked;
+    if (taken) {
+        return false;
+    }
+    taken = 1;
+    return true;
+}
+
+void endTurn()
+{
+    for (;;) {
+        u32 t = 0;
+        u32 position = 0;
+        bool stepped;
+        {
+            const InterruptsMasked masked;
+            const u32 waiting = lateRefresh ? lateRefresh : late;
+            if (!waiting) {
+                barrier();
+                taken = 0;
+                return;
+            }
+            while (!(waiting & (1u << t))) {
+                ++t;
+            }
+            stepped = !lateRefresh;
+            if (stepped) {
+                late = late & ~(1u << t);
+                position = lateAt[t];
+            } else {
+                lateRefresh = lateRefresh & ~(1u << t);
+            }
+        }
+        if (stepped) {
+            stepNow(t, position);
+        } else {
+            refreshNow(t);
+        }
+    }
+}
+
 /// Begin collecting the next project companion section.
 void loadBegin()
 {
-    loading = true;
+    loading = room != nullptr;
     loaded_count = 0;
 }
 /// @param byte Next byte of the project companion section.
 void loadByte(u32 byte)
 {
-    if (!loading) {
-        return;
-    }
     if (loaded_count < save_bytes) {
-        sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
+        if (loading) {
+            room->sections[1 - completed][loaded_count] = static_cast<unsigned char>(byte);
+        }
+#ifndef OPXY_MULTI_LFO_ROOM
+        if (!room && !reading) {
+            reading = static_cast<Kept*>(keepBlock(sizeof(Kept)));
+        }
+        if (!room && reading) {
+            reading->data[loaded_count] = static_cast<unsigned char>(byte);
+        }
+#endif
     }
     ++loaded_count;
+}
+/// @param data A section of loaded_count bytes.
+/// @param version The number it was saved with.
+/// @return That number, or 0 when the bytes are not whole for it.
+static u32 wholeVersion(const unsigned char* data, u32 version)
+{
+    return (version == 1 && loaded_count == v1_bytes) ||
+                   (version == 2 && loaded_count == v2_bytes) ||
+                   (version == 3 && loaded_count == v3_bytes) ||
+                   ((version == 4 || version == save_version) &&
+                    completeBank(data, loaded_count, version))
+               ? version
+               : 0;
 }
 /// @param version Format number, or zero for a missing section.
 /// @param loaded Whether stock completed the project load.
 /// @param project Buffer that stock will publish after deserialization.
 void loadEnd(u32 version, bool loaded, const void* project)
 {
+    const Turn turn(Turn::Always); // the main loop may be adopting the load before this one, or clearing
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        if (loaded) {
+            // The buffer it is loaded in has no other section now.
+            if (kept_before && kept_before->project == project) {
+                drop(kept_before);
+            }
+            if (kept && kept->project != project) {
+                drop(kept_before);
+                kept_before = kept;
+                kept = nullptr;
+            }
+            drop(kept);
+            const u32 whole = reading ? wholeVersion(reading->data, version) : 0;
+            if (whole) {
+                reading->project = project;
+                reading->size = loaded_count;
+                reading->version = whole;
+                kept = reading;
+                reading = nullptr;
+            }
+        }
+        drop(reading);
+        return;
+    }
+#endif
     if (!loading) {
         return;
     }
@@ -672,13 +826,7 @@ void loadEnd(u32 version, bool loaded, const void* project)
         return;
     }
     loaded_project = project;
-    loaded_version = (version == 1 && loaded_count == v1_bytes) ||
-                             (version == 2 && loaded_count == v2_bytes) ||
-                             (version == 3 && loaded_count == v3_bytes) ||
-                             ((version == 4 || version == save_version) &&
-                              completeBank(sections[1 - completed], loaded_count, version))
-                         ? version
-                         : 0;
+    loaded_version = wholeVersion(room->sections[1 - completed], version);
     completed_count = loaded_count;
     completed = 1 - completed;
     ++loads;
@@ -688,7 +836,11 @@ void loadEnd(u32 version, bool loaded, const void* project)
 /// Adopt a pending load and publish changed controls within the GUI tick budget.
 void tick()
 {
-    if (!synchronize()) {
+    if (!room) {
+        return;
+    }
+    const Turn turn(Turn::Never); // the next pass of the main loop is soon enough
+    if (!turn || !synchronize()) {
         return;
     }
     refreshDisplay();
@@ -728,15 +880,121 @@ void tick()
     refresh_next = (refresh_next + 1) % (tracks * copies);
 }
 
-/// @return True for a linked Four LFOs implementation.
+/// @return Whether Four LFOs is on, on either processor.
 bool enabled()
 {
-    return true;
+    return on;
 }
 
-/// @param[out] out Destination with room for save_bytes bytes.
-/// @return Encoded length, or zero when no pattern needs extra settings.
+/// @param owner The extension that turns it on.
+/// @param memory On the GUI processor, lfo_room_bytes of zeroed, word-aligned memory. Null on the
+///     audio processor.
+/// @return False when it is on already.
+bool turnOn(const void* owner, void* memory)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!on) {
+        turned_on_by = owner;
+        room = static_cast<Room*>(memory);
+        on = true;
+        return true;
+    }
+#endif
+    (void)owner;
+    (void)memory;
+    return false;
+}
+
+/// @param owner The extension being given back. Nothing happens unless it turned Four LFOs on.
+void turnOff(const void* owner)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (on && owner == turned_on_by) {
+        const Turn turn(Turn::Always);
+        on = loading = false;
+        room = nullptr;
+    }
+#endif
+    (void)owner;
+}
+
+/// @param project The project being saved, whose buffer is the open one.
+/// @return Where its section is or goes, until saveDone, or null when it has none.
+unsigned char* saveBuffer(const void* project)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        const Turn turn(Turn::Always);
+        if (kept_before && kept_before->project == project) { // stock refused the last load
+            drop(kept);
+            kept = kept_before;
+            kept_before = nullptr;
+        }
+        drop(kept_before);
+        if (!kept) {
+            return nullptr;
+        }
+        writing = true;
+        return kept->data;
+    }
+#endif
+    (void)project;
+    return room->saved;
+}
+
+/// The companion is written.
+void saveDone()
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (writing) {
+        const Turn turn(Turn::Always);
+        writing = false;
+        if (cleared) {
+            cleared = false;
+            drop(kept);
+        }
+    }
+#endif
+}
+
+/// @param index A snapshot of the checkpoint service.
+/// @return Its memory, or null while off.
+Snapshot* checkpoint(u32 index)
+{
+    return room && index < 3 ? &room->checkpoints[index] : nullptr;
+}
+
+/// @param[out] out saveBuffer, save_bytes bytes.
+/// @return Encoded length, or zero when no pattern needs extra settings. While off, what the
+///     project was loaded with.
 u32 save(unsigned char* out)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room) {
+        return writing && out == kept->data ? kept->size : 0;
+    }
+#endif
+    const Turn turn(Turn::Always);
+    return encodeBank(out);
+}
+
+/// @param data What `save` wrote.
+/// @param size Its length.
+/// @return The section's version.
+u32 sectionVersion(const unsigned char* data, u32 size)
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    if (!room && writing) {
+        return kept->version;
+    }
+#endif
+    return bankVersion(data, size);
+}
+
+/// save, for a caller that has the state.
+/// @param[out] out save_bytes bytes.
+/// @return Encoded length, or zero when no pattern needs extra settings.
+u32 encodeBank(unsigned char* out)
 {
     synchronize();
     for (u32 i = 0; i < mask_bytes; ++i) {
@@ -746,7 +1004,7 @@ u32 save(unsigned char* out)
     for (u32 t = 0; t < tracks; ++t) {
         remember(t);
         for (u32 i = 0; i < patterns; ++i) {
-            const PatternRow& row = rows[t][i];
+            const PatternRow& row = room->rows[t][i];
             if (validOrder(row.data)) {
                 out[2 * t + i / 8] |= 1u << (i % 8);
                 for (unsigned char b : row.data) {
@@ -759,16 +1017,29 @@ u32 save(unsigned char* out)
     return size == mask_bytes ? 0 : size;
 }
 
+/// @return Whether a project's section is kept while off.
+static bool hasKept()
+{
+#ifndef OPXY_MULTI_LFO_ROOM
+    return kept != nullptr;
+#else
+    return false;
+#endif
+}
+
 /// @return Whether any active or inactive pattern has extra settings.
 bool any()
 {
-    if (automation.size()) return true;
+    if (!room) {
+        return hasKept();
+    }
+    if (room->automation.size()) return true;
     for (u32 t = 0; t < tracks; ++t) {
         if (used(t)) {
             return true;
         }
         for (u32 i = 0; i < view.count[t]; ++i) {
-            if (i != view.current[t] && validOrder(rows[t][i].data)) {
+            if (i != view.current[t] && validOrder(room->rows[t][i].data)) {
                 return true;
             }
         }
@@ -782,7 +1053,7 @@ bool any()
 /// @return Whether this receiver owns the message.
 bool receive(u32 id, i32 value)
 {
-    if (id < message_begin || id > swap_commit) {
+    if (!on || id < message_begin || id > swap_commit) {
         return false;
     }
     const u32 word = static_cast<u32>(value);

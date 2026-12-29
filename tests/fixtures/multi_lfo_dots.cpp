@@ -2,6 +2,7 @@
 #include <Stock.hpp>
 #include <MultiLfo.hpp>
 #include <MultiLfoDots.cpp>
+#include "multi_lfo_switch.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 namespace ml = opxy::platform::multi_lfo;

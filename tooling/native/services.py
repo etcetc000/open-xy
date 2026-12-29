@@ -105,6 +105,7 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
 
@@ -234,7 +235,8 @@ def service_fallbacks(services, shared=False):
         # Shared companion, controller and CPU units can outlive the selection.
         fallbacks['multi_lfo'] = dict.fromkeys(
             ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
-                                                    'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount')),
+                                                    'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount',
+                                                    'save_buffer', 'save_done', 'section_version', 'checkpoint')),
             'kit_absent')
         fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
         fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}

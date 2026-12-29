@@ -54,8 +54,11 @@ def main(argv=None):
         result = subprocess.run([doxygen, '-'], input=configuration(out, args.internal, args.strict), text=True,
                                 cwd=ROOT, timeout=600, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         log = out / 'warnings.log'
-        warnings = sum(1 for line in log.read_text(encoding='utf-8').splitlines()
-                       if ' warning: ' in line or ' error: ' in line) if log.is_file() else 0
+        found = [line for line in log.read_text(encoding='utf-8').splitlines()
+                 if ' warning: ' in line or ' error: ' in line] if log.is_file() else []
+        warnings = len(found)
+        if args.strict:
+            print(*found[:40], sep='\n', end='\n' if found else '')
         require(result.returncode == 0 and (not args.strict or not warnings), f'Doxygen failed; {warnings} warnings in {log}')
         print(f'PASS: {out / "html/index.html"}; {warnings} warnings in {log}')
         return 0

@@ -559,7 +559,10 @@ async function openPackages(bundle, payload) {
   const packages = payload.packages.map((p, i) => {
     const listed = machines[i];
     check(plainObject(p) && plainObject(p.entry) &&
-      ['id', 'name', 'kind', 'description', 'title'].every(k => p.entry[k] === listed[k]), 'Unsupported site bundle');
+      ['id', 'name', 'description', 'title'].every(k => p.entry[k] === listed[k]) &&
+      // The file of an aux track machine is a synth's (tooling/site_bundle.py listed).
+      (listed.kind === 'controller' ? p.entry.kind === 'synth' && Array.isArray(p.entry.features) && p.entry.features.includes('auxTrack')
+        : p.entry.kind === listed.kind), 'Unsupported site bundle');
     const {grayscale: design, ...rest} = p, id = p.entry.id;
     check(design === undefined || grayscale && plainObject(design) && plainObject(design.entry) &&
       !own(design.entry, 'id') && plainObject(design.entry.memory), 'Unsupported site bundle');

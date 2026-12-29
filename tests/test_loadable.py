@@ -158,6 +158,14 @@ class File(unittest.TestCase):
         self.assertIn('if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {', text)
         self.assertIn('kResting = 64, kLeaving = 65;', (loadable_source.FOLDER / 'LoadWanted.hpp').read_text(encoding='utf-8'))
 
+    def test_lfo_pool_waits_for_gui_verdict(self):
+        # The audio role may accept Four LFOs while the GUI cannot allocate its room.
+        loader = loadable_source.unit()
+        finish = 'multi_lfo::filesReady();'
+        self.assertEqual(loader.count(finish), 1)
+        compare = loader.split('void compare() {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(compare.index('giveBack(s);'), compare.index(finish))
+
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
         at, image = placed['at'], placed['image']
@@ -1234,6 +1242,10 @@ class Glue(unittest.TestCase):
         self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide', 'l2_data'})[scratch],
                          'sdk_l2_file_buffer')
         self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
+        # A file-only Four LFOs build has no controller to supply the page keys.
+        keys = xymod.EXPORT_NAMES.index('sdk_control_page_keys')
+        self.assertEqual(bare[keys], 'kit_missing')
+        self.assertEqual(loader_source.export_symbols({'control'})[keys], 'sdk_control_page_keys')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
         # Left out: kit_absent for an export whose 0 means none (a kit's tone offset without a player giving one), else

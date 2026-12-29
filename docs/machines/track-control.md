@@ -51,6 +51,11 @@ existing access.
 `opxy::control::project_name(out, capacity)` copies the open project's name, and follows a rename. It answers 0 while a
 project loads. A machine file that calls it needs interface 1.4.
 
+`opxy::control::project_copied()`, inside `control_load` only, says whether the project is a copy of one that is still
+there. A machine that keeps a file of its own outside the project makes the copy one from it: the answer is a number to
+name it by, the same each time the copy is opened until it is saved. It is 0 for any other project. A machine file that
+calls it needs interface 1.8.
+
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side once per stock GUI tick while its machine holds
 an aux track ([aux tracks](#aux-tracks)). Currently only track 12 is supported,

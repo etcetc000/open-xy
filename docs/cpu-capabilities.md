@@ -477,8 +477,11 @@ by running it. Every other object links to the same bytes as before.
 
 The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
 1.2.1: no loader record writes it and no stock instruction or data word forms an address in
-it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 948
-bytes stay free: 508 below `mix_buses`, 92 between the blocks and 348 above. That is a static reading of the image: an address
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 bytes. With
+`fast_memory`, the wide L2 loader and Four LFOs support, the CPU extension sets aside 384 bytes below
+`mix_buses` and 192 above the engine state for parameter restores, leaving 372 bytes in separate gaps.
+The build checks these ranges together. An absent file leaves the restore space unused.
+This is a static reading of the image. An address
 stock computes at run time could still reach it, and nothing in this repository has watched
 that range on a device.
 
@@ -944,10 +947,12 @@ The split is fixed. The loader has 319 KiB for instrument and effect code, compr
 stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 512 KiB for buffers. Neither
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
-In native development builds with [Four LFOs](extensions.md#four-lfos-development-builds)
-and fast memory, the audio processor can reserve the first 24 KiB of the data pool at boot.
-It does so only after the board checks pass and before any buffer is offered. The reservation
-lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
+With fast memory, the audio processor can reserve the first 24 KiB of the data pool for
+[Four LFOs](extensions.md#four-lfos-experimental) at boot. A loader base waits for both processors
+to agree on the file. An absent or refused file leaves the full pool for effects.
+A built-in Four LFOs requests space at L2 startup. Both require a validated, unused data pool.
+If the pool is unavailable, busy, or disabled, the oscillator states stay in DDR for that boot.
+The reservation lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
 buffers will put one send on ordinary scratch. Machine code keeps all 319 KiB, the GUI benchmark
 keeps its full pool and synth voices stay in DDR.
 

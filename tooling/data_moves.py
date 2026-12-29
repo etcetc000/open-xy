@@ -43,6 +43,13 @@ SERVICE = 'fast_memory'
 # 0x11904000) and forms no address at or above 0x11905988 other than its address
 # classifier's bound 0x11908000 (docs/abi-1.2.1.md "Data moves").
 BANK_B_FREE = (0x119059a8, 0x11908000)
+# Scratch only. No loader fill or boot writes. Each address names a disjoint
+# bank B interval checked alongside the CPU extension's stock data moves.
+LFO_DEPTH = 96
+LFO_ORIGINALS = 0x119059a8
+LFO_TAGS = 0x11907ec0
+LFO_DEFINES = (f'-DOPXY_LFO_ORIGINALS={LFO_ORIGINALS:#x}', f'-DOPXY_LFO_TAGS={LFO_TAGS:#x}',
+               f'-DOPXY_LFO_DEPTH={LFO_DEPTH}')
 FILL_FLAGS = 0x0104   # stock's own zero-fill records: fill, 32-bit
 FORMS = {'load': 8, 'store': 8, 'abs': 8}
 # Blackfin+ 64-bit absolute data forms `d800 hi lo tail` (opcode 0xd800): the tail halfword selects the access.
@@ -205,7 +212,9 @@ def enabled(profile):
 
 
 def check_blocks(blocks):
-    spans = sorted((b.to, b.to + b.end - b.start) for b in blocks)
+    spans = [(b.to, b.to + b.end - b.start) for b in blocks]
+    spans.extend(((LFO_ORIGINALS, LFO_ORIGINALS + 4 * LFO_DEPTH), (LFO_TAGS, LFO_TAGS + 2 * LFO_DEPTH)))
+    spans.sort()
     require(all(BANK_B_FREE[0] <= lo and hi <= BANK_B_FREE[1] for lo, hi in spans) and
             all(a[1] <= b[0] for a, b in zip(spans, spans[1:])), 'Data move outside free bank B or overlapping')
     for b in blocks:

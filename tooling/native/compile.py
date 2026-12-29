@@ -30,7 +30,7 @@ from ..pipeline import (
 from .layout import PLACED_SCRIPT, place_audio_code
 from .settings import CXX_FLAGS, LINKER, MAX_COMPILER_FILE, TARGET, TEMPLATES, extensions_of, loaded_modules
 from .units import (
-    base_plan, build_sdk_unit, built_in, has_loader, hot_code_offered, hot_code_on, is_loader_base,
+    base_plan, build_sdk_unit, built_in, has_loader, hot_code_offered, hot_code_on, is_loader_base, lfo_built_in,
     own_unit_defines, plan, sdk_assembler_flags, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
 )
 
@@ -370,6 +370,9 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(not loadable_preload or loaded, 'Preloading needs a loadable machine')
     require(loadable_disagree is None or any(m.id == loadable_disagree for m in loaded),
             'Only a loadable machine can be made to disagree')
+    require(not has_loader(machines) or not lfo_built_in(machines),
+            'Four LFOs is part of every build with the startup loader, and its extension only turns it on: package it as a file '
+            '(docs/loadable.md#four-lfos)')
     require(not has_loader(machines) or memory_of(profile, config()) != EXPANDED,
             'Loaded synths need full or standard memory, not expanded')
     directory = Path(directory)
@@ -472,10 +475,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                 continue
             if step == 'loadable':
                 # The startup loader, with this build's development options (tooling/loadable/loader_source.py generate).
-                sdk_how[name] = ('cxx', str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
-                                                                   loadable_disagree, heap_budget=loadable_heap_budget,
-                                                                   drop=loadable_drop, leave=loadable_leave)),
-                                 includes(), defines)
+                kind, _generated, paths, flags = sdk_unit(obj.parent, step)
+                sdk_how[name] = (kind, str(loader_source.generate(obj.parent, (), loadable_root, loadable_preload,
+                                                                  loadable_disagree, heap_budget=loadable_heap_budget,
+                                                                  drop=loadable_drop, leave=loadable_leave)),
+                                 paths, flags)
                 continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
             if step == 'shared_pool' and loadable_leave:  # with the fill, its own check too
