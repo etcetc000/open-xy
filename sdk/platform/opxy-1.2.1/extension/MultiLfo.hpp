@@ -45,16 +45,17 @@ inline u32 settingWords(u32 track)
     return track < instruments ? words : 4;
 }
 
-// B3 virtual parameters, 200-230, clear of device identity and Sample Studio (through 160).
+// B3 virtual parameters, 223-253 of a byte: clear of device identity, Sample Studio (through 160) and a tape machine's
+// (161-222: sdk_tape_receive offers it every one that gets past this unit).
 // - A copy is a transaction: begin (track | slot << 4 | sequence << 6), flags
 //   (on | type << 1), its eight words, then commit (sequence).
 // - A swap is one too: begin (track | slot << 4 | sequence << 6); the slot's
 //   next settings (the LFO stock's storage held: flags, eight words); stock's
 //   next settings (the LFO the slot held: flags, eight words); commit.
 // An incomplete one changes nothing.
-const u32 message_begin = 200, message_flags = 201, message_word = 202, message_commit = 210;
-const u32 swap_begin = 211, swap_slot_flags = 212, swap_slot_word = 213, swap_stock_flags = 221,
-          swap_stock_word = 222, swap_commit = 230;
+const u32 message_begin = 223, message_flags = 224, message_word = 225, message_commit = 233;
+const u32 swap_begin = 234, swap_slot_flags = 235, swap_slot_word = 236, swap_stock_flags = 244,
+          swap_stock_word = 245, swap_commit = 253;
 
 // GUI role.
 // Which LFO (0-3) stock's storage holds, and which LFO copy slot `slot` holds.

@@ -16,3 +16,6 @@ extern "C" opxy::i32 sdk_control_display(opxy::u32 index);
 /// @param capacity Bytes in out.
 /// @return Characters copied, 0 while a project loads.
 extern "C" opxy::u32 sdk_control_project_name(char* out, opxy::u32 capacity);
+/// @brief Whether control_load is being given another project's data, by a copy of it.
+/// @return 0 when not, else this copy's number.
+extern "C" opxy::u32 sdk_control_project_copied();

@@ -70,6 +70,14 @@ opxy::u32 read_file(void* data, opxy::u32 size, opxy::u32 count, void* file) {
     return static_cast<opxy::u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
 }
 opxy::u32 write_file(const void* data, opxy::u32 size, opxy::u32 count, void* file) {
+    // ROOM: bytes the card still takes, whatever is written; then it is full.
+    static long room = std::getenv("ROOM") ? std::atol(std::getenv("ROOM")) : 1L << 30;
+    if (static_cast<long>(size * count) > room) {
+        std::fwrite(data, 1, static_cast<std::size_t>(room), static_cast<std::FILE*>(file));
+        room = 0;
+        return 0;
+    }
+    room -= static_cast<long>(size * count);
     return static_cast<opxy::u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
 int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
@@ -93,8 +101,10 @@ opxy::u32 save(opxy::u8* data) {
     for (opxy::u32 i = 0; i < 5; ++i) data[i] = saved_bytes[i];
     return 5;
 }
+opxy::u32 copied;  // what the machine heard with its data (project_copied)
 void load(const opxy::u8* data, opxy::u32 bytes) {
     loaded = bytes;
+    copied = sdk_control_project_copied();
     for (opxy::u32 i = 0; i < bytes && i < 16; ++i) loaded_bytes[i] = data[i];
 }
 }
@@ -155,6 +165,24 @@ void stock_name(HostString* to) {
     for (opxy::u32 i = 0; i <= to->length; ++i) text[i] = project_name[i];
 }
 opxy::u32 stock_clear(opxy::u32, opxy::u32, opxy::u32) { if (!loading) ++clears; return 0; }
+// The open project's path, as stock's settings have it (OPEN; none without).
+void stock_path(HostString* to) {
+    const char* const open = std::getenv("OPEN");
+    project_name = open ? open : "";
+    stock_name(to);
+}
+__UINT64_TYPE__ stock_time(opxy::u32, opxy::u32) { return std::getenv("TIME") ? std::strtoul(std::getenv("TIME"), nullptr, 10) : 0; }
+// Stock's file copy and rename, and its save under a new name, which ends in the save hook.
+opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
+    std::FILE* in = std::fopen(from, "rb");
+    std::FILE* out = in ? std::fopen(to, "wb") : nullptr;
+    for (int c; out && (c = std::fgetc(in)) != EOF;) std::fputc(c, out);
+    if (in) std::fclose(in);
+    if (out) std::fclose(out);
+    return out != nullptr;
+}
+opxy::u32 stock_rename(const char* from, const char* to) { std::remove(to); return std::rename(from, to) == 0; }
+opxy::i32 stock_unlink(const char* path) { return std::remove(path); }
 }
 
 static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
@@ -177,6 +205,11 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d588114: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d588988: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d4e19d8: return reinterpret_cast<Address>(&stock_name);
+    case 0x8d4e1980: return reinterpret_cast<Address>(&stock_path);
+    case 0x8d5be290: return reinterpret_cast<Address>(&stock_time);
+    case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
+    case 0x8c040c78: return reinterpret_cast<Address>(&stock_rename);
+    case 0x8c0bd666: return reinterpret_cast<Address>(&stock_unlink);
     case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
@@ -243,6 +276,30 @@ int main(int argc, char** argv) {
         const bool saved = sdk_project_save(nullptr, saving) == save_result;
         forget_kept();
         return saved && !host_heap::blocks ? 0 : 1;
+    }
+    if (mode == "copy" || mode == "rename" || mode == "as") {
+        // <path> to TO: stock's duplicate of a project that isn't open, its rename, its save as.
+        const char* const to = std::getenv("TO");
+        // CLEAR: a new project is made in between.
+        if (mode == "as") sdk_control_kept_load(saving);
+        if (std::getenv("CLEAR")) sdk_project_clear(0, 0, 0);
+        loaded = 99, copied = 0;
+        const opxy::u32 done = mode == "copy" ? sdk_project_copy(saving, to, 0)
+                               : mode == "rename" ? sdk_project_rename(saving, to) : sdk_project_save(nullptr, to);
+        std::printf("%d\n", loaded == 99 ? -1 : copied != 0);
+        if (notice) std::printf("%s\n", notice);
+        forget_kept();
+        return done ? 0 : 1;
+    }
+    if (mode == "heard") {
+        // What the machine hears when the project is opened, with SAVE saving it there again afterwards; LATE turns
+        // the machine on after the load.
+        sdk_control_kept_load(saving);
+        if (std::getenv("LATE")) give_held(sdk_control_machines[0]);
+        std::printf("%08x/%u\n", copied, loaded == 99 ? 0 : loaded);
+        const bool saved = !std::getenv("SAVE") || sdk_project_save(nullptr, saving);
+        forget_kept();
+        return saved && !host_heap::blocks && !sdk_control_project_copied() ? 0 : 1;
     }
     if (mode == "read") {
         // The companion's load hook (project_load.cpp tests it) gives track control
