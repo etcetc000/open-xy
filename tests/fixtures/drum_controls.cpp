@@ -76,7 +76,7 @@ opxy::u32 sdk_sample_machine_count = 4;
 // 1 to the stock end, 2 to the loop window, 4 to gain; 3 keeps its fine turn.
 static const SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(38), nullptr, {0, 1, 2, 3, 4, 5, 6, 7}, 0x7, {0, 0, 0, 0, 0, 0, 0, 0}, nullptr, false, false,
-     0, 0, 0, {1, 1, 1, 1}, nullptr, {stock_shift::kShifted - 1, stock_shift::kLoopWindow, stock_shift::kNone, stock_shift::kShifted + 3}}};
+     0, 0, 0, {1, 1, 1, 1}, 0, 0, nullptr, {stock_shift::kShifted - 1, stock_shift::kLoopWindow, stock_shift::kNone, stock_shift::kShifted + 3}}};
 const SynthControls* sdk_synth_controls = sdk_synth_controls_rows;
 opxy::u32 sdk_synth_control_count = 1;
 void sdk_synth_shown(opxy::u32, opxy::u8* shown) { for (opxy::u32 i = 0; i < 4; ++i) shown[i] = opxy::u8(i); }

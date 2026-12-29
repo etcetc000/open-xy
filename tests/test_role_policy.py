@@ -27,7 +27,7 @@ class RolePolicy(unittest.TestCase):
         required = dict(synth=voice, drum=voice + ' modelCount', sample='voiceCapacity',
                         player='', effect='', controller=voice + ' trackControl')
         optional = dict(
-            synth='outputGainDb stereoOutput releaseCallback trackStage',
+            synth='outputGainDb stereoOutput releaseCallback trackStage autoPortamento notePriority',
             drum='outputGainDb modelGroups chokeSameKey padMix padControls parameterEdit modelEdit '
                  'padVolume padRandom ampEnvelope trackEnvelope tonePitch',
             sample='outputGainDb sampleAnalysis chokeSameKey padSettings drumControls stereoOutput '

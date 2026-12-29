@@ -138,6 +138,8 @@ def disqualified(m):
     refused = [f'{PLAYER_REFUSED[k]} (resources.{k})' for k in PLAYER_REFUSED if definition['resources'].get(k)]
     if m.kind == 'player' and refused:
         return refused[0]
+    if m.kind == 'synth' and definition['resources'].get('autoPortamento'):
+        return 'automatic portamento (resources.autoPortamento) is for built-in synths'
     return None
 
 

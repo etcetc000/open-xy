@@ -59,6 +59,10 @@ struct SynthControls {
     u8 shift;
     /// Ordered options for secondary parameters.
     u8 shift_choices[4];
+    /// Automatic portamento slot (resources.autoPortamento): 1..8 normal parameter, 9..16 Shift row amount, 0 absent.
+    u8 auto_portamento;
+    /// Note priority Shift slot (resources.notePriority): 9..16, 0 stock priority.
+    u8 priority_slot;
     /// Titles shown while the alternate bank is active.
     const char* const* shift_titles;
     /// A sample engine's own screen (resources.stockShift): for each encoder, 0 keeps Shift's fine turn of

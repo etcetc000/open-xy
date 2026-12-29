@@ -10,12 +10,12 @@ import {DEVICE_ENCODERS, STRIP_KEYS, deviceStripsSvg} from './device.mjs';
 // Mono (polyphonic false): one note sounds, the newest held; releasing it returns
 // to the previous held note. Polyphonic: every held note sounds, each ending on
 // its own release, up to the machine's voices (the engine steals the oldest).
-export function createNoteInput(audio, activity, onChange, {polyphonic = false, selectPad} = {}) {
+export function createNoteInput(audio, activity, onChange, {polyphonic = false, selectPad, legato = false} = {}) {
   const held = new Map();
   const newest = () => [...held.values()].at(-1);
   const holding = note => [...held.values()].includes(note);
   const input = {
-    polyphonic,
+    polyphonic, legato,
     isDown: holding,
     press(source, note) {
       if (held.has(source)) return;
@@ -24,6 +24,7 @@ export function createNoteInput(audio, activity, onChange, {polyphonic = false, 
       if (!alreadyHeld) { activity.noteOn(note); selectPad?.(note); }
       onChange();
       if (selectPad) { if (!alreadyHeld) audio.play(note); }
+      else if (input.legato) { if (!alreadyHeld) audio.play(note); }
       else if (input.polyphonic) { if (!alreadyHeld) audio.play(note, {exclusive:false}); }
       else if (before !== note) audio.play(note);
     },
@@ -35,7 +36,9 @@ export function createNoteInput(audio, activity, onChange, {polyphonic = false, 
       if (ended) activity.noteOff(note);
       // A kit plays one hit to completion. A release never retriggers the previous pad.
       if (selectPad) { onChange(); return; }
-      if (input.polyphonic) {
+      if (input.legato) {
+        if (ended) audio.release(note);
+      } else if (input.polyphonic) {
         if (ended) audio.release(note);
       } else {
         const after = newest();
@@ -342,6 +345,9 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
       const parameters = pads ? pads.select(DEVICE_LOWEST).controls.map(kitWord)
         : Object.assign(Array(8).fill(0), machine.preview.defaults);
       const words = () => voiceWords(parameters, machine.preview);
+      const autoSlot = pads ? undefined : display.api.opxy_auto_portamento_slot?.();
+      const legato = Number.isInteger(autoSlot) && autoSlot >= 1 &&
+        autoSlot <= parameters.length + (machine.preview.shift?.length ?? 0);
       // Each encoder turns the control its position shows; a press moves it to
       // another (pressedShown), as on the device.
       const positions = machine.positions ?? machine.controls.map((_,i) => i % 4), pages = machine.pages ?? false;
@@ -383,9 +389,10 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
       const audio = new Audition(module,words(),(_playing,error) => {
         if (ticket !== revision) return;
         status.textContent = error ? 'Audio unavailable: ' + error : '';
-      });
+      }, {legato});
+      polyphony.hidden = Boolean(pads || legato);
       const input = createNoteInput(audio,activity,() => { paintKeys(); frame(); },
-        {polyphonic:!pads && polyphony.getAttribute('aria-pressed') === 'true', selectPad:pads && (key => {
+        {polyphonic:!polyphony.hidden && polyphony.getAttribute('aria-pressed') === 'true', legato, selectPad:pads && (key => {
           const pad = pads.select(key);
           parameters.splice(0, 8, ...pad.controls.map(kitWord));
           audio.setModel(pad.model);
@@ -393,7 +400,6 @@ export function createMachinePlayer({root, headingId, onClose, Audition, snapsho
           shown.forEach((_, position) => paintEncoder(position));
         })});
       if (pads) audio.setModel(pads.selected.model);
-      polyphony.hidden = Boolean(pads);
       const listen = (target,type,handler) => {
         target.addEventListener(type,handler);
         removers.push(() => target.removeEventListener(type,handler));

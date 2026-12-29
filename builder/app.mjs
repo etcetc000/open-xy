@@ -878,6 +878,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const kit = m.preview.kit, keys = new Map();
         // A note player's page (SDK 1.26): its keys run the player itself; nothing sounds.
         const player = m.preview.player === true;
+        const autoSlot = kit || player ? undefined : display.api.opxy_auto_portamento_slot?.();
+        // Slots 1..8 index the controls; 9..16 index the Shift row words that follow them.
+        const legato = Number.isInteger(autoSlot) && autoSlot >= 1 &&
+          autoSlot <= parameters.length + shiftWords.length;
         let selected = null, names = null;
         const selectKey = key => {
           if (!keys.has(key)) keys.set(key, core.kitKey(display.api, kit, key));
@@ -910,7 +914,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           const lift = () => {
             if (key.dataset.down !== 'true') return;
             key.dataset.down = 'false';
-            const sounding = held.at(-1) === note;
+            const sounding = !legato && held.at(-1) === note;
             held.splice(held.indexOf(note), 1);
             if (player) display.api.opxy_player_release(note);
             noteActivity.noteOff(note); frame(0);
@@ -935,7 +939,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const audio = player || controller ? silent : new audition(compiled, voiceWords(), (playing, error) => {
           if (!cancelled) frame(0);
           if (error && ticket === previewRevision) $('art-caption').textContent = 'Audio unavailable: ' + error;
-        });
+        }, {legato});
         // A kit's selected key's model, chosen on the device with Shift and the first encoder.
         const model = node('label', undefined, 'audition-model'), modelSelect = node('select');
         if (kit) {

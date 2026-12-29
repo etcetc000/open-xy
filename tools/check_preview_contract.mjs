@@ -31,6 +31,17 @@ const silent = left => left.every(value => value === 0);
 render(samples);
 assert.ok(samples.every(value => value === 0), 'Inactive voices are silent');
 assert.ok(!right || silent(right), 'Inactive right channel is silent');
+const notes = Array.from({length: engine.voices.length + 2}, (_, i) => 48 + i * 2);
+// The host may change pitch between blocks for glide. Check ownership at
+// the WASM boundary, after the host has filled this block's pitch buffer.
+const api = engine.api;
+engine.api = {...api, opxy_render(state, output, parameters, address) {
+  const pitch = new Uint32Array(memory, address, engine.blockFrames);
+  const before = pitch.slice();
+  const result = api.opxy_render(state, output, parameters, address);
+  assert.deepEqual(pitch, before, 'Read-only pitch');
+  return result;
+}};
 const peak = engine.api.opxy_output_peak_q31();
 // At full scale, signed Q31 has one extra negative value.
 const minimum = peak === 0x7fffffff ? -0x80000000 : -peak;
@@ -39,15 +50,16 @@ for (let corner = 0; corner < 16; ++corner) {
   // A Shift row's words follow the same pattern as the alternates.
   const controls = Array.from({length:words}, (_, i) => (corner >> (i & 3) & 1) ^ (i >> 2 & 1) ? 0x7fffffff : 0);
   engine.setParameters(controls);
-  for (let voice = 0; voice < engine.voices.length + 2; ++voice) engine.noteOn(48 + voice * 2);
-  const pitches = engine.voices.map(voice => Array.from(voice.pitch));
+  for (const note of notes) engine.noteOn(note);
+  if (engine.autoPortamento) {
+    assert.equal(engine.voices.filter(v => v.active && !v.releasing).length, 1, 'One gated glide voice');
+  }
   for (let block = 0; block < 8; ++block) {
     render(samples);
     assert.ok(samples.every(value => Number.isFinite(value)), 'Finite audition output');
     assert.ok(!right || right.every(Number.isFinite), 'Finite right-channel output');
     assert.deepEqual(Array.from(engine.parameters), controls, 'Read-only controls');
-    for (const [i, voice] of engine.voices.entries()) {
-      assert.deepEqual(Array.from(voice.pitch), pitches[i], 'Read-only pitch');
+    for (const voice of engine.voices) {
       assert.ok(voice.output.every(value => value >= minimum && value <= peak), 'Declared output peak');
     }
     // Each position shows its own control, then its first alternate slot.
@@ -58,7 +70,7 @@ for (let corner = 0; corner < 16; ++corner) {
     assert.equal(engine.api.memory.buffer, memory);
     assert.equal(display.api.memory.buffer, displayMemory);
   }
-  for (const voice of engine.voices) engine.noteOff(voice.note);
+  for (const note of notes) engine.noteOff(note);
   const release = new Float32Array(8192);
   const releaseRight = right ? new Float32Array(release.length) : undefined;
   render(release, releaseRight);

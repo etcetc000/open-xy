@@ -306,6 +306,13 @@
     "tone_voices": [
       "tonePitch"
     ],
+    "auto_portamento": [
+      "autoPortamento"
+    ],
+    "pitch_events": [
+      "autoPortamento",
+      "tonePitch"
+    ],
     "kit_tone": [
       "kitTonePitch"
     ],
@@ -5990,7 +5997,11 @@
       "before": "00e3387a",
       "symbol": "sdk_tone_note_on",
       "call": true,
-      "service": "tone_voices"
+      "service": "pitch_events",
+      "symbols": {
+        "auto_portamento": "sdk_auto_portamento_note_on",
+        "tone_voices": "sdk_tone_note_on"
+      }
     },
     {
       "kind": "hook",
@@ -6020,7 +6031,11 @@
       "before": "ffe3effc",
       "symbol": "sdk_tone_target",
       "call": true,
-      "service": "tone_voices"
+      "service": "pitch_events",
+      "symbols": {
+        "auto_portamento": "sdk_auto_portamento_target",
+        "tone_voices": "sdk_tone_target"
+      }
     },
     {
       "kind": "hook",
@@ -6030,7 +6045,11 @@
       "before": "ffe33ffe",
       "symbol": "sdk_tone_pitch",
       "call": true,
-      "service": "tone_voices"
+      "service": "pitch_events",
+      "symbols": {
+        "auto_portamento": "sdk_auto_portamento_retune",
+        "tone_voices": "sdk_tone_pitch"
+      }
     },
     {
       "kind": "hook",
@@ -6040,7 +6059,88 @@
       "before": "ffe3cdfd",
       "symbol": "sdk_tone_pitch",
       "call": true,
-      "service": "tone_voices"
+      "service": "pitch_events",
+      "symbols": {
+        "auto_portamento": "sdk_auto_portamento_start",
+        "tone_voices": "sdk_tone_pitch"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "Scope release to a held note",
+      "service": "auto_portamento",
+      "address": "0x8d51e268",
+      "file_offset": "0x1554c4",
+      "length": 6,
+      "before": "00e80000e505",
+      "symbol": "sdk_auto_portamento_release_hook",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Return to a held note on the same input",
+      "service": "auto_portamento",
+      "address": "0x8d51e30c",
+      "file_offset": "0x155568",
+      "length": 4,
+      "before": "010c2710",
+      "symbol": "sdk_auto_portamento_return_hook",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Associate a new voice with its note",
+      "service": "auto_portamento",
+      "address": "0x8d51a820",
+      "file_offset": "0x151a7c",
+      "length": 6,
+      "before": "00e80000e505",
+      "symbol": "sdk_auto_portamento_new",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Associate a reused voice with its note",
+      "service": "auto_portamento",
+      "address": "0x8d51ad04",
+      "file_offset": "0x151f60",
+      "length": 6,
+      "before": "00e80000e505",
+      "symbol": "sdk_auto_portamento_retrigger",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Clear glide and held notes on repatch",
+      "service": "auto_portamento",
+      "address": "0x8d51c808",
+      "file_offset": "0x153a64",
+      "length": 6,
+      "before": "00e80000eb05",
+      "symbol": "sdk_auto_portamento_repatch",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Clear glide and held notes on stop",
+      "service": "auto_portamento",
+      "address": "0x8d51cd8c",
+      "file_offset": "0x153fe8",
+      "length": 6,
+      "before": "00e80000eb05",
+      "symbol": "sdk_auto_portamento_stop",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Set glide step before the stock clamp, history and bend",
+      "service": "auto_portamento",
+      "address": "0x11a09398",
+      "file_offset": "0xca28",
+      "length": 12,
+      "before": "ffe35cff82ce05c0b9ac0000",
+      "symbol": "sdk_auto_portamento_step_hook",
+      "call": true
     },
     {
       "kind": "hook",

@@ -287,7 +287,7 @@ static const opxy::platform::SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(41), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true},
     {reinterpret_cast<const char*>(42), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true},
     {reinterpret_cast<const char*>(50), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true, 0, 0,
-     0, {1, 1, 1, 1}, nullptr, {0, 0, 0, 0}, &probe_shift},
+     0, {1, 1, 1, 1}, 0, 0, nullptr, {0, 0, 0, 0}, &probe_shift},
     {reinterpret_cast<const char*>(51), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true},
 #if OPXY_KIT_CONTROLS
     {reinterpret_cast<const char*>(43), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true},

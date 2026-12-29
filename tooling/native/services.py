@@ -43,6 +43,7 @@ def service_users(machines):
     """What a native build's services are chosen by: its machines' kinds, the features
     they declare ('trackControl', 'auxTrack', 'hidePages', 'padMix', 'synthShift': a synth's
     Shift row, whose presets and step locks use the drums and drum_locks services;
+    'autoPortamento': a synth's overlap glide and optional note priority;
     'playedPad': a drum kit declaring SDK 1.21 or later, whose screen reads the played pad;
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom,
     ampEnvelope or trackEnvelope, 'ampEnvelope' one declaring ampEnvelope and 'trackEnvelope' one
@@ -81,6 +82,7 @@ def service_users(machines):
             (['inputMonitor'] if any('monitor_input' in e.actions for e in inputs) else []) +
             (['live_input'] if any(e.live_input for e in inputs) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
+            ['autoPortamento' for m in machines if m.kind == 'synth' and m.definition['resources'].get('autoPortamento')] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
@@ -313,6 +315,9 @@ def service_fallbacks(services, shared=False):
         # when the selection has a player declaring tonePitch; kit_absent, which answers 0 (no
         # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
         fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
+    if 'auto_portamento' in services:
+        # No player: no tone offset state for the shared pitch hooks to update.
+        fallbacks.setdefault('tone_voices', {}).update(dict.fromkeys(('sdk_tone_audio', 'sdk_tone_adjust'), 'kit_absent'))
     if 'loadable' in services:
         # The loader dispatches telemetry and L2 in one saved register frame after stock's tick, and asks L2 whose
         # code crashed there. With full memory it counts its blocks in the shared pool (SharedPool.hpp).

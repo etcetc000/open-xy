@@ -27,12 +27,12 @@ HOOKS = (  # address, symbol, service, length, stock bytes there
     ('0x8d595b6e', 'sdk_player_source_call', 'player_source', 4, 'ffe33949'),
     ('0x8d57d6c8', 'sdk_tone_start_hook', 'tone_pitch', 4, '00e338c0'),
     ('0x8d5b1298', 'sdk_tone_receive_hook', 'tone_voices', 8, '04cc0040b5ad0000'),
-    ('0x8d50e954', 'sdk_tone_note_on', 'tone_voices', 4, '00e3387a'),
+    ('0x8d50e954', 'sdk_tone_note_on', 'pitch_events', 4, '00e3387a'),
     ('0x8d51abf6', 'sdk_tone_target', 'tone_voices', 4, 'ffe36efd'),
     ('0x8d51ac7e', 'sdk_tone_target', 'tone_voices', 4, 'ffe32afd'),
-    ('0x8d51acf4', 'sdk_tone_target', 'tone_voices', 4, 'ffe3effc'),
-    ('0x8d51adf2', 'sdk_tone_pitch', 'tone_voices', 4, 'ffe33ffe'),
-    ('0x8d51aed6', 'sdk_tone_pitch', 'tone_voices', 4, 'ffe3cdfd'),
+    ('0x8d51acf4', 'sdk_tone_target', 'pitch_events', 4, 'ffe3effc'),
+    ('0x8d51adf2', 'sdk_tone_pitch', 'pitch_events', 4, 'ffe33ffe'),
+    ('0x8d51aed6', 'sdk_tone_pitch', 'pitch_events', 4, 'ffe3cdfd'),
 )
 
 

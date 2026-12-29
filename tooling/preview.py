@@ -119,6 +119,10 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
              *(root / extra for extra in includes), *([] if generated else [out])]
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
+    if definition['resources'].get('autoPortamento'):
+        exports += ('opxy_auto_portamento_slot',)
+    if 'notePriority' in definition['resources']:
+        exports += ('opxy_note_priority',)
     exports += DRUM_EXPORTS if kind == 'drum' else ()
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):

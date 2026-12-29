@@ -291,7 +291,7 @@ class Generation(unittest.TestCase):
                       '{"noise", "drift", "octave", "lowcut", "slide", "", "ratio", "balance"};', table)
         self.assertIn('static const opxy::platform::SynthShift probeshift_shift_row = '
                       '{8, {0, 0, 5, 0, 0, 1, 0, 0}, {0, 25, 2, 0, 0, 0, 50, 50}, probeshift_shift_titles};', table)
-        self.assertIn('probeshift_format, false, true, 0, 0, 0, {1, 1, 1, 1}, nullptr, {0, 0, 0, 0}, &probeshift_shift_row},', table)
+        self.assertIn('probeshift_format, false, true, 0, 0, 0, {1, 1, 1, 1}, 0, 0, nullptr, {0, 0, 0, 0}, &probeshift_shift_row},', table)
         # Entries caption as slots 8..15; the absent one (13) has no caption.
         body = table.split('LegacyCaption probeshift_captions[] = {')[1].split('};')[0]
         slots = [line.split('LegacyStyle::')[1].split(',')[0] for line in body.splitlines() if 'LegacyStyle::' in line]
@@ -312,7 +312,20 @@ class Generation(unittest.TestCase):
         self.assertEqual(synth_shift(definition), [])
         with tempfile.TemporaryDirectory() as directory:
             table = adapters.generate_synth_controls(Path(directory), [effect]).read_text()
-        self.assertIn('probefx_format, true, false, 0, 0, 1, {3, 1, 1, 1}, probefx_shift_titles},', table)
+        self.assertIn('probefx_format, true, false, 0, 0, 1, {3, 1, 1, 1}, 0, 0, probefx_shift_titles},', table)
+
+    def test_glide_is_only_linked_for_the_selected_synth(self):
+        from tooling import native
+        synth = fixture('probeshift')
+        definition = copy.deepcopy(synth.definition)
+        definition['resources'].update(autoPortamento=16, notePriority=11)
+        validate_definition(definition, 'synth')
+        instrument = replace(synth, definition=definition)
+        for selection, enabled in (([synth], False), ([instrument], True), ([instrument, fixture('probetones')], True)):
+            objects = {name for name, _, _ in native.plan(selection, config())}
+            self.assertEqual('sdk/auto_portamento.o' in objects, enabled)
+            self.assertEqual('sdk/auto_portamento_hooks.o' in objects, enabled)
+            self.assertEqual('sdk/tone_voices.o' in objects, len(selection) == 2)
 
 
 class ShiftPress(unittest.TestCase):

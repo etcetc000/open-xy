@@ -439,6 +439,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
+             'auto_portamento', 'auto_portamento_hooks',
              rom_float.UNIT, 'loadable', 'tape_host',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
              'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
@@ -529,6 +530,7 @@ UNIT_SERVICES['player_source_hooks'] = 'player_source'
 # which links nothing) reads 0 through kit_absent without one (service_fallbacks).
 UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
 UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
+UNIT_SERVICES.update(dict.fromkeys(('auto_portamento', 'auto_portamento_hooks'), 'auto_portamento'))
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (Mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.

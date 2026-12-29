@@ -3,7 +3,7 @@ import json
 import math
 from pathlib import Path
 from ..definitions import (
-    SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged, shift_choices,
+    SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, auto_portamento_slot, control_positions, hidden_pages, paged, shift_choices,
     shift_field, shift_parameters, stock_shift_codes, synth_shift
 )
 from ..formats import require
@@ -131,11 +131,13 @@ def synth_control_row(m):
     # An effect's shift row: its choice counts and titles; other rows leave them zero.
     extra = ''
     shift = shift_parameters(m.definition)
+    auto = auto_portamento_slot(m.definition) if m.kind == 'synth' else 0
+    priority = m.definition['resources'].get('notePriority', 0) if m.kind == 'synth' else 0
     if shift:
         titles = ', '.join(json.dumps(p['label'].lower()) for p in shift)
         declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
         choices = [len(p['mapping']['labels']) for p in shift] + [1] * (SYNTH_POSITIONS - len(shift))
-        extra = f", {len(shift)}, {{{', '.join(map(str, choices))}}}, {m.prefix}_shift_titles"
+        extra = f", {len(shift)}, {{{', '.join(map(str, choices))}}}, {auto}, {priority}, {m.prefix}_shift_titles"
     elif synth_shift(m.definition):
         # A synth's Shift row (SDK 1.13, SynthControls.hpp SynthShift).
         tables = shift_row_tables(m.definition)
@@ -143,11 +145,14 @@ def synth_control_row(m):
         declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
         declarations.append(f'static const opxy::platform::SynthShift {m.prefix}_shift_row = '
                             f"{{{tables['count']}, {{{tables['choices']}}}, {{{tables['defaults']}}}, {m.prefix}_shift_titles}};")
-        extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{0, 0, 0, 0}}, &{m.prefix}_shift_row'
+        extra = (f', 0, {{1, 1, 1, 1}}, {auto}, {priority}, nullptr, {{0, 0, 0, 0}}, '
+                 f'&{m.prefix}_shift_row')
     elif own_screen and 'stockShift' in m.definition['resources']:
         # Shift gives these encoders to the stock sampler page (DrumControlsStock.cpp).
         codes = ', '.join(map(str, stock_shift_codes(m.definition)))
-        extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{{codes}}}'
+        extra = f', 0, {{1, 1, 1, 1}}, {auto}, {priority}, nullptr, {{{codes}}}'
+    elif auto or priority:
+        extra = f', 0, {{0, 0, 0, 0}}, {auto}, {priority}'
     return Row(tuple(declarations),
                f"{{{id_symbol}, {m.prefix}_ready, {{{', '.join(map(str, following))}}}, {continuous}, "
                f"{{{', '.join(map(str, steps))}}}, {m.prefix}_format, "

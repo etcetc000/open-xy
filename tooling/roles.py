@@ -85,8 +85,8 @@ class Role:
 
 
 ROLES = {
-    'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb'),
-                  linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport', 'controlInteraction'),
+    'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb', 'notePriority'),
+                  linked=('trackStage', 'autoPortamento'), derived=('hidePages', 'synthShift', 'audioTransport', 'controlInteraction'),
                   presets=PresetKind.INSTRUMENT, extended=True),
     'drum': Role('drum', (*VOICE, 'modelCount'),
                  optional=('modelGroups', 'chokeSameKey', 'padControls', 'parameterEdit', 'modelEdit',

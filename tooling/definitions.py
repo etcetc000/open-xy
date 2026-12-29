@@ -223,6 +223,9 @@ TONE_PITCH_SDK = (1, 46)
 # (tooling/machines.py) and the "1.47" text in the docs and tests.
 OUTPUT_GAIN_SDK = (1, 47)
 OUTPUT_GAIN_MOST = 30.1
+# Minimum manifest version of the prototype, not a released SDK feature. Slots 1..8
+# name a normal parameter; slots 9..16 name a Shift row amount.
+AUTO_PORTAMENTO_SDK = (1, 33)
 
 
 def output_gain(resources):
@@ -515,6 +518,24 @@ def validate_legacy(value, kind, *, sdk=None):
         validate_at(parameter, f'/parameters/{i}', alternate, required=kind in ('synth', 'drum'))
         require(parameter['id'] not in names, 'Duplicate parameter identity')
         names.add(parameter['id'])
+    if 'autoPortamento' in resources:
+        slot = auto_portamento_slot(value)
+        normal_slots = CONTROLS['synth'][1]
+        if slot <= normal_slots:
+            require(1 <= slot <= len(parameters),
+                    'autoPortamento names a normal parameter by its 1-based position')
+            parameter = parameters[slot - 1]
+        else:
+            index = slot - normal_slots - 1
+            shift = value.get('shift', [])
+            require(isinstance(shift, list) and 0 <= index < len(shift),
+                    'autoPortamento names an existing Shift row amount in slots 9..16')
+            parameter = shift[index]
+        mapping = parameter.get('mapping') if isinstance(parameter, dict) else None
+        continuous = (isinstance(parameter, dict) and not parameter.get('absent') and
+                      parameter.get('display') not in ('enum', 'division') and
+                      isinstance(mapping, dict) and mapping.get('kind') != 'enum')
+        require(continuous, 'autoPortamento needs a usable continuous normal parameter or Shift amount')
     if kind == 'drum':
         require(sorted(p['control'] for p in parameters[4:]) == [0, 1, 2, 3],
                 'A drum kit has one alternate per encoder')
@@ -537,6 +558,11 @@ def validate_legacy(value, kind, *, sdk=None):
             'A note player with more than four parameters pages them: "press": "page"')
     if 'shift' in value:
         validate_shift(value['shift'], kind, set(names), value)
+    if 'notePriority' in resources:
+        index = resources['notePriority'] - CONTROLS['synth'][1] - 1
+        row = synth_shift(value)
+        require('autoPortamento' in resources and 0 <= index < len(row) and shift_choices(row[index]) >= 3,
+                'notePriority requires AUTO and a Shift enum with at least three choices (high, low, latest)')
     # Stock instrument pages a synth or drum kit hides: M2 (envelope) and M3 (filter).
     if 'hidePages' in value:
         pages = value['hidePages']
@@ -659,6 +685,12 @@ def shift_preset_params(definition, values=None):
 def device_identity(definition):
     """Whether a machine reads the device identity (resources.deviceIdentity, SDK 1.30)."""
     return definition['resources'].get('deviceIdentity', 0) == 1
+
+
+def auto_portamento_slot(definition):
+    """The synth's 1-based auto portamento slot: a normal parameter 1..8 or a
+    Shift row amount 9..16, or zero when absent."""
+    return definition['resources'].get('autoPortamento', 0)
 
 
 def synth_shift(definition):

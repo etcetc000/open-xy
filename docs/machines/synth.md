@@ -27,6 +27,33 @@ A standalone XYMod reads the project clock even during a benchmark. Use a
 built-in build to measure a synth with simulated playback. Pass an explicit
 snapshot in sound tests.
 
+### Automatic portamento and note priority
+
+A built-in synth can use one of its continuous controls for glide between
+overlapping notes. This requires an SDK build with this feature and a
+machine manifest declaring at least 1.33. Declare the control's one-based
+position in `definition.json`:
+
+```json
+"resources": {
+  "autoPortamento": 16,
+  "notePriority": 13
+}
+```
+
+This example puts glide on Shift + page 2, encoder 4. Positions 1–8
+select normal controls and 9–16 select Shift controls. At zero, pitch
+changes immediately. A detached note starts at its own pitch. In Poly,
+each overlapping note can glide without moving the notes already sounding.
+
+`notePriority` is optional. It selects a Shift enum with at least three
+choices. In Mono and Legato, the first choice plays the highest held key,
+the second plays the lowest and all others play the most recent. Releasing
+the sounding key returns to the next eligible key. Priority applies to the
+whole voice, not just one oscillator. It does not filter notes in Poly.
+The browser preview auditions a single legato voice for these synths.
+Use the built-in engine to try Poly.
+
 ### A synth's Shift row
 
 A synth may declare a **Shift row**: up to eight more controls,

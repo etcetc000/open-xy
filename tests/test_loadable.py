@@ -1264,6 +1264,10 @@ class Glue(unittest.TestCase):
         hidden = machine()
         hidden.definition['hidePages'] = ['envelope']
         self.assertIsNone(eligible.disqualified(hidden))
+        portamento = machine(resources={'outputPeakQ31': 5, 'autoPortamento': 4})
+        self.assertIn('built-in synths', eligible.disqualified(portamento))
+        without = machine(resources={'outputPeakQ31': 5})
+        self.assertIsNone(eligible.disqualified(without))
 
 
 BODY = r"""

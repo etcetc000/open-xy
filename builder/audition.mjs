@@ -8,11 +8,13 @@ const workletSource = engineSource.replace('export class ', 'class ') + '\n' +
   "\nregisterProcessor('opxy-audition', PreviewProcessor);";
 
 export class Audition {
-  constructor(module, parameters, onState) {
+  constructor(module, parameters, onState, {legato = false} = {}) {
     this.module = module; this.parameters = [...parameters]; this.onState = onState;
     this.volume = 0.5; this.revision = 0; this.disposed = false; this.playing = false;
     // The notes keys hold, from their press: a release during audio setup still ends them.
     this.held = new Set();
+    // AUTO retains real key transitions while the worklet is starting.
+    this.pendingNotes = legato ? [] : null;
     // A drum kit's model for the next note (engine.mjs setModel); null for other machines.
     this.model = null;
     // An audio display's snapshot requests (takeAudio), by id.
@@ -66,6 +68,35 @@ export class Audition {
   // stop() cancels it before audio starts.
   async play(note, {exclusive = true} = {}) {
     if (this.disposed) return;
+    const pending = this.pendingNotes;
+    if (pending) {
+      // AUTO delivers the real sequence of key transitions, with no reset between notes.
+      const revision = this.revision;
+      const press = {type:'on', note, velocity:0.8};
+      if (!pending.length && this.playing && this.context?.state === 'running') {
+        this.processor.port.postMessage(press);
+        return;
+      }
+      pending.push(press);
+      try {
+        this.starting ??= this.start();
+        const resume = this.context?.resume() ?? Promise.resolve();
+        await Promise.all([this.starting, resume]);
+        if (this.disposed || revision !== this.revision || !pending.length) return;
+        this.gain.gain.value = this.volume;
+        for (const event of pending) this.processor.port.postMessage(event);
+        pending.length = 0;
+        this.playing = true; this.onState(true);
+      } catch (error) {
+        if (this.disposed || revision !== this.revision) return;
+        this.endAudio(); this.stop();
+        this.processor?.disconnect(); this.processor?.port.close();
+        await this.context?.close().catch(() => {});
+        this.context = this.processor = this.gain = this.starting = null;
+        this.onState(false, error.message);
+      }
+      return;
+    }
     const revision = exclusive ? ++this.revision : this.revision;
     if (exclusive) this.held.clear();
     this.held.add(note);
@@ -93,11 +124,18 @@ export class Audition {
   }
   // A key let go: the note fades over the preview engine's short release.
   release(note) {
+    const pending = this.pendingNotes;
+    if (pending) {
+      if (pending.length) pending.push({type:'off', note});
+      else if (this.playing) this.processor?.port.postMessage({type:'off', note});
+      return;
+    }
     this.held.delete(note);
     if (this.playing) this.processor?.port.postMessage({type:'off', note});
   }
   stop() {
     this.revision++; this.playing = false; this.held.clear();
+    if (this.pendingNotes) this.pendingNotes.length = 0;
     if (this.gain && this.context.state !== 'closed') this.gain.gain.value = 0;
     this.processor?.port.postMessage({type:'panic'});
     this.onState(false);

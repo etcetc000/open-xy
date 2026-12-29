@@ -85,6 +85,7 @@ DOMAINS = {
         'StockBrowser.hpp', 'StockSample.hpp',
     ),
     'synth': (
+        'AutoPortamento.cpp', 'auto_portamento_hooks.s',
         'KeyboardOctaves.cpp', 'KeyboardOctaves.hpp', 'Lfo.cpp', 'Lfo.hpp', 'lfo_hooks.s', 'LfoStock.cpp',
         'ShiftRow.hpp', 'SynthControls.cpp', 'SynthControls.hpp', 'SynthPages.cpp', 'SynthShift.hpp',
         'synth_shift_hooks.s', 'TrackStage.cpp', 'TrackStage.hpp', 'track_stage_voice.cpp.in',

@@ -21,6 +21,8 @@
 #include "Stock.hpp"
 
 extern "C" {
+opxy::platform::ToneAudio* sdk_tone_audio() __asm__("sdk_tone_audio");
+void sdk_tone_adjust(void* pitch, opxy::u32 track, opxy::i32* increment) __asm__("sdk_tone_adjust");
 void sdk_tone_receive(const opxy::u8* message) __asm__("sdk_tone_receive");
 void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 packed, opxy::u32 kind,
                       opxy::u32 manual, opxy::u32 fifth, opxy::u32 word) __asm__("sdk_tone_note_on");
@@ -44,6 +46,16 @@ const i32 kVoiceKeyFromPitch = 0x50 - 0x74;
 ToneAudio audio;
 }
 }}
+
+/// @return The player's audio state for shared note and pitch hooks.
+opxy::platform::ToneAudio* sdk_tone_audio() { return &opxy::platform::audio; }
+
+/// Apply the player's offset before either pitch setter consumes the increment.
+void sdk_tone_adjust(void* pitch, opxy::u32 track, opxy::i32* increment) {
+    using namespace opxy::platform;
+    const opxy::u32 key = *(static_cast<const volatile opxy::u8*>(pitch) + kVoiceKeyFromPitch);
+    *increment = tone_target(audio, pitch, track, key, *increment);
+}
 
 /// @brief 8d5b1298, through the receive hook, for a message of the service's kind.
 /// @param message Borrowed message for this call.
@@ -97,7 +109,7 @@ opxy::i32 sdk_tone_voice_offset(opxy::u32 owner) { return opxy::platform::tone_v
 void sdk_tone_target(void* pitch, opxy::u32 track, opxy::u32 flag, opxy::i32 increment, opxy::i32 glide,
                      opxy::u32 shape) {
     using namespace opxy::platform;
-    const opxy::u32 key = *(static_cast<const volatile opxy::u8*>(pitch) + kVoiceKeyFromPitch);
+    sdk_tone_adjust(pitch, track, &increment);
     stock<void(void*, opxy::u32, opxy::u32, opxy::i32, opxy::i32, opxy::u32)>(kVoicePitch)(
-        pitch, track, flag, tone_target(audio, pitch, track, key, increment), glide, shape);
+        pitch, track, flag, increment, glide, shape);
 }

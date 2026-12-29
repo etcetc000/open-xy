@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from .. import roles, track_stage, voice_heap
 from ..definitions import (
-    AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK,
+    AUDIO_SDK, AUDIO_SDK_KEYS, AUTO_PORTAMENTO_SDK, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK,
     EXTENDED_SDK, KIT_CONTROLS_SDK, NOTE_SOURCE_SDK, OUTPUT_GAIN_SDK, PLAYER_BUTTONS_SDK,
     PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK,
     PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, ROM_FLOAT_SDK, SDK_1_25, SDK_1_2_TEXTS, SDK_1_6_TEXTS,
@@ -223,6 +223,8 @@ def machine_at(root, identity=None):
     # The declaration itself, even as 0, needs 1.31.
     if 'trackInstrument' in definition['resources']:
         require_sdk(version, TRACK_INSTRUMENT_SDK, "A note player's track instrument (trackInstrument)")
+    if 'autoPortamento' in definition['resources']:
+        require_sdk(version, AUTO_PORTAMENTO_SDK, "A synth's automatic legato portamento (autoPortamento)")
     # Only a set flag needs 1.12: an explicit 0 is the mono, callback-free default.
     if kind == 'synth' and any(definition['resources'].get(k) for k in ('stereoOutput', 'releaseCallback')):
         require_sdk(version, (1, 12), 'Stereo synth output and voice release callbacks (stereoOutput, releaseCallback)')
