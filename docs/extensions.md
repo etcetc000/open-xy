@@ -428,7 +428,7 @@ the 96 parameter restores use 576 bytes
 of L1 data SRAM. The extra LFO states use [24 KiB of L2](cpu-capabilities.md#l2_data)
 when the build includes the L2 data allocator and the audio processor validates
 the pool at boot. Wide L2 alone keeps the extra states in DDR.
-B3 IDs 200–230 carry the copies and swaps. Other messages continue to the
+B3 IDs 223–253 carry the copies and swaps (a tape machine has 161–222). Other messages continue to the
 device identity, master bus or stock receiver as applicable. The SDK retries
 previously used slots in case the queue dropped a change. Each retry spans
 four idle ticks. Edits take priority and unchanged copies do not wake the

@@ -729,7 +729,10 @@ int main() {
     CHECK(ml::set(2, 2, lfo(6, 0, 50, 0)));
     publish();
     // B3 ids outside the LFOs' are not ours; a bad type or a stale commit is refused.
-    CHECK(!ml::receive(137, 0) && !ml::receive(160, 0) && !ml::receive(ml::swap_commit + 1, 0) && ml::receive(ml::swap_begin, -1));
+    // What the other services send goes past: a tape machine's are 161..222.
+    for (u32 id = 0; id < 223; ++id) CHECK(!ml::receive(id, 1));
+    CHECK(ml::message_begin == 223 && ml::swap_commit <= 255);
+    CHECK(!ml::receive(ml::swap_commit + 1, 0) && ml::receive(ml::swap_begin, -1));
     ml::receive(ml::message_begin, 2 | 1 << 4 | 77 << 6);
     ml::receive(ml::message_flags, 1 | 4 << 1);
     for (u32 i = 0; i < 8; ++i) ml::receive(ml::message_word + i, 99);
