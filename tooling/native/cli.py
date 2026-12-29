@@ -172,7 +172,7 @@ def main(argv=None, command=None):
                 print('Heap voices, reserved from the stock heap at boot: ' + ', '.join(
                     f'{name} {size / 1024:.1f} KiB' for name, size in report['heap_voices'].items()))
             if len(report['linked']) < len(machines):
-                print('Not every machine fits at once: linked the official machines and the extensions; '
+                print('Not every machine fits at once: linked the official machines and the extensions that fit with them; '
                       'each other machine fits on its own, and each extension beside the official machines.')
             print('Non-bootable development module; not an OS image.')
         elif command == 'verify':

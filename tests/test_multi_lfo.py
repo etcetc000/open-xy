@@ -304,6 +304,13 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(hook_symbol(receiver, enabled), 'sdk_lfo_receive')
             self.assertNotIn('multi_lfo', active_services(PROFILE, users))
 
+    def test_a_selection_without_an_aux_machine_links(self):
+        # The unit is compiled once for the collection, so it names the aux service's symbol in every selection.
+        fallbacks = native.service_fallbacks(active_services(PROFILE, ['multi_lfo', 'auxTrack']))
+        self.assertEqual(fallbacks['aux']['sdk_lfo_aux_publish'], 'kit_absent')
+        self.assertNotIn('sdk_lfo_aux_publish', native.service_fallbacks(active_services(PROFILE, ['auxTrack']))['aux'])
+        self.assertIn('auxTrack', native.LOADER_BASE_USERS)  # where it can be off, and calls it
+
 
 if __name__ == '__main__':
     unittest.main()

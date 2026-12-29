@@ -244,6 +244,10 @@ def service_fallbacks(services, shared=False):
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
     if 'aux' in services:
         fallbacks['aux'] = dict.fromkeys(('sdk_aux_startup', 'sdk_aux_machine_menu', 'sdk_aux_machine_turn'), 'kit_absent')
+        if 'multi_lfo' in services:
+            # Four LFOs calls it only while off (MultiLfoAudioStock.cpp). A loader base has the aux service, and any
+            # other build with Four LFOs has it built in, so always on.
+            fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
     if 'extensions' in services or 'aux_menu' in services:
