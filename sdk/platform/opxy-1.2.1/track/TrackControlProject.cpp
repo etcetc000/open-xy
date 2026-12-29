@@ -47,6 +47,7 @@ OPXY_STOCK_AT(kProjectLoading, 840a0528);
 
 /// The companion, less Four LFOs' patterns (read_text), which have an allowance of their own.
 const u32 kReadBytes = 64 * 1024;
+/// What a save writes at most, so that this can read it back.
 const u32 kWriteBytes = kReadBytes;
 /// One more, to tell a longer file.
 char project_text[kReadBytes + 1];

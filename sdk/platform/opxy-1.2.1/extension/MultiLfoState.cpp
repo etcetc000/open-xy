@@ -19,6 +19,7 @@ bool on = true;
 /// Null until an extension's file turns Four LFOs on, before stock reads the first project. Always
 /// null on the audio processor.
 Room* room;
+/// Whether one did, on either processor.
 bool on;
 /// The file that did.
 const void* turned_on_by;
@@ -29,9 +30,9 @@ struct Kept {
     u32 version;         ///< The format they are in.
     unsigned char data[save_bytes]; ///< The section as it was read.
 };
-/// The last load's, and the one before: stock can still refuse a project it has read, and the one
-/// that was open stays open.
+/// The last load's.
 Kept* kept;
+/// The one before: stock can still refuse a project it has read, and the one that was open stays open.
 Kept* kept_before;
 /// The one being read.
 Kept* reading;
