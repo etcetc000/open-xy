@@ -1210,6 +1210,22 @@ class Glue(unittest.TestCase):
         self.assertEqual(loader_source.export_symbols(set(services.values())), xymod.EXPORT_SYMBOLS)
         self.assertLessEqual(set(services.values()), set(config()['services']))
 
+    def test_an_export_that_only_a_service_defines_names_it(self):
+        # Else a base without the service refers to a symbol that nothing in it defines, and doesn't link.
+        wrong, seen = [], 0
+        for step, service in native.UNIT_SERVICES.items():
+            try:
+                text = (ROOT / native.TEMPLATES / platform_files.relative(step + '.cpp')).read_text(encoding='utf-8')
+            except (KeyError, OSError):
+                continue  # assembly or a generated source
+            for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS):
+                if re.search(rf'\b{re.escape(symbol.removeprefix("_"))}\([^;{{}}]*\)\s*\{{', text):
+                    seen += 1
+                    if name not in xymod.EXPORTS['services']:
+                        wrong.append((name, service))
+        self.assertGreater(seen, 5)
+        self.assertEqual(wrong, [])
+
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
