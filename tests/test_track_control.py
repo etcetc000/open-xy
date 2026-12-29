@@ -280,7 +280,7 @@ class TrackControl(unittest.TestCase):
         self.assertEqual(sorted(p['symbol'] for p in hooks),
                          ['sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook'] + ['sdk_param_step_set'] * 3 +
                          ['sdk_project_clear',
-                          'sdk_project_clear_random', 'sdk_step_lights'])
+                          'sdk_project_clear_random', 'sdk_project_save_as', 'sdk_step_lights'])
         # Aux tracks are a service of their own: its hooks and MTP allowlist edits.
         aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu', 'aux_lfo_report')]
         self.assertEqual(sorted(p.get('symbol', p['address']) for p in aux_edits),

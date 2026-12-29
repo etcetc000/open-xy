@@ -131,7 +131,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'PlayerProject.cpp',
+    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'FileDelete.hpp', 'PlayerProject.cpp',
                  'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
     # Use the SDK's host implementation of InterruptsMasked in all included units.
@@ -909,6 +909,18 @@ class PlayerProjectWorstCase(unittest.TestCase):
         self.assertEqual(projects.part_status(document, self.song), 'ok')
         self.assertEqual(self.load(), self.expected())
 
+    def test_a_companion_the_card_has_no_room_for_is_said(self):
+        # The card fills at any point of it: the project would open without it, and the screen says so while everything
+        # is still there to save again; a later save with room is whole and says nothing.
+        self.save('small')
+        size = self.companion.stat().st_size
+        for room in (0, 1, 700, 1024, size // 2, size - 2):
+            with self.assertRaises(ValueError):
+                self.save('small', env={'FIXTURE_SHORT_COMPANION': str(room)})
+            self.assertEqual(self.popups, ['popup:disk full, save again:2:1:40000000'], room)
+        self.save('small')
+        self.assertEqual(self.popups, [])
+
     def test_a_copy_that_grows_while_the_part_is_unwritten_is_said(self):
         # Track 1's kept gamma grows after measuring, so the save goes again for the part; the part's
         # name taken, all of it now fits in the companion, until track 2's grows between measuring
@@ -969,8 +981,8 @@ class PlayerProjectWorstCase(unittest.TestCase):
     def test_notices_fit_the_screen(self):
         # Each notice no longer than the longest text stock's popup shows (21 characters).
         source = (ROOT / 'sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp').read_text(encoding='utf-8')
-        texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost)\[\] = "([^"]*)";', source)
-        self.assertEqual(texts, ['players not saved', 'players overwritten'])
+        texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost|DiskFull|DiskFullCopy)\[\] = "([^"]*)";', source)
+        self.assertEqual(texts, ['players not saved', 'players overwritten', 'disk full, save again', 'disk full, not copied'])
         for text in texts:
             self.assertLessEqual(len(text), 21, text)
 
@@ -1059,6 +1071,109 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(again(others, 'next', OFF='1'), (3, {}))
             self.assertEqual(again(others, OFF='1', FULL='1'), (0, {}))
 
+    def test_a_machine_hears_that_its_project_is_a_copy(self):
+        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+            folder = Path(directory).resolve()
+            writer = host_writer(folder)
+            name = lambda stem: (folder / f'{stem}.xy').as_posix()
+
+            def run(stem, mode, ok=True, opened=None, **env):
+                """OPEN is the open project, as stock's settings name it: the one given, but for a test that says."""
+                env = {k: str(v) for k, v in env.items()}
+                done = subprocess.run([str(writer), name(stem), '1', *([mode] if mode else [])], capture_output=True, text=True,
+                                      timeout=30, env=dict(os.environ, OPEN=name(opened or stem), **env))
+                self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
+                return done.stdout.strip()
+
+            section = lambda stem: parse((folder / f'{stem}.oxy').read_bytes())['sections']['open-xy.control']
+            heard = lambda stem, **env: run(stem, 'heard', **env)
+            none = '00000000/5'
+            run('song', None)
+            first = section('song')
+            self.assertEqual(base64.b64decode(first['home']).decode(), name('song'))
+            data = (folder / 'song.xy').read_bytes()
+            self.assertEqual((folder / 'song.oxy').read_bytes(),
+                             companion(data, SAVED, kept={'morph': b'stat\xff'}, home=(name('song'), int(first['home-stamp'], 16))))
+            self.assertEqual(heard('song'), none)
+
+            # Duplicated while another is open: the file and the companion go, with a stamp of its own.
+            self.assertEqual(run('song', 'copy', TO=name('two'), TIME=5), '-1')
+            self.assertEqual(section('two')['home'], first['home'])
+            self.assertNotEqual(section('two')['home-stamp'], first['home-stamp'])
+            two = heard('two')
+            self.assertRegex(two, '^(?!0{8})[0-9a-f]{8}/5$')
+            self.assertEqual(heard('two'), two)  # the same until it is saved
+            run('song', 'copy', TO=name('three'), TIME=5)
+            self.assertNotIn(heard('three'), (two, none))
+            (folder / 'two.xy').unlink()
+            run('song', 'copy', TO=name('two'), TIME=6)
+            self.assertNotEqual(heard('two'), two)  # another copy under a name used before
+            # Opened from stock's working copy, or as a backup of its own, it is what the settings say is open.
+            self.assertEqual(heard('song', opened='two'), none)
+            (folder / 'backups').mkdir()
+            run('song', 'copy', TO=name('backups/song'))
+            self.assertEqual(heard('backups/song', opened='song'), none)
+            # Saved, it is itself.
+            self.assertNotEqual(heard('two', SAVE=1), none)
+            self.assertEqual(base64.b64decode(section('two')['home']).decode(), name('two'))
+            self.assertEqual(heard('two'), none)
+            self.assertEqual(heard('song'), none)
+
+            # A machine that is off hears it when it is on, however often the copy is saved before that.
+            number = heard('three', OFF=1, SAVE=1)
+            self.assertEqual(number, '00000000/0')
+            held = section('three')['copies']['morph']
+            self.assertEqual((folder / 'three.oxy').read_bytes(),
+                             companion(data, SAVED, kept={'morph': b'stat\xff'}, copies={'morph': int(held, 16)},
+                                       home=(name('three'), int(section('three')['home-stamp'], 16))))
+            heard('three', OFF=1, SAVE=1)
+            self.assertEqual(section('three')['copies'], {'morph': held})
+            self.assertEqual(heard('three', OFF=1, LATE=1), held + '/5')
+            self.assertEqual(heard('three', SAVE=1), held + '/5')
+            self.assertNotIn('copies', section('three'))
+            self.assertEqual(heard('three'), none)
+
+            # Renamed: its companion follows and names it, so a new project under the old name changes nothing.
+            stamp = section('song')['home-stamp']
+            run('song', 'rename', TO=name('a longer name for it'))
+            self.assertFalse((folder / 'song.oxy').exists())
+            self.assertEqual((folder / 'a longer name for it.oxy').read_bytes(),
+                             companion(data, SAVED, kept={'morph': b'stat\xff'},
+                                       home=(name('a longer name for it'), int(stamp, 16))))
+            run('song', None)
+            self.assertEqual(heard('a longer name for it'), none)
+            # Renamed or moved on a computer, where only its files change: the old one is gone, so it is no copy.
+            for suffix in ('.xy', '.oxy'):
+                (folder / f'song{suffix}').rename(folder / f'moved{suffix}')
+            self.assertEqual(heard('moved'), none)
+
+            # Saved under another name while it is open: the machine hears it then, and the new one is itself.
+            self.assertEqual(run('moved', 'as', TO=name('later')), '1')
+            self.assertEqual(base64.b64decode(section('later')['home']).decode(), name('later'))
+            self.assertEqual(heard('later'), none)
+            self.assertEqual(run('gone', 'as', TO=name('fresh')), '-1')
+            # A machine that is off then hears it later.
+            self.assertEqual(run('moved', 'as', OFF=1, TO=name('off')), '-1')
+            self.assertNotEqual(heard('off'), none)
+
+            # On a full card the copy says so, and a rename keeps the companion there is.
+            size = (folder / 'later.oxy').stat().st_size
+            for room in (0, 9, size - 1):
+                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\ndisk full, not copied')
+            self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=size), '-1')
+            before = (folder / 'later.oxy').read_bytes()
+            run('later', 'rename', TO=name('cramped'), ROOM=9)
+            self.assertEqual((folder / 'cramped.oxy').read_bytes(), before)
+            self.assertFalse((folder / 'later.oxy').exists())
+            self.assertEqual(heard('cramped'), none)
+
+            # A project without a companion copies and renames as before.
+            (folder / 'bare.xy').write_bytes(b'xy')
+            run('bare', 'copy', TO=name('bare 1'))
+            run('bare', 'rename', TO=name('bare 2'))
+            self.assertEqual({p.name for p in folder.glob('bare*')}, {'bare 1.xy', 'bare 2.xy'})
+            run('bare', 'copy', ok=False, TO=name('none'))
+
     def test_aux_entries_the_firmware_skips_are_skipped(self):
         data = b'xy'
         good = base64.b64encode(struct.pack('<8i', 1, 2, 3, 4, 5, 6, 7, -8)).decode()
@@ -1127,6 +1242,14 @@ class FirmwareWriter(unittest.TestCase):
             self.assertEqual(subprocess.run([str(writer), str(folder / 'song.xy'), '0'], timeout=30).returncode, 0)
             self.assertEqual(subprocess.run([str(writer), str(folder / 'song.bin'), '1'], timeout=30).returncode, 0)
             self.assertEqual(sorted(p.name for p in folder.glob('song*')), ['song.bin'])
+
+    def test_a_copy_a_rename_and_a_save_as_reach_the_companion_through_reviewed_calls(self):
+        # Stock's file copy in its duplicate, its rename of the open project and its save under a new name.
+        hooks = {p['symbol']: (p['address'], p['file_offset'], p['before'], p['call'], p.get('service'))
+                 for p in config()['patches'] if p.get('symbol') in ('sdk_project_copy', 'sdk_project_rename', 'sdk_project_save_as')}
+        self.assertEqual(hooks, {'sdk_project_copy': ('0x8d56e4a6', '0x1a5702', '00de048c6c0a0000', True, None),
+                                 'sdk_project_rename': ('0x8d572966', '0x1a9bc2', '00de048c780c0000', True, None),
+                                 'sdk_project_save_as': ('0x8d573f12', '0x1ab16e', '00e3c38f', True, 'control')})
 
     def test_every_save_reaches_the_writer_through_one_reviewed_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_project_save']

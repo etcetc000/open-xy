@@ -361,6 +361,16 @@ inline u32 project_name(char* out, u32 capacity)
 {
     return sdk_control_project_name(out, capacity);
 }
+// Inside control_load only: whether the project is a copy of one that is still there, made by duplicating it, by
+// copying its files or by saving it under another name. 0 when it is not. Else a number that is this copy's: the same
+// each time the copy is opened until it is saved, another one for any other copy. A machine that keeps something
+// outside the project, a file say, that the two mustn't share makes its own from it, and saves which that is. A machine
+// that is off when the copy is first opened hears it when it is on. Needs a base with interface 1.8.
+/// @return 0, or this copy's number.
+inline u32 project_copied()
+{
+    return sdk_control_project_copied();
+}
 
 /// @brief Queue an instrument word overlay for the current tick.
 /// @param overlay Pending controller edits.

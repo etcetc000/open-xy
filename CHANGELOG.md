@@ -6,6 +6,12 @@
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
   ignore whole, its machine numbers included: back up both files before going back.
+- Duplicating a project that isn't open, or renaming one, takes its companion files along. Before, the copy lost what they
+  hold: extra LFOs, players' state, machines' own data.
+- A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
+  it keeps outside the project.
+- When the disk has no room for a project's companion, the screen says "disk full, save again".
+- Interface 1.8: `project_copied`.
 - Interface 1.7: an extension's file can turn Four LFOs on.
 - Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor
   shares (`<opxy/ui/Companion.hpp>`).

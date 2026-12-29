@@ -192,5 +192,9 @@
         "uses multi_lfo"
       ]
     }
+  },
+  {
+    "exports": 288,
+    "detectable": true
   }
 ]

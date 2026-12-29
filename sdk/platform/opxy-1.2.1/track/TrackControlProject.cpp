@@ -33,6 +33,7 @@ extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__(
 /// @brief Reset per-key randomization during project initialization.
 /// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
+extern "C" opxy::u32 sdk_project_save_as(const char* path) __asm__("sdk_project_save_as");
 
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
@@ -74,6 +75,90 @@ void encode(const unsigned char* data, u32 n, char* to) {
     to[3] = n > 2 ? kBase64[v & 63] : '=';
 }
 
+/// A project's path, at most (ProjectCompanion.cpp).
+const u32 kProjectPathBytes = 256;
+/// Stock's string: its text inline below a capacity of 16, else in a heap block of its own.
+struct ProjectName {
+    u32 allocator; ///< Not read here.
+    /// Where the text is.
+    union {
+        char text[16];    ///< Inline.
+        char* allocated;  ///< In a block that whoever holds the string frees.
+    };
+    u32 length;   ///< Characters.
+    u32 capacity; ///< Characters it has room for.
+};
+#if defined(__bfin__)
+static_assert(sizeof(ProjectName) == 28, "stock's string");
+#endif
+/// @brief One of stock's strings about the open project.
+/// @param getter The stock routine that fills a string.
+/// @param out Receives the text and a zero.
+/// @param capacity Bytes in out.
+/// @return Characters copied.
+u32 stock_text(opxy::platform::Address getter, char* out, u32 capacity) {
+    ProjectName name = {};
+    stock<void(ProjectName*)>(getter)(&name);
+    const char* const text = name.capacity >= 16 ? name.allocated : name.text;
+    u32 n = 0;
+    for (; n + 1 < capacity && n < name.length && text[n]; ++n) out[n] = text[n];
+    out[n] = 0;
+    if (name.capacity >= 16) stock<void(void*)>(OPXY_STOCK(8d4d2910))(name.allocated);
+    return n;
+}
+
+// Which project a companion belongs to: "home" is the path it was saved for, "home-stamp" a number of that file. A
+// project opened under another path than its home is a copy when the home still has its file, else it was renamed.
+/// Stock's working copy of the open project.
+const char kWorkspace[] = "/fat32/projects/workspace.xy";
+/// The open project's path, as stock's settings have it (8d4e1980).
+char opened[kProjectPathBytes];
+/// The path in the companion being read.
+char home[kProjectPathBytes];
+/// The new project of a save as, while stock saves it: stock's settings name it only afterwards.
+const char* saved_as;
+/// What sdk_control_project_copied answers.
+u32 given_copy;
+/// The last stamp.
+u32 stamp;
+/// @brief A number no other file has.
+/// @return Any but the last one.
+u32 next_stamp() {
+    stamp = (stamp ^ static_cast<u32>(stock<__UINT64_TYPE__(u32, u32)>(OPXY_STOCK(8d5be290))(0, 0))) * 2654435761u + 1;
+    return stamp;
+}
+/// @brief One number of a path and a stamp.
+/// @param path The project.
+/// @param from The stamp.
+/// @return Never 0.
+u32 name_key(const char* path, u32 from) {
+    u32 v = 2166136261u ^ from;
+    while (*path) v = (v ^ static_cast<unsigned char>(*path++)) * 16777619u;
+    return v | 1;
+}
+/// @brief Whether stock keeps a path as an older version of a project: a backup, or an autosave.
+/// @param path The project.
+/// @return Such a one is never a copy.
+bool older_version(const char* path) {
+    static const char autosave[] = "/fat32/autosave/", backups[] = "/backups/";
+    u32 i = 0;
+    while (autosave[i] && path[i] == autosave[i]) ++i;
+    if (!autosave[i]) return true;
+    for (; *path; ++path) {
+        for (i = 0; backups[i] && path[i] == backups[i];) ++i;
+        if (!backups[i]) return true;
+    }
+    return false;
+}
+/// @brief Whether a project has its file.
+/// @param path The project.
+/// @return Whether it opens.
+bool project_exists(const char* path) {
+    kept_files::File* const file = kept_files::file_open(path, "rb");
+    if (file) kept_files::file_close(file);
+    return file != nullptr;
+}
+
 /// Characters of a machine ID, at most (docs/projects.md).
 const u32 kIdBytes = 15;
 /// What the project holds for one machine that isn't running: a heap block of its own, its text after it.
@@ -82,6 +167,8 @@ struct Held {
     Held* next;
     /// The machine's ID.
     char id[kIdBytes + 1];
+    /// Not 0: the machine hasn't heard yet that the project is a copy (sdk_control_project_copied).
+    u32 copy;
     /// Characters of its value in the companion, quotes included. They need not decode.
     u32 length;
     /// @brief The value.
@@ -108,6 +195,7 @@ Held* new_held(const char* id, u32 id_length, u32 length) {
     Held* const h = static_cast<Held*>(block);
     if (!h) return nullptr;
     for (u32 i = 0; i <= kIdBytes; ++i) h->id[i] = i < id_length ? id[i] : 0;
+    h->copy = 0;
     h->length = length;
     return h;
 }
@@ -163,6 +251,11 @@ public:
             encode(data + i, bytes - i, four);
             for (char c : four) byte(c);
         }
+    }
+    /// @brief Eight lowercase digits.
+    /// @param v The number.
+    void hex(u32 v) {
+        for (u32 i = 8; i--;) byte("0123456789abcdef"[v >> (4 * i) & 15]);
     }
 private:
     /// @brief Flush the current record for saved controller words in the companion.
@@ -416,7 +509,8 @@ bool running(const char* id, u32 length) {
 /// @brief Hold one of the companion's values as it is. Damaged base64 is held too, but nothing that could spoil the
 ///     next companion: another ID, another type, or a string with an escape or a control character.
 /// @param m The value's member.
-void hold_value(const Reader::Member& m) {
+/// @param copy What the machine is to hear.
+void hold_value(const Reader::Member& m, u32 copy) {
     const u32 id_length = m.key_end - m.key - 2, length = m.to - m.at;
     if (!id_length || id_length > kIdBytes || project_text[m.at] != '"') return;
     for (u32 i = m.key + 1; i < m.key_end - 1; ++i) {
@@ -427,6 +521,7 @@ void hold_value(const Reader::Member& m) {
         if (project_text[i] < ' ' || project_text[i] > '~' || project_text[i] == '\\') return;
     Held* const h = new_held(project_text + m.key + 1, id_length, length);
     if (!h) return;
+    h->copy = copy;
     for (u32 i = 0; i < length; ++i) h->text()[i] = project_text[m.at + i];
     hold(h);
 }
@@ -462,14 +557,38 @@ void give_held(const opxy::platform::ControlMachine& m) {
         h = *at;
         if (h) *at = h->next;
     }
-    u32 count = 0;
+    u32 count = 0, copy = 0;
     if (h) {
+        copy = h->copy;
         for (u32 i = 0; i < h->length && i < kReadBytes; ++i) project_text[i] = h->text()[i];
         count = Reader{h->length < kReadBytes ? h->length : 0}.base64(0, h->length, m.saved_bytes);
         stock<void(void*)>(OPXY_STOCK(8d4d2910))(h);
     }
     opxy::platform::control_loaded(m);
+    given_copy = copy;
     m.load(kept, count);
+    given_copy = 0;
+}
+
+/// @brief Whether the project being opened is a copy: its companion belongs to another that still has its file.
+/// @param r The companion.
+/// @param at Where its open-xy.control object starts.
+/// @param to The position after it.
+/// @param path The project being opened.
+/// @return 0, or this copy's number: the same each time the file is opened until it is saved.
+u32 copy_of(const Reader& r, u32 at, u32 to, const char* path) {
+    u32 a, b, from = 0;
+    const u32 n = r.member(at, to, "home", a, b) ? r.base64(a, b, kProjectPathBytes - 1) : 0;
+    if (!n) return 0;
+    for (u32 i = 0; i < n; ++i) home[i] = static_cast<char>(kept[i]);
+    home[n] = 0;
+    if (same(path, kWorkspace)) {
+        if (!stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes)) return 0;
+        path = opened;
+    }
+    if (same(path, home) || older_version(path) || !project_exists(home)) return 0;
+    if (r.member(at, to, "home-stamp", a, b)) r.hex(a, b, from);
+    return name_key(path, from);
 }
 
 /// @brief Read the companion without the long text of its open-xy.lfo-copies section, which this
@@ -523,18 +642,33 @@ void load_kept(const char* path) {
     const Reader r = {found ? length : 0};
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
+    const u32 copy = machines ? copy_of(r, at, to, path) : 0;
+    // The machines that had not heard when the project was saved.
+    u32 unheard_at = 0, unheard_to = 0;
+    const bool unheard = machines && !copy && r.member(at, to, "copies", unheard_at, unheard_to);
+    const auto copy_for = [&](const char* id) {
+        u32 a, b, key = copy;
+        if (unheard && r.member(unheard_at, unheard_to, id, a, b) && !r.hex(a, b, key)) key = 0;
+        return key;
+    };
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
         if (!m.load || m.ready() != 1) continue;
         u32 a, b, count = 0;
         if (machines && r.member(machines_at, machines_to, m.name, a, b)) count = r.base64(a, b, m.saved_bytes);
         opxy::platform::control_loaded(m);
+        given_copy = count ? copy_for(m.name) : 0;
         m.load(kept, count);
+        given_copy = 0;
     }
     Reader::Member m;
     if (machines && project_text[machines_at] == '{')
         for (u32 i = r.space(machines_at + 1); r.next(i, machines_to, m);)
-            if (!running(project_text + m.key + 1, m.key_end - m.key - 2)) hold_value(m);
+            if (!running(project_text + m.key + 1, m.key_end - m.key - 2)) {
+                char id[kIdBytes + 1] = {};
+                for (u32 k = 0; k < kIdBytes && m.key + 1 + k < m.key_end - 1; ++k) id[k] = project_text[m.key + 1 + k];
+                hold_value(m, copy_for(id));
+            }
     // By aux track, each pattern a machine held: base64 of the role's eight
     // controls. Which machine holds a pattern is in the project itself.
     if (sdk_aux.forget) sdk_aux.forget();
@@ -577,7 +711,37 @@ void forget_kept() {
 // "open-xy.control": by aux track index, the stock role's controls kept aside
 // for each pattern a machine holds, by pattern index, and what each track
 // control machine keeps, by machine ID, in the canonical form
-// (docs/projects.md): keys sorted, two-space indentation.
+// (docs/projects.md): keys sorted, two-space indentation. With machines, which
+// project this is, and those that have yet to hear it is a copy.
+/// @brief What stands before the first machine's entry.
+/// @param out The companion.
+/// @param held Whether the section has begun.
+/// @param path The project this is, or an empty text: then nothing says it.
+static void begin_machines(Stream& out, bool held, const char* path) {
+    if (!held) out.put("    \"open-xy.control\": {\n");
+    u32 listed = 0;
+    for (const char* last = nullptr;;) {
+        Held* h = nullptr;
+        for (Held* c = held_values; c; c = c->next)
+            if (c->copy && (!last || before(last, c->id)) && (!h || before(c->id, h->id))) h = c;
+        if (!h) break;
+        last = h->id;
+        out.put(listed++ ? ",\n        \"" : "      \"copies\": {\n        \"");
+        out.put(h->id);
+        out.put("\": \"");
+        out.hex(h->copy);
+        out.byte('"');
+    }
+    if (listed) out.put("\n      },\n");
+    if (*path) {
+        out.put("      \"home\": \"");
+        out.base64(reinterpret_cast<const unsigned char*>(path), length_of(path));
+        out.put("\",\n      \"home-stamp\": \"");
+        out.hex(next_stamp());
+        out.put("\",\n");
+    }
+    out.put("      \"machines\": {\n        \"");
+}
 /// @brief Serialize retained auxiliary controls into the project companion.
 /// @param file Open stream owned by the caller.
 /// @return Value of `held + listed` on completion.
@@ -606,6 +770,11 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         }
     }
     if (held) out.put("\n        }\n      },\n");
+    if (!saved_as) stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes);
+    const char* const path = saved_as ? saved_as : opened;
+    // begin_machines' text: 28 and the ID for a machine that has yet to hear, and the path.
+    u32 first = *path ? 4 * ((length_of(path) + 2) / 3) + 60 : 0;
+    for (Held* c = held_values; c; c = c->next) first += c->copy ? 28 + kIdBytes : 0;
     // Machines by ID, as the canonical form sorts keys: what each running one keeps, and what
     // the project holds for the others.
     for (const char* last = nullptr;;) {
@@ -625,9 +794,9 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         const u32 length = h ? h->length : 4 * ((count + 2) / 3) + 2;
         // One that would take the companion past what its readers take is not kept,
         // so the rest of the companion still loads.
-        if (out.written() + length_of(id) + length + 62 > section_budget()) continue;
-        out.put(listed++ ? ",\n        \"" : held ? "      \"machines\": {\n        \""
-                                                 : "    \"open-xy.control\": {\n      \"machines\": {\n        \"");
+        if (out.written() + (listed ? 0 : first) + length_of(id) + length + 62 > section_budget()) continue;
+        if (listed++) out.put(",\n        \"");
+        else begin_machines(out, held, path);
         out.put(id);
         out.put("\": ");
         if (h) {
@@ -648,23 +817,6 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
 
-namespace {
-/// Stock's string: its text inline below a capacity of 16, else in a heap block of its own.
-struct ProjectName {
-    u32 allocator; ///< Not read here.
-    /// Where the text is.
-    union {
-        char text[16];    ///< Inline.
-        char* allocated;  ///< In a block that whoever holds the string frees.
-    };
-    u32 length;   ///< Characters.
-    u32 capacity; ///< Characters it has room for.
-};
-#if defined(__bfin__)
-static_assert(sizeof(ProjectName) == 28, "stock's string");
-#endif
-} // namespace
-
 /// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
 /// @param out Receives the name and a zero.
 /// @param capacity Bytes in out.
@@ -673,14 +825,37 @@ u32 sdk_control_project_name(char* out, u32 capacity) {
     if (!out || !capacity) return 0;
     out[0] = 0;
     if (!opxy::platform::gui_role() || opxy::platform::word(kProjectLoading)) return 0;
-    ProjectName name = {};
-    stock<void(ProjectName*)>(OPXY_STOCK(8d4e19d8))(&name);
-    const char* const text = name.capacity >= 16 ? name.allocated : name.text;
-    u32 n = 0;
-    for (; n + 1 < capacity && n < name.length && text[n]; ++n) out[n] = text[n];
-    out[n] = 0;
-    if (name.capacity >= 16) stock<void(void*)>(OPXY_STOCK(8d4d2910))(name.allocated);
-    return n;
+    return stock_text(OPXY_STOCK(8d4e19d8), out, capacity);
+}
+
+/// @brief Whether the project a machine is being given its data for is a copy of another one.
+/// @return 0 outside a machine's load and for a project that is no copy, else a number that is this copy's.
+u32 sdk_control_project_copied() { return given_copy; }
+
+/// @brief Stock's save as, from the project screen: the project goes on under another name, and nothing is loaded.
+///     When the project it was still has its file, the machines hear that this one is a copy, before the save.
+/// @param path The new project.
+/// @return Stock's answer.
+u32 sdk_project_save_as(const char* path) {
+    if (path && stock_text(OPXY_STOCK(8d4e1980), opened, kProjectPathBytes) && !same(opened, path) && !older_version(opened) &&
+        project_exists(opened)) {
+        const u32 key = name_key(path, next_stamp());
+        for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+            const opxy::platform::ControlMachine& m = sdk_control_machines[i];
+            if (!keeps(m) || !m.load) continue;
+            const u32 count = m.save(kept);
+            if (!count || count > m.saved_bytes) continue;
+            opxy::platform::control_loaded(m);
+            given_copy = key;
+            m.load(kept, count);
+            given_copy = 0;
+        }
+        for (Held* h = held_values; h; h = h->next) h->copy = key;
+    }
+    saved_as = path;
+    const u32 saved = stock<u32(const char*)>(OPXY_STOCK(8d585e98))(path);
+    saved_as = nullptr;
+    return saved;
 }
 
 /// @brief Clear retained machine assignments before initializing a new project.
