@@ -3094,6 +3094,12 @@
         "block_percent": 1.248188,
         "peak_percent": 3.190661
       }
+    },
+    {
+      "id": "drumsynth",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "reserved"
     }
   ]
 }
