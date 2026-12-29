@@ -125,9 +125,6 @@ u32 displayTrack = tracks;
 u32 displayTime;
 /// Throttle clock reads in the controller loop. Ticks are not video frames.
 u32 checkIn;
-/// One committed waveform per copy. Drawing can run after the next interrupt
-/// but before the next GUI tick, so never read the incoming mailbox there.
-u32 dotSamples[copies];
 /// Parameters affected in the current GUI frame.
 u32 destinations[copies];
 /// Per-copy offsets in Q28 for summation without overflow.
@@ -146,7 +143,7 @@ void refreshDisplay()
     const u32 start = serial;
     if (start == seenSerial || (start & 1)) {
         // The controller can run many times between 32 ms reports.
-        // Bridge two missed reports, then release stale dots and knobs.
+        // Bridge two missed reports, then release stale knob offsets.
         if (displayTrack != tracks && !--checkIn) {
             checkIn = 8;
             if (displayMillis() - displayTime >= 96) displayTrack = tracks;
@@ -167,7 +164,6 @@ void refreshDisplay()
     displayTrack = t;
     for (u32 c = 0; c < copies; ++c) {
         const u32 v = frame[c];
-        dotSamples[c] = v;
         destinations[c] = (v & 63u) - 1;
         // Signed Q12 times Q12 yields Q24. Keep room for four additions.
         const i32 wave = static_cast<i32>(v) >> 19;
@@ -515,15 +511,6 @@ u32 holder(u32 track, u32 slot)
 const Settings& get(u32 track, u32 slot)
 {
     return inRange(track, slot) ? slots_gui[track][slot] : kOff;
-}
-
-/// @param track Track number.
-/// @param slot Background copy index.
-/// @return Current controls, including any step lock for the background slot.
-const Settings& displaySettings(u32 track, u32 slot)
-{
-    if (!inRange(track, slot)) return kOff;
-    return (locked & (1u << track)) ? effective[track][slot] : slots_gui[track][slot];
 }
 
 /// @param track Track number.
@@ -923,16 +910,6 @@ void receiveAnimation(u32 track, const u32* values)
         incoming[c] = values[c];
     }
     serial = serial + 1;
-}
-
-/// @param track Selected track.
-/// @param slot Physical background index.
-/// @return One coherent wave/depth word from the existing animation stream.
-u32 dotReading(u32 track, u32 slot)
-{
-    if (slot >= copies || track >= tracks || displayTrack != track) return 0;
-    const u32 sample = dotSamples[slot];
-    return (sample & 63u) ? sample : 0;
 }
 
 /// @param track Track whose page is being drawn.

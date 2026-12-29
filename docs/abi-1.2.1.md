@@ -1127,7 +1127,8 @@ every 32 ms the audio service takes the selected track's three readings,
 clears them and tries one 42-byte B5 snapshot after machine telemetry.
 An empty set sends nothing. Service key `0x4002` uses wire track zero and
 the actual track plus one as generation. The GUI discards old sequences,
-multiplies the signed fractions and expires a frame after eight GUI ticks.
+multiplies the signed fractions and checks for stale knob readings every
+eight GUI ticks. Readings expire after 96 ms without a new frame.
 At `8d5aca48` it sums matching enabled slots with the visible amount and
 saturates before the stock base or live addition. A controller on the shared
 CV page bypasses this sum to avoid counting its modulation twice.

@@ -432,14 +432,9 @@ audio handler.
 
 On a stock LFO page, the four markers at left run from LFO 1 at the top
 to LFO 4 at the bottom. The ring marks the slot being edited. A hollow
-marker means off. Enabled slots pulse with available waveform readings.
-The depth sets the maximum brightness. Without live feedback the marker
-shows the configured depth, with a dim fill at zero. Tremolo uses the larger
-of the pitch and volume depths. The GUI uses the latest complete set
-of background readings for the whole frame. Value dots show extra contrast
-around half the configured brightness. Random uses its waveform and
-Amount so short notes can still show movement when the destination gain
-is low. Fast changes can fall between frames.
+marker means off. A solid white marker means on, even at zero depth.
+Playback and modulation leave the markers steady. Destination knobs
+still animate.
 
 Each pattern keeps its four LFOs and the selected number. Sound link uses
 the linked sound and applies the scene's step locks by LFO number.
