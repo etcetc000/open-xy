@@ -29,8 +29,7 @@ A base with the loader has [full memory](abi-1.2.1.md#full-memory) unless `--mem
 builder, unless **Use shared RAM** is turned off). `--memory expanded` is refused: it makes stock's heaps smaller, and
 loaded synths live there. One `<id>.xymod` serves both layouts: a part reaches stock only through the base's export
 table, so it holds no stock address, and packaging refuses one that does (`part_link.check_addresses`). Changing a base from
-one layout to the other keeps the packages, `settings.json` and `state.json`, so every synth keeps its engine and page
-numbers and projects find it; only how many synths fit differs ([heap budgets](#heap-budgets)).
+one layout to the other keeps the packages, `settings.json` and `state.json`; only how many synths fit differs ([heap budgets](#heap-budgets)).
 
 ### Standalone catalog packages
 
@@ -127,16 +126,31 @@ folder that holds machine files (`candidate/content/open-xy/`).
 ## What the base holds
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
-of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
-The base provides stock callbacks for every possible slot (256 saved machines and 16 extension rows).
-The startup plan determines
-how many slots need storage. Each processor allocates one block for its slot data and SDK
+of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbers)).
+The base provides stock callbacks and a voice pool pointer for each of 256 slots
+(`xymod.SLOTS`), as many as can be enabled. Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
 interrupt search these tables without a lock, so a row never moves: one that goes has its number
 replaced by `kEmptyRow`, which matches nothing, and its place is taken again only once nothing can
 still be reading it (`hideRows`, `freeRows`). A slot's rows for a player, for track control and for
 project companions stay for good, as others keep pointers to them.
+
+### Numbers
+
+A mod's number is `0x10000` and its slot, whatever its kind, for one session: files name it by ID. Smaller numbers are
+stock's and those of the machines compiled into the base. Both processors make the same slots from the same files, so a
+number means the same on both.
+
+- **Stock's records.** Stock reads a machine's number as a 32-bit word and multiplies it to find the machine's record.
+  Each place that does so asks for the table's base and bound by number
+  ([`registration_stock.cpp.in`](../sdk/platform/opxy-1.2.1/runtime/registration_stock.cpp.in)): from `0x10000` on that is a table of
+  the mods' own by slot (`sdk_mod_records`). A number past the last slot gives one more record, which is silent, so to
+  stock every number from `0x10000` is valid.
+- **The SDK's tables.** What the audio path asks of a number is an array index with a bound check, also for kits
+  (`sdk_mod_marks`) and players (`slotNumbered`).
+- **A small number no machine of the base has**, in an `.xy` whose [companion](projects.md#companions) doesn't list it,
+  means what `state.json` or the [fixed numbers](rules.md#identity) say.
 
 Both processors use `prepareSlot` to read a file, as far as its [start](#loading) needs, and `publishSlot` to register
 the result. The placement records used for relocation and diagnostics last only for that
@@ -145,17 +159,17 @@ registration. The slot retains the blocks containing live code and data.
 **Audio role**, at its synth initializer, after the built-in engines register: reads
 the contract files, then for each enabled ID in bytewise order reads the head and manifest of `<id>.xymod`
 ([loading](#loading)) and registers the engine with a record built from the manifest (name), the kind (record flag) and the
-held numbers, whose factory is the slot's. Its parameter names and its LFO row (from `DESC`, so a loaded machine with five to
+slot's number, whose factory is the slot's. Its parameter names and its LFO row (from `DESC`, so a loaded machine with five to
 eight parameters routes LFOs on the audio role as when built in) come when it is loaded. The
 slot's factory gives silent voices until the slot is active ([wanted set](#wanted-set)). A
-refused file registers a silent record with its held numbers, named by its ID.
+refused file registers a silent record, named by its ID.
 
 **GUI role**, at its screen initializer (`sdk_startup_screen`, after the built-in
 screens and before aux startup, so built-in machines always keep their screen slots; the
 experiment's logs show `synth-init gui`, `screen-init`, then the first project load): reads the same contract files and as much of each enabled module's file as the
 audio role does, makes the same checks and registers, in the slot: its page (a stock screen object with the runtime's
 method table, the generic page with asset `xymod.svg` until the machine is loaded), then the record (name from
-the manifest, parameter names through the slot's trampoline, and held numbers) and its companion row. Loading it keeps
+the manifest, parameter names through the slot's trampoline) and its companion row. Loading it keeps
 `DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and adds
 its synth control row (encoder cycles, enum steps, continuous and absent
 masks, paged flag and a value formatter that reads `DESC`'s [captions](#the-file)) and LFO row. The catalog adapter and the owned-page check (`startup.cpp.in`) ask the runtime for
@@ -195,7 +209,7 @@ one row per parameter, `<label> <value>` (the value as the machine's own page sh
 two columns. Its artwork (`xymod.svg`) is embedded in the
 base and never installed below `content/`. Any artwork in `CONT` is not drawn.
 
-**A machine that did not load** keeps its numbers, its record (silent on the audio
+**A machine that did not load** keeps its slot, its record (silent on the audio
 role) and its page, is admitted to the menu when the menu file names it, and its page's
 status line says `<id>: <message>`, from the GUI role's own reason or, when only the
 audio role failed, the reason in the audio role's answer: 1 `not installed`;
@@ -213,11 +227,9 @@ the selection and use **Build & copy to XY** in the [builder](builder.md#expert-
 `open-xy/settings.json`. To start once with every machine off, copy
 [`next-start.json`](loadable-standard.md#device-files) to `open-xy/`.
 
-**A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
-with its line's numbers and its companion row, and its file is never read. So a project
-using it opens that track with the machine (its page says `<id>: turned off`), not with
-Prism, and saving keeps it. Its factory presets stay hidden. One whose file was removed too keeps its numbers in
-`state.json` and is treated alike, but its page says `<id>: not installed`; the status files give both as `off`, reason 22.
+**A machine turned off** has no slot and its file is not read. A project using it opens that track as stock opens one
+whose machine it doesn't know: Prism, no effect, or Arpeggio. So does one whose file was removed. Its factory presets stay
+hidden.
 
 ## Loading
 
@@ -430,7 +442,7 @@ uses a byte per slot through 243 slots, then packs seven bits per slot, low bits
 
 | Message | Rows | When |
 |---|---|---|
-| results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 33 slots a chunk; the crash record as the tail | once a start |
+| results (1), GUI to audio | reason, kind of number, page and file CRC, 7 bytes a slot, up to 33 slots a chunk; the crash record as the tail | once a start |
 | set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
 | answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 64 resting, 65 leaving; the number of the set it is for | after working on a set |
 
@@ -532,8 +544,8 @@ reclaimed as needed. The background monitor uses the index returned at registrat
 that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
-stereo output and output gain. Each voice handle uses its last byte for the engine number.
-The factory takes the pool from the active slot. Shared methods find it by engine number. A slot
+stereo output and output gain. Each voice handle uses its last byte for the slot.
+The factory takes the pool from the active slot. Shared methods find it by slot. A slot
 publishes it when it first becomes active, and keeps it while it rests, as voices that still sound use it. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
@@ -545,10 +557,9 @@ different bases on the same runtime interface.
 ## The records
 
 See the [runtime contract](loadable-standard.md#device-files) for enablement, one-shot
-requests, held numbers and crash records. The loader places enabled machines with numbers and enabled
-extensions first, followed by held but disabled IDs. Each group is sorted bytewise.
-`LoadContract.hpp` keeps the held and skipped records in this order as it reads them
-and assigns new IDs. Planning and writing the state reuse those records directly.
+requests, old projects' numbers and crash records. The loader gives each enabled ID a slot, in bytewise order.
+`LoadContract.hpp` keeps the numbers and skips in this order as it reads them, and writes the state from those records
+directly.
 
 ## The file
 
@@ -678,8 +689,7 @@ use, its `hooks`, and its motion callback, live input processor, master processo
 
 - **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
   in ID order, which is also the order they are called in. An extension beyond the last is refused (19).
-- **No numbers.** It has no engine number, page or menu entry, so `state.json` holds none for it, and one its ID held from
-  another kind of mod is given back. Stock's tables never see it.
+- **No numbers.** It has no engine number, page or menu entry. Stock's tables never see it.
 - **Conflicts.** Its file holds its row when it is placed. When a row before it has one of its claims, an exclusive action
   it asks for, or its ID, it is refused (29), and the one that was first stays on. Built-in extensions are always first.
 - **Activating.** A held row is called by nothing. Both processors make it [active](#wanted-set) at the start, and an
@@ -907,7 +917,7 @@ version, 6 interface major differs, 7 interface minor above this base's, 8 other
 11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
 16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
-disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
+disagree, 24 skipped after a crash, 25 modules off this start, 26 no number (up to 0.9.8),
 27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
 whose service this base doesn't link (`placePart`: the export is bound to `kit_missing`; the log's `needs=` and the
 status file's `missing-export:<name>` name it).
@@ -942,7 +952,8 @@ reads), `head` for one read no further than its manifest, then `screen= register
 <message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
 manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
 with the answer, for an extension or a player with `active` too, or with `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
-`project-load uses=<bit per slot> companion=<none | other | applied>`, the slots its patterns name, and what its numbers meant: as
+`project-load uses=<bit per slot> companion=<none | other | applied>`, the
+start's slots its patterns name, and what its numbers meant: as
 saved, for another OS version, or translated), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
 128 KiB, then `full`) and rewritten whole.
 

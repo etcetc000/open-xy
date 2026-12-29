@@ -9,7 +9,7 @@
 /// taken note, the output level, the Shift row's words and the pitch increments. A fix here
 /// reaches every loaded synth with a new base, without rebuilding its file.
 ///
-/// The handle identifies its synth by engine number. The eight combinations of release, stereo and
+/// The handle identifies its synth by slot. The eight combinations of release, stereo and
 /// gain share method tables, so the on-chip loader redirects only eight render words.
 #pragma once
 
@@ -105,8 +105,8 @@ struct Voices {
     bool two{};
     /// Whether it has a Shift row.
     bool shifted{};
-    /// Engine number, independent of the position in the loader plan.
-    u8 engine{};
+    /// The loader's slot, for the lifetime of this pool.
+    u8 slot{};
     /// The file requests velocity in the upper half of the start argument.
     bool strike{};
     /// The Shift row's tables.
@@ -206,7 +206,7 @@ struct Machine {
 
 /// A slot publishes its pool when it first starts, until its memory goes (LoadLeaving.hpp leave):
 /// then no voice of stock's names a handle of it.
-extern Machine* byEngine[];
+extern Machine* bySlot[];
 
 /// @param self A handle, as stock passes it to a method.
 /// @return The handle.
@@ -215,10 +215,10 @@ inline pool::Handle* handleOf(void* self)
     return static_cast<pool::Handle*>(self);
 }
 /// @param self A handle, as stock passes it to a method.
-/// @return Its machine, from its engine number.
+/// @return Its machine, from its slot.
 inline Machine& machineOf(void* self)
 {
-    return *byEngine[handleOf(self)->machine];
+    return *bySlot[handleOf(self)->machine];
 }
 /// @brief Stock's destroy method.
 /// @param self The handle.
@@ -290,7 +290,7 @@ inline void* factory(Machine& machine, u32 index)
 {
     pool::Handle* handle = machine.pool.factory(index, machine.vtable);
     if (handle) {
-        handle->machine = machine.pool.policy.engine;
+        handle->machine = machine.pool.policy.slot;
     }
     return handle;
 }
@@ -380,7 +380,7 @@ inline bool valid(const Shape& shape)
 /// shared methods are selected once, before any voice is started.
 /// @param at A block of blockBytes(shape), aligned to blockAlign(shape).
 /// @param rows The shared method tables, indexed by release, stereo and gain flags.
-/// @param engine Stable engine number, also the index into byEngine.
+/// @param slot The loader's slot, also the index into bySlot.
 /// @param shape The voice record.
 /// @param audio The file's callbacks.
 /// @param two Whether the synth renders stereo.
@@ -389,7 +389,7 @@ inline bool valid(const Shape& shape)
 /// @param increments Stock's pitch increments.
 /// @param strike Whether the file accepts a packed strike at start.
 /// @return The machine.
-inline Machine* build(void* at, Methods (&rows)[kVariants], u8 engine, const Shape& shape,
+inline Machine* build(void* at, Methods (&rows)[kVariants], u8 slot, const Shape& shape,
                       const Audio* audio, bool two, const u8* choices, const u8* defaults,
                       const u32* increments, bool strike = false)
 {
@@ -416,7 +416,7 @@ inline Machine* build(void* at, Methods (&rows)[kVariants], u8 engine, const Sha
         voices.row.tops[i] = static_cast<u8>(synth_shift::top(count));
         voices.row.buckets[i] = count >= 2 ? 0x7fffffffu / count : 0;
     }
-    voices.engine = engine;
+    voices.slot = slot;
     voices.strike = strike;
     machine->vtable = rows[(audio->release ? 1 : 0) | (two ? 2 : 0) | (shape.level ? 4 : 0)];
     return machine;

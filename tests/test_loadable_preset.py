@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
+from tooling import platform_files
 from tooling.language import PORTABLE_STD
 from tooling.loadable import xymod
 import loadable_source
@@ -18,10 +19,11 @@ class PresetHoldTests(unittest.TestCase):
         root = xymod.ROOT
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'preset.inc').write_text(''.join(
-                loadable_source.piece(name) for name in ('load wait', 'preset hold')),
+                loadable_source.piece(name) for name in ('slot lookup', 'load wait', 'preset hold')),
                 encoding='utf-8')
             program = Path(folder) / ('preset.exe' if os.name == 'nt' else 'preset')
             subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-fno-strict-aliasing', '-I' + folder,
+                            '-I' + str(root / 'sdk/include'), *platform_files.FLAGS,
                             str(root / 'tests/fixtures/loadable_preset.cpp'), '-o', str(program)], check=True, timeout=120)
             run = subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
         self.assertEqual(run.stdout, 'ok\n')

@@ -154,7 +154,7 @@ def counted_gui_bytes(data):
 
 def budget_plan(packages, budget=HEAP_BUDGET, gui_budget=None):
     """The start's budgets over `packages` [(id, counted bytes, counted GUI bytes)] in slot order (bytewise
-    by ID, as contract.plan): (loaded ids, ids left off for a budget, audio bytes counted, GUI bytes
+    by ID): (loaded ids, ids left off for a budget, audio bytes counted, GUI bytes
     counted). `gui_budget` None counts no GUI budget (and the GUI bytes may be left out)."""
     used, gui_used, loaded, over = 0, 0, [], []
     for id, counted, *gui in sorted(packages, key=lambda p: p[0].encode()):

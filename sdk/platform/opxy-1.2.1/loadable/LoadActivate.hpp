@@ -31,8 +31,7 @@ void setPage(Slot& s, const char* page)
         return;
     }
     s.record.page = page;
-    reinterpret_cast<u32*>(kRegistrars[s.pool].records + static_cast<Address>(48 * s.number))[3] =
-        value(page);
+    mod_records[&s - slots].page = value(page);
     for (u32 i = 0; i < companion_count; ++i) {
         if (runtime_companions[i].id == s.id) {
             runtime_companions[i].page = page;

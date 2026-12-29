@@ -9,7 +9,8 @@
 //
 // An `.openxy` is checked and read first, so a file that can't be opened changes nothing. Stock's
 // reader then gets the file at its project (sdkProjectOpen). An `.xy` loads as on stock, and then
-// its companion is looked for: without one its numbers are as saved.
+// its companion is looked for: without one the loader is asked for them (loadable/LoadMissing.hpp),
+// and those it doesn't know stay as saved.
 #include "CompanionReader.hpp"
 #include "MachineRecord.hpp"
 #include "ProjectCompanion.hpp"
@@ -32,11 +33,11 @@ extern "C" void* sdkProjectOpen(const char* path, const char* mode) __asm__("sdk
 /// @param path The project's path.
 /// @return Whether all of it was taken.
 extern "C" u32 sdkProjectLoaded(void* section, const char* path) __asm__("sdk_project_loaded");
-/// The machine ID of this build's index-th player that has one (PlayerMachines.cpp).
-/// @param index Its place among them.
+/// The machine ID of this build's next player that has one (PlayerMachines.cpp).
+/// @param index Where to look from in the player table, 0 at first. It moves past the player.
 /// @param type Set to its type.
 /// @return The ID, or null past the last. kit_absent, which answers null, in a build without them.
-extern "C" const char* sdkPlayerMachine(u32 index, u32* type) __asm__("sdk_player_machine");
+extern "C" const char* sdkPlayerMachine(u32* index, u32* type) __asm__("sdk_player_machine");
 /// Show what is waiting, once a GUI frame (SynthControls.cpp sdk_send_refresh).
 extern "C" void sdkProjectNoticeFrame() __asm__("sdk_project_notice_frame");
 
@@ -52,6 +53,13 @@ namespace {
 /// The file stock's reader gets when it opens its path.
 File* handed;
 
+/// The loader's word for a kind.
+/// @param kind The kind, not None.
+/// @return What sdkLoaderNumber calls its pool.
+u32 poolOf(ModKind kind)
+{
+    return kind == ModKind::Engine ? 0 : kind == ModKind::Effect ? 1 : 2;
+}
 /// This firmware's number for a mod.
 /// @param kind What the number stands for.
 /// @param id The mod's ID.
@@ -61,12 +69,12 @@ u32 numberHere(ModKind kind, const char* id)
     if (kind == ModKind::Player) {
         u32 type = 0;
         u32 i = 0;
-        while (const char* const here = sdkPlayerMachine(i++, &type)) {
+        while (const char* const here = sdkPlayerMachine(&i, &type)) {
             if (same(here, id)) {
                 return type;
             }
         }
-        return 0;
+        return sdkLoaderNumber(poolOf(kind), id);
     }
     for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) {
         const u32 number = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(m->number));
@@ -74,17 +82,24 @@ u32 numberHere(ModKind kind, const char* id)
             return number;
         }
     }
-    return 0;
+    return sdkLoaderNumber(poolOf(kind), id);
+}
+/// This firmware's number for one that a project from before project files doesn't explain.
+/// @param kind What it stands for.
+/// @param number It.
+/// @return It, or 0 when no mod here had it.
+u32 unlistedHere(ModKind kind, u32 number)
+{
+    return sdkLoaderUnlisted(poolOf(kind), number);
 }
 /// Change a project's numbers to this firmware's.
 /// @param project The project buffer.
 /// @param mods Its mods.
-void translate(void* project, ProjectMods& mods)
+/// @param complete Whether they are all it uses.
+void translate(void* project, ProjectMods& mods, bool complete)
 {
-    for (ProjectMod& mod : mods) {
-        mod.here = mod.kind == ModKind::None ? 0 : numberHere(mod.kind, mod.id);
-    }
-    sections.leftOut = !mods.translate(project) || sections.leftOut;
+    const NumbersHere numbers = {numberHere, complete ? nullptr : unlistedHere};
+    sections.leftOut = !mods.translate(project, numbers) || sections.leftOut;
 }
 /// Stock's deserialize.
 /// @param project The project buffer.
@@ -181,7 +196,7 @@ const char* loadFile(void* project, const char* path)
         return kCantOpen;
     }
     sdk_companion_outcome = 2;
-    translate(project, modMemory.next());
+    translate(project, modMemory.next(), true);
     publishSections(project);
     loadControl(path);
     modMemory.swap();
@@ -236,7 +251,7 @@ void loadCompanion(void* project, const char* path)
     } else if (!companion::contents.types && sections.players) {
         mods.addPlayers(project, sections.named); // from before 0.9.0
     }
-    translate(project, mods);
+    translate(project, mods, false);
     publishSections(project);
     loadControl(companion::beside(from.text(), ".oxy"), path);
 }

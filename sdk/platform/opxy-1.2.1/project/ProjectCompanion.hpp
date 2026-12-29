@@ -30,3 +30,19 @@ extern "C" const opxy::platform::CompanionMachine*
 /// no file says what they are; 1 as saved, for they are another OS version's; 2 translated.
 /// @return Linker-supplied address of it.
 extern "C" opxy::u32 sdk_companion_outcome __asm__("sdk_companion_outcome");
+
+// The machine loader's answers (loadable/LoadMissing.hpp), on the GUI role's worker; kit_absent,
+// which answers 0, in a build without it. `pool` is 0 for an engine, 1 for an effect and 2 for a
+// player.
+/// This session's number for a mod from a file.
+/// @param pool What the number is.
+/// @param id The mod's ID, ended by a NUL.
+/// @return The number, or 0 when it has no slot.
+extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id) __asm__("sdk_loader_number");
+/// This session's number for one below 256 that an old project holds without saying whose. It is
+/// the mod's that state.json has it for.
+/// @param pool What the number is.
+/// @param number The number as saved.
+/// @return The number, or 0 when none here had it.
+extern "C" opxy::u32 sdkLoaderUnlisted(opxy::u32 pool,
+                                       opxy::u32 number) __asm__("sdk_loader_unlisted");

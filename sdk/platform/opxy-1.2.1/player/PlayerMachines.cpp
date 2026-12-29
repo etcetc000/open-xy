@@ -13,14 +13,13 @@
 #include "Players.hpp"
 
 extern "C" {
-/// @brief The machine ID of this build's index-th player that has one, and its type, or null past
+/// @brief The machine ID of this build's next player that has one, and its type, or null past
 /// the last.
-/// @param index Zero-based position among the players with a machine ID, in the player table's
-/// order.
+/// @param index The place in the player table to look from, 0 at first; moved past the player.
 /// @param type Set to the player's type.
 /// @return The machine ID, or null.
 // NOLINTNEXTLINE(readability-identifier-naming) Named as its assembly symbol.
-const char* sdk_player_machine(opxy::u32 index, opxy::u32* type) __asm__("sdk_player_machine");
+const char* sdk_player_machine(opxy::u32* index, opxy::u32* type) __asm__("sdk_player_machine");
 }
 
 namespace {
@@ -52,24 +51,19 @@ const char* machineId(u32 type)
 }
 } // namespace
 
-/// @brief The machine ID of this build's index-th player that has one, and its type, or null past
+/// @brief The machine ID of this build's next player that has one, and its type, or null past
 /// the last.
-/// @param index Zero-based position among the players with a machine ID, in the player table's
-/// order.
+/// @param index The place in the player table to look from, 0 at first; moved past the player.
 /// @param type Set to the player's type.
 /// @return The machine ID, or null.
 // NOLINTNEXTLINE(readability-identifier-naming) Named as its assembly symbol.
-const char* sdk_player_machine(u32 index, u32* type)
+const char* sdk_player_machine(u32* index, u32* type)
 {
     sdk_machine_tables();
-    for (u32 i = 0, n = 0; i < sdk_player_count; ++i) {
-        const opxy::platform::Player* p = sdk_players[i].player();
+    while (*index < sdk_player_count) {
+        const opxy::platform::Player* p = sdk_players[(*index)++].player();
         const u32 here = p ? p->type() : 0;
-        const char* id = here ? machineId(here) : nullptr;
-        if (!id) {
-            continue;
-        }
-        if (n++ == index) {
+        if (const char* id = here ? machineId(here) : nullptr) {
             *type = here;
             return id;
         }

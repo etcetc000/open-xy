@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
+#include "../runtime/ModNumbers.hpp"
 #include "LoadExtensions.hpp"
 #include "LoadStock.hpp"
 
@@ -113,7 +114,7 @@ struct Slot {
     /// Its version as its manifest states it, empty until the file has been read.
     char version[24];
     /// @var Slot::number
-    /// Its engine, effect or player number, or an extension's row in the extension table.
+    /// Its engine, effect or player number (ModNumbers.hpp), or an extension's row in the extension table.
     /// @var Slot::page
     /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
@@ -276,12 +277,43 @@ struct Slot {
     u32 artAt, artBytes, artCrc;
 };
 // Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points are fixed at kSlots. Loaded synths publish by engine number.
+// stock entry points are fixed at kSlots. Loaded synths publish by slot.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;
 /// How many slots there are, at most kSlots; 0 until the plan is read.
 u32 slot_count;
+/// How many the slot block has room for.
+u32 slot_room;
+// BEGIN slot lookup
+/// The slot with a number.
+/// @param pool The contract::Pools value the number is from.
+/// @param number An engine, effect or player number.
+/// @return Its slot, or slot_count when it is no mod's of that pool.
+u32 slotNumbered(u32 pool, u32 number)
+{
+    const u32 k = number - opxy::platform::kFirstModNumber;
+    return k < slot_count && slots[k].pool == pool ? k : slot_count;
+}
+/// The slot with an ID.
+/// @param pool The contract::Pools value its number is from.
+/// @param id The ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @return The slot, or slot_count when no mod of that pool has it.
+u32 slotNamed(u32 pool, const char* id, u32 length)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        u32 n = 0;
+        while (n < length && slots[k].id[n] && slots[k].id[n] == id[n]) {
+            ++n;
+        }
+        if (slots[k].pool == pool && n == length && !slots[k].id[n]) {
+            return k;
+        }
+    }
+    return slot_count;
+}
+// END slot lookup
 /// Why a slot isn't running: for good this session, or for now.
 /// @param s The slot.
 /// @return The reason, 1-31, or 0.

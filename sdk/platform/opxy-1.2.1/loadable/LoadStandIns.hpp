@@ -133,33 +133,24 @@ struct WaitingPlayer {
     /// The block's bytes while no placed slot counts them (player_rooms_apart), else 0.
     u32 apart;
 };
-/// The stand-ins, one for each slot with a player's number, in the slot block.
+/// Room for each slot's, in the slot block; only a player's slot has one.
 WaitingPlayer* waiting_players;
-/// How many stand-ins have a row in the player table (addPlayers).
-u32 waiting_count;
-/// The most players a start can have: the size of the player number pool.
-const u32 kPlayerNumbers = OPXY_LOAD_PLAYER_COUNT;
 /// The player a row stands for now.
-/// @param i The stand-in's index.
-/// @return The player's own record once its slot runs, else the stand-in's; null past
-/// waiting_count.
-const opxy::platform::Player* playerAt(u32 i)
+/// @param k The player's slot.
+/// @return Its own player once it runs, else the stand-in.
+const opxy::platform::Player* playerAt(u32 k)
 {
-    if (i >= waiting_count) {
-        return nullptr;
-    }
-    const Slot& s = slots[waiting_players[i].k];
-    return s.running ? s.player : &waiting_players[i].player;
+    return slots[k].running ? slots[k].player : &waiting_players[k].player;
 }
 /// A row's lookup, which stock's tables call without an argument.
-/// @tparam I The stand-in's index.
-/// @return As playerAt(I).
-template <u32 I> const opxy::platform::Player* playerRowAt()
+/// @tparam K The slot.
+/// @return As playerAt(K).
+template <u32 K> const opxy::platform::Player* playerRowAt()
 {
-    return playerAt(I);
+    return playerAt(K);
 }
-/// The player table's entry for each stand-in, copied there by addPlayers.
-const opxy::platform::PlayerEntry kPlayerRows[kPlayerNumbers] = OPXY_LOAD_EACH_PLAYER(playerRowAt);
+/// The player table's entry for each slot, copied there by addPlayer.
+const opxy::platform::Player* (*const kPlayerRows[kSlots])() = OPXY_LOAD_EACH(playerRowAt);
 /// What a project saved for the player (projectState), held in the object's State as it is and
 /// saved again; the bytes past what it holds are in the bank of its State's track (tailOf).
 struct SavedBytes {
@@ -176,7 +167,7 @@ Slot& slotOfPlayer(void* self)
 {
     const Address at =
         *static_cast<const Address*>(self) - reinterpret_cast<Address>(waiting_players[0].table);
-    return slots[waiting_players[at / sizeof(WaitingPlayer)].k];
+    return slots[at / sizeof(WaitingPlayer)];
 }
 /// The player's own method, once it is activated and the object made its.
 /// @param self The waiting object on a track.
@@ -207,14 +198,14 @@ u8* tailOf(const WaitingPlayer& w, const void* state)
     return w.banks + sdk_player_state_track(state) * ((w.tail + 3) & ~3u);
 }
 /// The saved bytes given back to the project as they came.
-/// @param i The stand-in's index.
+/// @param k The player's slot.
 /// @param state The object's State, a SavedBytes.
 /// @param out Receives the bytes.
 /// @param capacity The room in `out`.
 /// @return The bytes written, 0 when they don't fit.
-u32 waitingSave(u32 i, const void* state, u8* out, u32 capacity)
+u32 waitingSave(u32 k, const void* state, u8* out, u32 capacity)
 {
-    const WaitingPlayer& w = waiting_players[i];
+    const WaitingPlayer& w = waiting_players[k];
     const SavedBytes* const s = static_cast<const SavedBytes*>(state);
     const u32 head = s->count < sizeof s->bytes ? s->count : sizeof s->bytes;
     const u32 tail = s->count - head;
@@ -228,14 +219,14 @@ u32 waitingSave(u32 i, const void* state, u8* out, u32 capacity)
     return s->count;
 }
 /// Keep what a project saved for the player.
-/// @param i The stand-in's index.
+/// @param k The player's slot.
 /// @param state The object's State, a SavedBytes.
 /// @param in The saved bytes.
 /// @param size How many there are.
 /// @return False when there are too many to hold.
-bool waitingLoad(u32 i, void* state, const u8* in, u32 size)
+bool waitingLoad(u32 k, void* state, const u8* in, u32 size)
 {
-    const WaitingPlayer& w = waiting_players[i];
+    const WaitingPlayer& w = waiting_players[k];
     SavedBytes* const s = static_cast<SavedBytes*>(state);
     const u32 head = size < sizeof s->bytes ? size : sizeof s->bytes;
     const u32 tail = size - head;
@@ -251,39 +242,29 @@ bool waitingLoad(u32 i, void* state, const u8* in, u32 size)
     return true;
 }
 /// A stand-in's save, which the project service calls with its State alone.
-/// @tparam I The stand-in's index.
+/// @tparam K The slot.
 /// @param state As waitingSave.
 /// @param out As waitingSave.
 /// @param capacity As waitingSave.
 /// @return As waitingSave.
-template <u32 I> u32 waitingSaveAt(const void* state, u8* out, u32 capacity)
+template <u32 K> u32 waitingSaveAt(const void* state, u8* out, u32 capacity)
 {
-    return waitingSave(I, state, out, capacity);
+    return waitingSave(K, state, out, capacity);
 }
 /// A stand-in's load.
-/// @tparam I The stand-in's index.
+/// @tparam K The slot.
 /// @param state As waitingLoad.
 /// @param in As waitingLoad.
 /// @param size As waitingLoad.
 /// @return As waitingLoad.
-template <u32 I> bool waitingLoadAt(void* state, const u8* in, u32 size)
+template <u32 K> bool waitingLoadAt(void* state, const u8* in, u32 size)
 {
-    return waitingLoad(I, state, in, size);
+    return waitingLoad(K, state, in, size);
 }
-/// A stand-in's save, for its record.
-struct WaitingSave {
-    /// The save.
-    u32 (*save)(const void*, u8*, u32);
-};
-/// A stand-in's load, for its record.
-struct WaitingLoad {
-    /// The load.
-    bool (*load)(void*, const u8*, u32);
-};
-/// Each stand-in's save.
-const WaitingSave kWaitingSaves[kPlayerNumbers] = OPXY_LOAD_EACH_PLAYER(waitingSaveAt);
-/// Each stand-in's load.
-const WaitingLoad kWaitingLoads[kPlayerNumbers] = OPXY_LOAD_EACH_PLAYER(waitingLoadAt);
+/// Each slot's save.
+u32 (*const kWaitingSaves[kSlots])(const void*, u8*, u32) = OPXY_LOAD_EACH(waitingSaveAt);
+/// Each slot's load.
+bool (*const kWaitingLoads[kSlots])(void*, const u8*, u32) = OPXY_LOAD_EACH(waitingLoadAt);
 /// Method 2, the object's player type.
 /// @param self The waiting object.
 /// @return The slot's number.
@@ -345,40 +326,35 @@ void giveSavedStates(u32 k)
     // What a project saved, put together: in the room's buffer when there are more than this holds.
     static u8 saved[opxy::player::project_state_bytes];
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
-        for (u32 i = 0; i < waiting_count; ++i) {
-            if (waiting_players[i].k != k) {
-                continue;
-            }
-            const opxy::platform::Player* const own = playerAt(i);
-            const u32 type = own->type();
-            void* const object = opxy::platform::player_object(track, waiting_players[i].table);
-            const void* state = object ? opxy::platform::player_state(object) : nullptr;
-            const opxy::i32* words;
-            if (!state && !opxy::platform::player_kept(track, type, &state, &words)) {
-                continue;
-            }
-            u32 count = state ? static_cast<const SavedBytes*>(state)->count : 0;
-            u8* bytes = count <= sizeof saved ? saved : waiting_players[i].give;
-            // The bytes the project service spilled (no room then), the track's own or its kept copy's: not in the
-            // State, for its load too.
-            u32 spilled = 0;
-            const u8* const spill = !count ? sdk_player_project_spilled(track, type, !object, &spilled) : nullptr;
-            if (spill) {
-                count = spilled;
-                bytes = const_cast<u8*>(spill);
-            } else if (!count || !bytes || waitingSave(i, state, bytes, count) != count) {
-                continue;
-            }
-            if (object) {
-                opxy::platform::stock<void(u32)>(OPXY_STOCK(8d57ed9a))(track);
-            }
-            void* const kept = opxy::platform::player_kept_install(track, type);
-            if (kept && !(own->saved && own->saved->load(kept, bytes, count))) {
-                __builtin_memset(kept, 0, opxy::player::state_bytes);
-            }
-            if (object) {
-                opxy::platform::stock<void(u32)>(OPXY_STOCK(8d57f004))(track);
-            }
+        const opxy::platform::Player* const own = playerAt(k);
+        const u32 type = own->type();
+        void* const object = opxy::platform::player_object(track, waiting_players[k].table);
+        const void* state = object ? opxy::platform::player_state(object) : nullptr;
+        const opxy::i32* words;
+        if (!state && !opxy::platform::player_kept(track, type, &state, &words)) {
+            continue;
+        }
+        u32 count = state ? static_cast<const SavedBytes*>(state)->count : 0;
+        u8* bytes = count <= sizeof saved ? saved : waiting_players[k].give;
+        // The bytes the project service spilled (no room then), the track's own or its kept copy's: not in the
+        // State, for its load too.
+        u32 spilled = 0;
+        const u8* const spill = !count ? sdk_player_project_spilled(track, type, !object, &spilled) : nullptr;
+        if (spill) {
+            count = spilled;
+            bytes = const_cast<u8*>(spill);
+        } else if (!count || !bytes || waitingSave(k, state, bytes, count) != count) {
+            continue;
+        }
+        if (object) {
+            opxy::platform::stock<void(u32)>(OPXY_STOCK(8d57ed9a))(track);
+        }
+        void* const kept = opxy::platform::player_kept_install(track, type);
+        if (kept && !(own->saved && own->saved->load(kept, bytes, count))) {
+            __builtin_memset(kept, 0, opxy::player::state_bytes);
+        }
+        if (object) {
+            opxy::platform::stock<void(u32)>(OPXY_STOCK(8d57f004))(track);
         }
     }
 }
@@ -398,12 +374,12 @@ OPXY_STOCK_AT(kMaestro30, 8d57d3fc);
 OPXY_STOCK_AT(kMaestro38, 8d57d3cc);
 /// Maestro's own method at +0x3c, kept as it is.
 OPXY_STOCK_AT(kMaestro3c, 8d57d3c0);
-/// Fill in a stand-in for a slot: its method table, its player record and its saved-state calls.
-/// @param w The stand-in.
+/// Fill in a slot's stand-in: its method table, its player record and its saved-state calls.
 /// @param k The player's slot, whose number, name and page are set.
 /// @param ready Whether the slot's page is registered: 1 when it is.
-void waitForPlayer(WaitingPlayer& w, u32 k, int (*ready)())
+void waitForPlayer(u32 k, int (*ready)())
 {
+    WaitingPlayer& w = waiting_players[k];
     const Slot& s = slots[k];
     w.k = k;
     const void* const table[16] = {kMaestro00.pointer(),
@@ -435,8 +411,7 @@ void waitForPlayer(WaitingPlayer& w, u32 k, int (*ready)())
         p.steps[i] = 1; // an absent control
     }
     p.clicks = true;
-    const u32 i = static_cast<u32>(&w - waiting_players);
-    w.saved = {s.id, kWaitingSaves[i].save, kWaitingLoads[i].load};
+    w.saved = {s.id, kWaitingSaves[k], kWaitingLoads[k]};
     p.saved = &w.saved;
     w.room = {s.id, 0, false, nullptr};
     w.block = w.give = w.banks = nullptr;
@@ -518,13 +493,14 @@ bool isKit(const Slot& s);
 /// @return The object.
 void* factoryOf(u32 k, u32 index, u32 track)
 {
-    if (k < slot_count && slots[k].active) {
+    const bool send = index > 255; // the address of a send's storage, not a voice
+    if (k < slot_count && slots[k].active && slots[k].effect == send) {
         if (loaded::Machine* const m = slots[k].machine) {
             return loaded::factory(*m, index);
         }
         return slots[k].ownFactory(index, track);
     }
-    if (k < slot_count && slots[k].effect) {
+    if (send) {
         return waitingEffect(k, index);
     }
     return silentObject(k < slot_count && isKit(slots[k]), index);
@@ -540,7 +516,7 @@ template <u32 K> void* slotFactory(u32 index, u32 track)
 {
     return factoryOf(K, index, track);
 }
-/// Each slot's factory, for its engine or effect record (prepareSlot).
+/// Each slot's factory, for its engine or effect record (startRecords).
 const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
 static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 } // namespace

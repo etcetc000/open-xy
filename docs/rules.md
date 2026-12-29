@@ -266,8 +266,9 @@ ships. Catalog review checks it.
 
 A machine is identified by its `definition.json` `id`. Presets save that name,
 so it never changes once published. `machine.json` holds no numbers: each
-build gives every machine the stock numbers projects save, an engine number
-(an effect number for an effect) and a screen number, and keeps them.
+build gives every machine compiled into it the stock numbers projects save, an engine number
+(an effect number for an effect) and a screen number, and keeps them. A machine loaded from a file gets its
+number [at each start](loadable.md#numbers).
 
 | Kind | Engine or effect number | Screen |
 | --- | --- | --- |

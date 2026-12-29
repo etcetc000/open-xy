@@ -75,11 +75,11 @@ void sdkProjectLocksWrite(void* project, void* part) __asm__("sdk_project_locks_
 /// What players keep.
 /// @param part The part being written.
 void sdkProjectPlayersWrite(void* part) __asm__("sdk_project_players_write");
-/// The machine ID of this build's index-th player that has one (PlayerMachines.cpp).
-/// @param index Its place among them.
+/// The machine ID of this build's next player that has one (PlayerMachines.cpp).
+/// @param index Where to look from in the player table, 0 at first. It moves past the player.
 /// @param type Set to its type.
 /// @return The ID, or null past the last. kit_absent, which answers null, in a build without them.
-const char* sdkPlayerMachine(u32 index, u32* type) __asm__("sdk_player_machine");
+const char* sdkPlayerMachine(u32* index, u32* type) __asm__("sdk_player_machine");
 // What a mod from a file calls itself (LoadStock.hpp). 0 in a build without the loader.
 u32 sdkLoaderMod(const char* id, const char** name, const char** version) __asm__("sdk_loader_mod");
 }
@@ -95,11 +95,12 @@ const char* idOf(ModKind kind, u32 number)
     if (kind == ModKind::Player) {
         u32 type = 0;
         u32 i = 0;
-        const char* id = nullptr;
-        do {
-            id = sdkPlayerMachine(i++, &type);
-        } while (id && type != number);
-        return id;
+        while (const char* const id = sdkPlayerMachine(&i, &type)) {
+            if (type == number) {
+                return id;
+            }
+        }
+        return nullptr;
     }
     for (const CompanionMachine* m = sdk_companion_machines; number && m->id; ++m) {
         if (m->effect == (kind == ModKind::Effect) &&

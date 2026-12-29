@@ -1,4 +1,4 @@
-// A machine leaves memory (LoadLeaving.hpp "leaving" and "work slots", LoadMessages.hpp "unused", LoadFollow.hpp "follow use"), run by
+// A machine leaves memory (LoadLeaving.hpp "leaving" and "work slots", LoadMessages.hpp "unused", LoadFollow.hpp "named slots" and "follow use"), run by
 // tests/test_loadable_leaving.py: each condition of its own, against stock's voices and a project that are arrays.
 #include <cstdio>
 #include <cstdlib>
@@ -6,6 +6,7 @@
 #include <vector>
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "LoadWanted.hpp"
+#include "ModNumbers.hpp"
 
 typedef opxy::u32 u32;
 typedef __UINTPTR_TYPE__ Address;
@@ -113,7 +114,7 @@ void giveBack(Slot& s)
     CHECK(!s.l2Entry && !s.active);
     gone_blocks += s.taken, s.taken = 0, s.placed = false;
 }
-namespace loaded { int* byEngine[256]; }
+namespace loaded { int* bySlot[256]; }
 int pool;
 void place(Slot& s, u32 at)
 {
@@ -128,6 +129,7 @@ u32 heapUsed() { return 0; }
 template <class T> u32 put(u32 at, T) { return at; }
 template <class T, class V> u32 put(u32 at, T, V) { return at; }
 void emit(u32) { ++lines; }
+#include "slots.inc"
 #include "leaving.inc"
 
 void voice(u32 v, u32 note, u32 engine, u32 object)
@@ -149,7 +151,7 @@ void start()
     for (u32 v = 0; v < 27; ++v) wrappers[v] = 0x80001000 + 0x140 * v, voice(v, 0xff, 33, 0);
     std::memset(effects, 0, sizeof effects), objects[0] = objects[1] = 0;
     now = 100000, loads = stops = l2_calls = lines = 0, l2_answer = 1, leave_due = false;
-    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 200 + k, slots[k].id = "";
+    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 0x10000 + k, slots[k].id = "";
     CHECK(workSlot(0, true) == contract::kActive && loads == 1 && slots[0].l2Entry);
 }
 void audio()
@@ -158,7 +160,7 @@ void audio()
     // Unused and quiet for all of kRest: hidden, then its memory goes. Until then nothing changes.
     start();
     ticks(2 * kMs), CHECK(!leave_due);  // wanted
-    voice(5, 60, 200, 0), ticks(30), voice(5, 0xff, 200, 0);
+    voice(5, 60, 0x10000, 0), ticks(30), voice(5, 0xff, 0x10000, 0);
     CHECK(workSlot(0, false) == contract::kLeaving && s.active);
     ticks(kMs - 100), CHECK(!leave_due && workSlot(0, false) == contract::kLeaving && s.active);
     ticks(200), CHECK(leave_due && workSlot(0, false) == contract::kLeaving && !s.active && s.hidden && s.placed && stops == 1);
@@ -170,14 +172,14 @@ void audio()
     for (u32 v : {0u, 13u, 26u})
         for (u32 way = 0; way < 3; ++way) {
             start(), workSlot(0, false);
-            voice(v, 0, way ? 33 : 200, way == 0 ? 0 : way == 1 ? 0x8ff00004 : 0x8ff010fc);
+            voice(v, 0, way ? 33 : 0x10000, way == 0 ? 0 : way == 1 ? 0x8ff00004 : 0x8ff010fc);
             ticks(3 * kMs), CHECK(!leave_due && s.active && workSlot(0, false) == contract::kLeaving && !stops);
             voice(v, 0xff, 33, object(v));  // it ends: the whole time starts now
             ticks(kMs - 100), CHECK(!leave_due);
             ticks(200), CHECK(leave_due);
             // One that starts between the look and the job.
-            voice(v, 60, 200, object(v)), CHECK(workSlot(0, false) == contract::kLeaving && s.active);
-            voice(v, 0xff, 200, object(v)), CHECK(workSlot(0, false) == contract::kLeaving && !s.active);
+            voice(v, 60, 0x10000, object(v)), CHECK(workSlot(0, false) == contract::kLeaving && s.active);
+            voice(v, 0xff, 0x10000, object(v)), CHECK(workSlot(0, false) == contract::kLeaving && !s.active);
             // A note started before its next block is still on the old object.
             ticks(200), voice(v, 60, 33, 0x8ff00004);
             CHECK(workSlot(0, false) == contract::kLeaving && s.placed);
@@ -186,7 +188,7 @@ void audio()
         }
     // The silence counts while it is wanted too: quiet for kRest by then, it goes off at once; for less, once that is full.
     for (u32 quiet : {5 * kMs, kMs + 100, kMs - 100, 100u}) {
-        start(), voice(5, 60, 200, 0), ticks(2 * kMs), voice(5, 0xff, 200, 0), ticks(quiet), CHECK(!leave_due && s.active);
+        start(), voice(5, 60, 0x10000, 0), ticks(2 * kMs), voice(5, 0xff, 0x10000, 0), ticks(quiet), CHECK(!leave_due && s.active);
         CHECK(workSlot(0, true) == contract::kActive && workSlot(0, true) == contract::kActive);  // other sets don't disturb it
         CHECK(workSlot(0, false) == contract::kLeaving && s.active == (quiet < kMs));
         if (quiet > kMs) continue;
@@ -195,25 +197,25 @@ void audio()
     }
     // One that sounds again just before that, wanted or not, starts from nothing.
     for (bool wanted : {true, false}) {
-        start(), workSlot(0, wanted), ticks(kMs - 50), voice(5, 60, 200, 0), ticks(30), voice(5, 0xff, 200, 0), workSlot(0, false);
+        start(), workSlot(0, wanted), ticks(kMs - 50), voice(5, 60, 0x10000, 0), ticks(30), voice(5, 0xff, 0x10000, 0), workSlot(0, false);
         ticks(kMs - 50), CHECK(!leave_due && workSlot(0, false) == contract::kLeaving && s.active), ticks(100), CHECK(leave_due);
     }
     // One look tells the slots apart: a sounding one stays, whether by its number or its object, and a silent one goes.
     for (u32 object : {0u, 0x8ff10004u}) {
-        start(), workSlot(1, true), voice(26, 60, object ? 33 : 201, object), ticks(kMs + 100);
+        start(), workSlot(1, true), voice(26, 60, object ? 33 : 0x10001, object), ticks(kMs + 100);
         workSlot(0, false), workSlot(1, false), CHECK(!s.active && slots[1].active);
         voice(26, 0xff, 33, object), ticks(kMs + 100), workSlot(1, false), CHECK(!slots[1].active);
     }
     // Loaded again, it starts from nothing.
     start(), ticks(2 * kMs), workSlot(0, false), ticks(150), CHECK(workSlot(0, true) == contract::kActive && loads == 2 && !s.quiet);
     // An interrupted silence starts again.
-    start(), workSlot(0, false), ticks(kMs - 100), voice(5, 60, 200, 0), ticks(30), voice(5, 0xff, 200, 0);
+    start(), workSlot(0, false), ticks(kMs - 100), voice(5, 60, 0x10000, 0), ticks(30), voice(5, 0xff, 0x10000, 0);
     ticks(kMs - 100), CHECK(!leave_due), ticks(200), CHECK(leave_due);
 
     // Wanted again: before it is hidden it was never gone; after, it goes and is loaded again.
     CHECK(workSlot(0, true) == contract::kActive && !stops && loads == 1);
     ticks(2 * kMs), CHECK(workSlot(0, true) == contract::kActive && !stops && !(leave_due = false));
-    ticks(100), CHECK(!leave_due), voice(5, 60, 200, 0), ticks(30), voice(5, 0xff, 200, 0);
+    ticks(100), CHECK(!leave_due), voice(5, 60, 0x10000, 0), ticks(30), voice(5, 0xff, 0x10000, 0);
     CHECK(workSlot(0, false) == contract::kLeaving && !stops);
     ticks(kMs + 100), workSlot(0, false), CHECK(s.hidden);
     CHECK(workSlot(0, true) == contract::kLeaving && loads == 1), ticks(150);
@@ -235,7 +237,7 @@ void audio()
     // Many times over, among others that stay.
     start(), workSlot(1, true);
     for (u32 n = 0; n < 500; ++n) {
-        voice(n % 27, 60, 200, 0x8ff00000 + n % 0x100), workSlot(0, false), ticks(20), voice(n % 27, 0xff, 200, object(n % 27));
+        voice(n % 27, 60, 0x10000, 0x8ff00000 + n % 0x100), workSlot(0, false), ticks(20), voice(n % 27, 0xff, 0x10000, object(n % 27));
         ticks(kMs + 100), workSlot(0, false), ticks(150), CHECK(workSlot(0, false) == contract::kResting && slots[1].active);
         CHECK(workSlot(0, true) == contract::kActive);
     }
@@ -255,19 +257,19 @@ void effect_leaves()
         start(), s.pool = contract::Effects;
         effect(14, 3, 3, stocks), effect(15, 3, 3, stocks);
         // Chosen and not built yet; built; fading out after another was chosen; the object alone: each keeps it.
-        const u32 states[4][3] = {{200, 3, stocks}, {200, 200, 0x8ff00010}, {3, 200, 0x8ff01010}, {3, 3, 0x8ff00010}};
+        const u32 states[4][3] = {{0x10000, 3, stocks}, {0x10000, 0x10000, 0x8ff00010}, {3, 0x10000, 0x8ff01010}, {3, 3, 0x8ff00010}};
         for (const u32 (&w)[3] : states) {
             effect(track, w[0], w[1], w[2]), workSlot(0, false);
             ticks(3 * kMs), CHECK(!leave_due && s.active && workSlot(0, false) == contract::kLeaving && !stops);
         }
         // The next one was built over it. Another effect's number on a voice doesn't matter.
-        effect(track, 3, 3, stocks), voice(4, 60, 200, 0);
+        effect(track, 3, 3, stocks), voice(4, 60, 0x10000, 0);
         ticks(kMs - 100), CHECK(!leave_due), ticks(200), CHECK(leave_due);
         // Chosen again between the look and the job: it stays on.
-        effect(track, 200, 3, stocks), CHECK(workSlot(0, false) == contract::kLeaving && s.active && !stops);
+        effect(track, 0x10000, 3, stocks), CHECK(workSlot(0, false) == contract::kLeaving && s.active && !stops);
         effect(track, 3, 3, stocks), CHECK(workSlot(0, false) == contract::kLeaving && !s.active && s.hidden);
         // Chosen again once it is off: the send gets the waiting object, which keeps nothing. It goes and is loaded again.
-        effect(track, 200, 200, stocks), ticks(150);
+        effect(track, 0x10000, 0x10000, stocks), ticks(150);
         CHECK(workSlot(0, true) == contract::kActive && loads == 2 && l2_calls == 1);
     }
 }
@@ -275,7 +277,7 @@ void effect_leaves()
 void kit_leaves()
 {
     kit_slot = true;
-    start(), voice(3, 0xff, 200, 0x8ff00004), workSlot(0, false), ticks(kMs + 100), workSlot(0, false), ticks(150);
+    start(), voice(3, 0xff, 0x10000, 0x8ff00004), workSlot(0, false), ticks(kMs + 100), workSlot(0, false), ticks(150);
     CHECK(workSlot(0, false) == contract::kResting && is_silent(3));
     kit_slot = false;
 }
@@ -284,7 +286,7 @@ void kit_leaves()
 void player_leaves()
 {
     start(), slots[0].pool = contract::Players, forgotten = 0;
-    voice(3, 60, 200, 0x84000000), workSlot(0, false), ticks(kMs + 100), CHECK(leave_due);
+    voice(3, 60, 0x10000, 0x84000000), workSlot(0, false), ticks(kMs + 100), CHECK(leave_due);
     CHECK(workSlot(0, false) == contract::kLeaving && slots[0].hidden), ticks(150);
     CHECK(workSlot(0, false) == contract::kResting && object(3) == 0x84000000);
 }
@@ -294,8 +296,8 @@ contract::Wanted<kSlots> wants;
 contract::Newest<kSlots> newest;
 unsigned char audio_has[kSlots];  // what the audio role answers to every set
 #include "unused.inc"
-u32 poolOf(u32 track) { return track < 14 ? contract::Engines : contract::Effects; }
-bool holdsNumber(u32 track) { return track < 8 || track == 11 || track >= 14; }
+const u32 kMaskWords = (kSlots + 31) / 32;
+#include "named.inc"
 u32 asked[kSlots];
 void ask(u32 k) { ++asked[k]; slots[k].coming = true; }
 void stopGui(u32 k) { ++stops; slots[k].active = false; }
@@ -319,7 +321,7 @@ void gui()
     std::memset(static_cast<void*>(slots), 0, sizeof slots), std::memset(can_leave, 1, sizeof can_leave);
     for (u32 t = 0; t < 16; ++t) word(0xd7c + t * 0x53f44 + 0x53f40) = 1;
     open_project = 0x81000000, now = 100000, stops = 0;
-    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 200 + k, slots[k].id = "", slots[k].placed = slots[k].active = true, slots[k].usedAt = now, audio_has[k] = contract::kActive;
+    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 0x10000 + k, slots[k].id = "", slots[k].placed = slots[k].active = true, slots[k].usedAt = now, audio_has[k] = contract::kActive;
     Slot& s = slots[0];
     const auto forget = [&] { std::memset(asked, 0, sizeof asked), s.away = false; };
     // Any pattern of any track keeps it, but not one past a track's count.
@@ -327,24 +329,24 @@ void gui()
         for (u32 pattern : {0u, 5u, 15u}) {
             s.pool = at < 14 ? contract::Engines : contract::Effects;
             const u32 other = at < 14 ? 15 : 0;  // the same number there is another kind's
-            engine(other, 0) = 200;
-            word(0xd7c + at * 0x53f44 + 0x53f40) = pattern + 1, engine(at, pattern) = 200;
+            engine(other, 0) = 0x10000;
+            word(0xd7c + at * 0x53f44 + 0x53f40) = pattern + 1, engine(at, pattern) = 0x10000;
             forget(), run(3 * kMs), CHECK(wants.wanted[0] && !s.away && !asked[0]);
             word(0xd7c + at * 0x53f44 + 0x53f40) = 1;
             if (!pattern) engine(at, 0) = 0;
             run(kMs - 80), CHECK(wants.wanted[0]);  // all of it, although the last scan that saw the use was earlier
             run(480), CHECK(!wants.wanted[0] && s.away && s.active && !stops);
             engine(at, pattern) = 0;
-            engine(at, 0) = 200, run(400), CHECK(wants.wanted[0] && s.active);  // used again: wanted again, nothing else happened
+            engine(at, 0) = 0x10000, run(400), CHECK(wants.wanted[0] && s.active);  // used again: wanted again, nothing else happened
             engine(at, 0) = engine(other, 0) = 0;
         }
     s.pool = contract::Engines;
     // The other aux tracks hold no machine number: one there by chance keeps nothing.
-    for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 200;
+    for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 0x10000;
     forget(), run(3 * kMs), CHECK(!wants.wanted[0]);
     for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 0;
     // A tape machine stays, although no track uses it: its disk task runs in its part.
-    engine(0, 0) = 200, run(400), forget(), s.tape = &s;
+    engine(0, 0) = 0x10000, run(400), forget(), s.tape = &s;
     engine(0, 0) = 0, run(3 * kMs), CHECK(wants.wanted[0] && !s.away && !stops);
     s.tape = nullptr, run(3 * kMs), CHECK(!wants.wanted[0]);
     // On its way: held while stock's worker or the project's load goes on, and kRest after.
@@ -356,7 +358,7 @@ void gui()
     audio_has[0] = contract::kResting, worker = 1, run(200), CHECK(s.active);
     worker = 0, run(16), CHECK(!s.active && s.leaving && stops == 1);
     // Named again: asked for, also while it goes. One without room is asked for again once something went, others aren't.
-    std::memset(asked, 0, sizeof asked), engine(3, 0) = 200, run(400), CHECK(asked[0]);
+    std::memset(asked, 0, sizeof asked), engine(3, 0) = 0x10000, run(400), CHECK(asked[0]);
     s.placed = s.leaving = s.coming = false;
     for (u32 reason : {17u, 28u, 20u}) {
         s.refused = reason, room_again = false, asked[0] = 0, run(1000), CHECK(!asked[0]);
@@ -366,9 +368,9 @@ void gui()
     Slot& p = slots[3];
     p.pool = contract::Players;
     u32& player = word(0xd7c + 5 * 0x53f44 + 52);
-    engine(2, 0) = player = 203, run(3 * kMs), CHECK(wants.wanted[3]);
+    engine(2, 0) = player = 0x10003, run(3 * kMs), CHECK(wants.wanted[3]);
     player = 0, held_by_track = true, run(3 * kMs), CHECK(wants.wanted[3]);
-    word(0xd7c + 9 * 0x53f44 + 52) = 203;  // an aux track has no player
+    word(0xd7c + 9 * 0x53f44 + 52) = 0x10003;  // an aux track has no player
     held_by_track = false, run(kMs - 400), CHECK(wants.wanted[3]), run(800), CHECK(!wants.wanted[3] && p.active);
     // Gone on the audio role, but a track took it up between two scans: it goes on, and is wanted again.
     stops = 0, scanned_at = now, held_by_track = true, audio_has[3] = contract::kResting, run(32), CHECK(p.active && !stops);

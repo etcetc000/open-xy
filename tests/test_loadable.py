@@ -501,8 +501,6 @@ class GuiPart(unittest.TestCase):
 
 class Contract(unittest.TestCase):
     """The contract's files (tooling/contract.py)."""
-    POOLS = (dict(engine=list(range(63, 256)), effect=[1, 8, 34, 35], player=[6, 7, 8], page=list(range(82, 255))),
-             dict(engine={35, 63, 64}, effect={35}, player={6}, page={82}))
 
     def test_settings_next_start_and_state(self):
         from tooling import contract as C
@@ -537,12 +535,6 @@ class Contract(unittest.TestCase):
         kept = C.kept(self.LATER)
         # Every number there may be a mod's; the 7 in a text, 2.50 and the 1 outside "numbers" are none.
         self.assertEqual(kept, C.Kept(frozenset({'zed', 'a'}), frozenset({100, 101, 120, 92, 5, 93, 8, 94})))
-        pools = dict(self.POOLS[0], engine=[90, 92, 93, 100, 102], effect=[1, 8, 34], page=[91, 94, 101, 103, 104, 105])
-        given = C.assign(['a', 'fxa', 'fxb', 'new', 'zed'], numbers, pools, self.POOLS[1], {'fxa': 'effect', 'fxb': 'effect'}, kept=kept)
-        self.assertEqual({id: n.number for id, n in given.items()}, {'fxa': 34, 'new': 102})  # fxb: no effect number is left
-        # A fixed machine gets its own all the same: no other is ever given that.
-        own = C.assign(['new'], numbers, pools, self.POOLS[1], fixed={'new': C.Numbers(100, 101)}, kept=kept)
-        self.assertEqual(own, {'new': C.Numbers(100, 101)})
         written = C.write_state({**numbers, 'new': (102, 103)}, {**skipped, 'zeta': (9, 'crashed')}, self.LATER)
         self.assertEqual(written.decode(), '''{"schema": "open-xy.state", "schema_version": 1,
 "numbers": {
@@ -567,20 +559,12 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(C.state(seeded)[0]), {'mine', 'off', 'd'})
         self.assertEqual(C.kept(seeded), kept)
 
-    def test_a_mod_gets_a_number_when_no_page_is_free(self):
+    def test_a_number_can_be_without_a_page(self):
         from tooling import contract as C
-        pools, taken = dict(self.POOLS[0], effect=[1, 8], page=[83, 84]), self.POOLS[1]
-        full = {'x': C.Numbers(90, 83), 'y': C.Numbers(1, 84, 'effect')}
-        new = C.assign(['new'], full, pools, taken)
-        self.assertEqual((list(new), new['new'].page), (['new'], None))
-        written = C.write_state({**full, **new}, {})
-        self.assertIn(f'  "new": {{"engine": {new["new"].number}}},\n'.encode(), written)
-        self.assertEqual(C.state(written), ({**full, **new}, {}, C.OK))
-        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {})
-        # It takes a page once one is free, and an effect the site's reserved number when no other is left.
-        del full['x']
-        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {'new': new['new']._replace(page=83)})
-        self.assertEqual(C.assign(['fx'], full, pools, taken, {'fx': 'effect'}, reserved={'effect': {8}})['fx'].number, 8)
+        held = {'new': C.Numbers(91, None), 'x': C.Numbers(90, 83)}
+        written = C.write_state(held, {})
+        self.assertIn(b'  "new": {"engine": 91},\n', written)
+        self.assertEqual(C.state(written), (held, {}, C.OK))
 
     def test_what_a_later_version_adds_is_not_mistaken_for_damage(self):
         from tooling import contract as C
@@ -597,14 +581,8 @@ class Contract(unittest.TestCase):
         newer = self.LATER.replace(b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')
         self.assertEqual(C.state(newer), ({'mine': C.Numbers(90, 91)}, {'off': (1, 'crashed')}, C.TOO_NEW))
 
-    def test_numbers_are_held_for_good(self):
+    def test_a_seed_adds_what_old_projects_numbers_mean(self):
         from tooling import contract as C
-        given = C.assign(['karplus', 'zeta'], {}, *self.POOLS)
-        self.assertEqual(given['karplus'][0], 63 + (C.fnv1a('karplus') % 193) if 63 + (C.fnv1a('karplus') % 193) > 64
-                         else given['karplus'][0])
-        again = C.assign(['karplus', 'zeta', 'new'], given, *self.POOLS)
-        self.assertEqual(set(again), {'new'})  # held numbers are never given again
-        self.assertNotIn(again['new'][0], {n.number for n in given.values()} | {63, 64})
         # A seed adds a layout's numbers without renumbering what the device holds.
         held = C.write_state({'karplus': (100, 100)}, {})
         seeded = C.state(C.seed(held, {'karplus': (200, 200), 'sift': (100, 101), 'tide': (150, 150)}))[0]
@@ -617,42 +595,13 @@ class Contract(unittest.TestCase):
         self.assertEqual(merged['options'], {'o': 2})
         self.assertIsNone(C.merge_settings(b'{"schema": "open-xy.settings", "schema_version": 3}', ['new']))
 
-    def test_fixed_numbers_stay_their_machines(self):
-        # As a base without built-in machines gives numbers, the profile's own pools.
+    def test_the_fixed_numbers(self):
         from tooling import contract as C
         rules = config()['identities']
         fixed = C.fixed_numbers(rules)
         self.assertEqual({id: tuple(n) for id, n in fixed.items()}, {
             'fm2op': (34, 82, 'engine'), 'macroosc': (26, 83, 'engine'), 'ringmod': (1, None, 'effect'),
             'timestretch': (35, None, 'engine')})
-        kinds = {id: n.pool for id, n in fixed.items()}
-        base = dict(zip(('pools', 'taken'), loader_source.base_numbers(())), fixed=fixed,
-                    reserved=loader_source.reserved_numbers(reserved=[{'machine': 'a' * 16, 'numbers': {'engine': 250, 'page': 246}}]))
-        start = lambda ids, held, **more: {**held, **C.assign(ids, held, **{**base, **more}, kinds=kinds)}
-        numbers = lambda held: {id: held[id].number for id in fixed}
-        own = {id: n.number for id, n in fixed.items()}
-        fresh = start(fixed, {})
-        self.assertEqual(numbers(fresh), own)
-        self.assertEqual((fresh['fm2op'].page, fresh['macroosc'].page), (82, 83))
-        self.assertTrue({fresh['ringmod'].page, fresh['timestretch'].page} <= set(base['pools']['page']))
-        self.assertEqual(start(fixed, fresh), fresh)
-        # What a start gave them before they had their own there.
-        wrong = {'fm2op': C.Numbers(203, 239), 'macroosc': C.Numbers(241, 181), 'ringmod': C.Numbers(56, 171, 'effect'),
-                 'timestretch': C.Numbers(205, 151)}
-        self.assertEqual(start(fixed, wrong), {**wrong, 'fm2op': fixed['fm2op'], 'macroosc': fixed['macroosc'],
-                                               'ringmod': C.Numbers(1, 171, 'effect'), 'timestretch': C.Numbers(35, 151)})
-        # No other mod gets or keeps one, whether or not its machine is there.
-        others = start([f'm{i}' for i in range(120)], {'x': C.Numbers(34, 83, 'effect')})
-        self.assertFalse({n.number for n in others.values()} & {*own.values(), 250})
-        self.assertFalse({n.page for n in others.values()} & {82, 83, 246})
-        # A reserved number that is held stays.
-        kept = {'theirs': C.Numbers(250, 246)}
-        self.assertEqual(start(['theirs'], kept), kept)
-        # The base's own machine of that ID keeps its numbers from the file.
-        pools, taken = loader_source.base_numbers([SimpleNamespace(id='fm2op', kind='synth', loadable=False,
-                                                                   identity={'engine': 34, 'page': 82})])
-        moved = start(['fm2op'], {'fm2op': C.Numbers(34, 82)}, pools=pools, taken=taken)['fm2op']
-        self.assertTrue(moved.number != 34 and moved.page != 82)
 
     def test_a_seed_keeps_the_number_and_finds_a_page(self):
         from tooling import contract as C
@@ -669,44 +618,21 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.state(C.seed(full, {'a': C.Numbers(61, None, 'effect'), 'c': C.Numbers(101, C.own_pages()[0])}))[0]['c'],
                          C.Numbers(101, None))
 
-    def test_each_kind_takes_its_pools_numbers(self):
+    def test_state_holds_a_number_of_each_pool(self):
         from tooling import contract as C
-        kinds = {'fxa': 'effect', 'npa': 'player', 'ena': 'engine'}
-        given = C.assign(['ena', 'fxa', 'npa', 'zeta'], {}, *self.POOLS, kinds)
-        self.assertEqual({id: n.pool for id, n in given.items()},
-                         {'ena': 'engine', 'fxa': 'effect', 'npa': 'player', 'zeta': 'engine'})
-        self.assertIn(given['fxa'].number, (1, 8, 34))
-        self.assertIn(given['npa'].number, (7, 8))
+        given = {'ena': C.Numbers(90, 91), 'fxa': C.Numbers(34, 92, 'effect'), 'npa': C.Numbers(7, 93, 'player')}
         state = C.write_state(given, {})
-        self.assertIn(b'"fxa": {"effect": ', state)
-        self.assertIn(b'"ena": {"engine": ', state)
+        self.assertIn(b'"fxa": {"effect": 34, ', state)
+        self.assertIn(b'"ena": {"engine": 90, ', state)
         self.assertEqual(C.state(state)[0], given)
-        # An extension takes no number, and gives back one its ID holds from a machine it replaces.
-        self.assertEqual(C.assign(['ena', 'xta'], {'xta': (90, 90)}, *self.POOLS, {**kinds, 'xta': 'extension'}),
-                         {'ena': given['ena'], 'xta': None})
-        # Held numbers stay, unless the installed package is of a kind numbered from another pool.
-        self.assertEqual(C.assign([], given, *self.POOLS, kinds), {})
-        moved = C.assign([], given, *self.POOLS, {**kinds, 'fxa': 'engine'})
-        self.assertEqual(set(moved), {'fxa'})
-        self.assertEqual((moved['fxa'].pool, moved['fxa'].page), ('engine', given['fxa'].page))
-        # Stock reads an effect's number as its engine, so the two never share one; a player may.
+        # A small number was never an engine's and an effect's both; a player's may be either's too.
         self.assertEqual(C.state(C.write_state({'a': (34, 100), 'b': (34, 101, 'effect')}, {}))[2], C.INVALID)
         self.assertEqual(C.state(C.write_state({'a': (34, 100), 'b': (34, 101, 'player')}, {}))[2], C.OK)
-        # A base's built-in effect takes its number from both pools.
-        _pools, taken = loader_source.base_numbers([SimpleNamespace(id='x', kind='effect', loadable=False,
-                                                                    identity={'effect': 1, 'page': 21})])
-        self.assertTrue(1 in taken['effect'] and 1 in taken['engine'] and 21 not in taken['page'])
 
-    def test_plan(self):
-        from tooling import contract as C
-        held = {'a': (90, 90), 'b': (91, 91), 'off': (92, 92)}
-        slots, left = C.plan(['a', 'b', 'c'], {**held, 'gone': (93, 93)}, {'b': (7, 'crashed')}, C.OK, {'b': 7, 'off': 8}, False)
-        self.assertEqual(slots, [('a', 90, 90, 'load'), ('b', 91, 91, 'skipped'), ('gone', 93, 93, 'not-installed'), ('off', 92, 92, 'off')])
-        self.assertEqual(C.plan(['a', 'aa'], {'a': (90, 90)}, {}, C.OK, {}, False, extensions=['aa']),
-                         ([('a', 90, 90, 'load'), ('aa', 0, 0, 'load')], []))
-        self.assertEqual(left, [('c', 0, 0, 'no-number')])
-        self.assertEqual(C.plan(['b'], held, {'b': (7, 'crashed')}, C.OK, {'b': 8}, False)[0][0][3], 'load')  # changed
-        self.assertEqual(C.plan(['a'], held, {}, C.OK, {}, True)[0][0][3], 'no-modules')
+    def test_a_built_in_effect_takes_its_number_as_an_engine_too(self):
+        taken = loader_source.taken_numbers([SimpleNamespace(id='x', kind='effect', loadable=False,
+                                                             identity={'effect': 1, 'page': 21})])
+        self.assertTrue(1 in taken['effect'] and 1 in taken['engine'] and 21 not in taken['page'])
 
 
 class RuntimeLayoutVersion(unittest.TestCase):
@@ -1064,7 +990,7 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('loaded::byEngine[s.number] =', register)  # prepared, not activated
+        self.assertNotIn('loaded::bySlot', register)  # prepared, not activated
         self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
@@ -1072,7 +998,7 @@ class Glue(unittest.TestCase):
         self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
         # The same: both prepared it (reason 0) with the same engine, page and file CRC.
         verdict = body('u32 verdict(u32 k, u32 count) {')
-        self.assertIn('!g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
+        self.assertIn('!g[0] && g[1] == s.pool && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
         compare = body('void compare() {')
         self.assertNotIn('activate', compare)
         self.assertIn('giveBack(s);\n            s.reason = v;', compare)
@@ -1384,52 +1310,6 @@ if __name__ == '__main__':
 from test_sample_services import HOST_CXX  # noqa: E402
 
 
-START_HARNESS = r'''
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-namespace opxy { using u8 = uint8_t; using u32 = uint32_t; }
-using opxy::u32;
-#include "LoadContract.hpp"
-using namespace opxy::platform::contract;
-namespace contract = opxy::platform::contract;
-static u32 read_all(const char* path, unsigned char* to, u32 room) {
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return ~0u;
-    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
-    std::fclose(f);
-    return n;
-}
-static u32 no_crc(const char*, void*) { return ~0u; }
-static const Kind* package(const char* id, void*) {
-@PACKAGES@    (void)id;
-    return nullptr;
-}
-int main(int argc, char** argv) {
-    if (argc != 4) return 1;
-    static Start s;
-    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
-    static Token tokens[kTokens];
-    readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
-    readNextStart(s, text, ~0u, tokens);
-    readState(s, saved, read_all(argv[2], saved, sizeof saved), tokens);
-@NUMBERS@
-    assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
-    static Planned slots[@SLOTS@];
-    const u32 count = plan(s, slots, @SLOTS@, no_crc, package, [](const char*, void*) { return true; }, nullptr);
-    std::printf("%s %u %u\n", kHows[s.state], s.given, count);
-    for (u32 k = 0; k < count; ++k)
-        std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
-    if ((s.state == Ok || s.state == Missing) && s.given) {
-        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
-        FILE* out = std::fopen(argv[3], "wb");
-        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
-        std::fclose(out);
-    }
-}
-'''
-
-
 CONTRACT_HARNESS = r'''
 #include <cstdio>
 #include <cstring>
@@ -1459,11 +1339,6 @@ const Kind* packageKind(const char* id, void*) {
     return nullptr;
 }
 
-// `off` has a file that isn't a package; `crashy` and those of a kind have one that is.
-bool isInstalled(const char* id, void*) {
-    return packageKind(id, nullptr) || !std::strcmp(id, "crashy") || !std::strcmp(id, "off");
-}
-
 int startup_policy() {
     static Token tokens[kTokens];
     const char one[] = "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":1}";
@@ -1489,7 +1364,7 @@ int startup_policy() {
 int chunks() {
     static unsigned char rows[@SLOTS@ * 7], got[@SLOTS@ * 7], m[kBoardBytes];
     const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
-    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, @SLOTS@};
+    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, @SLOTS@};
     const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
     for (u32 per : pers)
         for (u32 total : totals) {
@@ -1527,9 +1402,6 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
-    if (leftReason(start, "xt1", true, packageKind, nullptr) != 19 ||
-        leftReason(start, "xt1", false, packageKind, nullptr) != 17 ||
-        leftReason(start, "en1", true, packageKind, nullptr) != 26) return 4;
     static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(start, text, read(argv[1], text, sizeof text), tokens);
@@ -1538,34 +1410,20 @@ int main(int argc, char** argv) {
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
     for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
 
-    u32 engines[193], pages[173], taken[4][8] = {}, reserved[4][8] = {};
-    const u32 effects[] = {1, 8, 34, 35}, players[] = {6, 7, 8};
-    if (start.salvaged) std::printf("salvaged\n");
-    for (u32 i = 0; i < 193; ++i) engines[i] = 63 + i;
-    for (u32 i = 0; i < 173; ++i) pages[i] = 82 + i;
-    taken[Engines][1] = 1u << 31 | 1u << 3;
-    taken[Engines][2] = 1u;
-    taken[Effects][1] = 1u << 3;
-    taken[Players][0] = 1u << 6;
-    taken[Pages][2] = 1u << 18;
-    reserved[Engines][3] = 1u << 4;
-    reserved[Pages][3] = 1u << 5;
-    const Pool pools[] = {{engines, 193, taken[Engines], reserved[Engines]}, {effects, 4, taken[Effects], reserved[Effects]},
-                          {players, 3, taken[Players], reserved[Players]}, {pages, 173, taken[Pages], reserved[Pages]}};
-    // enbase's number is one the base has.
-    const Fixed fixed[] = {{"enfix", Engines, 34, 83}, {"fxfix", Effects, 1, 0}, {"enbase", Engines, 35, 82}};
-    assign(start, {pools, fixed, 3}, packageKind, nullptr);
-    std::printf("given %u\n", start.given);
-    for (u32 i = 0; i < start.heldCount; ++i)
-        if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
+    static const char* const pools[] = {"engine", "effect", "player"};
+    for (u32 i = 0; i < start.heldCount; ++i) {
+        const Held& h = start.held[i];
+        std::printf("held %s %s %u %u\n", h.id, pools[h.pool], h.number, h.page);
+    }
 
     static Planned slots[@SLOTS@];
-    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, isInstalled, nullptr);
+    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
-        std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
+        std::printf("slot %s %s %u %s\n", slot.id, slot.pool == Extensions ? "extension" : pools[slot.pool], slot.outcome,
+                    slot.kind ? slot.kind->name : "none");
     }
-    if (start.state == Ok || (start.state == Missing && start.given)) {
+    if (start.state == Ok) {
         const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
         std::fwrite(text, 1, n, stdout);
     }
@@ -1575,27 +1433,6 @@ int main(int argc, char** argv) {
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeContractTests(unittest.TestCase):
-    @staticmethod
-    def start_program(root, base, kinds=None):
-        """A program that makes a start of a base's loader on the host: `base` is contract.assign's pools, taken,
-        fixed and reserved numbers, `kinds` the pool of each installed package. Arguments: settings.json, state.json
-        and where to write the new one. Prints how the state read, what was given, and each slot."""
-        bits = lambda numbers: ', '.join(f'{w:#010x}u' for w in loader_source.bitmask_words(numbers))
-        taken, reserved = base['taken'], base.get('reserved') or {}
-        rows = ''.join(f'    const u32 pool_{p}[] = {{{", ".join(map(str, base["pools"][p]))}}}, '
-                       f'taken_{p}[8] = {{{bits(taken[p])}}}, reserved_{p}[8] = {{{bits(reserved.get(p, ()))}}};\n'
-                       for p in loader_source.TAKEN_POOLS)
-        pools = ', '.join(f'{{pool_{p}, sizeof pool_{p} / 4, taken_{p}, reserved_{p}}}' for p in loader_source.TAKEN_POOLS)
-        packages = ''.join(f'    if (!std::strcmp(id, "{id}")) {{ static const Kind kind{{1, "{pool}", {pool.capitalize()}s}}; return &kind; }}\n'
-                           for id, pool in (kinds or {}).items())
-        source = root / 'start.cpp'
-        program = source.with_suffix('.exe' if os.name == 'nt' else '')
-        source.write_text(START_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)).replace('@PACKAGES@', packages).replace(
-            '@NUMBERS@', f'{rows}    const Pool pools[] = {{{pools}}};\n'
-                         f'    const Fixed fixed[] = {{{loader_source.fixed_rows()}}};'), encoding='utf-8')
-        subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(source)], check=True, capture_output=True)
-        return program
-
     @staticmethod
     def build_contract(root):
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
@@ -1625,10 +1462,8 @@ class RuntimeContractTests(unittest.TestCase):
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
         over_old_limit = document('settings', modules={f'en{i:03d}': {'enabled': True} for i in range(164)})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
-        fixed = document('settings', modules={id: {'enabled': True} for id in ('enfix', 'fxfix', 'fxa', 'enbase')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
                                                                                     'xt' + 'x' * 17, 'xt' + 'x' * 18)})
-        effects = document('settings', modules={f'fx{i}': {'enabled': True} for i in range(6)})
         kinds_held = C.write_state({'fxa': (8, 90, 'effect'), 'fxb': (35, 91, 'effect'), 'npa': (6, 92, 'player'),
                                     'npb': (8, 93, 'player'), 'ena': (90, 82)}, {})
         kinds_moved = C.write_state({'fxa': (90, 90), 'npa': (8, 91, 'effect'), 'ena': (7, 92, 'player'),
@@ -1645,10 +1480,9 @@ class RuntimeContractTests(unittest.TestCase):
                 skipped={k: dict(crc32='9f3a12bc', reason='crashed') for k in ('zzz', 'crashy', 'aaa')})),
             'reverse order with more held than enabled': (many, None, document(
                 'state', numbers={f'm{i:03d}': dict(engine=i, page=i) for i in range(150, 0, -1)})),
-            'missing state assigns fresh numbers': (enabled, None, None),
-            'damaged state holds no new numbers': (enabled, None, b'{not json'),
+            'damaged state': (enabled, None, b'{not json'),
             'one-shot safe boot': (enabled, no_modules, held),
-            'newer state is read without assigning': (enabled, None, newer),
+            'newer state': (enabled, None, newer),
             'newer next-start defaults to safe boot': (enabled, no_modules.replace(b': 1', b': 7'), held),
             'duplicate keys': (duplicate, None, held),
             'escaped names': (escaped_key, None, held),
@@ -1661,41 +1495,20 @@ class RuntimeContractTests(unittest.TestCase):
             'state cut off': (enabled, None, several[:several.index(b'"zeta"') + 9]),
             'a quote lost in state': (enabled, None, several.replace(b'"a":', b'a":')),
             'a skip that is damaged': (enabled, None, several.replace(b'9f3a12bc', b'9f3a12b')),
-            'a damaged state holds a number the base has': (enabled, None, several.replace(b'"engine": 90', b'"engine": 64') + b'}'),
-            'held numbers the base has now': (enabled, None, C.write_state({'a': (64, 100), 'zeta': (101, 82), 'off': (102, 103)}, {})),
             'oversized settings': (overflow, None, held),
             'more than 64 slots': (many, None, None),
             'past the former slot limit': (over_old_limit, None, None),
+            'as many as can be enabled': (document('settings', modules={
+                f'{"xt" if i < C.MAX_EXTENSIONS else "en"}{i:03d}': {'enabled': True} for i in range(C.MAX_ENABLED)}), None, None),
             'more extensions than rows': (document('settings', modules={
                 f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
-            'more effects than numbers': (effects, None, None),
             'held numbers of every kind': (kinds, None, kinds_held),
             'another kind installed under a held id': (kinds, None, kinds_moved),
             'an effect holding an engine number': (enabled, None, shared),
             'a player beside an engine of its number': (enabled, None, apart),
             'a number of two kinds': (enabled, None, two_kinds),
             'a number of no kind': (enabled, None, no_kind),
-            'fixed machines that hold their numbers': (fixed, None, C.write_state(
-                {'enfix': (34, 83), 'fxfix': (1, 90, 'effect')}, {})),
-            'fixed machines that hold none': (fixed, None, None),
-            'fixed machines that hold others': (fixed, None, C.write_state(
-                {'enfix': (203, 239), 'fxfix': (35, 171, 'effect'), 'enbase': (90, 91)}, {})),
-            'fixed numbers another mod holds': (fixed, None, C.write_state(
-                {'enfix': (203, 239), 'fxa': (34, 83, 'effect'), 'zeta': (91, 92)}, {})),
-            'a fixed number another mod cannot leave': (document('settings', modules={'enfix': {'enabled': True}}), None, C.write_state(
-                {'fxa': (34, 90, 'effect'), 'fxb': (1, 91, 'effect'), 'fxc': (8, 92, 'effect'), 'enfix': (203, 239)}, {})),
-            'fixed numbers of machines that are not there': (enabled, None, C.write_state(
-                {'a': (34, 83, 'effect'), 'off': (1, 96, 'effect')}, {})),
-            'a fixed machine of another kind': (document('settings', modules={'fxfix': {'enabled': True}}), None,
-                                                C.write_state({'fxfix': (1, 90)}, {})),
-            'a damaged state of fixed machines': (fixed, None, C.write_state(
-                {'enfix': (34, 83), 'fxa': (1, 90, 'effect'), 'zeta': (91, 92)}, {}) + b'}'),
-            'reserved numbers that are held': (enabled, None, C.write_state({'a': (100, 101), 'zeta': (97, 98)}, {})),
-            'reserved numbers are given last': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
-            'no page is left': (enabled, None, C.write_state({f'm{i:03d}': (66 + i, 83 + i) for i in range(172)}, {})),
-            'the reserved page is the last one left': (enabled, None, C.write_state(
-                {f'm{i:03d}': (66 + i, 84 + i) for i in range(171) if 84 + i != 101}, {})),
             'held numbers without a page': (enabled, None, C.write_state({'a': (90, None), 'off': (95, None), 'zeta': (97, 98)}, {})),
             'a damaged state without a page': (enabled, None, C.write_state({'a': (90, None), 'zeta': (97, 98)}, {}) + b'}'),
             'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
@@ -1706,16 +1519,11 @@ class RuntimeContractTests(unittest.TestCase):
                 {'xta': (90, 90), 'xtz': (91, 91)}, {})),
             'what a later version adds': (enabled, None, Contract.LATER),
             'what a later version adds, by kind': (kinds, None, Contract.LATER),
-            'a number given back that an addition may hold': (kinds, None, Contract.LATER.replace(b'"mine"', b'"fxa"').replace(b'"second":92', b'"second":90')),
-            'a fixed number that an addition may hold': (fixed, None, Contract.LATER.replace(b'"second":92', b'"second":34')),
             'a later version with another range': (enabled, None, Contract.LATER.replace(
                 b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')),
             'more entries of another form than mods': (enabled, None, document('state', numbers={f'k{i}': i for i in range(257)})),
             'an addition that fills the file': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
         }
-        # What the harness's base has of these; enbase it has itself.
-        numbers_of_base = dict(fixed={'enfix': C.Numbers(34, 83), 'fxfix': C.Numbers(1, None, 'effect'),
-                                      'enbase': C.Numbers(35, 82)}, reserved={'engine': {100}, 'page': {101}})
         # The same with a byte lost, doubled or changed, or a piece moved: Python and the firmware agree on each.
         random, whole = Random(1), Contract.LATER
         for i in range(200):
@@ -1742,102 +1550,17 @@ class RuntimeContractTests(unittest.TestCase):
                     no_mods, next_how = C.next_start(next_start)
                     numbers, skipped, state_how = C.state(state)
                     kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine', 'xt': 'extension'}
-                    kinds = {id: kinds[id[:2]] for id in {*ids, *numbers} if id[:2] in kinds}
-                    damaged = state_how == C.INVALID
-                    if damaged:
-                        taken = Contract.POOLS[1]
-                        others = lambda id: set().union(*(f.slots() for other, f in numbers_of_base['fixed'].items() if other != id))
-                        numbers = {id: n for id, n in C.salvage(state).items()
-                                   if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
-                                   not n.slots() & others(id) and kinds.get(id) != 'extension'}
-                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, kept=C.kept(state), **numbers_of_base) if C.can_assign(state_how) else {}
-                    # One that only gets the page it lacked has not moved.
-                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None and
-                             assigned[id] != numbers[id]._replace(page=numbers[id].page or assigned[id].page)]
-                    numbers.update(assigned)
-                    numbers = {id: held for id, held in numbers.items() if held is not None}
-                    slots, _ = C.plan(ids, numbers, skipped, state_how, {**dict.fromkeys([*kinds, 'off'], 0), 'crashy': 0x9F3A12BC}, no_mods,
-                                      extensions=[id for id, kind in kinds.items() if kind == 'extension'])
-                    outcomes = {'load': 0, 'off': 22, 'not-installed': 1, 'skipped': 24, 'no-modules': 25, 'damaged': 26}
-                    lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}']
-                    lines += [f'enabled {id}' for id in ids] + ['salvaged'] * damaged + [f'given {len(assigned)}']
-                    lines += [f'moved {id}' for id in moved]
-                    lines += [f'slot {id} {number} {page} {outcomes[outcome]} {id[:2] if id in kinds else "none"}'
-                              for id, number, page, outcome in slots]
+                    numbers = numbers or (C.salvage(state) if state_how == C.INVALID else {})
+                    lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}', *(f'enabled {id}' for id in ids)]
+                    lines += [f'held {id} {n.pool} {n.number} {n.page or 0}' for id, n in sorted(numbers.items())]
+                    for id in ids:
+                        outcome = 25 if no_mods else 24 if id == 'crashy' and skipped.get(id, [0])[0] == 0x9F3A12BC else 0
+                        lines.append(f'slot {id} {kinds.get(id[:2], "engine")} {outcome} {id[:2] if id[:2] in kinds else "none"}')
                     expected = '\n'.join(lines) + '\n'
-                    if state_how == C.OK or (state_how == C.MISSING and assigned):
+                    if state_how == C.OK:
                         after = C.write_state(numbers, skipped, state)
                         expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
                     self.assertEqual(out, expected)
-
-    def test_every_saved_machine_and_extension_fits_even_when_the_last_machine_is_disabled(self):
-        from tooling import contract as C
-        pools, taken = loader_source.base_numbers(())
-        from tooling.pipeline import config
-        fixed = C.fixed_numbers(config()['identities'])
-        kinds = {id: n.pool for id, n in fixed.items()}
-        kinds.update({f'm{i:03d}': pool for i, pool in enumerate(
-            [C.ENGINE] * 193 + [C.EFFECT] * 33 + [C.PLAYER] * 26)})
-        held = C.assign(sorted(kinds), {}, pools, taken, kinds, fixed=fixed)
-        self.assertEqual(len(held), C.MAX_HELD)
-        extensions = [f'xt{i:02d}' for i in range(C.MAX_EXTENSIONS)]
-        enabled = sorted([*list(held)[:C.MAX_ENABLED - len(extensions)], *extensions])
-        kinds.update(dict.fromkeys(extensions, 'extension'))
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            program = self.start_program(root, dict(pools=pools, taken=taken), kinds)
-            settings, state, after = (root / s for s in ('settings', 'state', 'after'))
-            state.write_bytes(C.write_state(held, {}))
-            for ids in (sorted(held), enabled):
-                settings.write_bytes(C.merge_settings(None, ids))
-                lines = subprocess.run([program, settings, state, after], check=True, timeout=10,
-                                       capture_output=True, text=True).stdout.splitlines()
-                plan, left = C.plan(ids, held, {}, C.OK, kinds, False, extensions=extensions)
-                self.assertFalse(left)
-                self.assertEqual(len(plan), len(set(held) | set(ids)))
-                self.assertEqual(lines, [f'ok 0 {len(plan)}', *[
-                    f'{id} {number} {page} {0 if outcome == "load" else 22}' for id, number, page, outcome in plan]])
-                self.assertFalse(after.exists())
-
-    def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
-        # Regression: a fresh device (state.json absent, e.g. WebUSB/ZIP loader-base install)
-        # must assign deterministic numbers from the base's pools and taken bitmasks, write
-        # state.json, and plan the exact same numbers on the next read (GUI-after-audio or reboot).
-        from tooling import contract as C
-        built_in = [SimpleNamespace(id='ringmod', kind='effect', loadable=False, identity={'effect': 1, 'page': 21})]
-        pools, taken = loader_source.base_numbers(built_in)
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            exe = self.start_program(root, dict(pools=pools, taken=taken))
-            settings_path = root / 'settings.json'
-            state_path = root / 'state.json'
-            settings_path.write_bytes(C.merge_settings(None, ['additive', 'gem']))
-            # Boot 1: state.json absent -> assigns fresh numbers for both synths and writes state.json.
-            boot1 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
-                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
-            expected = C.assign(['additive', 'gem'], {}, pools, taken)
-            self.assertEqual(set(expected), {'additive', 'gem'})
-            self.assertEqual(boot1, [
-                'missing 2 2',
-                f"additive {expected['additive'][0]} {expected['additive'][1]} 0",
-                f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
-            ])
-            self.assertTrue(state_path.is_file())
-            written_numbers, written_skipped, written_how = C.state(state_path.read_bytes())
-            self.assertEqual((written_numbers, written_skipped, written_how), (expected, {}, C.OK))
-            for mod_id, (eng, page, _pool) in written_numbers.items():
-                self.assertIn(eng, pools['engine'], mod_id)
-                self.assertIn(page, pools['page'], mod_id)
-                self.assertNotIn(eng, taken['engine'], mod_id)
-                self.assertNotIn(page, taken['page'], mod_id)
-            # Boot 2 (or GUI reading after audio writes): state=ok, given=0, identical numbers.
-            boot2 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
-                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
-            self.assertEqual(boot2, [
-                'ok 0 2',
-                f"additive {expected['additive'][0]} {expected['additive'][1]} 0",
-                f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
-            ])
 
     def test_a_stock_page_is_one_rule_for_sdk_build_and_the_builder(self):
         # sdk.py build (tooling/native/loaded.py) and the site (builder/core.mjs packagedNumbers) seed state.json from the
@@ -1857,9 +1580,9 @@ process.stdout.write(JSON.stringify(packagedNumbers(machines, Object.keys(machin
                     held = native.loaded.state_entry(numbered(id, n, display), rules)
                     self.assertEqual({held.pool: held.number, 'page': held.page}, site[id])
 
-    def test_numbers_of_an_older_open_xy_stay_through_the_first_start(self):
+    def test_a_seed_holds_what_an_older_open_xys_numbers_mean(self):
         # An Open-XY with its machines built in is replaced by one that loads them from files: the builder writes its
-        # numbers into state.json, then the first start reads them. Projects find a machine by its number.
+        # numbers into state.json, where the loader finds what a project without a companion means by them.
         from tooling import contract as C
         from tooling.machines import FIXED_NUMBERS, site_reserved
         layout = json.loads((xymod.ROOT / 'tests/fixtures/layout_0_0_8.json').read_text(encoding='utf-8'))
@@ -1872,88 +1595,25 @@ const {kit, machines, ids} = JSON.parse(process.argv[1]);
 process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.identities), ownPages(kit)));
 '''
         kit = dict(profile=dict(identities=rules), fixed=FIXED_NUMBERS, reserved=site_reserved())
-        base = dict(zip(('pools', 'taken'), loader_source.base_numbers(())), reserved=loader_source.reserved_numbers())
         for ids in (list(old), layout['selected'], ['karplus']):  # what the state holds; the fixed machines' may be missing
-            with self.subTest(ids=len(ids)), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
+            with self.subTest(ids=len(ids)):
                 seeded = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(dict(kit=kit, machines=layout['machines'], ids=ids))],
                                         cwd=xymod.ROOT, check=True, capture_output=True, timeout=30).stdout
                 seeds = {id: native.loaded.state_entry(numbered(id, n), rules) for id, n in layout['machines'].items() if id in ids}
                 self.assertEqual(seeded, C.seed(None, seeds))  # sdk.py build's
-                settings, state = root / 'settings.json', root / 'state.json'
-                settings.write_bytes(C.merge_settings(None, layout['selected']))
-                state.write_bytes(seeded)
-                program = self.start_program(root, base, {id: old[id][0] for id in layout['selected']})
-                subprocess.run([str(program), str(settings), str(state), str(state)], check=True, capture_output=True, timeout=10)
-                now, _skipped, how = C.state(state.read_bytes())
+                now, _skipped, how = C.state(seeded)
                 self.assertEqual(how, C.OK)
-                if len(ids) == 1:
-                    self.assertEqual({id: now[id].number for id in FIXED_NUMBERS}, {id: old[id][1] for id in FIXED_NUMBERS})
-                    continue
                 self.assertEqual({id: (n.pool, n.number) for id, n in now.items()}, {id: old[id] for id in ids})
                 for id, n in now.items():
                     if (page := layout['machines'][id]['page']) not in (2, 7, 21):
                         self.assertEqual(n.page, page, id)
 
-    def test_held_numbers_colliding_with_new_base_are_reassigned_deterministically(self):
-        # Regression: when a user flashes a new base containing built-in machines (e.g. players
-        # such as chords/scales) whose page or engine numbers collide with entries already held
-        # in state.json from an earlier base, both roles must deterministically move only the
-        # colliding number(s) to free pool slots and persist the repaired state.json; and
-        # sdk_startup_screen must register built-in screens before loaded synths.
-        from tooling import contract as C, startup as S
+    def test_the_base_registers_its_screens_before_the_loaded_ones(self):
+        from tooling import startup as S
         rendered = S.render(control=True, aux=True, loadable=True)
         self.assertLess(rendered.index('kind::kPlayer) record(i).register_screen();'),
                         rendered.index('sdk_loader_event(3);'))
         self.assertLess(rendered.index('sdk_loader_event(3);'), rendered.index('sdk_aux_startup();'))
-        built_in = [
-            SimpleNamespace(id='chords', kind='player', loadable=False, identity={'player': 20, 'page': 172}),
-            SimpleNamespace(id='scales', kind='player', loadable=False, identity={'player': 24, 'page': 142}),
-            SimpleNamespace(id='dust', kind='drum', loadable=False, identity={'engine': 100, 'page': 101}),
-        ]
-        pools, taken = loader_source.base_numbers(built_in)
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            exe = self.start_program(root, dict(pools=pools, taken=taken))
-            settings_path, state_path = root / 'settings.json', root / 'state.json'
-            ids = ['alpha', 'hwander', 'mmens', 'safe']
-            settings_path.write_bytes(C.merge_settings(None, ids))
-            # Deliberately write unsorted keys in state.json to verify key-order independence.
-            prior = {'safe': (115, 116), 'mmens': (112, 172), 'hwander': (113, 142), 'alpha': (100, 105)}
-            state_path.write_bytes(json.dumps({
-                'schema': C.SCHEMAS[C.STATE], 'schema_version': 1,
-                'numbers': {k: {'engine': v[0], 'page': v[1]} for k, v in prior.items()}, 'skipped': {},
-            }).encode('utf-8'))
-            repaired = C.assign(ids, prior, pools, taken)
-            self.assertEqual(set(repaired), {'alpha', 'hwander', 'mmens'})
-            # Page-only collisions keep their engine numbers untouched; engine-only collision keeps its page.
-            self.assertEqual(repaired['mmens'][0], 112)
-            self.assertNotEqual(repaired['mmens'][1], 172)
-            self.assertEqual(repaired['hwander'][0], 113)
-            self.assertNotEqual(repaired['hwander'][1], 142)
-            self.assertNotEqual(repaired['alpha'][0], 100)
-            self.assertEqual(repaired['alpha'][1], 105)
-            after = {**{id: C.Numbers(*n) for id, n in prior.items()}, **repaired}
-            boot1 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
-                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
-            self.assertEqual(boot1, [
-                'ok 3 4',
-                *[f'{k} {after[k][0]} {after[k][1]} 0' for k in sorted(ids)],
-            ])
-            written, _, how = C.state(state_path.read_bytes())
-            self.assertEqual((written, how), (after, C.OK))
-            self.assertEqual(len({n.number for n in written.values()}), 4)
-            self.assertEqual(len({n.page for n in written.values()}), 4)
-            for mod_id, (e, p, _pool) in written.items():
-                self.assertNotIn(e, taken['engine'], mod_id)
-                self.assertNotIn(p, taken['page'], mod_id)
-            # Second boot with repaired state.json: given=0, stable numbers.
-            boot2 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
-                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
-            self.assertEqual(boot2, [
-                'ok 0 4',
-                *[f'{k} {after[k][0]} {after[k][1]} 0' for k in sorted(ids)],
-            ])
 
     def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
         # Each chunk fits the board link and a whole message comes back row for row with its tail.
@@ -1965,7 +1625,7 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
         expected = []
         for per in (7, 1):
             rows = (249 - 6 - 6) // per
-            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, xymod.SLOTS):
+            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, xymod.SLOTS):
                 count = max(1, -(-total // rows))
                 largest = 6 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
                 if per == 7 and count > 1:
@@ -2288,7 +1948,7 @@ class StandalonePackaging(unittest.TestCase):
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)
-        self.assertEqual(xymod.SLOTS, contract.MAX_HELD + contract.MAX_EXTENSIONS)
+        self.assertEqual(xymod.SLOTS, contract.MAX_ENABLED)
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()

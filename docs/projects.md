@@ -280,7 +280,9 @@ writes a companion.
 | `sections` | Objects by name, each with a positive integer `version`: the [parts](#parts), and the sections below |
 
 A companion that isn't valid JSON, is larger than 144 KiB, or has an invalid
-section is ignored whole, and the project opens with its numbers as saved. For an
+section is ignored whole. Then, and for a number the companion doesn't list,
+[`state.json` or the fixed numbers](loadable.md#numbers) say which mod it was; any
+other number stays as saved. For an
 earlier version in a project's history, `backups/song.xy/0003.xy`, the firmware
 also looks at the companion beside the project itself: after stock has saved over
 `song.xy`, that is where the mods of the version before still are. The same holds for

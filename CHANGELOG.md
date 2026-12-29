@@ -15,6 +15,7 @@
 - When a project has something of a mod that isn't installed, or that this version can't use, the screen says that saving
   drops it. If it is the project that was open when the OP-XY was turned off, a whole copy first goes to the user folder.
 - An edit of a step's locks while the project is being saved no longer loses the locks of the whole project.
+- Mods from files no longer share a small set of numbers: as many as fit may be effects or players.
 
 ## 0.9.8 beta
 

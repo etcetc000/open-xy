@@ -290,6 +290,14 @@ u32 summary(u8* to)
     return n + 4;
 }
 
+/// @brief A machine's number as the state has it.
+/// @param number Its engine, effect or player number.
+/// @return It, or 255 for a loaded mod's, which is another one at each start.
+u8 numberByte(u32 number)
+{
+    return static_cast<u8>(number < 255 ? number : 255);
+}
+
 /// @brief State part 1: [0 engine or 1 effect][its number][its name][player type][its name][eight
 ///     control words, u32 each].
 /// @param track Track, 0 to 15.
@@ -311,10 +319,10 @@ u32 trackState(u32 track, u8* to)
             name = stock<const char*(u32)>(OPXY_STOCK(8d505334))(id);
         }
     }
-    to[1] = static_cast<u8>(id);
+    to[1] = numberByte(id);
     u32 n = 2 + putText(to + 2, name, kMostName);
     const u32 type = playerType(track);
-    to[n++] = static_cast<u8>(type);
+    to[n++] = numberByte(type);
     n += putText(to + n, stock<const char*(u32)>(OPXY_STOCK(8d5bddd8))(type), kMostName);
     for (u32 i = 0; i < kValues; ++i, n += 4) {
         put(to + n, word(object + kTrackValues + 4 * i), 4);

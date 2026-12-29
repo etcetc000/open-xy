@@ -84,7 +84,7 @@ from .jobs import (
     _folder_job, _job_value, build_jobs, in_folders, in_parallel, job_events, link_jobs, stop_tree
 )
 from .services import (
-    EXTENSION_CALLS, KIT_CONTROLS_CALLS, LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MASTER_TAPE_BUS, MIXER_SENDS, MIXER_STUDIO,
+    EXTENSION_CALLS, KIT_CONTROLS_CALLS, LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD, LOADER_NUMBERS, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MASTER_TAPE_BUS, MIXER_SENDS, MIXER_STUDIO,
     PLAYER_MACHINE, PLAYER_PROJECT_FALLBACKS, STOCK_SYMBOL, absent_extension_symbols, absent_numbers,
     data_symbols, number_suffixes, object_services, plain_extension_variants, project_state_sizes,
     selected_services, selection_variants, service_fallbacks, service_users, stock_symbols,

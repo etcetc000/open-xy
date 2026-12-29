@@ -198,6 +198,8 @@ LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_lo
 LOADER_PLAYER_ID = 'sdk_loader_player_id'
 # What a saved project says of each mod in it (ProjectSave.cpp): a running mod's name and version.
 LOADER_MOD = 'sdk_loader_mod'
+# What the project reader asks it in every build: a mod's number this session (ProjectCompanion.hpp).
+LOADER_NUMBERS = ('sdk_loader_number', 'sdk_loader_unlisted')
 # What the project companion asks the players service in every build (ProjectLoad.cpp): each player's ID and type.
 PLAYER_MACHINE = 'sdk_player_machine'
 
@@ -283,7 +285,7 @@ def service_fallbacks(services, shared=False):
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
     # the content a loaded synth's .xymod carries; a build without it answers 0 (AuxTracks.cpp checks which).
-    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD), 'kit_absent')
+    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD, *LOADER_NUMBERS), 'kit_absent')
     # Every build: the project companion lists the players' types by ID (open-xy.player-types); none without players.
     fallbacks['players'] = {PLAYER_MACHINE: 'kit_absent'}
     if 'checkpoint' in services:

@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        (s.machine && loaded::byEngine[s.number]) || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && loaded::bySlot[k]) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }
@@ -179,12 +179,11 @@ int sdkLoaderOwned(u32 page)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderWaiting(u32 engine)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines && slots[k].number == engine) {
-            return slots[k].active ? 0 : slots[k].reason ? 1 : 2;
-        }
+    if (engine < opxy::platform::kFirstModNumber) {
+        return 0;
     }
-    return 0;
+    const u32 k = slotNumbered(contract::Engines, engine);
+    return k == slot_count || slots[k].reason ? 1 : slots[k].active ? 0 : 2;
 }
 // The own screen page of the loaded sample engine with this number when that screen is ready, else
 // 0 (startup.cpp.in sdk_sample_screen). Its slot's page is that screen's; its record's is the
@@ -195,15 +194,12 @@ int sdkLoaderWaiting(u32 engine)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderSampleScreen(u32 engine)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        if (!s.running || s.pool != contract::Engines || s.number != engine) {
-            continue;
-        }
-        const opxy::platform::MachineRecord& m = *s.made;
-        return m.screen_ready && m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
+    const u32 k = slotNumbered(contract::Engines, engine);
+    if (k == slot_count || !slots[k].running) {
+        return 0;
     }
-    return 0;
+    const opxy::platform::MachineRecord& m = *slots[k].made;
+    return m.screen_ready && m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
 }
 
 // END sample screen
@@ -392,11 +388,8 @@ u32 sdkLoaderPreset(u32* preset, u32 track, const void* json)
 {
     const u32 read = stock<u32(u32*, u32, const void*)>(OPXY_STOCK(8d4e4074))(preset, track, json);
     const PresetJob& job = *reinterpret_cast<const PresetJob*>(runningJob());
-    for (u32 k = 0; read && k < slot_count; ++k) {
-        if (slots[k].pool != contract::Engines || slots[k].number != preset[74] ||
-            chosenAgain(job)) {
-            continue;
-        }
+    const u32 k = slotNumbered(contract::Engines, preset[74]);
+    if (read && k < slot_count && !chosenAgain(job)) {
         ask(k); // one that is here stays
         workGui(k);
         waitLoaded([&] {

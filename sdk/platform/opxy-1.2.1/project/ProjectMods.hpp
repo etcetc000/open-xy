@@ -2,6 +2,7 @@
 /// @brief The mods of a project: what its file lists (docs/project-file.md, openxy.json), what
 /// their numbers mean here, and what the next save writes.
 #pragma once
+#include "ModNumbers.hpp"
 #include "ProjectJson.hpp"
 #include "ProjectPart.hpp"
 
@@ -49,7 +50,7 @@ constexpr u32 kNameBytes = project_json::Text::kBytes;
 struct ProjectMod {
     /// Its number in the project's patterns.
     u32 number;
-    /// This firmware's number for it, or 0 when it isn't here.
+    /// This firmware's number for it, or 0 until a pattern asks and when it isn't here.
     u32 here;
     /// What its number stands for.
     ModKind kind;
@@ -61,6 +62,14 @@ struct ProjectMod {
     char name[kNameBytes + 1];
     /// Its version, or empty.
     char version[kNameBytes + 1];
+};
+
+/// What numbers are in this firmware, or 0 for a mod that isn't here.
+struct NumbersHere {
+    /// A mod's.
+    u32 (*of)(ModKind kind, const char* id);
+    /// That of a number the project doesn't list. Null when it lists all it uses.
+    u32 (*unlisted)(ModKind kind, u32 number);
 };
 
 /// The mods of one project. Past the first few they are in a block of stock's heap that grows with
@@ -125,8 +134,9 @@ public:
     /// Change every pattern of a project to this firmware's numbers, all at once, so two mods can
     /// trade theirs.
     /// @param project Stock's project buffer, which nothing reads yet.
+    /// @param numbers This firmware's.
     /// @return False when a pattern used a mod this firmware doesn't have.
-    bool translate(void* project) const;
+    bool translate(void* project, const NumbersHere& numbers);
     /// How many there are.
     /// @return Their count.
     [[nodiscard]] u32 count() const
@@ -159,8 +169,9 @@ private:
     /// Change one number.
     /// @param kind What it stands for.
     /// @param number It.
+    /// @param numbers This firmware's.
     /// @return False when its mod isn't here.
-    bool translate(ModKind kind, u32& number) const;
+    bool translate(ModKind kind, u32& number, const NumbersHere& numbers);
     /// Make room for one more.
     /// @return False when stock's heap is full.
     bool grow();

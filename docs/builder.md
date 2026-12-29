@@ -361,7 +361,7 @@ restores a missing or cut-off file from its copy. While `open-xy/state.damaged.j
 not used.
 
 A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
-anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.
+anywhere else, and it has no `state.json`.
 
 ### Dev menu
 

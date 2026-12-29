@@ -204,8 +204,8 @@ u32 sdkL2Where(u32 entry, const opxy::platform::l2_loader::Blob* blob) __asm__("
 /// @return The blob, or null: no blob's, or a build without the on-chip loader.
 const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable/loader_source.py
-// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, each pool's
-// occupied numbers, searched-table rows the built-in machines hold (with the trailing companion
+// records_assembly, builder/core.mjs loaderRecordsObject): the build's L2 flag, the built-in machines'
+// numbers, searched-table rows the built-in machines hold (with the trailing companion
 // row) and their bytes, export bindings, and offered capability strings.
 /// Whether the build has the on-chip loader.
 /// @return 1 when it does, else 0.
@@ -213,9 +213,6 @@ extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
 /// The numbers the base itself uses.
 /// @return Eight words a pool, a bit a number.
 extern const opxy::u32 kTakenNumbers[4][8] __asm__("sdk_loader_taken"); // by contract::Pools
-/// The numbers the site reserves for machines of its own.
-/// @return Eight words a pool, a bit a number.
-extern const opxy::u32 kReservedNumbers[4][8] __asm__("sdk_loader_reserved"); // by contract::Pools
 /// The rows the built-in machines have in the searched tables.
 /// @return Rows in each table.
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
@@ -237,9 +234,6 @@ extern const char extensions_reserved_start[] __asm__("__extensions_reserved_sta
 /// The routines a part may call.
 /// @return Their addresses, by a file's import ordinals.
 extern const void* const kExports[OPXY_LOAD_EXPORT_COUNT] __asm__("sdk_loader_exports");
-/// Stock's engine records, 48 bytes each, by engine number.
-/// @return The first record.
-extern char stock_engine_records[] __asm__("__stock_engine_records");
 /// Stock's voices.
 /// @return 27 pointers, one a voice.
 extern const unsigned char stock_voice_wrappers[] __asm__("stock_voice_wrappers"); // 27 pointers
@@ -255,9 +249,6 @@ int sdkLoaderRegisterEngine(const opxy::platform::Record* record) __asm__(
 /// The same for a tape machine's calls (tape/TapeHost.hpp), which it hands over as it registers.
 /// @param client The calls.
 void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client) __asm__("sdk_loader_tape_attach");
-/// Stock's effect records, 48 bytes each, by effect number.
-/// @return The first record.
-extern char stock_effect_records[] __asm__("__stock_effect_records");
 /// The same for an effect.
 /// @param record The effect's record.
 /// @return 1.

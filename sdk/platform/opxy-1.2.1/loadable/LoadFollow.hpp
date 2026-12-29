@@ -41,6 +41,7 @@ void ask(u32 k)
     s.refused = 0;
     s.asked = !s.placed || s.leaving;
 }
+// BEGIN named slots
 /// Whether a track's patterns hold a machine number: the aux tracks but 11 and the sends hold
 /// other things there.
 /// @param track A track, 0-15.
@@ -65,14 +66,14 @@ template <class Each> void eachNamed(u32 track, const u32* block, const Each& ea
     if (!holdsNumber(track)) {
         return;
     }
-    const u32 pool = poolOf(track);
-    for (u32 k = 0; k < slot_count; ++k) {
-        if ((slots[k].pool == pool && slots[k].number == block[6]) ||
-            (track < 8 && slots[k].pool == contract::Players && slots[k].number == block[13])) {
-            each(k);
-        }
+    if (const u32 k = slotNumbered(poolOf(track), block[6]); k < slot_count) {
+        each(k);
+    }
+    if (const u32 k = slotNumbered(contract::Players, block[13]); track < 8 && k < slot_count) {
+        each(k);
     }
 }
+// END named slots
 // Once a frame: a track whose engine, effect, controller or player changed, by any hand, asks for
 // it, and all of them do then, so one that was refused for want of memory is tried again.
 /// Each track's engine or effect and its player, as the last frame found them.
@@ -192,27 +193,16 @@ void followUse()
         scanned_at = now;
         const bool room = room_again;
         room_again = false;
-        u32 numbers[contract::Players + 1][8] =
-            {}; // by pool, of any track: a stock one's number is no slot's
-        const auto note = [&](u32 pool, u32 number) {
-            if (number < 256) {
-                numbers[pool][number / 32] |= 1u << number % 32;
-            }
-        };
+        u32 uses[kMaskWords] = {};
         eachPattern(atAddress(project), [&](u32 track, const u32* block) {
-            if (holdsNumber(track)) {
-                note(poolOf(track), block[6]);
-            }
-            if (track < 8) {
-                note(contract::Players, block[13]);
-            }
+            eachNamed(track, block, [&](u32 k) { uses[k / 32] |= 1u << k % 32; });
         });
         for (u32 k = 0; k < slot_count; ++k) {
             Slot& s = slots[k];
             if (s.pool == contract::Extensions) {
                 continue;
             }
-            if (!(numbers[s.pool][s.number / 32] >> s.number % 32 & 1)) {
+            if (!(uses[k / 32] >> k % 32 & 1)) {
                 const bool held =
                     s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
                 if (held || s.used) {

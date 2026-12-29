@@ -294,21 +294,21 @@ void ProjectMods::addPlayers(const void* project,
     }
 }
 
-bool ProjectMods::translate(void* project) const
+bool ProjectMods::translate(void* project, const NumbersHere& numbers)
 {
     bool whole = true;
     eachNumber(project, [&](ModKind kind, u32& number) {
-        whole = translate(kind, number) && whole;
+        whole = translate(kind, number, numbers) && whole;
     });
     return whole;
 }
 
-bool ProjectMods::translate(ModKind kind, u32& number) const
+bool ProjectMods::translate(ModKind kind, u32& number, const NumbersHere& numbers)
 {
     if (kind == ModKind::Player && number < kFirstPlayerType) {
         return true;
     }
-    const ProjectMod* mod = nullptr;
+    ProjectMod* mod = nullptr;
     bool certain = true;
     for (u32 i = 0; i < count_; ++i) {
         if (mods_[i].kind == kind && mods_[i].number == number) {
@@ -317,7 +317,16 @@ bool ProjectMods::translate(ModKind kind, u32& number) const
         }
     }
     if (!mod) {
-        return true;
+        const u32 known = numbers.unlisted ? numbers.unlisted(kind, number) : 0;
+        if (!known && number < kFirstModNumber) {
+            return true;
+        }
+        // From there on it was a mod's in another session, and is another's in this one.
+        number = known ? known : standIn(kind);
+        return known != 0;
+    }
+    if (certain && !mod->here) {
+        mod->here = numbers.of(kind, mod->id);
     }
     const bool here = certain && mod->here;
     number = here ? mod->here : standIn(kind);

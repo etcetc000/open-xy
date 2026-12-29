@@ -46,7 +46,7 @@ struct Slot {
     u32 quietAt;
 };
 Slot slots[kSlots];
-namespace loaded { int* byEngine[256]; }
+namespace loaded { int* bySlot[256]; }
 u32 blobs[kSlots], extensions_started, lines, refusal, loads;
 bool status_due;
 u32 loadSlot(u32 k)
@@ -272,7 +272,7 @@ void cases()
         CHECK(a.starts[0] == 35000 && a.starts[7] == 35000);
     }
     {   // Including packed sets, every tail length and slots on either side of the byte boundary.
-        constexpr u32 slots = contract::kMaxHeld + contract::kExtensionRows;
+        constexpr u32 slots = contract::kMaxIds;
         unsigned char rows[slots], m[contract::kBoardBytes];
         for (u32 n = 0; n <= slots; ++n) {
             contract::Newest<slots> to = {};
@@ -364,21 +364,20 @@ void slots()
     static const Made made = {};
     static const Extension extension = {};
     for (u32 k = 0; k < kSlots; ++k) loader::slots[k].number = k;
-    loader::slots[0].number = 255;
     loader::slots[0].machine = &pool, loader::slots[0].l2 = 1;
     loader::slots[1].made = &made, loader::slots[1].l2 = 1;
     loader::slots[2].extension = &extension;
     loader::slots[3].reason = 23, loader::slots[3].machine = &pool;
     for (u32 turn = 0; turn < 1000; ++turn) {
         for (u32 twice = 0; twice < 2; ++twice) {
-            CHECK(workSlot(0, true) == kActive && loaded::byEngine[255] == &pool);
+            CHECK(workSlot(0, true) == kActive && loaded::bySlot[0] == &pool);
             CHECK(workSlot(1, true) == kActive && loader::slots[1].running);
             CHECK(workSlot(2, true) == kActive);
-            CHECK(workSlot(3, true) == 23 && !loaded::byEngine[3]);
+            CHECK(workSlot(3, true) == 23 && !loaded::bySlot[3]);
         }
         for (u32 twice = 0; twice < 2; ++twice) {
             CHECK(workSlot(0, false) == kResting && !loader::slots[0].active);
-            CHECK(loaded::byEngine[255] == &pool);  // its sounding voices still go through it
+            CHECK(loaded::bySlot[0] == &pool);  // its sounding voices still go through it
             CHECK(workSlot(1, false) == kResting && !loader::slots[1].running);
             CHECK(workSlot(2, false) == kActive);  // an extension stays
             CHECK(workSlot(3, false) == 23);
@@ -389,10 +388,10 @@ void slots()
     loader::slots[4].machine = &pool;
     refusal = 25;
     CHECK(workSlot(4, false) == kResting && loads == 3);
-    CHECK(workSlot(4, true) == 25 && workSlot(4, true) == 25 && loads == 5 && !loaded::byEngine[4]);
+    CHECK(workSlot(4, true) == 25 && workSlot(4, true) == 25 && loads == 5 && !loaded::bySlot[4]);
     CHECK(workSlot(4, false) == kResting);
     refusal = 0;
-    CHECK(workSlot(4, true) == kActive && loads == 6 && loaded::byEngine[4] == &pool);
+    CHECK(workSlot(4, true) == kActive && loads == 6 && loaded::bySlot[4] == &pool);
     CHECK(extensions_started == 1 && blobs[0] == 1 && blobs[1] == 1 && !blobs[3]);
 }
 

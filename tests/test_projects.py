@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from platform_fixture import PROJECT_UNITS, copy_unit
 from project_fixture import as_pair, opened, states, stored, told
@@ -1046,8 +1047,8 @@ class FirmwareReader(unittest.TestCase):
     def tearDownClass(cls):
         cls.folder.cleanup()
 
-    def load(self, raw, data=PROJECT, tracks=TRACKS, result=1, project=PROJECT):
-        """The tracks after the firmware loads `project` beside companion bytes `raw`."""
+    def load(self, raw, data=PROJECT, tracks=TRACKS, result=1, project=PROJECT, loader=False):
+        """The tracks after the firmware loads `project` beside companion bytes `raw`, with a `loader` or without."""
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             song = Path(directory) / 'song.xy'
             song.write_bytes(project)
@@ -1055,7 +1056,7 @@ class FirmwareReader(unittest.TestCase):
                 (Path(directory) / 'song.oxy').write_bytes(raw)
             specs = [f"{t}:{','.join(map(str, n))}" for t, n in tracks.items()]
             run = subprocess.run([str(self.reader), str(song), str(result), *specs], capture_output=True, text=True,
-                                 timeout=30)
+                                 timeout=30, env={**os.environ, **({'LOADER': '1'} if loader else {})})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {int(t): [int(n) for n in numbers.split(',')]
                 for t, numbers in (line.split(':') for line in run.stdout.split())}
@@ -1100,6 +1101,25 @@ class FirmwareReader(unittest.TestCase):
                  'ringmod': {'effect': 40, 'page': 21}}    # 40 is pingpong's here
         self.check(companion(PROJECT, saved), {0: [PRISM, 36, PRISM, PRISM], 14: [36]},
                    tracks={0: [50, 37, 38, 39], 14: [40]})
+
+    def test_the_loader_numbers_what_is_missing(self):
+        # Each missing ID and kind gets a number of its own (player_machines.hpp: 0x10020 on, as they are asked for),
+        # wherever the project uses it; a machine that is here keeps its own, whatever the project's was.
+        saved = {'gone': {'engine': 0x10007, 'page': 99}, 'karplus': {'engine': 0x10008, 'page': 84},
+                 'lost': {'engine': 50, 'page': 98}, 'pingpong': {'engine': 39, 'page': 21},
+                 'gonefx': {'effect': 0x10007, 'page': 21}}
+        self.assertEqual(self.load(companion(PROJECT, saved), loader=True, tracks={
+            0: [0x10007, 0x10008, 50, 0x10007], 5: [50, 39], 11: [0x10007], 14: [0x10007], 15: [0x10007, 40]}), {
+                0: [0x10020, 41, 0x10021, 0x10020], 5: [0x10021, 0x10022], 11: [0x10020], 14: [0x10023], 15: [0x10023, 40]})
+
+    def test_the_loader_says_what_an_unlisted_number_means(self):
+        # Without a companion, with another project's, and beside one that doesn't list the number. Stock's stay. One from
+        # 0x10000 up never opens as the mod that has that slot now.
+        tracks = {0: [200, 0x10003, 18, 36], 14: [200, 0x10003]}
+        expected = {0: [0x10020, PRISM, 18, 36], 14: [200, 0]}
+        for raw, project in ((None, PROJECT), (companion(PROJECT, SAVED), PROJECT + b'!'), (companion(PROJECT, {}), PROJECT)):
+            self.assertEqual(self.load(raw, tracks=tracks, project=project, loader=True), expected)
+        self.assertEqual(self.load(None, tracks=tracks), {0: [200, PRISM, 18, 36], 14: [200, 0]})
 
     def test_two_machines_at_one_number_trust_neither(self):
         raw = companion(PROJECT, SAVED).replace(b'"engine": 35', b'"engine": 36')
@@ -1283,6 +1303,13 @@ class PlayerTypes(unittest.TestCase):
         self.check(raw, saved, {t: [n] for t, n in enumerate(HERE_PLAYERS.values())})
         # Without the companion, as stock reads them: types no player has here.
         self.assertEqual(self.load(None, saved), saved)
+
+    def test_the_loader_numbers_players_that_are_missing(self):
+        raw = companion(PROJECT, player_layout({'probeplayer': 7, 'probegone': 8, 'probelost': 9}))
+        with mock.patch.dict(os.environ, LOADER='1'):
+            self.assertEqual(self.load(raw, {0: [7, 8, 9, 3], 4: [8]}), {0: [6, 0x10020, 0x10021, 3], 4: [0x10020]})
+            self.assertEqual(self.load(None, {0: [0x10001, 3]}), {0: [ARPEGGIO, 3]})  # no companion says whose
+        self.check(raw, {0: [7, 8, 9, 3]}, {0: [6, ARPEGGIO, ARPEGGIO, 3]})
 
     def test_two_players_trade_numbers_at_once(self):
         saving = {'probeplayer': 7, 'probetones': 6}
@@ -1475,9 +1502,8 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     every reason one may not, and back to a build that has them built in: the same bytes
     (tests/fixtures/waiting_players.cpp, with the loader's own stand-ins and rooms)."""
 
-    # Five players as a built-in image numbers them, and as a loader base's state.json does.
+    # Five players as a built-in image numbers them. A loader base goes by their slots.
     BUILT = 'probeplayer:31:64,probetones:30:1024,probeheld:29:3728,probeloop:27:1024,probesaved:19:64'
-    LOADER = 'probeplayer:6:64,probetones:7:1024,probeheld:8:3728,probeloop:9:1024,probesaved:10:64'
     REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory')
 
     @classmethod
@@ -1495,8 +1521,9 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
                 copy_unit(out, unit)
             (out / 'loader_players.inc').write_text(
-                loadable_source.piece('waiting player') + '\n' + loadable_source.piece('player rooms'), encoding='utf-8')
+                '\n'.join(map(loadable_source.piece, ('slot lookup', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
+            (out / 'loader_missing.inc').write_text(loadable_source.piece('missing'), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
         cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
                                     'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))
@@ -1531,15 +1558,17 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     def trip(self, edit, reason, first, opening='open'):
         """The built-in image's edits, saved; opened and saved twice in the loader base; opened in the built-in image."""
         before = self.edited(edit)
-        self.run_build(self.loader, self.LOADER, f'loader:{reason}:{first}', opening, 'song.openxy', 'save', 'song.openxy',
+        self.run_build(self.loader, self.BUILT, f'loader:{reason}:{first}', opening, 'song.openxy', 'save', 'song.openxy',
                        'save', 'song.openxy')
-        self.assertEqual({mod['id']: mod['player'] for mod in self.saved('song').mods if 'player' in mod},
-                         {p.split(':')[0]: int(p.split(':')[1]) for p in self.LOADER.split(',')})
+        # Saved there: its own numbers.
+        players = {mod['id']: mod['player'] for mod in self.saved('song').mods if 'player' in mod}
+        self.assertEqual({p.split(':')[0] for p in self.BUILT.split(',')}, set(players))
+        self.assertEqual(sorted(players.values()), [0x10000 + first + i for i in range(5)])
         return before, self.reopened()
 
     def test_every_reason_a_player_may_not_run_keeps_its_bytes(self):
         for reason in self.REASONS:
-            for first in (0, 37):  # the players first (a start of enabled mods), or after held slots
+            for first in (0, 9):  # the players first, or after other mods
                 with self.subTest(reason=reason, first=first):
                     before, after = self.trip('edit', reason, first)
                     self.assertIn('5:probeheld:3728:3003069944', before)
@@ -1570,7 +1599,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         for reason in ('running', 'nomodules'):
             with self.subTest(reason=reason, between='update'):
                 before = self.edited()
-                self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
+                self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
                                'song.openxy', between='update')
                 self.assertEqual(self.reopened(), before)
             # Another player picked on track 5 (its big entry, spilled without modules) between stock's copy of the
@@ -1580,7 +1609,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             for between in ('pick:5:0', 'seqpick:5:0'):
                 with self.subTest(reason=reason, between=between):
                     before = self.edited()
-                    self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
+                    self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
                                    'song.openxy', between=between)
                     self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
 
@@ -1593,11 +1622,11 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     # sequencer's pattern change to another player: during the save, or before it.
     def test_the_sequencer_s_player_change_takes_and_gives_no_memory(self):
         before = self.edited()
-        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.openxy', 'save', 'song.openxy',
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'save', 'song.openxy',
                        between='seqpick:5:0')
         self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
         before = self.edited()
-        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0', 'save',
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0', 'save',
                        'song.openxy')
         self.assertEqual(self.reopened(), self.without_track_5(before, 'probeplayer'))
 
@@ -1607,7 +1636,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.edited()
         first = self.saved('song').parts[projects.PLAYERS]['kept']['0']
         self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.openxy')
-        out = self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.openxy', 'heap', 'open',
+        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'heap', 'open',
                              'empty.openxy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
                              'other.openxy')
         self.assertNotEqual(out[0], 'heap:0')
@@ -1622,19 +1651,19 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.work, True)
         before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.openxy', 'print')
         self.assertIn('5:probeheld:3728:3003069944', before)
-        self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
+        self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
                        'song.openxy')
         self.assertEqual(self.reopened(), before)
         # With no budget past what the start counts: the room's own bytes make way for the entry's.
         with self.subTest('a full budget'):
             self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'save', 'song.openxy')
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
                            'song.openxy', tight='1')
             self.assertEqual(self.reopened(), before)
         # The sequencer builds the tracks' players while the worker takes that block: whole bytes still.
         with self.subTest('the players built meanwhile'):
             self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'save', 'song.openxy')
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'arm', 'leave', '2',
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'arm', 'leave', '2',
                            'save', 'song.openxy', taking='update')
             self.assertEqual(self.reopened(), before)
 
@@ -1644,7 +1673,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
         self.addCleanup(shutil.rmtree, self.work, True)
         self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.openxy')
-        out = self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2',
+        out = self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2',
                              'update', 'place', '2', 'change', '5', '9', 'heap', 'arm', 'save', 'song.openxy', 'save', 'song.openxy',
                              'heap', giving='5:0')
         self.assertEqual(int(out[1].split(':')[1]), int(out[0].split(':')[1]) - 1)
@@ -1652,13 +1681,13 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
             before = self.edited()
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'pick', '4', '0',
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'pick', '4', '0',
                            'save', 'song.openxy')
             expect = ['4:probeplayer:0:0' if line.startswith('4:') else line for line in before]
             self.assertEqual(self.reopened(), expect)
         with self.subTest('the player built, then edited'):
             before = self.edited()
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.openxy', 'update', 'change',
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'update', 'change',
                            '3', '55', 'save', 'song.openxy')
             after = self.reopened()
             self.assertNotIn('3:probeplayer:64:233663456', after)

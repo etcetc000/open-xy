@@ -1,7 +1,7 @@
 // Players' project bytes across builds that run them or not: the real project units (project_stock.hpp), the real player_project service (PlayerProject.cpp), the real
 // lifecycle (PlayerLifecycle.cpp), the real ID lookup (PlayerMachines.cpp) and, in a loader base
 // (FIXTURE_LOADER), the loader's own stand-ins and rooms (LoadStandIns.hpp "waiting player", LoadRooms.hpp
-// "player rooms" and "player room answers", cut out by tests/test_projects.py). Stock's save, deserialize,
+// "player rooms" and "player room answers", LoadMissing.hpp "missing", cut out by tests/test_projects.py). Stock's save, deserialize,
 // check, publication, removal, track update and factory are doubles that keep each pattern's player type in
 // the .xy as stock does.
 //
@@ -11,8 +11,8 @@
 //
 // waiting_players <build> <steps...>, run in one session (one boot):
 //   build: `builtin` (every player linked in), or, compiled with FIXTURE_LOADER, `loader:<reason>:<first slot>`,
-//   each player a slot of a loader base from <first slot> on (the slots before it held, of no player):
-//   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
+//   each player a slot of a loader base from <first slot> on (the slots before it of no player), its type the slot's
+//   number:   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
 //   missing (its file is not there), refused (refused after its manifest stated its room), crash (24, skipped
 //   after a crash), nomemory (its file states its room and the heap gives no block that large).
 //   steps: `edit` puts each player on its track 3.. with bytes of its room (seed = track) and makes track 0 keep
@@ -250,19 +250,20 @@ void sdkPlayerBecome(void* object, const Player* player) {
 
 #ifdef FIXTURE_LOADER
 // ---- The loader's slots, cut from its files ----
-namespace contract {
-const u32 kPlayerRoomMost = 4096, kPlayerRoomDefault = 1024;
-}
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "LoadManifest.hpp"
+namespace contract = opxy::platform::contract;
 namespace {
 using opxy::platform::MachineRecord;
+const u32 kSlots = 16;
 struct Slot {
-    char id[16], name[16];
-    u32 number, page, playerRoom, playerExtra;
-    bool running, placed, playerKnown;
+    char id[contract::kIdBytes], name[contract::kIdBytes];
+    u32 number, page, pool, off, reason, playerRoom, playerExtra;
+    bool running, placed, playerKnown, effect;
     const MachineRecord* made;
     const opxy::platform::Player* player;  // the placed file's own
 };
-Slot slots[48];
+Slot slots[kSlots];
 u32 slot_count;
 u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
 u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
@@ -307,34 +308,47 @@ void heapGiveKept(void* block) {
 }
 }
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
-#define OPXY_LOAD_PLAYER_COUNT 8
-#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}, {&f<3>}, {&f<4>}, {&f<5>}, {&f<6>}, {&f<7>}}
+#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>, &f<2>, &f<3>, &f<4>, &f<5>, &f<6>, &f<7>, \
+                           &f<8>, &f<9>, &f<10>, &f<11>, &f<12>, &f<13>, &f<14>, &f<15>}
 namespace opxy { namespace platform { inline void barrier() {} }}
-#pragma GCC diagnostic ignored "-Wunused-function"
 namespace {
 #include "loader_players.inc"
 }
 #include "loader_answers.inc"
 namespace {
-WaitingPlayer waiting_rows[8];
+WaitingPlayer waiting_rows[kSlots];
 MachineRecord made[8];
 u32 loader_first;
 int ready() { return 1; }
-// The slots of a loader base: <first> held ones of no player, then one per player, off for `reason`.
+void addPlayer(u32 k) {
+    waitForPlayer(k, &ready);
+    player_rows[sdk_player_count++] = {kPlayerRows[k]};
+}
+// What the project reader's questions take from the loader's other files.
+const bool audio_role = false;
+const u32 saved_count = 0;
+const contract::Held saved_numbers[1] = {};
+const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
+const u32 kTakenNumbers[4][8] = {};
+#include "loader_missing.inc"
+namespace {
+// The slots of a loader base: <first> of no player, then one per player, off for `reason`.
 void start_loader(const char* reason, u32 first) {
     const bool runs = !std::strcmp(reason, "running");
     const bool known = runs || !std::strcmp(reason, "refused") || !std::strcmp(reason, "nomemory");
     if (!std::strcmp(reason, "nomemory")) heap_most = 8192;
     for (u32 k = 0; k < first; ++k) {
         std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
-        slots[k].number = 100 + k;
+        slots[k].number = opxy::platform::kFirstModNumber + k;
     }
     waiting_players = waiting_rows;
+    slot_count = first;
     for (u32 i = 0; i < spec_count; ++i) {
         Slot& s = slots[first + i];
         std::memcpy(s.id, specs[i].id, sizeof s.id);
         std::memcpy(s.name, specs[i].id, sizeof s.name);
         s.number = specs[i].type;
+        s.pool = contract::Players;
         s.page = 200 + i;
         s.playerKnown = known;
         s.playerRoom = specs[i].room;
@@ -344,10 +358,7 @@ void start_loader(const char* reason, u32 first) {
     }
     slot_count = first + spec_count;
     loader_first = first;
-    for (u32 i = 0; i < spec_count; ++i) {
-        waitForPlayer(waiting_rows[i], first + i, &ready);
-        player_rows[sdk_player_count++] = kPlayerRows[waiting_count++];
-    }
+    for (u32 i = 0; i < spec_count; ++i) addPlayer(first + i);
     for (u32 i = 0; runs && i < spec_count; ++i) {  // placed and running: its room's buffers, as placeSlot takes them
         Slot& s = slots[first + i];
         s.placed = true;
@@ -365,6 +376,8 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char*, u32, u32) 
 u32 sdk_loader_player_extra(const Player*, u32, const u8**, u8**) { return 0; }
 u8* sdk_loader_player_spill(const char*, u32, u8*, u32) { return nullptr; }
 const char* sdk_loader_player_id(u32) { return nullptr; }
+u32 sdkLoaderNumber(u32, const char*) { return 0; }
+u32 sdkLoaderUnlisted(u32, u32) { return 0; }
 #endif
 
 namespace {
@@ -538,14 +551,16 @@ int main(int argc, char** argv) {
     project_stock::read = read_project;
     project = static_cast<u8*>(std::calloc(0x54076c, 1));
     read_specs();
-    make_players();
     if (!std::strcmp(argv[1], "builtin")) {
+        make_players();
         start_builtin();
     } else {
 #ifdef FIXTURE_LOADER
         char reason[16] = {};
         u32 first = 0;
         if (std::sscanf(argv[1], "loader:%15[a-z]:%u", reason, &first) != 2) return 2;
+        for (u32 i = 0; i < spec_count; ++i) specs[i].type = opxy::platform::kFirstModNumber + first + i;
+        make_players();
         start_loader(reason, first);
 #else
         return 2;

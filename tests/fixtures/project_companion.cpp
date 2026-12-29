@@ -178,7 +178,7 @@ opxy::u32* used() {
         const opxy::u32 track = m->effect ? 14 : n < 128 ? n / 16 : 11;
         word(track, n++ % 16, 0x18) = static_cast<opxy::u32>(reinterpret_cast<Address>(m->number));
     }
-    while (sdkPlayerMachine(players, &type)) word(players / 16, players % 16, 0x34) = type, ++players;
+    for (opxy::u32 at = 0; sdkPlayerMachine(&at, &type); ++players) word(players / 16, players % 16, 0x34) = type;
     return project;
 }
 }

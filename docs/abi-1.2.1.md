@@ -61,7 +61,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
 | Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only in a [loader base](loadable.md#note-players) or with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
-| Relocated tables | 6 + 16 hooks | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation. Where stock finds a record by number, a hook gives the table's base or bound for that number: a mod's records are in a table of their own |
+| Relocated tables | 6 + 16 hooks | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation. Where stock finds a record by number, a hook gives the table's base or bound for that number: a mod's records are in a table of their own ([numbers](loadable.md#numbers)) |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
 | Sample screen controls | 5 | Routes the sampler page's encoder turns on its engine page (the instrument page word 0) to a page-2 sample engine's own controls through stock's parameter editor, or, for each encoder its `stockShift` names, the Shift turn to one of stock's own eight turns (or a window of two) by replaying it through the page's handler (`8c0b12e4`) as stock's encoder, with the handler's Shift test (`8c0b13e6`) answered for that row, leaving its envelope, filter and LFO pages' turns to stock, saves those edits as a synth's, and keeps them where stock sets a sampler's eight words to neutral: at project load and when a stored track is copied back |
 | Synth and effect controls | 8 | Lets an encoder press on an owned synth's or send effect's page select an alternate parameter, which its turns, titles and values then follow; scales fine turns on owned synth and send-effect pages; steps owned enums one choice per detent; names owned enums' choices, and an owned effect's division values on the send page; extends the track menu's scramble to an owned synth's alternates; turns, names and captions a synth's [Shift row](#a-synths-shift-row) while Shift is held |
@@ -624,7 +624,7 @@ and then completes the stock epilogue it replaced.
 
 Presets store the engine **name**. Projects store the engine **number**.
 Firmware without the relocated tables opens a project that uses an engine above
-32 with Prism (18) instead. A firmware's numbers therefore never change: layouts
+32 with Prism (18) instead. The numbers of the machines compiled into a firmware therefore never change: layouts
 keep them ([identity](rules.md#identity)), and engine and page IDs reach the
 module only as absolute link-time symbols, so one set of objects serves any
 numbering.
@@ -1561,13 +1561,15 @@ A project holds its machine per pattern: track `t` (0–15) starts at
 `project + 0xd7c + t * 0x53f44`, its pattern count is the word at track
 `+ 0x53f40`, pattern `k` starts at track `+ k * 0x53f4`, and the pattern's
 machine number is the word at pattern `+ 0x18`, the one stock's track-engine
-getter reads. Instrument tracks 0–7 hold engine numbers there and send tracks
+getter reads. Stock keeps every number from `0x10000` on, as each is a mod's to it. Instrument tracks 0–7 hold engine numbers there and send tracks
 14 and 15 effect numbers. Stock keeps 18 on tracks 8–13; on the CV track (11) a
 pattern a machine [took over](#aux-tracks) holds its engine number. Projects
 store no page number. The reader maps every pattern's number on tracks 0–7 and
 11 through the file's engines and on 14–15 through its effects, all at
 once, so two machines can trade numbers. A number the file does not list,
-a stock machine's, stays.
+a stock machine's, stays. The loader is asked for one that an `.xy` holds without saying whose
+([numbers](loadable.md#numbers)). One from `0x10000` on is never read as saved, as here it is another
+mod's: it gets the fallback below.
 
 A listed machine this firmware lacks (absent, left out of a kit, or now the
 other kind) gets stock's own fallback written into every pattern: Prism (18)

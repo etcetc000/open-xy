@@ -550,7 +550,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     if has_loader(linked):
         exports = [symbols[name]['value'] for name in loader_source.export_symbols(linked_services)]
         summaries = link_loaded(directory, tools, linked, parts)
-        _pools, taken = loader_source.base_numbers(linked, rules=profile['identities'])
+        taken = loader_source.taken_numbers(linked, rules=profile['identities'])
         loading = dict(folder=loader_source.folder_of(loadable_root),
                        **({'base': True} if is_loader_base(linked) else {}),
                        **({'link_address': part_link.SYNTHETIC_LINK_ADDRESS} if summaries else {}),
@@ -560,8 +560,6 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                        capabilities=list(xymod.CAPABILITIES),
                        built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
                        taken=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(taken))),
-                       reserved=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(
-                           loader_source.reserved_numbers(rules=profile['identities'])))),
                        exports=dict(zip(xymod.EXPORT_NAMES, exports)),
                        order=list(summaries), machines=summaries)
     if stage := local_platform.ACTIVE.get():
