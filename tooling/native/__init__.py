@@ -70,7 +70,7 @@ from .units import (
 )
 from .layout import (
     CALL_RELOCATIONS, GRAYSCALE, PLACED_SCRIPT, PUBLIC_TEXT, WORD_RELOCATION, audio_entries,
-    audio_sections, audio_slots, graphics_objects, layout_objects, link_objects, machine_copy,
+    audio_sections, audio_slots, graphics_objects, grayscale_machine, layout_objects, link_objects, machine_copy,
     map_input_sections, object_tables, place_audio_code, placed_script
 )
 from .compile import (

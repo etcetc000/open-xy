@@ -876,7 +876,7 @@ def main(argv=None):
         if args.command == 'package':
             from . import native
             from .loadable import xymod
-            entries = [e for e in catalogs[0][2] if e['status'] == 'published' and e['kind'] in xymod.KINDS]
+            entries = [e for e in catalogs[0][2] if e['status'] == 'published' and implementation_kind(e['kind']) in xymod.KINDS]
             entries += [e for e in catalogs[1][2] if e['status'] == 'published']
             if args.id:
                 by_id = {e['id']: e for e in entries}

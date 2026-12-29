@@ -183,10 +183,13 @@ try {
   bundle.payload = await b.fillGenerated(payload, content);
   const kit = b.spliceBundle(site, bundle.payload);
   const bytes = await Promise.all(kit.packages.packages.map(async p => [p.id, (d => d && hex(d))(b.bundledFile([bundle], p))]));
+  const greys = kit.packages.packages.filter(p => p.grayscale).map(p => ({id: p.id, ...p.grayscale, previewFile: p.grayscale.preview}));
+  const grayscale = Object.fromEntries(await Promise.all(greys.map(async g => [g.id, [await hex(b.bundledFile([bundle], g)),
+    g.preview ? await hex(b.bundledPreview([bundle], g)) : null]])));
   const previews = Object.fromEntries(await Promise.all(kit.packages.packages.filter(p => p.preview).map(async p =>
     [p.id, await hex(b.bundledPreview([bundle], {...p, previewFile: p.preview}))])));
   console.log(JSON.stringify({packages: kit.packages.packages, bytes: Object.fromEntries(await Promise.all(bytes.map(async ([id, d]) => [id, await d]))),
-    digests: b.generatedDigests(payload), unfilled, previews}));
+    digests: b.generatedDigests(payload), unfilled, previews, grayscale}));
 } catch (error) { console.log(JSON.stringify({error: error.message})); }
 """
 
@@ -582,6 +585,129 @@ class Previews(unittest.TestCase):
         self.assertEqual(got['bytes']['wisp'], hashlib.sha256(self.data).hexdigest())
         self.assertEqual(got['packages'][-1]['preview']['bundled'], True)
         self.assertEqual(sorted(got['digests']), sorted([hashlib.sha256(self.data).hexdigest(), hashlib.sha256(self.preview).hexdigest()]))
+
+
+# A grayscale design with its own display code: other artwork, its own tail (the code), the secret table it shares.
+DESIGN_WASM = WASM.replace(b'wasm-tail-bytes!', b'grey-tail-bytes!')
+
+
+class GrayscaleFiles(unittest.TestCase):
+    """The file of a grayscale design with its own display code rides beside its machine's own (format 6), without the
+    parts the folder makes for the machine, and comes back whole."""
+
+    def setUp(self):
+        self.data, self.preview = package(), preview()
+        self.grey = package(art=GREY, tail=b'grey display code')
+        self.shown = preview(artwork=GREY, wasm=DESIGN_WASM)
+
+    def folder(self, grey=None, symbols=None):
+        """The packages folder with the design's file, preview file and places record, as package_machines writes them."""
+        grey = self.grey if grey is None else grey
+        out = folder(dict(wisp=self.data), previews=dict(wisp=self.preview))
+        digest = lambda data: dict(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        (out / 'wisp.grayscale.xymod').write_bytes(grey)
+        (out / 'wisp.grayscale.preview.json').write_bytes(self.shown)
+        index = json.loads((out / 'index.json').read_text(encoding='utf-8'))
+        index['packages'][0]['grayscale'] = dict(
+            file='wisp.grayscale.xymod', **digest(grey), crc32=f"{struct.unpack_from('<I', grey, 12)[0]:08x}",
+            memory=container.unpack(grey)['manifest']['memory'], preview=dict(file='wisp.grayscale.preview.json', **digest(self.shown)))
+        (out / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+        record = places_of(out)['wisp']
+        record.update(sha256=digest(grey)['sha256'], artwork=dict(record['artwork'], size=len(GREY.encode())))
+        if symbols is not None:
+            record['symbols'] = dict(MACH=symbols)
+        (out / 'wisp.grayscale.places.json').write_text(json.dumps(record), encoding='utf-8')
+        return out
+
+    def test_it_is_sealed_without_the_generated_parts_and_comes_back_whole(self):
+        public, payload = site_bundle.unseal(seal(self.folder()), UNLOCK)
+        self.assertEqual(public['format'], 'opxy-site-bundle/6')
+        grey = payload['packages'][0]['grayscale']
+        self.assertEqual(set(grey['entry']), {'file', 'bytes', 'sha256', 'memory', 'preview'})
+        self.assertNotIn('grayscale', payload['packages'][0]['entry'])
+        held, shown = base64.b64decode(grey['bytes']), base64.b64decode(grey['preview'])
+        module = site_bundle.preview_wasm(shown)
+        for name, part in PRESETS.items():
+            self.assertNotIn((json.dumps(part, indent=2) + '\n').encode(), held, name)
+        self.assertNotIn(SECRET, held)
+        self.assertNotIn(SECRET, base64.b64decode(shown[module[0]:module[1]]))
+        # The design's own artwork is no part the folder makes: it stays, sealed.
+        self.assertIn(GREY.encode(), held)
+        self.assertTrue(all(p['look'] == 'grayscale' for p in payload['generated']['places'] if 'look' in p))
+        filled = site_bundle.fill_packages(payload, made())
+        self.assertEqual(base64.b64decode(filled['packages'][0]['grayscale']['bytes']), self.grey)
+        self.assertEqual(base64.b64decode(filled['packages'][0]['grayscale']['preview']), self.shown)
+        self.assertEqual(base64.b64decode(filled['packages'][0]['bytes']), self.data)
+        row = site_bundle.splice(site_kit(), filled)['packages']['packages'][-1]['grayscale']
+        self.assertEqual((row['crc32'], row['preview']['bundled']), (f"{struct.unpack_from('<I', self.grey, 12)[0]:08x}", True))
+        # Leftovers looks in it too: only the short runs every preset and page has.
+        self.assertLess(max(f[2] for f in site_bundle.leftovers(payload, dict(wisp=self.data))), 16)
+
+    def test_a_part_the_design_changes_stays_and_is_noted(self):
+        other = bytes(reversed(SECRET))
+        notes = []
+        _public, payload = site_bundle.unseal(seal(self.folder(package(secret=other, art=GREY)), notes=notes), UNLOCK)
+        self.assertIn(other, base64.b64decode(payload['packages'][0]['grayscale']['bytes']))
+        self.assertTrue(any('keeps the parts its display code changes: wisp_secret' in n for n in notes), notes)
+
+    def test_a_missing_record_or_other_presets_are_refused(self):
+        out = self.folder()
+        (out / 'wisp.grayscale.places.json').unlink()
+        with self.assertRaisesRegex(ValueError, "no places record of its grayscale design's file"):
+            seal(out)
+        changed = {**PRESETS, 'default': dict(PRESETS['default'], version=5)}
+        with self.assertRaisesRegex(ValueError, 'other presets than its own'):
+            seal(self.folder(package(art=GREY, presets=changed)))
+
+    def test_the_index_check_holds_it_to_its_listing(self):
+        out = self.folder()
+        verifier.verify_package_index(out)
+        (out / 'wisp.grayscale.xymod').write_bytes(package(art=GREY, tail=b'other'))
+        with self.assertRaisesRegex(ValueError, 'does not match wisp.grayscale.xymod'):
+            verifier.verify_package_index(out)
+        (out / 'wisp.grayscale.xymod').unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing package file'):
+            verifier.verify_package_index(out)
+
+    def browser(self, bundle, files=FOLDER):
+        work = scratch('opxy-bundle-browser-')
+        paths = [work / name for name in ('kit.json', 'bundle.json', 'folder.json')]
+        paths[0].write_text(json.dumps(site_kit()), encoding='utf-8')
+        paths[1].write_bytes(bundle)
+        paths[2].write_text(json.dumps([[p, base64.b64encode(d).decode()] for p, d in {**files, KEY: UNLOCK}.items()]),
+                            encoding='utf-8')
+        return node(UNLOCK_SCRIPT, *paths)
+
+    def test_the_builder_makes_both_files_and_both_previews_byte_for_byte(self):
+        digests = [hashlib.sha256(d).hexdigest() for d in (self.data, self.preview, self.grey, self.shown)]
+        got = self.browser(seal(self.folder()))
+        self.assertNotIn('error', got)
+        self.assertEqual((got['bytes']['wisp'], got['previews']['wisp']), tuple(digests[:2]))
+        self.assertEqual(got['grayscale']['wisp'], digests[2:])
+        self.assertEqual(sorted(got['digests']), sorted(digests))
+        row = got['packages'][-1]['grayscale']
+        self.assertEqual((row['file'], row['crc32'], row['preview']['bundled']),
+                         ('wisp.grayscale.xymod', f"{struct.unpack_from('<I', self.grey, 12)[0]:08x}", True))
+        # Without generated content both are sealed whole.
+        work = scratch('opxy-bundle-whole-')
+        (work / 'kit.json').write_text(json.dumps(site_kit()), encoding='utf-8')
+        (work / 'bundle.json').write_bytes(seal(self.folder(), generated=False))
+        (work / 'unlock').write_bytes(UNLOCK)
+        whole = node("""
+const [site, bundleBytes, key] = process.argv.slice(1).map(path => readFileSync(path));
+const kit = JSON.parse(site), bundle = await b.readBundle(kit, new Uint8Array(bundleBytes));
+bundle.payload = await b.openBundle(bundle, await b.bundleKey(bundle, new Uint8Array(key)));
+const {grayscale} = b.spliceBundle(kit, bundle.payload).packages.packages.at(-1);
+const hex = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+console.log(JSON.stringify([await hex(b.bundledFile([bundle], {id: 'wisp', ...grayscale})),
+  await hex(b.bundledPreview([bundle], {id: 'wisp', ...grayscale, previewFile: grayscale.preview}))]));
+""", work / 'kit.json', work / 'bundle.json', work / 'unlock')
+        self.assertEqual(whole, digests[2:])
+
+    def test_an_earlier_format_does_not_take_one(self):
+        with mock.patch.object(site_bundle, 'GRAYSCALE_FORMAT', site_bundle.PREVIEWS_FORMAT):
+            bundle = seal(self.folder())
+        self.assertEqual(self.browser(bundle), dict(error='Unsupported site bundle'))
 
 
 class Browser(unittest.TestCase):

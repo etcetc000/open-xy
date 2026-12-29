@@ -1,5 +1,13 @@
 # SDK changelog
 
+## 0.9.2 beta
+
+- Show a machine in grayscale on the device where its grayscale design has its own display code
+  (`graphics.grayscale.include`). Such a machine is packaged with a second file for that design, which the builder shows
+  and installs in grayscale. Before, a machine that came as a file stayed in colour.
+- `sdk.py catalog package` packages a catalog entry of the `controller` kind. Before, it left the entry out without
+  naming it.
+
 ## 0.9.1 beta
 
 - Add the experimental Four LFOs capability for every instrument and Aux LFO page, including both sends.

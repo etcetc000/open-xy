@@ -36,7 +36,8 @@ export const isPlayable = machine => Boolean(machine.preview && ['synth','drum']
 // browser preview module, so its machine shows this screen alone.
 export async function packageScreens(files) {
   const screens = {};
-  for (const {fileName, source} of files.filter(file => file.fileName.endsWith('.xymod'))) {
+  // Not a grayscale design's own file (tooling/loadable/xymod.py GRAYSCALE): the page shows the machine's original look.
+  for (const {fileName, source} of files.filter(file => file.fileName.endsWith('.xymod') && !file.fileName.endsWith('.grayscale.xymod'))) {
     const {id, content} = await readXymod(new Uint8Array(source), {expectedId:fileName.slice('packages/'.length, -'.xymod'.length)});
     const screen = Object.entries(content).find(([path]) => path.startsWith('display/'))?.[1];  // the machine's own
     if (screen) screens[id] = new TextDecoder().decode(screen);

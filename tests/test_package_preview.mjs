@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {allMachines, graphicsForMachine, loadPackagePreview, packageMachine, pendingPreview, previewMissing, readPackagePreview, retryPackagePreview, sha256} from '../builder/core.mjs';
+import {allMachines, createFileLooks, graphicsForMachine, keepsColour, loadPackagePreview, lookedKit, packageMachine, pendingPreview, previewModule, previewMissing, readPackagePreview, retryPackagePreview, sha256, xymodCrc32} from '../builder/core.mjs';
 import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
-import {packagePreviews, showcaseFiles} from '../builder/showcase.mjs';
+import {packagePreviews, packageScreens, showcaseFiles} from '../builder/showcase.mjs';
 import {listedPackages} from '../tools/site_packages.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
@@ -13,8 +13,8 @@ const utf8 = new TextEncoder();
 const PREVIEW = {wasm:'AGFzbQEAAAA=', sha256:'a'.repeat(64), graphics:{nodes:[]}, defaults:[0, 1]};
 
 // A package row with its preview file (tooling/package_preview.py), and the file's bytes.
-async function listed(id, record = {}) {
-  const {pkg, bytes} = await makeXymod({id, name:id[0].toUpperCase() + id.slice(1)});
+async function listed(id, record = {}, made = {}) {
+  const {pkg, bytes} = await makeXymod({id, name:id[0].toUpperCase() + id.slice(1), ...made});
   const preview = utf8.encode(JSON.stringify({schema:'open-xy.package-preview', schema_version:1, id, artwork:'<g id="art"/>',
     positions:[0, 1], pages:false, preview:PREVIEW, ...record}));
   return {pkg:{...pkg, controls:['Tone', 'Air'], icon:'M0 0L1 1',
@@ -73,6 +73,73 @@ test("a listed machine takes the look chosen for all, even before its preview is
   assert.equal(looks.modeFor(file), 'colorful');
   assert.equal(looks.setMachine(file, 'grayscale'), false);
   assert.deepEqual(looks.summary([file]), {enabled:false, customized:0});
+});
+
+// A machine whose grayscale design has its own display code, with that design's own file and preview file.
+async function designed(id = 'coded') {
+  const own = await listed(id, {grayscaleCode:true}), grey = await listed(id, {artwork:'<g id="grey"/>', preview:{...PREVIEW, sha256:'b'.repeat(64)}},
+    {defaultParams:[8, 7, 6, 5, 4, 3, 2, 1]});
+  const listing = {file:id + '.grayscale.xymod', bytes:grey.bytes.length, sha256:grey.pkg.sha256, crc32:grey.pkg.crc32, memory:{gui:{code:9}},
+    preview:{...grey.pkg.preview, file:id + '.grayscale.preview.json'}};
+  return {own, grey, pkg:{...own.pkg, grayscale:listing},
+    files:{[`packages/${id}.preview.json`]:own.preview, [`packages/${id}.grayscale.preview.json`]:grey.preview}};
+}
+
+test("a design with its own display code and its own file is shown and chosen in grayscale", async () => {
+  const {pkg, files} = await designed(), machine = packageMachine(pkg);
+  assert.equal(machine.grayscaleFile.file, 'coded.grayscale.xymod');
+  const rows = [], {fetchBytes} = served(files);
+  assert.equal(await loadPackagePreview(machine, (url, row) => { rows.push([url, row.sha256]); return fetchBytes(url); }), true);
+  assert.deepEqual(rows, [['packages/coded.preview.json', pkg.sha256], ['packages/coded.grayscale.preview.json', pkg.grayscale.sha256]]);
+  // As a linked machine's kit entry holds its design: its artwork, and its module beside the original's.
+  assert.deepEqual([machine.artwork, machine.grayscaleArtwork, machine.grayscaleCode], ['<g id="art"/>', '<g id="grey"/>', true]);
+  assert.equal(previewModule(machine, 'grayscale').sha256, 'b'.repeat(64));
+  assert.equal(previewModule(machine, 'colorful').sha256, 'a'.repeat(64));
+  const looks = createGraphicsConfiguration();
+  assert.equal(keepsColour(machine), false);
+  assert.equal(looks.setAll([machine], 'grayscale'), true);
+  assert.equal(looks.modeFor(machine), 'grayscale');
+  assert.deepEqual([looks.setMachine(machine, 'colorful'), looks.modeFor(machine)], [true, 'colorful']);
+  // Its design's preview missing leaves it its icon, as its own missing does.
+  const half = packageMachine(pkg);
+  assert.equal(await loadPackagePreview(half, served({'packages/coded.preview.json':files['packages/coded.preview.json']}).fetchBytes), false);
+  // A listing not well formed is none: the machine stays in colour.
+  for (const bad of [{file:'other.grayscale.xymod'}, {sha256:'x'}, {crc32:undefined}, {memory:undefined}, {bytes:0}])
+    assert.equal(packageMachine({...pkg, grayscale:{...pkg.grayscale, ...bad}}).grayscaleFile, undefined);
+});
+
+test("in grayscale the page installs that design's own file, checked, whatever its previews", async () => {
+  const {own, grey, pkg} = await designed(), machine = packageMachine(pkg);
+  const state = {bytes:grey.bytes, asked:[], mode:'grayscale'};
+  const make = () => createFileLooks({machineFor:() => machine, modeFor:() => state.mode, loadPreview:() => assert.fail('no preview is needed'),
+    // As the page's: a file unlike its listing throws (app.mjs publishedBytes).
+    publishedBytes:async row => { state.asked.push([row.id, row.file, row.sha256]); if (!state.bytes) throw new Error('offline');
+      if (await sha256(state.bytes) !== row.sha256) throw new Error('SHA-256 mismatch'); return state.bytes; }});
+  state.bytes = null;
+  const looks = make();
+  assert.deepEqual(await looks.look(pkg), {file:null, sure:false, refused:false, error:'offline'});
+  state.bytes = grey.bytes;
+  const {file, sure} = await looks.look(pkg);
+  assert.equal(sure, true);
+  assert.deepEqual([file.sha256, file.crc32, file.memory], [pkg.grayscale.sha256, pkg.grayscale.crc32, {gui:{code:9}}]);
+  assert.deepEqual(state.asked.at(-1), ['coded', 'coded.grayscale.xymod', pkg.grayscale.sha256]);
+  // The kit's row names that file and its memory; Connect knows either look as this release.
+  const row = lookedKit({packages:{packages:[pkg]}}, looks.current([pkg])).packages.packages[0];
+  assert.deepEqual([row.sha256, row.memory, row.looks], [pkg.grayscale.sha256, {gui:{code:9}}, [pkg.crc32, pkg.grayscale.crc32]]);
+  state.mode = 'colorful';
+  assert.deepEqual(await looks.look(pkg), {file:null, sure:true, refused:false});
+  assert.deepEqual(make().current([pkg]).get('coded').crcs, [pkg.grayscale.crc32]);
+  // A file unlike its listing stops the install, as a wrong machine file does: never colour in its place.
+  state.mode = 'grayscale'; state.bytes = (await listed('other')).bytes;
+  const wrong = make();
+  assert.deepEqual(await wrong.look(pkg), {file:null, sure:false, refused:false, error:'SHA-256 mismatch'});
+  assert.equal(wrong.refused(pkg), false);
+  // One listed so, but another machine's, is refused: the machine installs in colour and the page says so.
+  const listing = {bytes:state.bytes.length, sha256:await sha256(state.bytes), crc32:xymodCrc32(state.bytes)};
+  Object.assign(machine.grayscaleFile, listing);
+  const other = make(), outcome = await other.look(pkg);
+  assert.deepEqual([outcome.file, outcome.refused, other.refused(pkg)], [null, true, true]);
+  assert.ok(own.bytes.length);
 });
 
 test('a preview file that is missing, altered or not its own leaves the machine its icon', async () => {
@@ -156,6 +223,17 @@ test('the site publishes each listed preview file and leaves out one missing or 
     assert.deepEqual(files.map(f => f.fileName), ['packages/index.json', 'packages/gem.xymod', 'packages/gem.preview.json',
       'packages/lost.xymod', 'packages/plain.xymod']);
     assert.deepEqual(warnings, ['packages/lost.preview.json is missing; lost shows no preview.']);
+    // A grayscale design's own file and preview file are published beside them, and a changed one stops the build.
+    const {pkg, own, grey} = await designed('coded'), both = JSON.stringify({packages:{packages:[pkg]}});
+    for (const [name, bytes] of [[pkg.file, own.bytes], [pkg.preview.file, own.preview], [pkg.grayscale.file, grey.bytes],
+      [pkg.grayscale.preview.file, grey.preview]]) writeFileSync(join(folder, name), bytes);
+    assert.deepEqual(listedPackages(both, folder).map(f => f.fileName), ['packages/index.json', 'packages/coded.xymod',
+      'packages/coded.preview.json', 'packages/coded.grayscale.xymod', 'packages/coded.grayscale.preview.json']);
+    // The site build reads its machines' screens from those files: the original's, one for each machine.
+    const screens = await packageScreens(listedPackages(both, folder));
+    assert.deepEqual(Object.keys(screens), ['coded']);
+    writeFileSync(join(folder, pkg.grayscale.file), own.bytes.slice(1));
+    assert.throws(() => listedPackages(both, folder), /coded\.grayscale\.xymod differs/);
     writeFileSync(join(folder, 'gem.preview.json'), gem.preview.slice(1));
     warnings.length = 0;
     assert.ok(!listedPackages(JSON.stringify({packages:index}), folder, null, message => warnings.push(message))
