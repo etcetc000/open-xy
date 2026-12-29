@@ -1,5 +1,11 @@
 # SDK changelog
 
+## 0.9.3 beta
+
+- Offer Four LFOs (experimental) in the builder, off by default: up to four LFOs on every instrument and Aux LFO page,
+  including both sends. The renderer skips background LFOs on unrelated passes. With CPU enabled, the restore stack uses
+  L1 and the copies can use 24 KiB of L2.
+
 ## 0.9.2 beta
 
 - Show a machine in grayscale on the device where its grayscale design has its own display code
@@ -9,10 +15,6 @@
   naming it.
 
 ## 0.9.1 beta
-
-- Add the experimental Four LFOs capability for every instrument and Aux LFO page, including both sends.
-  The renderer skips background LFOs on unrelated passes. With CPU enabled,
-  the restore stack uses L1 and the copies can use 24 KiB of L2.
 
 - Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
   transport keys and the encoders' presses.

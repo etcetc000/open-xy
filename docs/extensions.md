@@ -391,7 +391,7 @@ addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
-## Four LFOs (development builds)
+## Four LFOs (experimental)
 
 The `multi_lfo` settings extension enables four LFOs in total on each of the
 eight instrument tracks and on every Aux track with the stock LFO page,
@@ -463,11 +463,11 @@ Stock saves the selected oscillator and its locks. Keep the matching
 New and randomized projects clear the extra slots.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test
-instructions in the matching core machines branch under `extensions/multi_lfo`.
-Use `--extension ../open-xy-core-machines/extensions/multi_lfo` in a native
-build or a [personal kit](builder.md#export-a-kit) with at least one machine.
-The extension is excluded from published browser kits and requires a build
-because its stock hooks and project storage are part of the firmware.
+instructions in the core machines repository under `extensions/multi_lfo`.
+The builder lists it on the Extensions page, off by default. In a native build
+or a [personal kit](builder.md#export-a-kit) with at least one machine, use
+`--extension ../open-xy-core-machines/extensions/multi_lfo`. It cannot load from
+a file: its stock hooks and project storage are part of the firmware.
 
 ## Aux Brain
 
