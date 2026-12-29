@@ -287,7 +287,8 @@ python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/
 
 It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
-fail. The sample-service fixtures
+fail. Qualification uses the pinned Blackfin tools, host fixtures and browser parity tests.
+It requires no vendor simulator. The sample-service fixtures
 need a host C++17 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
@@ -340,8 +341,7 @@ only when none of these changed since the check:
   `node_modules`);
 - the `clang++`, `g++` and `node` found on PATH (only the `--host-cxx` name is
   recorded) and the DLLs the Blackfin tools load from PATH;
-- `OPXY_WASM_CXX`, which the checks pass through;
-- CCES at its default path.
+- `OPXY_WASM_CXX`, which the checks pass through.
 
 ### Rerunning a release after a fix
 
@@ -392,8 +392,7 @@ A module is reused only when all of these match:
   compilers and other programs PATH finds (a compiler driver also by its `-v`
   report and the assembler, linker and runtime library it resolves, so a
   binutils or runtime update behind an unchanged driver counts; a report that
-  cannot be read in full turns reuse and recording off for the run), and the
-  simulator install;
+  cannot be read in full turns reuse and recording off for the run);
 - the name of every file and folder in the checkout, ignored ones too (a test
   may only ask whether a file exists), outside `.git`, `__pycache__`,
   `local/checks` and `node_modules` (its lock file stands for it);
