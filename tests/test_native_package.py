@@ -81,7 +81,9 @@ class PackageVerification(unittest.TestCase):
         # A release kit can contain only the loader base. Its services still own their hooks
         # even when the collection contains no built-in machines.
         cls.patch_profile, cls.machines, _definitions = native.configuration(
-            native.package_collection(cls.package), late=late, loader_base=native.package_loadable_base(cls.package))
+            native.package_collection(cls.package), native.package_layout(cls.package), native.package_memory(cls.package),
+            late=late, loader_base=native.package_loadable_base(cls.package),
+            loadable=manifest.get('loadable', {}).get('machines', ()))
         # A collection larger than the module links only what fits (native.linked_machines).
         cls.linked = native.linked_in(cls.machines, cls.report)
         cls.patch_profile['patches'] = cls.report['patches']
@@ -110,6 +112,23 @@ class PackageVerification(unittest.TestCase):
         result = self.verify()
         self.assertTrue(result['fresh_source_rebuild_matches'])
         self.assertFalse(result['hardware_tested'])
+
+    def test_verification_requires_the_original_build_platform(self):
+        name = 'analysis/compile-report.json'
+        other = 'windows-x86_64' if self.report['host'] == 'darwin-arm64' else 'darwin-arm64'
+        save_json(self.copy / name, dict(self.report, host=other))
+        self.change_hash(name)
+        with patch.object(native, 'compile_collection') as compile_collection, self.assertRaisesRegex(
+                ValueError, 'original build platform'):
+            native.verification(self.stock, self.catalog, self.copy, None, None)
+        compile_collection.assert_not_called()
+
+    def test_malformed_compile_report_is_rejected(self):
+        name = 'analysis/compile-report.json'
+        save_json(self.copy / name, [])
+        self.change_hash(name)
+        with self.assertRaisesRegex(ValueError, 'Unexpected compile report'):
+            self.verify()
 
     def test_profiling_mode_is_part_of_verified_provenance(self):
         path = self.copy / 'manifest.json'
@@ -150,7 +169,7 @@ class PackageVerification(unittest.TestCase):
         return owner_of
 
     def test_service_hooks_live_in_their_units_and_only_their_users_reach_them(self):
-        services = native.object_services(self.machines)
+        services = native.object_services(self.machines, self.patch_profile)
         # A build capability a settings extension selects counts as each machine's use only if it is one of
         # MACHINE_CAPABILITIES (idle); no other service is added to a machine's uses.
         chosen = machine_capability_uses(native.extensions_of(self.machines))

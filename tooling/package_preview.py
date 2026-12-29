@@ -148,7 +148,7 @@ def add_previews(packages, out, machines, preview_cxx, *, overwrite=False, jobs=
             fields = write(out, m, preview_cxx)
             if row.get('grayscale') and 'preview' in fields:
                 with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
-                    grey = native.grayscale_machine(m, Path(work) / m.id)
+                    grey = native.grayscale_machine(m, Path(work).resolve() / m.id)
                     fields['grayscale'] = dict(row['grayscale'], preview=write_grayscale(out, grey, preview_cxx))
         except (ValueError, OSError, subprocess.SubprocessError) as error:  # its module fails to build: listed without
             discard(out, row['id'])

@@ -247,13 +247,12 @@ class SourceContracts(unittest.TestCase):
 
     def test_release_host_has_tools_and_compiler(self):
         pins = pipeline.toolchains()
-        release = pins['hosts'][pins['release']]
-        self.assertTrue(release['tools'] and release['compiler'])
-        for drop in ('compiler', 'executable_suffix'):
-            broken = copy.deepcopy(pins)
-            del broken['hosts'][pins['release']][drop]
-            with self.subTest(drop=drop), self.assertRaises(ValueError):
-                pipeline.check_toolchains(broken)
+        for host in ('windows-x86_64', 'darwin-arm64'):
+            for drop in ('tools', 'compiler', 'executable_suffix'):
+                broken = copy.deepcopy(pins)
+                del broken['hosts'][host][drop]
+                with self.subTest(host=host, drop=drop), self.assertRaises(ValueError):
+                    pipeline.check_toolchains(broken)
         with mock.patch.object(pipeline, 'read', return_value=b'{}'), self.assertRaises(ValueError):
             pipeline.toolchains()
 
@@ -273,12 +272,14 @@ class SourceContracts(unittest.TestCase):
             with self.subTest(build=build), mock.patch('platform.system', return_value='Windows'),                     mock.patch('platform.machine', return_value=''),                     mock.patch('sysconfig.get_platform', return_value=build):
                 self.assertEqual(pipeline.host_platform(), key)
 
-    def test_release_kits_only_on_release_host(self):
-        release = pipeline.toolchains()['release']
-        with mock.patch.object(pipeline, 'host_platform', return_value=release):
-            pipeline.require_release_host()
-        with mock.patch.object(pipeline, 'host_platform', return_value='other-host'),                 self.assertRaisesRegex(ValueError, 'on ' + release + ', not other-host'):
-            pipeline.require_release_host()
+    def test_release_hosts(self):
+        for host in ('windows-x86_64', 'darwin-arm64'):
+            with self.subTest(host=host), mock.patch.object(pipeline, 'host_platform', return_value=host):
+                pipeline.require_release_host()
+        for host in ('linux-x86_64', 'darwin-x86_64', 'windows-arm64', 'other-host'):
+            with self.subTest(host=host), mock.patch.object(pipeline, 'host_platform', return_value=host), \
+                    self.assertRaisesRegex(ValueError, host):
+                pipeline.require_release_host()
 
     def test_owned_sample_engines_keep_their_words_where_stock_neutralizes_them(self):
         # Both ask the sample predicate, then set a sampler's eight words to 0x40000000.

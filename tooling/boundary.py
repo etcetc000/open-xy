@@ -150,7 +150,9 @@ def internal_includes(source, platform):
         if not header.is_file():
             return match[0]
         try:
-            path = Path(os.path.relpath(header, source.parent))
+            # The compiler runs in the physical directory. A logical temp path
+            # such as macOS /var can change how many parents ".." must climb.
+            path = Path(os.path.relpath(header.resolve(), source.parent.resolve()))
         except ValueError:  # Windows builds can target another volume.
             path = header
         return '#include "' + path.as_posix() + '"'

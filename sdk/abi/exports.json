@@ -308,6 +308,7 @@
   "services": {
     "comment": "The base service that defines an export; a build without it binds kit_missing there, and the loader refuses a file that imports it, or kit_absent, which answers 0, for an export whose 0 means none (tooling/loadable/loader_source.py answers_none). Every loader base links the services a packaged machine can use.",
     "_sdk_control_display": "control",
+    "sdk_control_page_keys": "control",
     "_sdk_control_project_name": "control",
     "_sdk_control_project_copied": "control",
     "sdk_track_octaves": "octaves",

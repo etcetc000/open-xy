@@ -341,6 +341,24 @@ class Fetching(unittest.TestCase):
                          sorted(['collection.json', m.root.relative_to(self.cache.resolve()).parts[0]]))
         self.assertEqual(catalog.fetch(self.entry, self.cache).root, m.root)
 
+    def test_overlapping_fetches_never_replace_the_enclosing_checkout(self):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        catalog.git('init', '-q', cwd=self.cache)
+        network = catalog.over_network
+
+        def overlap(*args, cwd):
+            with mock.patch.object(catalog, 'over_network', network):
+                winner = catalog.fetch(self.entry, self.cache)
+            self.assertTrue((cwd / '.git').is_dir())
+            self.assertNotEqual(cwd, winner.root)
+            return network(*args, cwd=cwd)
+
+        with mock.patch.object(catalog, 'over_network', overlap):
+            machine = catalog.fetch(self.entry, self.cache)
+        self.assertIsNone(catalog.head(self.cache))
+        self.assertEqual(catalog.head(machine.root), self.entry['commit'])
+        self.assertEqual(list(self.cache.glob('*.partial*')), [])
+
     def test_an_interrupted_fetch_is_started_again(self):
         broken = self.cache / f"probe-{self.entry['commit'][:12]}"
         broken.mkdir(parents=True)

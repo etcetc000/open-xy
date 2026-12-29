@@ -633,18 +633,26 @@ def fetched(entry, cache, repositories):
     if folder.exists() and not head(folder):
         shutil.rmtree(folder)  # an interrupted fetch: start again
     if not folder.exists():
-        partial = folder.with_name(folder.name + '.partial')
-        shutil.rmtree(partial, ignore_errors=True)
-        partial.mkdir(parents=True)
-        git('init', '--quiet', cwd=partial)
-        if repositories is None:
-            over_network('fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
-        else:
-            source = kept_commit(repositories, entry['repository'], entry['commit'])
-            git('fetch', '--quiet', '--depth', '1', source.resolve().as_uri(), f"refs/pinned/{entry['commit']}",
-                cwd=partial)
-        git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD', cwd=partial)
-        partial.rename(folder)
+        # A concurrent release must never remove another fetch's .git and
+        # let its checkout fall back to the enclosing SDK repository.
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=folder.name + '.partial-') as temporary:
+            partial = Path(temporary)
+            git('init', '--quiet', cwd=partial)
+            local = ('--git-dir=.git',)
+            if repositories is None:
+                over_network(*local, 'fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
+            else:
+                source = kept_commit(repositories, entry['repository'], entry['commit'])
+                git(*local, 'fetch', '--quiet', '--depth', '1', source.resolve().as_uri(),
+                    f"refs/pinned/{entry['commit']}", cwd=partial)
+            git(*local, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD', cwd=partial)
+            try:
+                partial.rename(folder)
+            except OSError:
+                if not folder.is_dir():
+                    raise
+                # Another fetch won the race. Verify its checkout below.
     require(head(folder) == entry['commit'], f"{entry['id']}: the fetched commit differs from the catalog's")
     require(untouched(folder), f"{entry['id']}: the fetched folder {folder} was changed; delete it to fetch again")
     if extension:

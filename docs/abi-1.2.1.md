@@ -195,10 +195,10 @@ profiling it jumps straight to `sdk_track_mix` ([track mixing](#track-mixing)),
 which recomputes the first aux term and `P3` the timer code also set up and
 reads none of the registers it writes. Only stock's diagnostic exporter and
 its resets read slot 17; it simply stays at its reset values. On the BF707
-Functional-Sim (`tests/test_track_hooks.py`, 160 random cases, the hook
+Functional-Sim (160 random cases, the hook
 entered with junk in every register the timer code writes): memory and `P3`
 identical to stock's timer then mixes, 1,800 cycles against 1,039 a sounding
-track (`python tests/sim_cycles.py` prints them).
+track.
 
 The diagnostic runner calls stock's nine synth tests, then the selected SDK
 machines in build order. Synths reuse stock's benchmark-one routine,
@@ -1838,9 +1838,9 @@ track; `kit_absent` without the mixer). Otherwise it jumps back to `8d511182`
 with `P3` as stock leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
 register it uses is written before it is read there. On the BF707
 Functional-Sim, against stock's own relocated bytes from the same memory
-(`tests/test_track_hooks.py`, 400 random cases plus four named ones, no
+(400 random cases plus four named ones, no
 mismatch): stock spends 1,704 cycles a sounding track; the hook 402 on a
-silent buffer (`python tests/sim_cycles.py` prints both; a count moves by a few
+silent buffer (a count moves by a few
 cycles with where the harness places the code). The sim has no DDR model; the
 buses are in DDR on the device.
 
@@ -1910,8 +1910,8 @@ arithmetic and makes the same stores stock makes between and around the calls
 returns to `11a0451c` with `R0` the pass as stock leaves it (`R1` is written
 before it is read on every path from there). Functional-Sim, stock's relocated
 `11a044e6`..`11a0451c` against the hook from the same registers and frame
-(`tests/test_floor_hooks.py`, 3,000 random cases over every type, field value
-and engine, no mismatch): 58 cycles a call against 45 (`python tests/sim_cycles.py`). It runs only while
+(3,000 random cases over every type, field value
+and engine, no mismatch): 58 cycles a call against 45. It runs only while
 LFOs are on, up to 72 calls a block.
 
 ## Idle tape
@@ -1945,7 +1945,7 @@ replaced instruction did and returns to `8d50facc`. The start-up clear (16 KiB
 a block until `+4` reaches `0x80000`) and the record path are unchanged.
 
 Functional-Sim with stock OS 1.2.1 loaded at its own addresses and built by
-its own constructor table (`tests/test_floor_hooks.py`): 400 tape-track calls
+its own constructor table: 400 tape-track calls
 from the same memory (idle, filter on, fading, playing at gain 0, playing,
 random, with the same registers for both: stock's tape machine can read the
 caller's `R4` before setting it, which in the firmware is the audio loop's own
@@ -1953,7 +1953,7 @@ caller's `R4` before setting it, which in the firmware is the audio loop's own
 as stock's; the whole audio loop from start-up with and without the hooks (160
 blocks; a hash of the audio state after every block) differs only in
 `84c69918`, stock's smoothed CPU load, which follows `CYCLES`. A steady idle block costs
-32,563 cycles against 29,953 (`python tests/sim_cycles.py`).
+32,563 cycles against 29,953.
 
 ## Data moves
 

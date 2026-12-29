@@ -201,15 +201,12 @@ model, not a device measurement): a sounding track's mixes 1,704 cycles (stock)
 against 402 on a silent buffer; an LFO pass check 58 against 45 (up to 72 calls a block,
 so about 940 cycles, 0.16 % of a block, in the simulator; what the check avoids is two
 calls into DDR code, whose cache misses the simulator does not model, so the device figure
-is unknown and may be larger or no better); a block with the tape idle about 2,610 cycles. To print them (needs CCES's simulator and a stock OS image,
-neither in this repository): `python tests/sim_cycles.py`, with `OPXY_TEST_STOCK_OS` and
-`OPXY_TEST_CCES` set as for the tests.
+is unknown and may be larger or no better); a block with the tape idle about 2,610 cycles.
 
 What it risks: each hook re-implements a stock loop; a mistake changes audio.
 
-Tests: each hook against stock's own relocated bytes on the Functional-Sim
-(`test_track_hooks.py`, `test_floor_hooks.py`; they need a stock OS image, which is
-not in this repository, and the simulator, so CI skips them); host tests pin each hook's
+Earlier Functional-Sim runs compared each hook against stock's relocated bytes.
+Host tests pin each hook's
 stock addresses and its scan's length against the stock bytes it replaces
 (`test_cpu_capabilities.py`, `test_track_hooks.py`). Never measured in a whole loop
 with voices sounding on a device.
@@ -480,8 +477,11 @@ by running it. Every other object links to the same bytes as before.
 
 The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
 1.2.1: no loader record writes it and no stock instruction or data word forms an address in
-it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 948
-bytes stay free: 508 below `mix_buses`, 92 between the blocks and 348 above. That is a static reading of the image: an address
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 bytes. With
+`fast_memory`, the wide L2 loader and Four LFOs support, the CPU extension sets aside 384 bytes below
+`mix_buses` and 192 above the engine state for parameter restores, leaving 372 bytes in separate gaps.
+The build checks these ranges together. An absent file leaves the restore space unused.
+This is a static reading of the image. An address
 stock computes at run time could still reach it, and nothing in this repository has watched
 that range on a device.
 
@@ -533,9 +533,8 @@ routine is stock's. Two fixed-byte edits, marked `"build"`; no code.
 
 Off: both sites hold stock's bytes. The `cpu` extension turns it on.
 
-The words are stock's own: the simulator test below runs `8d5bf5ec` on both constants
-and gets them, twice each, and a host test computes them from the routine's arithmetic
-in single precision.
+The host test computes the two words from the routine's single-precision arithmetic.
+Earlier Functional-Sim runs returned the same words twice for each constant.
 
 What the replaced calls did besides returning the word: the conversion's work leaves
 values in scratch registers (the calling convention's R0-R3, P0-P2, the accumulators
@@ -571,11 +570,8 @@ too, cheaper only.
 
 Tests: `test_pitch_constants.py`: the edits, their stock bytes and offsets, the calls'
 target, the words against the routine's arithmetic, that it is off unless an extension
-names it and on with `cpu` (host); on the Functional-Sim (needs a stock OS image and
-CCES, so CI skips it), `8d5bf5ec`'s own answers and stock's note pitch on 24,576
-inputs with booted and with random tables, stock against the edits, equal on every
-input. The whole-image runs above are not in this repository. To print the call's
-figures: `python tests/sim_cycles.py`.
+names it and on with `cpu` (host). Earlier Functional-Sim runs compared stock and
+edited note pitch on 24,576 inputs with booted and random tables. All outputs agreed.
 
 ## hot_code
 
@@ -859,7 +855,7 @@ served. In the background task, a switch costs a copy of the new blob.
 
 What it risks: the loader writes into the arena and stores vtable words while the project
 plays. A missing flush, or a word stored before its copy is complete, would run stale
-code; the order is tested on the host and the code runs on the simulator, but only a
+code; the host tests check the order, but only a
 device shows a cache mistake. Stock's debug log lives in DDR instead of L2. A machine
 switch during playback costs the background task a copy of its blob (at most the arena's
 64,512 bytes).
@@ -869,11 +865,8 @@ hooks against stock's bytes, and that no other 64-bit immediate in stock names t
 the arena's pages; the state machine on the host (`tests/fixtures/l2_loader.cpp`: random
 switches with machines alive, evictions, drains, reconcile, re-adoption; after every step
 no word names an incomplete or unflushed copy and nothing is written outside the arena or
-into a draining copy); and on the BF707 Functional-Sim (needs CCES, so CI skips it) the
-device code with five synthetic machines in both board roles: a load runs the copy and its
-copied table after the DDR original is made wrong; a switch puts the old word back and
-waits two flips; the tick's reconcile; the GUI board ignoring all but the benchmark's
-synchronous load, which evicts and completes its drain without flips. `test_l2_escape.py`:
+into a draining copy). Earlier BF707 Functional-Sim runs exercised five synthetic
+machines in both board roles, including a switch, reconcile and synchronous load. `test_l2_escape.py`:
 the table proof's accepted and refused patterns. Off means off: `test_off_path_code.py`
 removes it with the others.
 
@@ -954,10 +947,12 @@ The split is fixed. The loader has 319 KiB for instrument and effect code, compr
 stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 512 KiB for buffers. Neither
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
-In builds with [Four LFOs](extensions.md#four-lfos-experimental)
-and fast memory, the audio processor can reserve the first 24 KiB of the data pool at boot.
-It does so only after the board checks pass and before any buffer is offered. The reservation
-lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
+With fast memory, the audio processor can reserve the first 24 KiB of the data pool for
+[Four LFOs](extensions.md#four-lfos-experimental) at boot. A loader base waits for both processors
+to agree on the file. An absent or refused file leaves the full pool for effects.
+A built-in Four LFOs requests space at L2 startup. Both require a validated, unused data pool.
+If the pool is unavailable, busy, or disabled, the oscillator states stay in DDR for that boot.
+The reservation lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
 buffers will put one send on ordinary scratch. Machine code keeps all 319 KiB, the GUI benchmark
 keeps its full pool and synth voices stay in DDR.
 

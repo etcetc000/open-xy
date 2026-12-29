@@ -126,8 +126,9 @@ def machine_preview(m, output, preview_cxx, *, grayscale=True):
     in its own file shows the one screen its file carries (tooling/package_preview.py)."""
     if not preview.previewed(m):
         return None
-    preview_dir = output / ('preview-' + m.id)
-    preview.build(preview_cxx, m, preview_dir)
+    # macOS can spell the temporary parent /var while fresh_output creates
+    # the preview under /private/var. Keep the path the build authenticated.
+    preview_dir = preview.build(preview_cxx, m, output / ('preview-' + m.id))
     preview.preview_bundle(preview_dir, require_reference=True)
     wasm = read(preview_dir / 'engine.wasm')
     built = dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=sha(wasm),
@@ -137,9 +138,8 @@ def machine_preview(m, output, preview_cxx, *, grayscale=True):
     # builder shows under the design's artwork (core.previewModule).
     if grayscale and m.grayscale_include:
         with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
-            grey = native.machine_copy(m, Path(work) / 'machine' / m.id, True)
-            grey_dir = output / ('preview-' + m.id + '-grayscale')
-            preview.build(preview_cxx, grey, grey_dir)
+            grey = native.machine_copy(m, Path(work).resolve() / 'machine' / m.id, True)
+            grey_dir = preview.build(preview_cxx, grey, output / ('preview-' + m.id + '-grayscale'))
             preview.preview_bundle(grey_dir, require_reference=True)
             data = read(grey_dir / 'engine.wasm')
         built['grayscale'] = dict(wasm=base64.b64encode(data).decode('ascii'), sha256=sha(data))
