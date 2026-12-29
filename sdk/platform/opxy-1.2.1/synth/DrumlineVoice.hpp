@@ -1,12 +1,8 @@
 /// @file
-/// @brief Experimental Drumline voices for built-in synths on OS 1.2.1.
+/// @brief Private voice implementation for the Drum Synth extension on OS 1.2.1.
 //
-// The machine owns each drumline voice and its whole patch; the user's own
-// stock OS renders it. The SDK only calls stock's drumline code at fixed,
-// profile-pinned addresses in the firmware the build patches: no stock code or
-// data is part of a machine or of this SDK. Host builds (machine tests, the
-// browser preview and the CPU estimate) have no firmware: voices there are
-// silent and cost nothing, so judge sound and CPU on the device.
+// The SDK binds the device's renderer only for Drum Synth. Its host tests
+// use silent callbacks and exercise pitch, repeat and release calculations.
 #pragma once
 #include <opxy/hardware/AudioFormat.hpp>
 #include <opxy/math/Q31.hpp>
@@ -527,4 +523,4 @@ void render(Voice& voice, const Patch& patch, i32* output, const i32* parameters
 } // namespace stock_drumline
 } // namespace opxy
 
-#include <opxy/detail/target/StockDrumline.hpp>
+#include "DrumlineTarget.hpp"

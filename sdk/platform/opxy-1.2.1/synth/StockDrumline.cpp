@@ -1,13 +1,8 @@
 /// @file
-// Stock OS 1.2.1 drumline voices run inside a synth machine's own voices
-// (opxy/synth/StockDrumline.hpp). Stock registers drumline as engine 4, a sample-flag
-// engine whose voices its alternate renderer drives with a per-voice patch block
-// built from each key's saved settings. Here the machine supplies that patch, the
-// synth's normal render path supplies pitch, and stock's own drumline code
-// renders. Linked only into collections with a machine declaring
-// resources.stockVoice "drumline"; docs/abi-1.2.1.md, "Stock voices".
-#include "opxy/synth/StockDrumline.hpp"
-
+// Drum Synth supplies a patch shared by all keys. The instrument pitch path
+// drives the stock OS 1.2.1 Drumline renderer for each note. Only the extension
+// links this adapter. See docs/abi-1.2.1.md, Drum Synth.
+#include "DrumlineVoice.hpp"
 #include "Stock.hpp"
 #include "StockRelease.hpp"
 #include "StockRepeat.hpp"
@@ -205,7 +200,7 @@ __attribute__((noinline)) void restorePitch(u32* pitch, const u32* saved)
     }
 }
 
-/// The eight-word patch block stock's render reads (docs/abi-1.2.1.md, "Stock voices"):
+/// The eight-word patch block stock's render reads (docs/abi-1.2.1.md, "Drum Synth"):
 /// the model and play mode, the four controls, pan, random and unity gain.
 /// @param patch Current model and tuning.
 /// @param mode Stock play mode within the selected family.

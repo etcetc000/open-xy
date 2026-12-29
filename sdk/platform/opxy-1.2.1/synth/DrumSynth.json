@@ -1,0 +1,152 @@
+{
+  "artwork": {
+    "stock": "dbox",
+    "ids": [
+      "model_kick_a",
+      "model_snare_a",
+      "model_closed_hat",
+      "model_shaker",
+      "model_clap",
+      "model_congas",
+      "model_fm_noise",
+      "model_pitch",
+      "model_tambourine",
+      "model_resonator",
+      "model_kick_a/0/0",
+      "model_kick_a/0/1",
+      "model_kick_a/0/2",
+      "hammer",
+      "model_snare_a/0/0",
+      "model_snare_a/0/1",
+      "model_snare_a/0/2",
+      "model_snare_a/0/3",
+      "model_snare_a/0/4",
+      "model_snare_a/0/5",
+      "cymbal",
+      "cymbal/0",
+      "cymbal/1",
+      "clap_left",
+      "clap_right",
+      "smack",
+      "model_congas/0/0",
+      "model_congas/0/1",
+      "model_congas/0/2",
+      "model_congas/0/3",
+      "model_congas/0/4",
+      "model_congas/0/5",
+      "model_congas/0/6",
+      "model_congas/0/7",
+      "model_congas/0/8",
+      "model_congas/0/9",
+      "model_congas/1/0",
+      "model_congas/1/1",
+      "model_congas/1/2",
+      "model_congas/1/3",
+      "model_congas/1/4",
+      "model_congas/1/5",
+      "model_congas/1/6",
+      "model_congas/1/7",
+      "model_congas/1/8",
+      "model_congas/1/9",
+      "model_pitch/0/0",
+      "model_pitch/0/1",
+      "model_pitch/0/2",
+      "shingles/0",
+      "shingles/1",
+      "shingles/2",
+      "shingles/3",
+      "shingles/4",
+      "shingles/5",
+      "model_resonator/0/0",
+      "model_resonator/0/1",
+      "model_resonator/0/2",
+      "model_resonator/0/3",
+      "shift/3",
+      "pm",
+      "model_slap",
+      "modelname",
+      "bg"
+    ]
+  },
+  "envelopeDisplay": {
+    "stateBytes": 24,
+    "stateAlignment": 4,
+    "paths": 4,
+    "points": 2,
+    "nodes": 16,
+    "texts": 6,
+    "palette": 2,
+    "borrow": [
+      {
+        "node": 6,
+        "from": "dbox_t2",
+        "id": "asdot"
+      },
+      {
+        "node": 7,
+        "from": "dbox_t2",
+        "id": "asdot"
+      },
+      {
+        "node": 8,
+        "from": "dbox_t2",
+        "id": "asdot"
+      },
+      {
+        "node": 9,
+        "from": "dbox_t2",
+        "id": "asdot"
+      },
+      {
+        "node": 10,
+        "from": "dbox_t2",
+        "id": "asdot"
+      },
+      {
+        "node": 11,
+        "from": "dbox",
+        "id": "pm/5/0/0",
+        "origin": [
+          64,
+          0
+        ]
+      },
+      {
+        "node": 12,
+        "from": "dbox",
+        "id": "pm/5/0/1",
+        "origin": [
+          64,
+          0
+        ]
+      },
+      {
+        "node": 13,
+        "from": "dbox",
+        "id": "pm/5/1",
+        "origin": [
+          64,
+          0
+        ]
+      },
+      {
+        "node": 14,
+        "from": "dbox",
+        "id": "pm/0/0",
+        "origin": [
+          64,
+          0
+        ]
+      },
+      {
+        "node": 15,
+        "from": "dbox",
+        "id": "pm/0/1",
+        "origin": [
+          64,
+          0
+        ]
+      }
+    ]
+  }
+}

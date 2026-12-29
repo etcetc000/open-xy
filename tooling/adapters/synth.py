@@ -104,15 +104,16 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         values['AUDIO_ARGUMENT'] = ', time' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
     if m.kind == 'synth':
-        values.update(STOCK_CALLER='', PARAMETER_TITLE='')
-        if m.definition['resources'].get('stockVoice') == 'drumline':
+        values.update(STOCK_CALLER='', PARAMETER_TITLE='', VOICE_SOURCE='#include "core.h"\n#include "engine.cpp"')
+        if getattr(m, 'drum_synth', False):
+            values['VOICE_SOURCE'] = '#include "DrumSynth.hpp"\n#include "extension.cpp"'
             values['SWEEP_DECLARATIONS'] += (
                 'opxy::i32 sdk_drumline_level(const void*) __asm__("sdk_drumline_level");\n'
                 'void sdk_drumline_caller(const void*, const void*) __asm__("sdk_drumline_caller");\n')
             values['LEVEL_METHOD'] = 'reinterpret_cast<const void*>(&sdk_drumline_level)'
             values['STOCK_CALLER'] = '    sdk_drumline_caller(self, __builtin_frame_address(0));\n'
             values['PARAMETER_TITLE'] = (
-                f'    if (const char* title = {m.definition["id"]}::parameter_title(index)) return title;\n')
+                f'    if (const char* title = {m.definition["id"]}::parameterTitle(index)) return title;\n')
             if sweep:
                 # The benchmark only supplies the eight oscillator controls. Keep the
                 # real envelope, including the mode, in the adjacent four words.

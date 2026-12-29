@@ -1,7 +1,7 @@
 /// @file
 /// @brief Per-voice repeat scheduler. Audio only, one serialized renderer at a time.
 #pragma once
-#include <opxy/synth/StockDrumline.hpp>
+#include "DrumlineVoice.hpp"
 namespace {
 using opxy::i32;
 using opxy::u32;

@@ -2,8 +2,7 @@
 // adapter shares (VoicePool.hpp), with this machine's initialize/start/destroy/render
 // callbacks inlined. Only the SDK knows the stock pitch buffer, method offsets and
 // symbol names.
-#include "core.h"
-#include "engine.cpp"
+@VOICE_SOURCE@
 #include "Stock.hpp"
 #include "SynthControls.hpp"
 #include "VoiceZero.hpp"

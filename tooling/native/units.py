@@ -324,7 +324,7 @@ def own_unit_defines(m):
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
     without a modelEdit kit, but a loader base, which may load one."""
-    stock = any(m.definition['resources'].get('stockVoice') for m in built_in(machines))
+    stock = any(getattr(m, 'drum_synth', False) for m in built_in(machines))
     extra = ('-DOPXY_SYNTH_EXTRAS=1',) if stock else ()
     return extra + ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
             'model_edit' in site_features() else ())

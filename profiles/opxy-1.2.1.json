@@ -268,11 +268,11 @@
       "trackEnvelope"
     ],
     "stock_voices": [
-      "stockVoice"
+      "drumSynth"
     ],
     "drum_envelope": [
       "trackEnvelope",
-      "stockVoice"
+      "drumSynth"
     ],
     "track_envelope": [
       "trackEnvelope"

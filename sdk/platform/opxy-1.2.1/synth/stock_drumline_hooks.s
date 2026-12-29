@@ -1,5 +1,5 @@
-/* OS 1.2.1 hooks for synths that run stock drumline voices (resources.stockVoice
- * "drumline"), linked with stock_drumline.cpp. Each replaces whole decoded
+/* OS 1.2.1 hooks for the Drum Synth extension.
+ * Linked with StockDrumline.cpp. Each replaces whole decoded
  * instructions on the authenticated image.
  */
 .include "sdk/platform/opxy-1.2.1/runtime/hook.inc"

@@ -8,7 +8,7 @@
 #include "SynthControls.hpp"
 #if OPXY_SYNTH_EXTRAS
 #include "StockVoice.hpp"
-#include <opxy/synth/StockDrumline.hpp>
+#include "DrumlineVoice.hpp"
 #endif
 #include <opxy/effect.hpp>
 #include "ShiftRow.hpp"

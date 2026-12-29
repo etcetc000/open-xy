@@ -7,7 +7,6 @@ LIFECYCLE = {
     'hidePages': 'experimental',
     'step': 'experimental',
     'globalState': 'experimental',
-    'stockVoice': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
     'usbHost': 'experimental',
@@ -34,7 +33,7 @@ def machine_features(record, version, definition, timed_step):
         return names
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
-    used = {key for key in ('romFloat', 'globalState', 'ampEnvelope', 'stockVoice') if resources.get(key)}
+    used = {key for key in ('romFloat', 'globalState', 'ampEnvelope') if resources.get(key)}
     if definition.get('hidePages'):
         used.add('hidePages')
     if timed_step:

@@ -312,7 +312,7 @@ def generate_stock_controls(folder, machines):
     lines = ['#include "StockVoice.hpp"', 'namespace opxy::platform {']
     lookup = ['const SynthExtras& synthExtras(const SynthControls& row) {']
     for m in machines:
-        if not m.definition['resources'].get('stockVoice'):
+        if not getattr(m, 'drum_synth', False):
             continue
         prefix = m.prefix
         params = m.definition['parameters']

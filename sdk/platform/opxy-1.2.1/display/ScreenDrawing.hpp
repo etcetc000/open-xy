@@ -83,7 +83,7 @@ draw::Input display_input;
 /// Frame callback for the active display.
 binding::Frame display_frame;
 
-/// A looping drumline voice (experimental stockVoice) restarts its hit without a note start,
+/// A looping drumline voice (Drum Synth) restarts its hit without a note start,
 /// posting each re-hit instead (screen.hpp loop_hit); on a screen that counts
 /// them (stock artwork or an M2 page), a re-hit on this track strikes as a note
 /// does, as stock Drumline's page re-triggers on it (8d530794).

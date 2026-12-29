@@ -102,8 +102,6 @@ def named_layout(value, kind):
 def parameter(p, path, i, kind, shift):
     allowed = {'id', 'default', 'mapping', 'label', 'absent', 'control', 'description', 'steps',
                'caption', 'precision', 'sign', 'slot', 'unit'}
-    if kind == 'synth' and not shift:
-        allowed.add('toggle' if i >= 4 else 'pressStep')
     check(set(p) <= allowed, path, 'unexpected parameter field', 'Use unit and caption instead of display')
     check(type(p.get('slot', i)) is int and p.pop('slot', i) == i, path + '/slot',
           'slot differs from its saved position', 'Restore the original array order')
@@ -147,7 +145,7 @@ def parameter(p, path, i, kind, shift):
           'precision outside 0..4', 'Use an integer decimal count')
     check(sign in ('auto', 'always'), path + '/sign', 'invalid sign', 'Use auto or always')
     display = 'enum' if enum else 'division' if style == 'division' else 'percent'
-    legacy = {k: v for k, v in p.items() if k in ('id', 'default', 'mapping', 'label', 'control', 'absent', 'toggle', 'pressStep')}
+    legacy = {k: v for k, v in p.items() if k in ('id', 'default', 'mapping', 'label', 'control', 'absent')}
     legacy['display'] = display
     if enum:
         # The v1 validator checks the remaining fields and the enum length and uniqueness.

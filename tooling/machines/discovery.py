@@ -190,11 +190,6 @@ def machine_at(root, identity=None):
                   check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1))
     from .features import machine_features
     experimental = machine_features(value, version, definition, timed_step)
-    if 'stockVoice' in definition['resources']:
-        require(version[0] == 2 and definition['schema'] == 2, 'stockVoice requires SDK 2 and schema 2')
-        if 'envelopeDisplay' in definition['resources']:
-            for name in ('envelope.h', 'envelope.cpp', 'envelope.svg.fragment'):
-                require((root / name).is_file(), 'Missing envelopeDisplay file: ' + name)
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
@@ -482,7 +477,7 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
+def collection(entries=None, layout=None, *, allow_empty=False, loadable=(), instruments=()):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection.
     `loadable`: the IDs the build loads from files, whose voices never take the stock heap."""
@@ -492,6 +487,8 @@ def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
     machines = [machine_at(e['path']) for e in entries if 'path' in e]
+    # Extension-owned slots use the same occupied-ID and heap checks.
+    machines.extend(instruments)
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
     machines, _numbers = assign_numbers(machines, layout)

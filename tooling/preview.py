@@ -220,29 +220,9 @@ def source_hashes(m):
     return dict(sorted(hashes.items()))
 
 
-def panel_fragment(m):
-    """The artwork a preview draws: the machine's own, or for stock artwork, which
-    only the device has, a plain stand-in holding every bound ID."""
-    from .native import display_ids, own_artwork
-    if own_artwork(m):
-        return (m.root / 'panel.svg.fragment').read_bytes()
-    display = m.definition['resources']['display']
-    ids = display_ids(m.prefix, display)
-    count = display['nodes'] + display['texts']
-    square = 'd="M-3 -3 L3 -3 L3 3 L-3 3 Z" fill="#ffffff" stroke="#ffffff" stroke-width="1"'
-    font = 'fill="#ffffff" font-family="UniversNextPro-Light" font-size="16"'
-    lines = [f'<g id="{m.prefix}_panel">',
-             f'  <text transform="matrix(1 0 0 1 24 120)" {font}>'
-             f'{display["artwork"]["stock"]}.svg: stock artwork, drawn on the device</text>',
-             *(f'  <path id="{i}" {square}/>' for i in ids[:display['nodes']]),
-             *(f'  <text id="{i}" {font}></text>' for i in ids[display['nodes']:count]),
-             *(f'  <path id="{i}" {square}/>' for i in ids[count:]), '</g>']
-    return ('\n'.join(lines) + '\n').encode('utf-8')
-
-
 def graphics_metadata(m):
     from .native import display_ids
-    asset = sha(panel_fragment(m))
+    asset = sha((m.root / 'panel.svg.fragment').read_bytes())
     display = m.definition['resources']['display']
     result = dict(drawing_bindings(display_ids(m.prefix, display), display), asset_sha256=asset)
     if m.grayscale:
@@ -296,11 +276,7 @@ def build(compiler, m, out, overwrite=False):
     compiler = Path(executable).resolve()
     check_sources([m])
     drawn = has_artwork(m)
-    from .native import own_artwork
-    from .adapters.display import envelope_view
-    if view := envelope_view(m):
-        validate_panel(view)
-    if drawn and own_artwork(m):
+    if drawn:
         validate_panel(m)
     before = source_hashes(m)
     out = fresh_output(out, overwrite, [m.root])
@@ -325,7 +301,7 @@ def build(compiler, m, out, overwrite=False):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
     if drawn:
-        (out / 'panel.svg').write_bytes(panel_fragment(m))
+        (out / 'panel.svg').write_bytes((m.root / 'panel.svg.fragment').read_bytes())
     if drawn and m.grayscale:
         (out / 'panel.grayscale.svg').write_bytes((m.root / m.grayscale).read_bytes())
     require(source_hashes(m) == before, 'Source changed during preview build')

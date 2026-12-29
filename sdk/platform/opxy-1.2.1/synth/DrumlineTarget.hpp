@@ -1,7 +1,7 @@
 /// @file
 /// @brief Device entry points and a silent host implementation for stock Drumline voices.
 #pragma once
-#include <opxy/synth/StockDrumline.hpp>
+#include "DrumlineVoice.hpp"
 
 #if defined(__bfin__)
 extern "C" {

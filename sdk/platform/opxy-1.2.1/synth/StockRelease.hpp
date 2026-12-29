@@ -1,7 +1,7 @@
 /// @file
 /// @brief Block operations for the release and quiet hold. Audio thread only.
 #pragma once
-#include <opxy/synth/StockDrumline.hpp>
+#include "DrumlineVoice.hpp"
 namespace {
 using opxy::i32;
 using opxy::u32;

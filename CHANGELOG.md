@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Add experimental `stockVoice` support for built-in SDK 2 synths on OS 1.2.1.
-  A synth can play Drumline models chromatically and use the device's own
-  model controls and artwork. See [stock voices](docs/machines/synth.md#stock-voices).
+- Add a native [Drum Synth extension](docs/extensions.md#drum-synth) for
+  chromatic Drumline playback on OS 1.2.1. The platform handles voice rendering,
+  device artwork and the M2 envelope page.
 
 ## 0.9.3 beta
 

@@ -70,7 +70,7 @@ class Role:
             if major != 1:
                 allowed.add('deviceSeed')
         if major != 1 and self.kind == 'synth' and not self.aux:
-            allowed.update(('transport', 'stockVoice', 'envelopeDisplay'))
+            allowed.add('transport')
         if major != 2 and self.kind == 'synth':
             allowed.add('trackControl')
         return allowed

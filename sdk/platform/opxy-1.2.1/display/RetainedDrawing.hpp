@@ -6,7 +6,7 @@ namespace opxy {
 namespace screen {
 namespace {
 /// Last applied geometry and paint, used to skip unchanged display work.
-// open_lines (experimental stockVoice: stock artwork and M2 pages) also accepts open paths in geometry().
+// open_lines (Drum Synth: stock artwork and M2 pages) also accepts open paths in geometry().
 template <class Frame, bool open_lines = false> struct RetainedDrawing {
     /// Select the @230242053105331021252170025220014322155024165005 policy for retained artwork rendering.
     enum {

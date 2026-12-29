@@ -574,6 +574,30 @@ of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
+## Drum Synth
+
+Experimental on OP-XY OS 1.2.1. Build the `drumsynth` extension to add **Drum Synth**
+to the instrument picker. A track plays one Drumline model chromatically with its
+own patch, M1 model controls and an M2 envelope. Stock Drumline stays on engine 4.
+The [Drumline page](#drumline-page) remains available to a different extension.
+
+The extension declares `"drum_synth": {}` in its SDK 2 `extension.json` with
+empty `claims` and `actions`. Its entry point is `extension.cpp`. It supplies
+per-model tuning, the patch mapping, controls, animations and host tests. The
+[platform adapter](abi-1.2.1.md#drum-synth) handles the voice lifecycle, device
+graphics and registration. The extension runs through the audio and screen
+callbacks, so it needs no controller subscription. The SDK checks the fixed
+control order and voice layout before assigning the instrument and page numbers.
+The machine API exposes no Drumline renderer or stock artwork selector.
+
+Use `sdk.py test --extension <folder> --firmware` and pass `--extension <folder>`
+to `sdk.py build`. For an existing project, use the previous `--layout` to retain
+the `drumsynth` instrument and page numbers. Include just the extension in a
+collection. A second instrument with the same ID fails the build.
+Only native firmware builds support this extension. Browser kits and standalone
+loadable files cannot install it. The host substitutes silent voice callbacks.
+Measure sound, CPU usage and recovery on the device before publishing a release.
+
 ## Sample Studio
 
 A [Sample Studio extension](extensions/sample-studio.md) puts an editor in stock's sample
