@@ -14,67 +14,19 @@ class ZipWriter {
 public:
     /// Begin a new file, forgetting the last one.
     /// @param file The file, open to write and empty.
-    void start(File* file)
-    {
-        *this = ZipWriter();
-        file_ = file;
-        failed_ = !file;
-    }
+    void start(File* file);
     /// Begin an entry. What write() gets until end() is its data.
     /// @param name Its name, which has to stay in place until finish().
-    void begin(const char* name)
-    {
-        entries_[count_] = {name, at_, 0, 0};
-        unsigned char header[kLocalBytes] = {};
-        set32(header, kLocalMark);
-        describe(header + kLocalFields, entries_[count_]);
-        put(header, sizeof header);
-        put(name, lengthOf(name));
-    }
+    void begin(const char* name);
     /// Write to the open entry.
     /// @param data The bytes.
     /// @param bytes How many.
-    void write(const void* data, u32 bytes)
-    {
-        Entry& entry = entries_[count_];
-        entry.crc = crc32(entry.crc, data, bytes);
-        entry.bytes += bytes;
-        put(data, bytes);
-    }
+    void write(const void* data, u32 bytes);
     /// End the entry: its length and CRC-32 go into the header in front of it.
-    void end()
-    {
-        const Entry& entry = entries_[count_++];
-        unsigned char sums[kSumsBytes];
-        setSums(sums, entry);
-        require(!failed_ && seekTo(file_, entry.at + kLocalSums) &&
-                writeTo(sums, sizeof sums, 1, file_) == 1 && seekTo(file_, at_));
-    }
+    void end();
     /// Write the directory and the end record, which make the file complete.
     /// @return False when this or anything since start() failed.
-    [[nodiscard]] bool finish()
-    {
-        const u32 directory = at_;
-        for (u32 i = 0; i < count_; ++i) {
-            const Entry& entry = entries_[i];
-            unsigned char record[kEntryBytes] = {};
-            set32(record, kEntryMark);
-            set16(record + 4, kMadeBy);
-            describe(record + kEntryFields, entry);
-            set32(record + 38, kPermissions);
-            set32(record + 42, entry.at);
-            put(record, sizeof record);
-            put(entry.name, lengthOf(entry.name));
-        }
-        unsigned char last[kEndBytes] = {};
-        set32(last, kEndMark);
-        set16(last + 8, count_);
-        set16(last + 10, count_);
-        set32(last + 12, at_ - directory);
-        set32(last + 16, directory);
-        put(last, sizeof last);
-        return !failed_;
-    }
+    [[nodiscard]] bool finish();
 
 private:
     /// An entry's place in the file and what was written to it.
@@ -114,11 +66,7 @@ private:
     /// Write bytes.
     /// @param data The bytes.
     /// @param bytes How many.
-    void put(const void* data, u32 bytes)
-    {
-        require(!failed_ && writeTo(data, 1, bytes, file_) == bytes);
-        at_ += bytes;
-    }
+    void put(const void* data, u32 bytes);
     /// The CRC-32, the stored size and the size, which are the same as nothing is compressed.
     /// @param p Where they go.
     /// @param entry The entry.
@@ -131,13 +79,7 @@ private:
     /// The fields both headers share, from the needed version on. The others stay 0.
     /// @param p Where they go.
     /// @param entry The entry.
-    static void describe(unsigned char* p, const Entry& entry)
-    {
-        set16(p, kVersion);
-        set16(p + 8, kDate);
-        setSums(p + 10, entry);
-        set16(p + 22, lengthOf(entry.name));
-    }
+    static void describe(unsigned char* p, const Entry& entry);
 
     /// The file being written.
     File* file_ = nullptr;

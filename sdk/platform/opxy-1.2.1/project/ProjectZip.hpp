@@ -5,31 +5,12 @@
 #include "../runtime/Stock.hpp"
 
 namespace opxy::platform {
-/// The table crc32 fills at its first use. Its last entry says that it is whole.
-static u32 crcTable[256];
 /// Continue a CRC-32.
 /// @param crc The sum so far, 0 at first.
 /// @param data The bytes to add.
 /// @param bytes How many.
 /// @return The sum with them.
-inline u32 crc32(u32 crc, const void* data, u32 bytes)
-{
-    if (!crcTable[255]) {
-        for (u32 i = 0; i < 256; ++i) {
-            u32 c = i;
-            for (u32 bit = 0; bit < 8; ++bit) {
-                c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
-            }
-            crcTable[i] = c;
-        }
-    }
-    const auto* p = static_cast<const unsigned char*>(data);
-    crc = ~crc;
-    while (bytes--) {
-        crc = crcTable[(crc ^ *p++) & 0xff] ^ (crc >> 8);
-    }
-    return ~crc;
-}
+u32 crc32(u32 crc, const void* data, u32 bytes);
 } // namespace opxy::platform
 
 namespace opxy::platform::project_file {
@@ -85,17 +66,16 @@ inline void set32(unsigned char* p, u32 value)
     set16(p, value);
     set16(p + 2, value >> 16);
 }
+/// Whether two texts are the same, one of them without an end.
+/// @param text The one that needs none.
+/// @param length Its characters.
+/// @param other The other, ended by a NUL.
+/// @return True when they are.
+bool sameText(const char* text, u32 length, const char* other);
 /// The bytes of a text, without its end.
 /// @param text The text.
 /// @return How many.
-inline u32 lengthOf(const char* text)
-{
-    u32 length = 0;
-    while (text[length]) {
-        ++length;
-    }
-    return length;
-}
+u32 lengthOf(const char* text);
 
 /// Read from a file, all of it or nothing that counts.
 /// @param file The file.

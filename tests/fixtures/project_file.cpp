@@ -1,4 +1,4 @@
-// Runs the firmware's project file writer and reader (ProjectZipWriter.hpp, ProjectZipReader.hpp) on a card in memory,
+// Runs the firmware's project file writer and reader (ProjectZipWriter.hpp, ProjectZipReader.hpp, ProjectZip.cpp) on a card in memory,
 // where any one file call can fail. Entries are given as NAME=FILE. tests/test_project_file.py has the expectations.
 #include <algorithm>
 #include <cstdio>
@@ -10,8 +10,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include "ProjectZipReader.hpp"
-#include "ProjectZipWriter.hpp"
+#include "ProjectZip.cpp"
 
 using namespace opxy::platform::project_file;
 using opxy::platform::Address;
@@ -43,13 +42,13 @@ bool goesWrong(bool write) {
     faultSeen = faultSeen || wrong;
     return wrong;
 }
-void* openFile(const char* path, const char* mode) {
+void* cardOpen(const char* path, const char* mode) {
     if (goesWrong(false)) return nullptr;
     if (mode[0] == 'w') card[path].clear();
     return card.count(path) ? new Open{path, 0} : nullptr;
 }
-void closeFile(void* file) { delete static_cast<Open*>(file); }
-u32 readFile(void* to, u32 size, u32 count, void* file) {
+void cardClose(void* file) { delete static_cast<Open*>(file); }
+u32 cardRead(void* to, u32 size, u32 count, void* file) {
     if (goesWrong(false)) return 0;
     auto& open = *static_cast<Open*>(file);
     const std::string& data = card[open.path];
@@ -59,7 +58,7 @@ u32 readFile(void* to, u32 size, u32 count, void* file) {
     open.at += bytes;
     return static_cast<u32>(bytes / size);
 }
-u32 writeFile(const void* from, u32 size, u32 count, void* file) {
+u32 cardWrite(const void* from, u32 size, u32 count, void* file) {
     const bool wrong = goesWrong(true);
     auto& open = *static_cast<Open*>(file);
     std::string& data = card[open.path];
@@ -69,7 +68,7 @@ u32 writeFile(const void* from, u32 size, u32 count, void* file) {
     open.at += bytes;
     return static_cast<u32>(bytes / size);
 }
-int seekFile(void* file, i32 offset, u32 from) {
+int cardSeek(void* file, i32 offset, u32 from) {
     if (goesWrong(false)) return -1;
     auto& open = *static_cast<Open*>(file);
     const long long at = offset + (from == 2 ? static_cast<long long>(card[open.path].size()) : 0);
@@ -89,11 +88,10 @@ void faultless() {
     faultSeen = false;
 }
 
-// One save as the firmware makes it: the first entry is stock's, written in many calls to a file that is then closed
-// and opened again; at the end the file is read back.
+// One save as the firmware makes it: the first entry is stock's, written in many calls; at the end the file is read back.
 bool save(const Entries& entries) {
     static ZipWriter writer;
-    void* file = openFile("song.tmp", "w+b");
+    void* file = cardOpen("song.tmp", "wb");
     writer.start(file);
     for (const auto& [name, data] : entries) {
         writer.begin(name.c_str());
@@ -107,20 +105,20 @@ bool save(const Entries& entries) {
         writer.end();
     }
     const bool written = writer.finish();
-    if (file) closeFile(file);
+    if (file) cardClose(file);
     if (!written) return false;
-    file = openFile("song.tmp", "rb");
+    file = cardOpen("song.tmp", "rb");
     if (!file) return false;
     unsigned char buffer[16];
     ZipReader reader(file, buffer, sizeof buffer);
     const bool checked = reader.open() && reader.check();
-    closeFile(file);
+    cardClose(file);
     return checked;
 }
 
 // What a load makes of a file: "refused", or every entry asked for with its data.
 std::string load(const std::vector<std::string>& names) {
-    void* file = openFile("song", "rb");
+    void* file = cardOpen("song", "rb");
     if (!file) return "refused";
     std::string result;
     unsigned char buffer[16];
@@ -142,7 +140,7 @@ std::string load(const std::vector<std::string>& names) {
         result += "\n";
     }
     if (!ok) result = "refused";
-    closeFile(file);
+    cardClose(file);
     return result;
 }
 char verdict(const std::string& result, const std::string& whole) {
@@ -158,9 +156,11 @@ std::string slurp(const std::string& path) {
 
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
-    case 0x8fed05bc: return reinterpret_cast<Address>(&readFile);
-    case 0x8fed0780: return reinterpret_cast<Address>(&writeFile);
-    case 0x8fed06cc: return reinterpret_cast<Address>(&seekFile);
+    case 0x8fed0348: return reinterpret_cast<Address>(&cardOpen);
+    case 0x8fed00ae: return reinterpret_cast<Address>(&cardClose);
+    case 0x8fed05bc: return reinterpret_cast<Address>(&cardRead);
+    case 0x8fed0780: return reinterpret_cast<Address>(&cardWrite);
+    case 0x8fed06cc: return reinterpret_cast<Address>(&cardSeek);
     }
     std::fprintf(stderr, "unexpected stock call %#lx\n", static_cast<unsigned long>(address));
     std::exit(1);

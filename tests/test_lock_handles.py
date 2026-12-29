@@ -10,7 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
-from platform_fixture import copy_unit
+from platform_fixture import PROJECT_UNITS, copy_unit
 
 from tooling import native
 from tooling.firmware import active_services, decode_branch
@@ -49,13 +49,13 @@ class LockHandles(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='lock-handles-') as folder:
             folder = Path(folder)
             host_stock(folder)
-            for name in ('ProjectCompanion.cpp', 'ProjectZip.hpp', 'LockHandles.cpp', 'FileDelete.hpp'):
+            for name in (*PROJECT_UNITS, 'LockHandles.cpp', 'FileDelete.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, '-I' + str(ROOT / 'tests/fixtures'),
                          str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'LockHandles.cpp'),
-                         '-o', str(binary)], timeout=180)
+                         str(folder / 'ProjectZip.cpp'), '-o', str(binary)], timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = run([str(binary), str(folder / 'song.xy')], timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

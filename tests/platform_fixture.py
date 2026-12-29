@@ -4,6 +4,10 @@ from pathlib import Path
 
 from tooling import platform_files
 
+# The sources a project's saving and opening are made of, which read and write through stock's file calls.
+PROJECT_UNITS = tuple(name for name in platform_files.DOMAINS['project']
+                      if name.startswith(('Project', 'StockString', 'ModId', 'Companion')))
+
 
 def host_source(name):
     # Host tests copy a small set of units into one folder. A domain-qualified

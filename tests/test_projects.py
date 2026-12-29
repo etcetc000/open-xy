@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from platform_fixture import copy_unit
+from platform_fixture import PROJECT_UNITS, copy_unit
 
 from tooling.machines import LAYOUT_FORMAT
 from tooling import native, projects
@@ -138,7 +138,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectZip.hpp', 'ProjectFiles.hpp', 'FileDelete.hpp',
+    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'FileDelete.hpp', *PROJECT_UNITS,
                  'PlayerProject.cpp', 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
     # Use the SDK's host implementation of InterruptsMasked in all included units.
@@ -146,7 +146,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                              '-I' + str(ROOT / 'tests/fixtures'), *flags,
-                             str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
+                             str(ROOT / 'tests/fixtures' / fixture), str(folder / 'ProjectZip.cpp'), '-o', str(binary)],
                             capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)

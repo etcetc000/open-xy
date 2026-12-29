@@ -13,7 +13,7 @@ import tempfile
 import unittest
 import zipfile
 
-from platform_fixture import copy_unit
+from platform_fixture import PROJECT_UNITS, copy_unit
 from tooling import platform_files
 from tooling.language import PORTABLE_STD
 from tooling.project_file import ENTRY, MANIFEST, PROJECT, NewerProject, Project, pack, part_name, read, write
@@ -117,28 +117,79 @@ class Reference(unittest.TestCase):
             write(DATA, parts={'nodot': {'version': 1}})
 
 
+def build(case, fixture):
+    """A fixture of the firmware's project units for the host, in a folder that goes with the test case."""
+    from test_sample_services import HOST_CXX
+    if not HOST_CXX:
+        raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    temporary = tempfile.TemporaryDirectory(prefix='project-file-')
+    case.addClassCleanup(temporary.cleanup)
+    case.folder = folder = Path(temporary.name)
+    stock = (platform_files.PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8')
+    stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
+                          'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
+    stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
+    (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+    for name in ('StockSymbol.hpp', *PROJECT_UNITS):
+        copy_unit(folder, name)
+    case.binary = folder / (fixture + ('.exe' if os.name == 'nt' else ''))
+    result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(folder),
+                             '-I' + str(ROOT / 'sdk/include'), str(ROOT / f'tests/fixtures/{fixture}.cpp'),
+                             '-o', str(case.binary)], capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr)
+
+
+class Documents(unittest.TestCase):
+    """The parser (ProjectJson.hpp) and the writer of parts (ProjectPart.hpp), one behind the other."""
+
+    @classmethod
+    def setUpClass(cls):
+        build(cls, 'project_json')
+
+    def copies(self, documents):
+        """What the firmware makes of each document: the part it writes, or None when it refuses it."""
+        for i, document in enumerate(documents):
+            (self.folder / f'{i}.json').write_bytes(document)
+        (self.folder / f'{len(documents)}.json').unlink(missing_ok=True)
+        said = subprocess.run([str(self.binary), str(self.folder)], capture_output=True, text=True, timeout=60, check=True)
+        lines = said.stdout.split()
+        self.assertEqual(len(lines), len(documents))
+        return [zipfile.ZipFile(self.folder / f'{i}.openxy').read('part') if line == 'read' else None
+                for i, line in enumerate(lines)]
+
+    def test_a_part_is_canonical_json(self):
+        documents = [{'a': 1}, {'a': 0, 'b': 4294967295, 'c': 'text', 'd': {}, 'e': {'x': {'y': {'z': 7}}}, 'f': 2},
+                     {'list': [{'id': 'karplus', 'number': 3}, {'id': 'other'}], 'more': 1},
+                     {'text': 'quote " slash \\ line \n tab \t bell \x07 \u00e9 \u20ac \U0001f3b9 \x7f'},
+                     *({'bytes': base64.b64encode(bytes(range(200, 200 + n))).decode()} for n in range(5)),
+                     {f'key{i:03}': 'x' * i for i in range(64)}]
+        for document, copy in zip(documents, self.copies([json.dumps(d, ensure_ascii=False).encode() for d in documents])):
+            with self.subTest(document=document):
+                self.assertEqual(copy, canonical_json(document))
+
+    def test_the_parser_takes_and_refuses_what_pythons_does(self):
+        values = ['1', '-1', '0', '01', '-', '1.', '1.5', '.5', '1e5', '1e', '1E+2', '+1', 'true', 'false', 'null', 'nul',
+                  'NaN', '"a"', '"a', "'a'", '"\\u00e9"', '"\\u00g0"', '"\\ud83c\\udfb9"', '"\\x"', '"\t"', '"\\t"', '[]', '[,]', '[1,2]',
+                  '[1 2]', '[{}]', '{}', '{"b"}', '{"b":}', '{"b":1,}', '{"b":1 "c":2}', '{b:1}', '', ' 1 ', '1,', '1}', '1 2']
+        documents = [('{"list": {"skipped": %s}}' % value).encode() for value in values]
+        documents += [b'', b'{', b'[]', b'{"a": 1} x', b' \r\n\t{ "a" : 1 } \n', b'{"a": "\xff"}', b'{"a": "\xc3"}',
+                      b'{"a": "\xc0\x80"}']
+        for document, copy in zip(documents, self.copies(documents)):
+            with self.subTest(document=document):
+                def constant(name):
+                    raise ValueError(name)
+                try:
+                    good = isinstance(json.loads(document, parse_constant=constant), dict)
+                except ValueError:
+                    good = False
+                self.assertEqual(copy is not None, good)
+
+
 class Firmware(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from test_sample_services import HOST_CXX
-        if not HOST_CXX:
-            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-        temporary = tempfile.TemporaryDirectory(prefix='project-file-')
-        cls.addClassCleanup(temporary.cleanup)
-        cls.folder = folder = Path(temporary.name)
-        stock = (platform_files.PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8')
-        stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
-                              'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
-        stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-        (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-        for name in ('StockSymbol.hpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp', 'ProjectZipWriter.hpp'):
-            copy_unit(folder, name)
-        cls.binary = folder / ('project_file.exe' if os.name == 'nt' else 'project_file')
-        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(folder),
-                                 '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/project_file.cpp'),
-                                 '-o', str(cls.binary)], capture_output=True, text=True, timeout=120)
-        if result.returncode:
-            raise AssertionError(result.stdout + result.stderr)
+        build(cls, 'project_file')
 
     def run_fixture(self, *args):
         result = subprocess.run([str(self.binary), *map(str, args)], capture_output=True, text=True, timeout=60)

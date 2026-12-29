@@ -64,8 +64,9 @@ DOMAINS = {
     'project': (
         'Checkpoint.cpp', 'Checkpoint.hpp', 'CheckpointControl.cpp', 'CheckpointControl.hpp',
         'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp',
-        'ProjectFiles.hpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp',
-        'ProjectZipWriter.hpp',
+        'ProjectFiles.hpp', 'ProjectJson.cpp', 'ProjectJson.hpp', 'ProjectMods.cpp', 'ProjectMods.hpp',
+        'ProjectPart.cpp', 'ProjectPart.hpp', 'ProjectPaths.cpp', 'ProjectPaths.hpp',
+        'ProjectZip.cpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp', 'ProjectZipWriter.hpp',
     ),
     'runtime': (
         'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',
