@@ -18,6 +18,7 @@ void test_enable(u32 packet) {
     menu.values[0] = static_cast<i32>((packet&1023)<<21);
 }
 }}} // namespace opxy::platform::master_filter
+const char* sdkExtensionsMasterMod(opxy::u32) { return "test.master"; }
 const opxy::platform::master_processor::Registration* sdkExtensionsMaster(opxy::u32 row) {
     using namespace opxy::platform::master_processor;
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alt","alt",300,0,0}};

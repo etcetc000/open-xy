@@ -510,12 +510,16 @@ def from_collection(path, cache):
         return str(Path(path).resolve())
 
 
-def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN):
+def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN, versions=None):
     """The collection file of fetched machine and extension folders, in catalog order, naming the hot-code plan
-    relative to the file (as tooling.machines.read_collection resolves it)."""
+    relative to the file (as tooling.machines.read_collection resolves it). `versions`: the folders' release
+    tags, which a build gives project files as the mods' versions."""
     cache = Path(cache).resolve()
     relative = lambda folders: [{'path': from_collection(f, cache)} for f in folders]
     value = {'schema': 1, 'machines': relative(machines), 'extensions': relative(extensions)}
+    for folder, entry in zip([*machines, *extensions], [*value['machines'], *value['extensions']]):
+        if folder in (versions or {}):
+            entry['version'] = versions[folder]
     if plan is not None:
         value['hot_code'] = Path(from_collection(plan, cache)).as_posix()
     collection = cache / 'collection.json'
@@ -943,7 +947,7 @@ def main(argv=None):
             shown = sum('preview' in row for row in index['packages'])
             print(f"PASS: {shown} of {len(index['packages'])} packages have a browser preview: {args.out / 'index.json'}")
             return 0
-        found, tested, failures = {}, {}, []
+        found, tested, failures, versions = {}, {}, [], {}
         keep_going = args.command == 'test' and args.keep_going
         for listed, path, entries in catalogs:
             found[listed], tested[listed] = [], []
@@ -957,13 +961,14 @@ def main(argv=None):
                                          error=f"{entry['id']}: {fetched}"))
                     continue
                 found[listed].append(fetched.root)
+                versions[fetched.root] = entry['tag']
                 # An entry whose keywords alone changed builds as before, so it needs no test of its own.
                 if not earlier or release_fields(earlier.get(entry['id'])) != release_fields(entry):
                     tested[listed].append(fetched.root)
                 print(f"Fetched {fetched.id} {entry['tag']} ({entry['commit'][:12]}): {fetched.root}")
         # Every published machine and extension, in catalog order: a collection for any build command.
         if not failures:
-            collection = write_collection(args.cache, found['machines'], found['extensions'])
+            collection = write_collection(args.cache, found['machines'], found['extensions'], versions=versions)
             print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
         if args.prune and not failures:
             for name in prune(args.cache, [f for folders in found.values() for f in folders]):

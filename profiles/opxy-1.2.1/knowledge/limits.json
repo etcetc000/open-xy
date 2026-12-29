@@ -7,5 +7,5 @@
   {"name": "PlayerStateBytes", "value": 2048, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#note-players", "description": "Live state bytes per player.", "since": "1.2.1"},
   {"name": "ProjectStateBytes", "value": 1024, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#players-project-state", "description": "Default saved bytes per player and project.", "since": "1.2.1"},
   {"name": "GlobalStateBytes", "value": 2048, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#players-global-state", "description": "Bytes of global player state.", "since": "1.2.1"},
-  {"name": "TrackSavedBytes", "value": 8192, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#project-companions", "description": "Maximum project bytes per track controller.", "since": "1.2.1"}
+  {"name": "TrackSavedBytes", "value": 8192, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#projects", "description": "Maximum project bytes per track controller.", "since": "1.2.1"}
 ]

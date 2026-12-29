@@ -85,6 +85,7 @@ class StartTests(unittest.TestCase):
         out = subprocess.run([str(self.program), 'mod', str(pool), *map(str, paths), *map(str, refused)], capture_output=True,
                              text=True, timeout=60, check=True).stdout.splitlines()
         self.content = out[1]
+        self.version = out[-1].removeprefix('version ')
         return out[0], out[2] if len(out) > 2 else ''
 
     def test_the_checksum_is_zlibs_at_any_alignment_length_and_start(self):
@@ -106,6 +107,15 @@ class StartTests(unittest.TestCase):
                     self.assertEqual(start, f'head 0 crc={crc:08x} kind={code} flag={int(kind in ("drum", "sample"))} '
                                             f'marks={mark} name=Mod label= need= read={32 + size} held=0')
                     self.assertEqual(load, '0 stays=0 placed=1 label=label held=0')
+
+    def test_a_start_knows_the_version_of_every_kind(self):
+        # A project file states it with the mod's data.
+        for code, kind, pool, marks in (*KINDS, (5, 'extension', EXTENSIONS, (None,))):
+            with self.subTest(kind=kind, code=code):
+                self.run_files(package(kind, code, marks[0], version='1.2.3'), pool=pool)
+                self.assertEqual(self.version, '1.2.3')
+                self.run_files(package(kind, code, marks[0], version='1' * 24), pool=pool)  # no room for it
+                self.assertEqual(self.version, '')
 
     def test_a_manifest_says_what_the_file_holds_for_stock(self):
         files = lambda *paths: [{'path': p, 'bytes': 9} for p in paths]

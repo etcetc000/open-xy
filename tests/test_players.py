@@ -1355,7 +1355,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         for step, made in without.items():
             self.assertEqual(with_[step], made, step)
         self.assertEqual(with_fallbacks, without_fallbacks)
-        self.assertIn('sdk_player_project_size()', without['startup'][1])
+        self.assertIn('sdk_player_project_write(', without['startup'][1])
 
     def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
         # resources.projectStateBytes (SDK 1.44): 1 to 4096, with projectState.
@@ -1522,19 +1522,6 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
                         values=dict(lifecycle=1, projectState=1, globalState=1, stateExtraBytes=16))
         self.player(name='extraalone', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
 
-    def test_step_locks_always_fit_in_the_companion(self):
-        # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
-        # base64) beside its machines; a collection whose machines would leave less is refused.
-        saved = self.player()
-        # With open-xy.parts beside them (tests/test_projects.py PlayerProjectWorstCase saves at 237).
-        native.check_companion_room([saved] * 237, {'drum_locks'})
-        with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
-            native.check_companion_room([saved] * 238, {'drum_locks'})
-        native.check_companion_room([saved] * 219, {'drum_locks', 'multi_lfo'})
-        with self.assertRaisesRegex(Exception, '220 machines leave a project companion less room'):
-            native.check_companion_room([saved] * 220, {'drum_locks', 'multi_lfo'})
-        native.check_companion_room([saved] * 256, set())  # no step locks to keep
-
     def test_a_big_rooms_memory_is_its_own_machines(self):
         # The site and the builder count each machine's memory by the objects it owns
         # (native.memory_by_owner, builder core.mjs). A room above the default puts the project
@@ -1647,7 +1634,7 @@ int main() {
         folder.mkdir()
         source = native.adapter_source(folder, replace(saved, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(saved), native.own_unit_defines(saved))
-        for unit in ('player_project', 'player_lifecycle', 'project_companion'):
+        for unit in ('player_project', 'player_lifecycle', 'project_load'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
                                native.includes())
         # With a player declaring more room (projectStateBytes, SDK 1.44).
@@ -1669,7 +1656,7 @@ int main() {
                            native.own_unit_defines(extra))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/PlayerProject.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
-        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
+        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_load.o',
                      'adapter_extra.o', 'player_extra.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
@@ -2058,7 +2045,7 @@ class PlayerShiftButtons(unittest.TestCase):
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions', 'player_buttons'}), 'sdk_buttons_key_queue')
         # Its next step: the extensions' router, or kit_absent (stock's dispatcher) without them.
         self.assertEqual(native.service_fallbacks(services)['extensions'],
-                         {'sdk_extensions_master': 'kit_absent', 'sdk_extensions_key': 'kit_absent'})
+                         dict.fromkeys((*native.EXTENSION_CALLS, 'sdk_extensions_key'), 'kit_absent'))
         self.assertNotIn('sdk_extensions_key', native.service_fallbacks(plain_services)['extensions'])
         # The extensions still feed queued_control from that site.
         from tooling.extensions import check_profile

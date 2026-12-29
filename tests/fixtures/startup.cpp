@@ -47,11 +47,10 @@ int effect_screen_register() { calls += "effect-page "; return 1; }
 int effect_ready() { calls += "effect? "; return ready_state; }
 int player_screen_register() { calls += "player-page "; return 1; }
 u32 stock_gui_role() { calls += "role "; return gui; }
-u32 sdk_control_kept_write(void* file) { calls += "kept "; return file ? 2 : 0; }
+void sdk_control_kept_write(void* part, const char* path) { calls = calls + static_cast<const char*>(part) + path; }
 // A selection without the player_project service: startup calls its entry points in every
 // build, and the link resolves each to kit_absent, which answers 0 (tooling/native.py
 // PLAYER_PROJECT_FALLBACKS). Here each does what kit_absent does.
-u32 sdk_player_project_size() { return static_cast<u32>(kit_absent()); }
 void sdk_player_project_write(void*) { kit_absent(); }
 void sdk_player_project_begin() { kit_absent(); }
 void sdk_player_project_entry(u32) { kit_absent(); }
@@ -62,8 +61,6 @@ u32 sdk_player_project_end(u32) { return static_cast<u32>(kit_absent()); }
 void sdk_player_project_loaded(void*, u32) { kit_absent(); }
 void sdk_player_project_publish(u32) { kit_absent(); }
 void sdk_player_project_restore(u32, u32, void*) { kit_absent(); }
-u32 sdk_player_project_room(u32) { kit_absent(); return 0; }
-void sdk_player_project_part(u32) { kit_absent(); }
 void sdk_player_project_kept(u32, const char*, u32) { kit_absent(); }
 void sdk_player_project_words() { kit_absent(); }
 void sdk_player_project_install() { kit_absent(); }
@@ -74,21 +71,21 @@ const char effect_fx_id[1] = {};
 
 // The records each machine's objects define, and the selection's list of them by kind,
 // then ID (machine_records.o): first and second, drawn before sampled, the effect, the player.
-using opxy::platform::MachineRecord;
+using opxy::platform::NamedRecord;
 namespace kind = opxy::platform::machine_kind;
-static const MachineRecord first_record = {kind::kSynth, first_register, first_screen_register, first_ready,
-                                           first_name_matches, nullptr, first_engine_id, first_page_id};
-static const MachineRecord second_record = {kind::kSynth, second_register, second_screen_register, second_ready,
-                                            second_name_matches, nullptr, second_engine_id, second_page_id};
-static const MachineRecord drawn_record = {kind::kSample, drawn_register, drawn_screen_register, drawn_ready,
+static const NamedRecord first_record = {{kind::kSynth, first_register, first_screen_register, first_ready,
+                                           first_name_matches, nullptr, first_engine_id, first_page_id}, nullptr, nullptr};
+static const NamedRecord second_record = {{kind::kSynth, second_register, second_screen_register, second_ready,
+                                            second_name_matches, nullptr, second_engine_id, second_page_id}, nullptr, nullptr};
+static const NamedRecord drawn_record = {{kind::kSample, drawn_register, drawn_screen_register, drawn_ready,
                                            drawn_name_matches, drawn_screen_ready, drawn_engine_id, nullptr,
-                                           drawn_screen_page_id};
-static const MachineRecord sampled_record = {kind::kSample, sampled_register, nullptr, sampled_ready,
-                                             sampled_name_matches, nullptr, sampled_engine_id};
-static const MachineRecord effect_record = {kind::kEffect, effect_fx_register, effect_screen_register, effect_ready,
-                                            nullptr, nullptr, effect_fx_id, effect_fx_page_id};
-static const MachineRecord player_record = {kind::kPlayer, nullptr, player_screen_register};
-const MachineRecord* const sdk_machine_records[] = {&first_record, &second_record, &drawn_record, &sampled_record,
+                                           drawn_screen_page_id}, nullptr, nullptr};
+static const NamedRecord sampled_record = {{kind::kSample, sampled_register, nullptr, sampled_ready,
+                                             sampled_name_matches, nullptr, sampled_engine_id}, nullptr, nullptr};
+static const NamedRecord effect_record = {{kind::kEffect, effect_fx_register, effect_screen_register, effect_ready,
+                                            nullptr, nullptr, effect_fx_id, effect_fx_page_id}, nullptr, nullptr};
+static const NamedRecord player_record = {{kind::kPlayer, nullptr, player_screen_register}, nullptr, nullptr};
+const NamedRecord* const sdk_machine_records[] = {&first_record, &second_record, &drawn_record, &sampled_record,
                                                      &effect_record, &player_record};
 const u32 sdk_machine_record_count = 6;
 opxy::u8 sdk_machine_record_space[1];
@@ -140,15 +137,14 @@ int main() {
     require(catalog("stock", 33) == 0 && inserted == 0);
     require(catalog("first", 33) == 0 && inserted == 0);
     require(kit_absent() == 0);
-    // Without the player_project service the companion's players section is empty.
-    require(sdk_project_players_size() == 0);
-    // The companion writer reaches the control service's kept data.
+    // Without the player_project service nothing takes the players' part.
+    require(sdk_project_players_end(1) == 0);
+    // A save and a load reach the control service, which says whether it took what the project has.
     calls.clear();
-    require(sdk_project_kept(&calls) == 2 && calls == "kept ");
-    // A load gives it the project's section and path, and learns whether it took what is in it.
-    calls.clear();
-    char section[] = "section";
-    require(sdk_project_loaded(section, " song.openxy") == 3 && calls == "section song.openxy");
+    char part[] = "part ", section[] = "section";
+    sdk_project_kept(part, "to song.openxy ");
+    require(sdk_project_loaded(section, " of it") == 3 &&
+            calls == "part to song.openxy section of it");
 
     // Only a ready machine's own page is owned; readiness must be exactly 1.
     calls.clear();

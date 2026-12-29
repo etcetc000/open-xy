@@ -291,6 +291,9 @@ void sdkLoaderProject(void* project)
     for (u32& w : project_uses) {
         w = 0;
     }
+    for (u32 k = 0; k < slot_count; ++k) {
+        slots[k].ran = false;
+    }
     eachPattern(project, [&](u32 track, const u32* block) {
         eachNamed(track, block, [&](u32 k) {
             if (project_uses[k / 32] >> k % 32 & 1) {
@@ -312,6 +315,24 @@ void sdkLoaderProject(void* project)
         return false;
     });
 }
+
+// BEGIN mod name
+// An ID comes without the padding of a slot's.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+u32 sdkLoaderMod(const char* id, const char** name, const char** version)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        const bool runs = s.active && !s.away;
+        if ((runs || s.ran) && sameText(s.id, id)) {
+            *name = s.name;
+            *version = s.version[0] ? s.version : nullptr;
+            return runs ? 1 : 2;
+        }
+    }
+    return 0;
+}
+// END mod name
 
 // A chosen or auditioned preset, which stock's worker parses in a job of one of three types and
 // applies on another task once the job has run: until then the track plays its old sound (abi:

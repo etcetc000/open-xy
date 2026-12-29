@@ -1,14 +1,20 @@
-// Host boundary double for the real project companion writer: stock's newlib file
-// calls are host stdio, stock's save writes known bytes or fails, and a track
-// control machine keeps a few bytes.
+// What a save writes and a track control machine gets back: the real units, stock's project known bytes, and a
+// machine that keeps a few bytes.
+#define PROJECT_CONTROL
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include "project_units.hpp"
+#include "project_stock.hpp"
 #ifdef OPXY_MULTI_LFO
+#ifndef LFO_FROM_FILE  // off: no file has turned them on
 #define OPXY_MULTI_LFO_ROOM
+#endif
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
+#ifdef LFO_FROM_FILE
+void* opxy::platform::multi_lfo::keepBlock(opxy::u32 bytes) { return std::malloc(bytes); }
+void opxy::platform::multi_lfo::giveBlock(void* block) { std::free(block); }
+#endif
 void opxy::platform::multi_lfo::readAudioFront(opxy::u32, Settings& out) { out = {}; }
 // The copies' B3 transport: counted, not sent.
 namespace { opxy::u32 lfo_messages; }
@@ -20,74 +26,23 @@ void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) {}
 
 #include "player_machines.hpp"
 #include "project_master.hpp"
-#include "host_heap.hpp"
 #include <TrackControlProject.cpp>
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const opxy::platform::ControlMachine&) {}
 
-extern "C" opxy::u32 sdk_project_kept(void* file) {
-#ifdef OPXY_MULTI_LFO
-    if (std::getenv("LFO") && sdk_companion_reserved != 280) std::abort();
-#endif
-    return sdk_control_kept_write(file);
-}
+extern "C" void sdkProjectKept(void* part, const char* path) { sdk_control_kept_write(part, path); }
 extern "C" opxy::u32 sdkProjectLoaded(void* section, const char* path) { return sdk_control_kept_load(section, path); }
-// What startup.cpp gives a build without the step-lock handles.
-extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 room) {
-#ifdef OPXY_MULTI_LFO
-    if (std::getenv("LFO") && room + 280 + kPartsRoom != locks_budget()) std::abort();
-#else
-    (void)room;
-#endif
-    return 0;
-}
-extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdkProjectLocksBegin() {}
-extern "C" void sdkProjectLocksByte(opxy::u32) {}
-extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
-// What startup.cpp gives a build without players' project state.
-extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdkProjectPlayersBegin() {}
-extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
-extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersState() {}
-extern "C" void sdkProjectPlayersByte(opxy::u32) {}
-extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
-extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
-extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
-extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersWords() {}
 
 using opxy::platform::Address;
 
 namespace {
-const char* saving;
-unsigned save_result;
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
-opxy::u32 read_file(void* data, opxy::u32 size, opxy::u32 count, void* file) {
-    return static_cast<opxy::u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
+std::string project_bytes(void*) {
+    std::string bytes;
+    for (unsigned i = 0; i < 5000; ++i) bytes += static_cast<char>(i * 7 % 256);
+    return bytes;
 }
-opxy::u32 write_file(const void* data, opxy::u32 size, opxy::u32 count, void* file) {
-    // ROOM: bytes the card still takes, whatever is written; then it is full.
-    static long room = std::getenv("ROOM") ? std::atol(std::getenv("ROOM")) : 1L << 30;
-    if (static_cast<long>(size * count) > room) {
-        std::fwrite(data, 1, static_cast<std::size_t>(room), static_cast<std::FILE*>(file));
-        room = 0;
-        return 0;
-    }
-    room -= static_cast<long>(size * count);
-    return static_cast<opxy::u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
-}
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
-opxy::u32 stock_save(void*, const char* path) {
-    if (!save_result) return 0;
-    std::FILE* file = std::fopen(path, "wb");
-    for (unsigned i = 0; i < 5000; ++i) std::fputc(static_cast<int>(i * 7 % 256), file);
-    std::fclose(file);
-    return save_result;
-}
+bool opens;
+opxy::u32 read_project(void*, std::FILE*) { return opens; }
 const char* number(unsigned n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
 }
 
@@ -147,7 +102,16 @@ void aux_forget() { restored_count = 0; }
 }
 
 namespace {
-opxy::u32 stock_read(void*, const char*) { return save_result; }
+// Stock's copy, which says that it went well when the card was full.
+opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
+    void* const in = host_storage::open(from, "rb");
+    void* const out = in ? host_storage::open(to, "wb") : nullptr;
+    char bytes[64];
+    while (const opxy::u32 n = out ? host_storage::read(bytes, 1, sizeof bytes, in) : 0) host_storage::write(bytes, 1, n, out);
+    if (out) host_storage::close(out);
+    if (in) host_storage::close(in);
+    return out != nullptr;
+}
 // Stock's two project clears, and its loading flag, which makes them do nothing.
 opxy::u32 loading, clears;
 // Stock's project name: a 28-byte string on the device, its text inline up to 15 characters.
@@ -165,29 +129,6 @@ void stock_name(HostString* to) {
     for (opxy::u32 i = 0; i <= to->length; ++i) text[i] = project_name[i];
 }
 opxy::u32 stock_clear(opxy::u32, opxy::u32, opxy::u32) { if (!loading) ++clears; return 0; }
-// The open project's path, as stock's settings have it (OPEN; none without).
-void stock_path(HostString* to) {
-    const char* const open = std::getenv("OPEN");
-    project_name = open ? open : "";
-    stock_name(to);
-}
-__UINT64_TYPE__ stock_time(opxy::u32, opxy::u32) { return std::getenv("TIME") ? std::strtoul(std::getenv("TIME"), nullptr, 10) : 0; }
-// Stock's file copy and rename, and its save under a new name, which ends in the save hook.
-opxy::u32 stock_copy(const char* from, const char* to, opxy::u32) {
-    std::FILE* in = std::fopen(from, "rb");
-    std::FILE* out = in ? std::fopen(to, "wb") : nullptr;
-    for (int c; out && (c = std::fgetc(in)) != EOF;) std::fputc(c, out);
-    if (in) std::fclose(in);
-    if (out) std::fclose(out);
-    return out != nullptr;
-}
-opxy::u32 stock_rename(const char* from, const char* to) { std::remove(to); return std::rename(from, to) == 0; }
-opxy::i32 stock_unlink(const char* path) { return std::remove(path); }
-opxy::u32 stock_exists(const char* path) {
-    std::FILE* const file = std::fopen(path, "rb");
-    if (file) std::fclose(file);
-    return file != nullptr;
-}
 }
 
 static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
@@ -201,30 +142,39 @@ const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_m
 
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
-    case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
-    case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
-    case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
-    case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
-    case 0x8d599074: return reinterpret_cast<Address>(&stock_save);
-    case 0x8d599b10: return reinterpret_cast<Address>(&stock_read);
+    case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
     case 0x8d588114: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d588988: return reinterpret_cast<Address>(&stock_clear);
     case 0x8d4e19d8: return reinterpret_cast<Address>(&stock_name);
-    case 0x8d4e1980: return reinterpret_cast<Address>(&stock_path);
-    case 0x8d5be290: return reinterpret_cast<Address>(&stock_time);
-    case 0x8c040a6c: return reinterpret_cast<Address>(&stock_copy);
-    case 0x8c040c78: return reinterpret_cast<Address>(&stock_rename);
-    case 0x8c040c24: return reinterpret_cast<Address>(&stock_exists);
-    case 0x8c0bd666: return reinterpret_cast<Address>(&stock_unlink);
     case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
-    if (const Address at = host_heap::at(address)) return at;
+    if (const Address at = project_stock::at(address)) return at;
     std::abort();
 }
 
-// project_companion <path> <stock result> [read | clear | random | busy | again | next | name]: saves, or
-// loads the project, starts a new one (clear or random), or tries to while a project
+namespace {
+// Stock's project, with a pattern for each machine and player there is.
+opxy::u32* used() {
+    static opxy::u32 project[0x54076c / 4];
+    static const opxy::u32 kTrack = 0x53f44, kPattern = 0x53f4;
+    opxy::u32 engines = 0, effects = 0, players = 0, type = 0;
+    const auto word = [](opxy::u32 track, opxy::u32 pattern, opxy::u32 at) -> opxy::u32& {
+        return project[(0xd7c + track * kTrack + pattern * kPattern + at) / 4];
+    };
+    for (opxy::u32 track = 0; track < 16; ++track) word(track, 0, 0x53f40) = 16;
+    for (const auto* m = sdk_companion_machines; m->id; ++m) {
+        opxy::u32& n = m->effect ? effects : engines;
+        const opxy::u32 track = m->effect ? 14 : n < 128 ? n / 16 : 11;
+        word(track, n++ % 16, 0x18) = static_cast<opxy::u32>(reinterpret_cast<Address>(m->number));
+    }
+    while (sdkPlayerMachine(players, &type)) word(players / 16, players % 16, 0x34) = type, ++players;
+    return project;
+}
+}
+
+// project_companion <path> <whether stock can save and load> [read | clear | random | busy | again | next | name]:
+// saves, or loads the project, starts a new one (clear or random), or tries to while a project
 // is loading (busy), and prints what the keeping machine got back as hex, or "none".
 // name prints the open project's name (<path>) three times, with less room each.
 // again loads the project and saves it; next loads it, starts a new one and saves that there. FULL: no room to hold.
@@ -239,8 +189,10 @@ int main(int argc, char** argv) {
         opxy::platform::master_filter::test_parameter_count=5;
         for(unsigned i=1;i<5;++i)opxy::platform::master_filter::menu.values[i]=static_cast<int>(i*1234567);
     }
-    saving = argv[1];
-    save_result = static_cast<unsigned>(std::atoi(argv[2]));
+    const char* const song = argv[1];
+    opens = project_stock::writes = std::atoi(argv[2]) != 0;
+    project_stock::write = project_bytes;
+    project_stock::read = read_project;
     holding = std::getenv("HOLD") != nullptr;
     // The aux service, as its startup fills it in (unless NOAUX: a build without it).
     if (!std::getenv("NOAUX")) sdk_aux = opxy::platform::AuxService{nullptr, nullptr, aux_kept, aux_restore, aux_forget};
@@ -250,12 +202,12 @@ int main(int argc, char** argv) {
         if (!opxy::platform::multi_lfo::set(2, 1, copy) || !opxy::platform::multi_lfo::show(2, 1)) return 3;
     }
 #endif
-    if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;
+    if (argc == 3 || master) return project_stock::save_open(used(), song) == opens ? 0 : 1;
     const std::string mode = argv[3];
     loading = mode == "busy";
     if (mode == "name") {
         // The open project's name: inline, in a block of its own (given back), cut to the room, none while loading.
-        project_name = saving;
+        project_name = song;
         for (const unsigned room : {32u, 13u, 1u}) {
             char name[33];
             for (char& c : name) c = '#';
@@ -276,41 +228,40 @@ int main(int argc, char** argv) {
     }
     host_heap::full = std::getenv("FULL") != nullptr;
     if (mode == "again" || mode == "next") {
-        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
-        std::printf("held %d\n", host_heap::blocks);
+        sdkProjectLoad(used(), song);
+        std::printf("held %d%s\n", host_heap::blocks,
+                    opxy::platform::project_file::sections.leftOut ? " left-out" : "");
         if (mode == "next") sdk_project_clear(0, 0, 0);
-        const bool saved = sdk_project_save(nullptr, saving) == save_result;
+        const bool saved = project_stock::save_open(used(), song) == opens;
         forget_kept();
         return saved && !host_heap::blocks ? 0 : 1;
     }
-    if (mode == "copy" || mode == "rename" || mode == "as") {
-        // <path> to TO: stock's duplicate of a project that isn't open, its rename, its save as.
-        const char* const to = std::getenv("TO");
-        // CLEAR: a new project is made in between.
-        if (mode == "as") sdkProjectLoad(std::calloc(0x54076c, 1), saving);
-        if (std::getenv("CLEAR")) sdk_project_clear(0, 0, 0);
-        loaded = 99, copied = 0;
-        const opxy::u32 done = mode == "copy" ? sdk_project_copy(saving, to, 0)
-                               : mode == "rename" ? sdk_project_rename(saving, to) : sdk_project_save(nullptr, to);
-        std::printf("%d\n", loaded == 99 ? -1 : copied != 0);
-        if (const char* const text = opxy::platform::project_file::notice) std::printf("%s\n", text);
-        forget_kept();
-        return done ? 0 : 1;
+    if (mode == "copy") {  // the song isn't open. FAIL: the card's call that fails
+        const char* const fail = std::getenv("FAIL");
+        host_storage::fail_at = fail ? std::atoi(fail) : 0;
+        std::printf("%u\n", sdkProjectDuplicate(song, std::getenv("TO"), 0));
+        return host_storage::left_open;
     }
-    if (mode == "heard") {
-        // What the machine hears when the project is opened, with SAVE saving it there again afterwards; LATE turns
-        // the machine on after the load.
-        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
+    if (mode == "as" || mode == "heard") {
+        // What the machine hears when the song is opened (heard) or when it is saved to TO then (as), and how many bytes
+        // it has. OPEN: the open project, as op1.json names it, the song without it. CLEAR: a new project is made in
+        // between. LATE: the machine is turned on after the load. SAVE: the song is saved again afterwards.
+        const char* const open = std::getenv("OPEN");
+        project_stock::open_path = open ? open : song;
+        sdkProjectLoad(used(), song);
+        if (std::getenv("CLEAR")) sdk_project_clear(0, 0, 0);
         if (std::getenv("LATE")) give_held(sdk_control_machines[0]);
+        if (mode == "as") {
+            loaded = 99, copied = 0;
+            if (!project_stock::save_open(used(), std::getenv("TO"))) return 1;
+        }
         std::printf("%08x/%u\n", copied, loaded == 99 ? 0 : loaded);
-        const bool saved = !std::getenv("SAVE") || sdk_project_save(nullptr, saving);
+        const bool saved = !std::getenv("SAVE") || project_stock::save_open(used(), song);
         forget_kept();
         return saved && !host_heap::blocks && !sdk_control_project_copied() ? 0 : 1;
     }
     if (mode == "read") {
-        // The companion's load hook (project_load.cpp tests it) gives track control
-        // the path after a load that succeeds, and nothing after one that fails.
-        sdkProjectLoad(std::calloc(0x54076c, 1), saving);
+        sdkProjectLoad(used(), song);
     } else if (mode == "clear" || mode == "busy") {
         sdk_project_clear(0, 0, 0);
         if (clears != (loading ? 0u : 1u)) return 1;
@@ -335,7 +286,3 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
-
-// The machine tables are this fixture's own (above); startup would build them on the device.
-extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
-void sdk_machine_tables() {}

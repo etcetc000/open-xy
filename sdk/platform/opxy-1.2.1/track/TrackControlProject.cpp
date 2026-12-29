@@ -18,27 +18,24 @@
 // firmware) is held here, and every save of that project writes it.
 #include "../project/ProjectJson.hpp"
 #include "../project/ProjectMods.hpp"
+#include "../project/ProjectPart.hpp"
 #include "../project/ProjectPaths.hpp"
 #include "../project/StockString.hpp"
-#include "ProjectFiles.hpp"
-#include "ProjectCompanion.hpp"
 #include "TrackControl.hpp"
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
 #include "../runtime/CodeCache.hpp"
 
-/// @brief Write open-xy.control into the companion.
-/// @param file The open companion.
-/// @return How many entries it has.
-extern "C" opxy::u32 sdk_control_kept_write(void* file) __asm__("sdk_control_kept_write");
+/// @brief Write the members of open-xy.control.
+/// @param to The part being written (ProjectPart.hpp).
+/// @param path The path the project is saved to.
+extern "C" void sdk_control_kept_write(void* to, const char* path) __asm__("sdk_control_kept_write");
 /// @brief Give the machines what a loaded project holds for them.
 /// @param from The document at the section (ProjectJson.hpp), or null for none.
 /// @param path The project's path.
 /// @return Whether all of it was taken.
 extern "C" opxy::u32 sdk_control_kept_load(void* from, const char* path) __asm__("sdk_control_kept_load");
-/// The path of the project being saved (ProjectCompanion.cpp).
-extern "C" const char* sdk_project_saving;
 /// @brief Clear retained machine assignments before initializing a new project.
 /// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear");
@@ -55,7 +52,9 @@ using opxy::u32;
 using opxy::platform::stock;
 using opxy::platform::ControlMachine;
 using opxy::platform::StockString;
+using opxy::platform::project_file::PartWriter;
 using opxy::platform::project_file::Path;
+using opxy::platform::project_file::compare;
 using opxy::platform::project_file::same;
 namespace project_file = opxy::platform::project_file;
 using opxy::platform::project_json::Parser;
@@ -214,13 +213,6 @@ u32 index_of(const Text& key) {
     while (i < opxy::control::all_tracks && !key.is(kAuxKeys[i])) ++i;
     return i;
 }
-/// @brief Whether an ID sorts before another.
-/// @param a,b The IDs.
-/// @return True when a does.
-bool before(const char* a, const char* b) {
-    while (*a && *a == *b) ++a, ++b;
-    return static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
-}
 /// @brief Whether a machine is running and keeps bytes with a project.
 /// @param m The machine.
 /// @return True when it does.
@@ -312,18 +304,17 @@ bool read_machines(Parser& p, bool& whole) {
 bool read_hex(Parser& p, u32& value) {
     Text text = {};
     value = 0;
-    if (p.peek() != '"') return p.skip();
-    if (!p.string(text)) return false;
+    const bool read = p.text(text);
     for (u32 i = 0; i < text.length; ++i) {
         const char c = i < 8 ? text.bytes[i] : 0;
         const bool digit = opxy::platform::project_json::isDigit(c);
         if (!digit && (c < 'a' || c > 'f')) {
             value = 0;
-            return true;
+            return read;
         }
         value = value << 4 | static_cast<u32>(digit ? c - '0' : c - 'a' + 10);
     }
-    return true;
+    return read;
 }
 /// @brief Read which machines have yet to hear that the project is a copy. Before "machines", each gets an empty block,
 ///     which its bytes then replace.
@@ -402,7 +393,7 @@ bool give_all() {
         const ControlMachine& m = sdk_control_machines[i];
         if (!m.load || m.ready() != 1) continue;
         for (const Held* h = held_values; h; h = h->next)
-            if (!before(h->id, m.name) && !before(m.name, h->id) && h->count > m.saved_bytes) whole = false;
+            if (same(h->id, m.name) && h->count > m.saved_bytes) whole = false;
         give_held(m);
     }
     return whole;
@@ -462,181 +453,79 @@ bool keeps_any() {
 const Held* next_unheard(const Held* last) {
     const Held* next = nullptr;
     for (const Held* h = held_values; h; h = h->next)
-        if (h->copy && h->count && (!last || before(last->id, h->id)) && (!next || before(h->id, next->id))) next = h;
+        if (h->copy && h->count && (!last || compare(last->id, h->id) < 0) && (!next || compare(h->id, next->id) < 0)) next = h;
     return next;
 }
 
-/// What a companion takes at most, but for the LFOs' extra pattern rows.
-const u32 kWriteBytes = 64 * 1024;
-/// Encoding alphabet for companion payloads.
-const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-/// @brief One to three bytes as base64.
-/// @param data Storage valid for the current call.
-/// @param n Bytes left, at least one.
-/// @param to Its four characters; may start at data or before it.
-void encode(const unsigned char* data, u32 n, char* to) {
-    const u32 v = data[0] << 16 | (n > 1 ? data[1] << 8 : 0) | (n > 2 ? data[2] : 0);
-    to[0] = kBase64[v >> 18];
-    to[1] = kBase64[v >> 12 & 63];
-    to[2] = n > 1 ? kBase64[v >> 6 & 63] : '=';
-    to[3] = n > 2 ? kBase64[v & 63] : '=';
-}
-
-/// Writes through a small buffer straight to the open companion.
-class Stream {
-public:
-    /// @brief Bounded sequential access to a serialized section.
-    /// @param file Live file used by saved controller words in the companion.
-    explicit Stream(kept_files::File* file) : file(file) {}
-    /// @brief Release the scoped resources acquired on entry to saved controller words in the companion.
-    ~Stream() { flush(); }
-    /// @brief Put the current record for saved controller words in the companion.
-    /// @param s Character range supplied by the caller.
-    void put(const char* s) { while (*s) byte(*s++); }
-    /// @brief Handle byte during saved controller words in the companion.
-    /// @param c Character or code from the current record.
-    void byte(char c) {
-        if (count == sizeof buffer) flush();
-        buffer[count++] = c;
-        ++total;
-    }
-    /// @brief Amount emitted before the current operation.
-    /// @return Written in the representation used by saved controller words in the companion.
-    u32 written() const { return total; }
-    /// @brief Write a number as eight hexadecimal digits.
-    /// @param value The number.
-    void hex(u32 value) {
-        for (u32 shift = 32; shift; shift -= 4) byte("0123456789abcdef"[value >> (shift - 4) & 15]);
-    }
-    /// @brief Handle base64 during saved controller words in the companion.
-    /// @param data Storage valid for the current call.
-    /// @param bytes Extent in bytes.
-    void base64(const unsigned char* data, u32 bytes) {
-        for (u32 i = 0; i < bytes; i += 3) {
-            char four[4];
-            encode(data + i, bytes - i, four);
-            for (char c : four) byte(c);
-        }
-    }
-private:
-    /// @brief Flush the current record for saved controller words in the companion.
-    void flush() {
-        if (count) kept_files::file_write(buffer, count, 1, file);
-        count = 0;
-    }
-    /// Handle owned by this stream until close.
-    kept_files::File* file;
-    /// Borrowed storage bounded by the supplied length.
-    char buffer[256];
-    u32 count = 0, /**< Number of elements accounted for by this operation. */
-        total = 0; /**< Number of elements accounted for by this operation. */
-};
-
-// What this section may take, so the whole companion stays within what its readers
-// use (kWriteBytes): less its envelope and this section's end (kFixedBytes) and the
-// open-xy.machines section after it, at most kEntryBytes for each machine listed,
-// and the open-xy.locks section the companion writer has sized (sdk_companion_reserved).
-/// @brief Resolve section budget for saved controller words in the companion.
-/// @return Section budget in the representation used by saved controller words in the companion.
-u32 section_budget() {
-    const u32 kFixedBytes = 1024, kEntryBytes = 128;
-    u32 machines = 0;
-    for (const opxy::platform::CompanionMachine* m = sdk_companion_machines; m->id; ++m) ++machines;
-    // And what open-xy.locks, written after this section, takes (ProjectCompanion.cpp).
-    const u32 rest = kFixedBytes + kEntryBytes * machines + sdk_companion_reserved;
-    return rest < kWriteBytes ? kWriteBytes - rest : 0;
-}
-/// @brief Recover the length from the supplied record.
-/// @param s Character range supplied by the caller.
-/// @return Extent available to the caller for saved controller words in the companion.
-u32 length_of(const char* s) {
-    u32 n = 0;
-    while (s[n]) ++n;
-    return n;
-}
-
-}
-
-/// @brief Write which project this is, and the machines that have yet to hear that it is a copy.
-/// @param out The companion.
-static void write_home(Stream& out) {
-    u32 listed = 0;
-    for (const Held* h = nullptr; (h = next_unheard(h)) != nullptr;) {
-        out.put(listed++ ? ",\n        \"" : "      \"copies\": {\n        \"");
-        out.put(h->id);
-        out.put("\": \"");
-        out.hex(h->copy);
-        out.byte('"');
-    }
-    if (listed) out.put("\n      },\n");
-    if (!*home.text()) return;
-    out.put("      \"home\": \"");
-    out.base64(reinterpret_cast<const unsigned char*>(home.text()), length_of(home.text()));
-    out.put("\",\n      \"home-stamp\": \"");
-    out.hex(next_stamp());
-    out.put("\",\n");
-}
-u32 sdk_control_kept_write(void* file) {
-    Stream out(static_cast<kept_files::File*>(file));
-    find_home(sdk_project_saving);
-    u32 held = 0, listed = 0;
+/// @brief Write the controls kept aside for each pattern a machine holds.
+/// @param part The part being written.
+void write_aux(PartWriter& part) {
+    if (!sdk_aux.kept) return;
+    part.open("aux");
     for (u32 t : kKeyOrder) {
-        u32 patterns = 0;
+        part.open(kAuxKeys[t]);
         for (u32 p : kKeyOrder) {
-            const opxy::i32* controls = sdk_aux.kept ? sdk_aux.kept(t, p) : nullptr;
+            const opxy::i32* controls = sdk_aux.kept(t, p);
             if (!controls) continue;
-            if (!patterns++) {
-                out.put(held++ ? "\n        },\n        \"" : "    \"open-xy.control\": {\n      \"aux\": {\n        \"");
-                out.put(kAuxKeys[t]);
-                out.put("\": {\n          \"");
-            } else {
-                out.put(",\n          \"");
-            }
-            out.put(kAuxKeys[p]);
-            out.put("\": \"");
+            part.beginBytes(kAuxKeys[p]);
             for (u32 i = 0; i < kAuxControls; ++i)
-                for (u32 b = 0; b < 4; ++b)
-                    kept[4 * i + b] = static_cast<unsigned char>(static_cast<u32>(controls[i]) >> (8 * b));
-            out.base64(kept, kAuxControls * 4);
-            out.byte('"');
+                for (u32 b = 0; b < 4; ++b) part.byte(static_cast<unsigned char>(static_cast<u32>(controls[i]) >> (8 * b)));
+            part.endBytes();
         }
+        part.close();
     }
-    if (held) out.put("\n        }\n      },\n");
-    if (keeps_any()) {
-        if (!held) out.put("    \"open-xy.control\": {\n");
-        ++held;
-        write_home(out);
-    }
-    // Machines by ID, as the canonical form sorts keys: what each running one keeps, and what
-    // the project holds for the others.
+    part.close();
+}
+/// @brief Write a number as a string of eight hexadecimal digits.
+/// @param part The part being written.
+/// @param name Its key.
+/// @param value The number.
+void write_hex(PartWriter& part, const char* name, u32 value) {
+    char text[9] = {};
+    for (u32 i = 0; i < 8; ++i) text[i] = "0123456789abcdef"[value >> (28 - 4 * i) & 15];
+    part.text(name, text);
+}
+/// @brief Write which project this is, and the machines that have yet to hear that it is a copy.
+/// @param part The part being written.
+void write_home(PartWriter& part) {
+    part.open("copies");
+    for (const Held* h = nullptr; (h = next_unheard(h)) != nullptr;) write_hex(part, h->id, h->copy);
+    part.close();
+    if (!*home.text()) return;
+    part.bytes("home", reinterpret_cast<const unsigned char*>(home.text()), project_file::lengthOf(home.text()));
+    write_hex(part, "home-stamp", next_stamp());
+}
+/// @brief Write what each running machine keeps, and what the project holds for the others, by ID.
+/// @param part The part being written.
+void write_machines(PartWriter& part) {
+    part.open("machines");
     for (const char* last = nullptr;;) {
         const char* id = nullptr;
-        const opxy::platform::ControlMachine* m = nullptr;
+        const ControlMachine* m = nullptr;
         for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-            const opxy::platform::ControlMachine& c = sdk_control_machines[i];
-            if (keeps(c) && (!last || before(last, c.name)) && (!id || before(c.name, id))) m = &c, id = c.name;
+            const ControlMachine& c = sdk_control_machines[i];
+            if (keeps(c) && (!last || compare(last, c.name) < 0) && (!id || compare(c.name, id) < 0)) m = &c, id = c.name;
         }
         Held* h = nullptr;
         for (Held* c = held_values; c; c = c->next)
-            if ((!last || before(last, c->id)) && (!id || before(c->id, id))) h = c, id = c->id;
+            if ((!last || compare(last, c->id) < 0) && (!id || compare(c->id, id) < 0)) h = c, id = c->id;
         if (!id) break;
         last = id;
         const u32 count = h ? h->count : m->save(kept);
         if (!count || (!h && count > m->saved_bytes)) continue;
-        const u32 length = 4 * ((count + 2) / 3) + 2;
-        // One that would take the companion past what its readers take is not kept,
-        // so the rest of the companion still loads.
-        if (out.written() + length_of(id) + length + 62 > section_budget()) continue;
-        out.put(listed++ ? ",\n        \"" : "      \"machines\": {\n        \"");
-        out.put(id);
-        out.put("\": ");
-        out.byte('"');
-        out.base64(h ? h->bytes() : kept, count);
-        out.byte('"');
+        part.mod(id, !h);
+        part.bytes(id, h ? h->bytes() : kept, count);
     }
-    if (listed) out.put("\n      },\n");
-    if (held || listed) out.put("      \"version\": 1\n    },\n");
-    return held + listed;
+    part.close();
+}
+}
+
+void sdk_control_kept_write(void* to, const char* path) {
+    auto& part = *static_cast<PartWriter*>(to);
+    find_home(path);
+    write_aux(part);
+    if (keeps_any()) write_home(part);
+    write_machines(part);
 }
 
 u32 sdk_control_kept_load(void* from, const char* path) {

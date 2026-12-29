@@ -9,6 +9,7 @@ on which machines a build holds, so a machine's objects link unchanged beside an
 others: the browser builder writes the same object for its selection
 (builder/core.mjs recordsObject).
 """
+import json
 from pathlib import Path
 
 from . import audio_telemetry, benchmark, track_stage
@@ -104,6 +105,7 @@ def render(m, sweep=False):
             data.append('const opxy::i32 benchmark_defaults[8] = {' + ', '.join(map(str, defaults)) + '};')
         rows += ['benchmark_runs', str(len(run_rows)), 'benchmark_settings' if settings else 'nullptr', str(len(settings)),
                  'benchmark_defaults' if settings else 'nullptr']
+    text = lambda value: json.dumps(value) if value else 'nullptr'
     unique = []
     for d in declarations:
         if d not in unique:
@@ -113,11 +115,11 @@ def render(m, sweep=False):
               "// shared tables, which startup copies into them (MachineTables.cpp).\n" +
               ''.join(f'#include "{h}"\n' for h in ['MachineRecord.hpp', *dict.fromkeys(headers)]) +
               'extern "C" {\n' + ''.join(d + '\n' for d in unique) +
-              f'extern const opxy::platform::MachineRecord {symbol(m)} __asm__("{symbol(m)}");\n}}\n' +
+              f'extern const opxy::platform::NamedRecord {symbol(m)} __asm__("{symbol(m)}");\n}}\n' +
               ''.join(f'using {u};\n' for u in dict.fromkeys(usings)) + ''.join(d + '\n' for d in definitions) +
               'namespace {\n' + ''.join(d + '\n' for d in data) + '}\n' +
-              f'const opxy::platform::MachineRecord {symbol(m)} = {{\n    {kind}, ' + ', '.join(entries) + ',\n    ' +
-              ', '.join(rows) + '\n};\n')
+              f'const opxy::platform::NamedRecord {symbol(m)} = {{{{\n    {kind}, ' + ', '.join(entries) + ',\n    ' +
+              ', '.join(rows) + f'}},\n    {text(m.name)}, {text(m.version)}\n}};\n')
     return source
 
 

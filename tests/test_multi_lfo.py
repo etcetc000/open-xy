@@ -1,7 +1,6 @@
 """Four LFOs (multi_lfo) on stock’s instrument page: host doubles of both
 roles, the companion round trip, and the reviewed stock call sites."""
 import base64
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -135,14 +134,15 @@ class MultiLfo(unittest.TestCase):
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_swap.cpp', folder)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_copies_round_trip_through_the_project_companion(self):
+    def test_copies_round_trip_through_the_project_file(self):
         import os
+        from project_fixture import opened, stored
         from test_projects import host_writer
         with tempfile.TemporaryDirectory(prefix='lfo-companion-') as directory:
             folder = Path(directory)
-            flags = ("-DOPXY_MULTI_LFO",)
+            flags = ("-DOPXY_MULTI_LFO", '-DOPXY_MULTI_LFO_MOD="lfos", "Four LFOs", "1.0.0"')
             writer, reader = host_writer(folder, flags=flags), host_writer(folder, 'project_load.cpp', flags)
-            project = folder / 'song.xy'
+            project = folder / 'song.openxy'
             saved = subprocess.run([str(writer), str(project), '1'], capture_output=True, text=True, timeout=30,
                                    env=dict(os.environ, LFO='1'))
             self.assertEqual(saved.returncode, 0, saved.stderr)
@@ -150,9 +150,9 @@ class MultiLfo(unittest.TestCase):
                 reset = subprocess.run([str(writer), str(project), '1', mode], capture_output=True, text=True,
                                        timeout=30, env=dict(os.environ, LFO='1'))
                 self.assertEqual(reset.returncode, 0, reset.stderr)
-            companion = project.with_suffix('.oxy')
-            document = json.loads(companion.read_bytes())
-            section = document['sections']['open-xy.lfo-copies']
+            file = opened(project)
+            self.assertIn({'id': 'lfos', 'name': 'Four LFOs', 'version': '1.0.0'}, file.mods)
+            section = file.parts['open-xy.lfo-copies']
             self.assertEqual(section['version'], 4)
             data = base64.b64decode(section['copies'])
             self.assertEqual(len(data), 32 + 106)
@@ -168,40 +168,46 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(loaded.returncode, 0, loaded.stderr)
             self.assertEqual(loaded.stdout.split(), ['show:2,1', 'lfo:2,0,0,1,1,11,12,13,14,15,16,17,18',
                                                      'lfo:2,1,2,1,6,100,-200,300,0,5,6,7,-8'])
-            self.assertEqual(list(document['sections']), sorted(document['sections']))
-            # All 256 rows and 60 KiB of other sections fit together. This
-            # also checks the parser consumes inactive rows in track order.
-            dense = json.loads(companion.read_bytes())
+            # All 256 rows fit. This also checks the parser consumes inactive rows in track order.
+            dense = opened(project)
             rows = bytes([255] * 32) + data[32:] * 256
             # Maximal hidden-lock pool spread over all 256 patterns.
             fields = b''.join(((k // 3 << 5) | ((k % 3) << 3)).to_bytes(2, 'little') + b'\x01\x00'
                               for k in range(32))
             tail = b''.join(bytes((i, 32, 0)) + fields for i in range(256))
-            dense['sections']['open-xy.lfo-copies'] = dict(version=5, copies=base64.b64encode(rows + tail).decode())
-            dense['padding'] = 'x' * (60 * 1024)
-            companion.write_text(json.dumps(dense), encoding='utf-8')
-            self.assertGreater(companion.stat().st_size, 64 * 1024)
+            dense.parts['open-xy.lfo-copies'] = dict(version=5, copies=base64.b64encode(rows + tail).decode())
+            stored(project, dense)
             full = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
             self.assertEqual(full.returncode, 0, full.stderr)
             self.assertIn('show:15,1', full.stdout.split())
             self.assertEqual(full.stdout.count('show:'), 16)
+            # While they are off, a save keeps the part as it is, and says of the mod what the file said.
+            off = host_writer(folder, flags=('-DOPXY_MULTI_LFO', '-DLFO_FROM_FILE'))
+            mod = {'id': 'multi_lfo', 'name': 'Four LFOs', 'version': '0.9.0'}
+            dense.mods.append(mod)
+            stored(project, dense)
+            kept = subprocess.run([str(off), str(project), '1', 'again'], capture_output=True, text=True, timeout=30)
+            self.assertEqual(kept.returncode, 0, kept.stderr)
+            self.assertEqual(opened(project).parts['open-xy.lfo-copies'], dense.parts['open-xy.lfo-copies'])
+            self.assertIn(mod, opened(project).mods)
             # Version 1 (the first test build's): LFO 1 shown, slot c holding LFO c + 2.
             v1 = bytearray(8 * 3 * 34)
             v1[(2 * 3 + 1) * 34:(2 * 3 + 1) * 34 + 3] = bytes([1, 6, 9])
-            document['sections']['open-xy.lfo-copies'] = {'copies': base64.b64encode(bytes(v1)).decode(), 'version': 1}
-            companion.write_text(json.dumps(document, indent=2), encoding='utf-8')
+            file.parts['open-xy.lfo-copies'] = {'copies': base64.b64encode(bytes(v1)).decode(), 'version': 1}
+            stored(project, file)
             loaded = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
             self.assertEqual(loaded.returncode, 0, loaded.stderr)
             self.assertEqual(loaded.stdout.split(), ['lfo:2,1,2,1,6,9,0,0,0,0,0,0,0'])
             # A version-2 section of version 1's length is not whole: nothing loads.
-            document['sections']['open-xy.lfo-copies']['version'] = 2
-            companion.write_text(json.dumps(document, indent=2), encoding='utf-8')
+            file.parts['open-xy.lfo-copies']['version'] = 2
+            stored(project, file)
             loaded = subprocess.run([str(reader), str(project), '1', 'lfo'], capture_output=True, text=True, timeout=30)
-            self.assertEqual((loaded.returncode, loaded.stdout.strip()), (0, ''))
+            self.assertEqual((loaded.returncode, loaded.stdout.strip(), loaded.stderr.strip()), (0, '', 'companion=2 left-out'))
             # Without copies the section is left out, and a load clears what was set.
-            plain = folder / 'plain.xy'
+            plain = folder / 'plain.openxy'
             self.assertEqual(subprocess.run([str(writer), str(plain), '1'], timeout=30).returncode, 0)
-            self.assertNotIn('open-xy.lfo-copies', json.loads(plain.with_suffix('.oxy').read_bytes())['sections'])
+            self.assertNotIn('open-xy.lfo-copies', opened(plain).parts)
+            self.assertNotIn('lfos', [mod['id'] for mod in opened(plain).mods])
             loaded = subprocess.run([str(reader), str(plain), '1', 'lfo'], capture_output=True, text=True, timeout=30)
             self.assertEqual((loaded.returncode, loaded.stdout.strip()), (0, ''))
             # A failed load keeps the copies the GUI had.

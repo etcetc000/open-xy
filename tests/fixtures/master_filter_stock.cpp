@@ -254,6 +254,7 @@ const master_processor::Registration* sdkExtensionsMaster(u32 row){
     first.parameterCount=parameter_count;
     return row==2 && first_active ? &first : row==5 ? &second : nullptr;
 }
+const char* sdkExtensionsMasterMod(u32 row){return row==2 ? "mod.first" : "mod.second";}
 extern "C" void sdk_project_stock_new() {
 }
 #include "master_filter_stock_fixture.cpp"
@@ -476,11 +477,13 @@ int main() {
     // A processor whose file is not active, or not yet: the EQ plays, and the choice waits and is saved as it was.
     first_active=false;
     Saved saved;
+    bool plays=true;
     auto kept_is=[&](const char* owner,i32 value) {
-        return save_state(saved) && !std::strcmp(saved.owner,owner) && saved.count==2 &&
+        return save_state(saved,plays) && !plays && !std::strcmp(saved.owner,owner) && saved.count==2 &&
+               !std::strcmp(saved.mod,"its.mod") &&
                !std::strcmp(saved.values[0].id,"sweep") && saved.values[0].value==value && saved.values[1].value==7;
     };
-    loaded_state(567,{"probe",2,{{"sweep",1111},{"gain",7}}});sdk_master_project();
+    loaded_state(567,{"probe",2,{{"sweep",1111},{"gain",7}},"its.mod"});sdk_master_project();
     require(menu.type==0 && kept_is("probe",1111),"A project's absent processor is kept");
     sdk_master_loaded();
     require(menu.type==0 && kept_is("probe",1111),"Still absent after the loader's start");
@@ -488,17 +491,18 @@ int main() {
     require(menu.type==3 && menu.values[0]==1111 && menu.values[1]==7 && menu.values[2]==200,"Taken once it is active");
     blocks(40,0);require(audio_state.type==3 && prepared_values[0][0]==1111,"And published to the audio");
     menu.values[0]=2222;
-    require(save_state(saved) && !std::strcmp(saved.owner,"probe") && saved.count==5 && saved.values[0].value==2222,"What plays is saved after that");
+    require(save_state(saved,plays) && plays && !std::strcmp(saved.owner,"probe") && saved.count==5 && saved.values[0].value==2222 &&
+        !std::strcmp(saved.mod,"mod.first"),"What plays is saved after that");
     sdk_master_loaded();require(menu.type==3 && menu.values[0]==2222,"What plays stays when nothing waits");
     first_active=false;
-    loaded_state(567,{"eq",2,{{"sweep",3333},{"gain",7}}});sdk_master_project();
+    loaded_state(567,{"eq",2,{{"sweep",3333},{"gain",7}},"its.mod"});sdk_master_project();
     require(menu.type==0 && kept_is("eq",3333),"The EQ's kept values wait for their processor too");
     first_active=true;sdk_master_loaded();require(menu.type==0 && menu.values[0]==3333,"And are taken");
     first_active=false;
-    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}}});sdk_master_project();
-    first_active=true;choose(0);require(save_state(saved) && !std::strcmp(saved.owner,"eq"),"A choice made meanwhile replaces it");
-    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}}});sdk_master_project();
+    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}},"its.mod"});sdk_master_project();
+    first_active=true;choose(0);require(save_state(saved,plays) && plays && !std::strcmp(saved.owner,"eq") && !std::strcmp(saved.mod,"mod.first"),"A choice made meanwhile replaces it");
+    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}},"its.mod"});sdk_master_project();
     sdk_project_new();sdk_master_project();
-    require(save_state(saved) && !std::strcmp(saved.owner,"eq"),"A new project has none");
+    require(save_state(saved,plays) && plays && !std::strcmp(saved.owner,"eq"),"A new project has none");
 
 }

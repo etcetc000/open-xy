@@ -115,6 +115,20 @@ u32 ZipReader::read(void* to, u32 bytes)
     return bytes;
 }
 
+bool ZipReader::replace(u32 at, const void* data, u32 bytes)
+{
+    u32 start = 0;
+    u32 crc = 0;
+    unsigned char sum4[4];
+    if (!locate(found_, start) || !seekTo(file_, start + at) ||
+        writeTo(data, bytes, 1, file_) != 1 || !seekTo(file_, start) || !sum(found_.bytes, crc)) {
+        return false;
+    }
+    set32(sum4, crc);
+    return seekTo(file_, found_.at + kLocalSums) && writeTo(sum4, sizeof sum4, 1, file_) == 1 &&
+           seekTo(file_, found_.record + kEntrySums) && writeTo(sum4, sizeof sum4, 1, file_) == 1;
+}
+
 bool ZipReader::sum(u32 bytes, u32& crc)
 {
     crc = 0;

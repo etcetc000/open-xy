@@ -13,8 +13,8 @@ another layout, or another user's firmware, can open the project with the right
 machines and players. Sections let other firmware features keep their own data
 in the same file.
 
-Open-XY firmware writes a companion after every project save, listing its
-machines and what its [track control](machines/track-control.md#track-control) machines keep with
+Open-XY firmware writes a companion after every project save, listing the
+machines the project uses and what its [track control](machines/track-control.md#track-control) machines keep with
 the project, and reads it whenever it opens a project, the workspace at startup
 included ([firmware](abi-1.2.1.md#project-companions)).
 [`tooling/projects.py`](../tooling/projects.py) is the reference reader and
@@ -112,7 +112,8 @@ A writer replacing a project rewrites its own sections. It keeps other owners'
 sections unchanged while the previous companion still matched the project it
 replaces, and drops them otherwise. The firmware writes `open-xy.machines`;
 when a track control machine keeps anything, `open-xy.control`; and when a step
-holds SDK locks, `open-xy.locks`; in a build with players, `open-xy.player-types`;
+holds SDK locks, `open-xy.locks`; when a pattern has one of its players,
+`open-xy.player-types`;
 and when a track's note player keeps state with the project, `open-xy.players`.
 
 Four LFOs uses `open-xy.lfo-copies` version 4 without hidden locks and version 5
@@ -169,8 +170,10 @@ Version 1. `profile` is the firmware profile that saved the project, and
 `machines` its machines' numbers by ID, in the layout's form: an `engine` and
 `page`, or an `effect` and `page`, each an integer. A machine ID is a
 lowercase letter, then lowercase letters, digits or `_`, at most 15
-characters; a section with any other is invalid. The firmware lists every
-machine it holds, including ones the project does not use; the host writer
+characters; a section with any other is invalid. The firmware lists the
+machines the project uses, those a pattern below its track's count holds on an
+instrument track, the CV track or a send, so machines that are only installed
+take no room. Firmware up to 0.9.3 listed every machine it held; the host writer
 lists its whole layout.
 
 A reader with the same profile maps each listed engine number (0 to 255) or
@@ -185,9 +188,10 @@ read as saved. A section for another profile is ignored.
 ## `open-xy.player-types`
 
 Version 1. `profile` is the firmware profile that saved the project, and
-`players` each player type number of that firmware by machine ID: every player
-it holds, a loaded player whose file is off, refused or missing included,
-whether or not the project uses it. A build without players writes no section.
+`players` each player type number of that firmware that a pattern has, on any
+track, by machine ID, a loaded player whose file is off, refused or missing
+included. Firmware up to 0.9.3 listed every player it held. A project with none
+of them gets no section.
 A player row in `open-xy.machines` would make a reader before this section drop
 the whole companion, so the types have a section of their own, which such a
 reader skips as another owner's.

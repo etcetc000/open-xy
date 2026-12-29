@@ -1,5 +1,4 @@
-// Host boundary double for the real project companion reader: stock's newlib file
-// calls are host stdio, and stock's deserialize fills a project buffer of stock's
+// What a load makes of a project: the real units, and a stock reader that fills a project buffer of stock's
 // layout with the patterns the command line gives, or fails.
 // project_load <path> <deserialize result> [<track>:<number>,<number>...]...
 // prints each given track's pattern numbers after the load, as signed integers.
@@ -10,7 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "project_units.hpp"
+#include "project_stock.hpp"
 #ifdef OPXY_MULTI_LFO
 #define OPXY_MULTI_LFO_ROOM
 #include <MultiLfoState.cpp>
@@ -27,30 +26,6 @@ void opxy::platform::multi_lfo::loadStock(opxy::u32, const Settings&) { __builti
 #include "player_machines.hpp"
 #include "project_master.hpp"
 
-// What startup.cpp gives a build without the control service.
-extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
-// What startup.cpp gives a build without the step-lock handles.
-extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
-extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdkProjectLocksBegin() {}
-extern "C" void sdkProjectLocksByte(opxy::u32) {}
-extern "C" opxy::u32 sdkProjectLocksLoaded(void*, opxy::u32) { return 0; }
-// What startup.cpp gives a build without players' project state.
-extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdkProjectPlayersBegin() {}
-extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
-extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersState() {}
-extern "C" void sdkProjectPlayersByte(opxy::u32) {}
-extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
-extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
-extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
-extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersWords() {}
-
 using opxy::platform::Address;
 
 namespace {
@@ -61,17 +36,6 @@ int tracks;
 char** specs;
 unsigned deserialize_result;
 
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
-opxy::u32 read_file(void* data, opxy::u32 size, opxy::u32 count, void* file) {
-    return static_cast<opxy::u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
-}
-opxy::u32 write_file(const void* data, opxy::u32 size, opxy::u32 count, void* file) {
-    return static_cast<opxy::u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
-}
-int seek_file(void* file, opxy::i32 offset, opxy::u32 from) {
-    return std::fseek(static_cast<std::FILE*>(file), offset, static_cast<int>(from));
-}
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
 opxy::u32* field(unsigned track, unsigned pattern) {
     return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x18);
 }
@@ -80,7 +44,7 @@ opxy::u32* player_type(unsigned track, unsigned pattern) {
     return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x34);
 }
 const unsigned kScene = 3;
-opxy::u32 stock_deserialize(void*, const char*) {
+opxy::u32 read_project(void*, std::FILE*) {
     project[6] = kScene;
     for (int i = 0; i < tracks; ++i) {
         char* spec = specs[i];
@@ -125,20 +89,13 @@ static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
 const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_machines_rows;
 
 Address opxy::platform::host_stock_address(Address address) {
-    if (const Address at = host_heap::at(address)) return at;
-    switch (address) {
-    case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
-    case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
-    case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
-    case 0x8fed06cc: return reinterpret_cast<Address>(&seek_file);
-    case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
-    case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
-    }
+    if (const Address at = project_stock::at(address)) return at;
     std::abort();
 }
 
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
+    project_stock::read = read_project;
     deserialize_result = static_cast<unsigned>(std::atoi(argv[2]));
     const bool master=argc>3 && (std::strcmp(argv[3],"master")==0 || std::strcmp(argv[3],"master-multi")==0 || std::strncmp(argv[3],"master-two",10)==0);
     if(master)opxy::platform::master_filter::test_enable(512);
@@ -208,7 +165,3 @@ int main(int argc, char** argv) {
     std::free(allocation);
     return 0;
 }
-
-// The machine tables are this fixture's own (above); startup would build them on the device.
-extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
-void sdk_machine_tables() {}

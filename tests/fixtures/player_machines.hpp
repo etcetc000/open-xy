@@ -4,10 +4,11 @@
 #pragma once
 #include <cstdlib>
 #include <cstring>
+#include <opxy/types.hpp>
 
 extern "C" const char* sdk_player_machine(opxy::u32 index, opxy::u32* type) __asm__("sdk_player_machine");
 const char* sdk_player_machine(opxy::u32 index, opxy::u32* type) {
-    static char ids[32][16];
+    static char ids[32][64];
     static opxy::u32 types[32];
     static int count = -1;
     if (count < 0) {
@@ -15,7 +16,7 @@ const char* sdk_player_machine(opxy::u32 index, opxy::u32* type) {
         const char* at = std::getenv("PLAYERS");
         while (at && *at && count < 32) {
             const char* colon = std::strchr(at, ':');
-            if (!colon || colon - at > 15) std::abort();
+            if (!colon || colon - at > 63) std::abort();
             std::memcpy(ids[count], at, static_cast<std::size_t>(colon - at));
             ids[count][colon - at] = 0;
             char* end = nullptr;

@@ -2,26 +2,23 @@
 
 // Players' project state (SDK 1.41, docs/machines/player.md#a-players-project-state): the
 // player_project service, linked only in a loader base or with a player declaring resources.projectState
-// (which needs lifecycle). The project companion (ProjectCompanion.cpp) and the
+// (which needs lifecycle). What saves and loads projects (project/) and the
 // player_lifecycle service reach it through startup.cpp's sdk_project_players_* calls,
 // which call these entry points in every build; a build without the service resolves
 // them to kit_absent (tooling/native.py service_fallbacks), which answers 0.
 //
-// Save (the companion writer, where stock saves): for each instrument track whose player
+// Save (ProjectSave.cpp, where stock saves): for each instrument track whose player
 // declares projectState, the player's save runs on a copy of its State that no change
 // overlapped (copy_state), into a buffer of opxy::player::project_state_bytes. An answer of
 // 0 saves nothing for the track; one larger than the buffer says the state does not fit,
 // and the track is saved without it, never cut short. When no whole copy can be had, the
-// track keeps the bytes last saved or loaded for that player there, if any. The section
-// open-xy.players (docs/projects.md) lists each saved track's player ID and bytes, base64.
-// size() runs the saves and answers what the section takes with their bytes; the next write()
-// writes those bytes, so the section is exactly what the writer reserved for it, whatever a
-// player answers in between. (A track whose entry is being read saves as the section is
-// written, reserved at its full room. A track whose entry the open project gave it waits for its
-// player's next build: until then a save writes that entry as it came.)
+// track keeps the bytes last saved or loaded for that player there, if any. A track whose
+// entry the open project gave it waits for its player's next build: until then a save writes
+// that entry as it came. open-xy.players (docs/projects.md) lists each saved track's player
+// ID and bytes, base64.
 //
-// Load (inside stock's deserialize, the companion reader): each listed track's ID and bytes
-// are staged, kept only when the companion matches the project (loaded()). Publication of
+// Load (inside stock's deserialize, ProjectSections.hpp): each listed track's ID and bytes
+// are staged, kept only when they belong to the project (loaded()). Publication of
 // the newly active project (PlayerLifecycle.cpp sdk_life_project, before it removes every
 // SDK player) makes the staged entries pending when they were loaded for that project (the
 // same buffer, its instrument tracks' patterns and machine numbers as loaded), and drops
@@ -34,9 +31,7 @@
 // from this project (PlayerLifecycle.cpp), its State and its eight parameter words. The
 // section's `kept` object holds them by track and machine ID, for every player declaring
 // projectState that is not the track's own: its save's bytes of the copy's State and the
-// words, base64. They take only the room the companion has left once the tracks' entries
-// and open-xy.locks have theirs (room()), so they never cost those anything; one that does
-// not fit is left out whole. A load stages them in each track's slot past its kept copies
+// words, base64. A load stages them in each track's slot past its kept copies
 // (player_kept_pool), and the publication of the project they were loaded for installs them
 // as that project's kept copies (install()), after every old copy is forgotten.
 //
@@ -64,15 +59,14 @@
 // as it came while the copy is kept, and given back at a project change or once the player has its room.
 #include "Players.hpp"
 #include "ProjectMods.hpp"
+#include "ProjectPart.hpp"
+#include "ProjectPaths.hpp"
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
 #include "CodeCache.hpp"
 
 extern "C" {
-opxy::u32 sdk_player_project_size() __asm__("sdk_player_project_size");
-opxy::u32 sdk_player_project_write(void* file) __asm__("sdk_player_project_write");
-/// Sdk_player_project_write's answer when a kept copy no longer fit (ProjectCompanion.cpp).
-const opxy::u32 kWriteDropped = 0xffffffffu;
+void sdk_player_project_write(void* part) __asm__("sdk_player_project_write");
 void sdk_player_project_begin() __asm__("sdk_player_project_begin");
 void sdk_player_project_entry(opxy::u32 track) __asm__("sdk_player_project_entry");
 void sdk_player_project_id(const char* id, opxy::u32 length) __asm__("sdk_player_project_id");
@@ -82,8 +76,6 @@ opxy::u32 sdk_player_project_end(opxy::u32 ok) __asm__("sdk_player_project_end")
 void sdk_player_project_loaded(void* project, opxy::u32 valid) __asm__("sdk_player_project_loaded");
 void sdk_player_project_publish(opxy::u32 project) __asm__("sdk_player_project_publish");
 void sdk_player_project_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_player_project_restore");
-opxy::u32 sdk_player_project_room(opxy::u32 room) __asm__("sdk_player_project_room");
-void sdk_player_project_part(opxy::u32 part) __asm__("sdk_player_project_part");
 void sdk_player_project_kept(opxy::u32 track, const char* id, opxy::u32 length) __asm__("sdk_player_project_kept");
 void sdk_player_project_words() __asm__("sdk_player_project_words");
 void sdk_player_project_install() __asm__("sdk_player_project_install");
@@ -100,10 +92,6 @@ namespace opxy { namespace platform { namespace player_project {
 // as that machine's: each track's entry, its save's output, the kept copy being read and each
 // track's staged kept copy (a KeptRecord and the bytes), at its room (room_layout).
 const u32 kBytes = opxy::player::project_state_bytes;
-bool same_text(const char* a, const char* b) {
-    while (*a && *a == *b) ++a, ++b;
-    return !*a && !*b;
-}
 // Each player declaring a room other than the default: its machine ID and room, and for a big room
 // its buffers, which its Player's PlayerSavedMore gives (Players.hpp) when it is in the build (then
 // an end); bind_rooms sets the buffers, null while its player is not in the build. The service names no
@@ -119,7 +107,7 @@ const PlayerSavedMore* more_of(const char* id) {
     sdk_machine_tables();
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
-        if (p && p->saved && same_text(p->saved->id, id)) return reinterpret_cast<const PlayerSavedMore*>(p->saved);
+        if (p && p->saved && project_file::same(p->saved->id, id)) return reinterpret_cast<const PlayerSavedMore*>(p->saved);
     }
     return nullptr;
 }
@@ -131,17 +119,12 @@ void bind_rooms() {
 }
 const Sized* sized_of(const char* id) {
     for (const Sized* sized = kSized; sized->id; ++sized)
-        if (same_text(sized->id, id)) return sized;
+        if (project_file::same(sized->id, id)) return sized;
     return nullptr;
 }
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-u32 id_length(const char* id) {
-    u32 n = 0;
-    while (id[n]) ++n;
-    return n;
-}
 // A loaded player's room (the loader's), or null for one with the default room or no loaded player.
-const Sized* loaded_of(const char* id) { return sdk_loader_player_room(id, id_length(id), 0); }
+const Sized* loaded_of(const char* id) { return sdk_loader_player_room(id, project_file::lengthOf(id), 0); }
 // The same with a big room's buffers, taken now if it has none: bytes read for it outgrew the service's
 // own (the companion's reader, on the loader's worker). Null without them.
 const Sized* grown(const char* id, u32 length) {
@@ -197,7 +180,7 @@ u32 extra_bytes;
 void extra_prepare(const Player* p, u32 track) {
     extra_bytes = 0;
     for (const Extra* x = kExtras; x->id; ++x)
-        if (same_text(x->id, p->saved->id)) {
+        if (project_file::same(x->id, p->saved->id)) {
             const PlayerSavedMore* more = reinterpret_cast<const PlayerSavedMore*>(p->saved);
             extra_from = more->extra_bank(track);
             extra_to = more->extra_bank(kTracks);
@@ -222,32 +205,7 @@ const u32 kBytes = opxy::player::project_state_bytes;
 #endif
 /// A player's ID, as a project file may give it.
 const u32 kIdBytes = opxy::platform::project_file::kModIdBytes;
-/// The section as the writer puts it: the opening (with the first entry's key quote), each further entry's
-///     separator, each entry around its key digit, ID and base64, the close.
-const char kOpen[] = ",\n    \"open-xy.players\": {\n      \"tracks\": {\n        \"";
-/// Profile constant for next in project-scoped player storage.
-const char kNext[] = ",\n        \"";
-/// Profile constant for key in project-scoped player storage.
-const char kKey[] = "\": {\n          \"player\": \"";
-/// Profile constant for state key in project-scoped player storage.
-const char kStateKey[] = "\",\n          \"state\": \"";
-/// Profile constant for end entry in project-scoped player storage.
-const char kEndEntry[] = "\"\n        }";
-/// Profile constant for close in project-scoped player storage.
-const char kClose[] = "\n      },\n      \"version\": 1\n    }";
-/// What one saved track's entry takes at most (its separator, the longest ID, base64 at full size), and the
-///     rest of the section: exact, so size() is what the longest section writes.
-const u32 kSectionBytes = (sizeof kOpen - 1) - (sizeof kNext - 1) + (sizeof kClose - 1);
-/// @brief One saved track's entry: an ID of id characters and bytes bytes.
-/// @param id Identifier used to resolve the registered entry.
-/// @param bytes Extent in bytes.
-/// @return Byte count for the selected storage layout.
-u32 entry_bytes(u32 id, u32 bytes) {
-    return (sizeof kNext - 1) + 1 + (sizeof kKey - 1) + id + (sizeof kStateKey - 1) + (bytes + 2) / 3 * 4 +
-           (sizeof kEndEntry - 1);
-}
-/// Encoding alphabet for companion payloads.
-const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+using opxy::platform::project_file::PartWriter;
 
 /// A track's entry: staged while a companion is read, then pending for the published project; or, kSaved,
 ///     the bytes last saved or loaded for the player of type on the track, which a save keeps when it cannot
@@ -285,28 +243,6 @@ struct Entry {
 };
 /// Contiguous items in registration order.
 Entry entries[kTracks];
-/// What size() found for each track, which the next write() writes: nothing; the entry's bytes (just saved,
-///     or last saved or loaded for the player); or, for an entry being loaded, a save then.
-enum How : u8 {
-    kSkip, /**< Select skip for project-scoped player storage. */
-        kKept, /**< Select kept for project-scoped player storage. */
-        kFresh, /**< Select fresh for project-scoped player storage. */
-        kHeld /**< The entry the open project gave the track, its player not built since: as it came, under its ID. */
-};
-/// Scheduled tone state waiting for playback.
-struct Planned {
-    /// Retained how for project-scoped player storage.
-    How how;
-    /// Reference to player used by project-scoped player storage.
-    const Player* player;
-    /// For kKept and kHeld: the bytes size() measured and their count, which write() writes whatever a build does to
-    ///     the entry meanwhile (a build gives no block back: give_retired, on the next size()).
-    const u8* bytes;
-    /// Their count.
-    u32 count;
-};
-/// Fixed storage for planned in project-scoped player storage.
-Planned planned[kTracks];
 /// The entry a companion is filling, or kTracks.
 u32 reading = kTracks;
 /// The project the staged entries were loaded for, or 0.
@@ -480,64 +416,8 @@ const Player* saved_player(u32 track, void** object) {
     return nullptr;
 }
 
-/// @brief Write a bounded range and propagate a short transfer.
-/// @param data Storage valid for the current call.
-/// @param size Extent of the supplied storage.
-/// @param file Open stream owned by the caller.
-void file_write(const void* data, u32 size, void* file) {
-    stock<u32(const void*, u32, u32, void*)>(OPXY_STOCK(8fed0780))(data, size, 1, file);
-}
-
-/// Streams the section through a small buffer.
-class Writer {
-public:
-    /// @brief Bounded serializer that tracks the complete length as it emits data.
-    /// @param file Open stream owned by the caller.
-    explicit Writer(void* file) : file_(file) {}
-    /// @brief Put the current record for project-scoped player storage.
-    /// @param s Character range supplied by the caller.
-    void put(const char* s) { while (*s) byte(*s++); }
-    /// @brief Handle byte during project-scoped player storage.
-    /// @param c Character or code from the current record.
-    void byte(char c) {
-        if (length_ == sizeof text_) flush();
-        text_[length_++] = c;
-        ++total_;
-    }
-    /// @brief Number of elements accounted for by this operation.
-    /// @return Bytes emitted so far, including buffered output.
-    u32 total() const { return total_; }
-    /// @brief Handle base64 during project-scoped player storage.
-    /// @param data Storage valid for the current call.
-    /// @param count Number of valid elements.
-    void base64(const u8* data, u32 count) {
-        for (u32 i = 0; i < count; i += 3) {
-            const u32 n = count - i < 3 ? count - i : 3;
-            const u32 v = static_cast<u32>(data[i]) << 16 | (n > 1 ? static_cast<u32>(data[i + 1]) << 8 : 0) |
-                          (n > 2 ? data[i + 2] : 0);
-            byte(kBase64[v >> 18]);
-            byte(kBase64[v >> 12 & 63]);
-            byte(n > 1 ? kBase64[v >> 6 & 63] : '=');
-            byte(n > 2 ? kBase64[v & 63] : '=');
-        }
-    }
-    /// @brief Flush the current record for project-scoped player storage.
-    void flush() {
-        if (length_) file_write(text_, length_, file_);
-        length_ = 0;
-    }
-
-private:
-    /// Handle owned by this stream until close.
-    void* file_;
-    /// Displayed character storage.
-    char text_[256];
-    /// Extent of the active range.
-    u32 length_ = 0;
-    /// Number of elements accounted for by this operation.
-    u32 total_ = 0;
-};
-
+/// The keys of the instrument tracks.
+const char* const kTrackKeys[kTracks] = {"0", "1", "2", "3", "4", "5", "6", "7"};
 /// @brief Check the same ID condition for project-scoped player storage.
 /// @param e Read-only entry borrowed for this call.
 /// @param id Identifier used to resolve the registered entry.
@@ -548,51 +428,6 @@ bool same_id(const Entry& e, const char* id) {
     return !id[e.id_length];
 }
 
-// The section as the writer puts it with kept copies: the opening, then the kept object
-// before "tracks" (canonical form sorts keys): its opening with the first track's key quote,
-// or the next track's; each track's key end; each further player's separator; each player's
-// ID end, state, words and end; its close. Without a track entry, tracks are kNoTracks.
-/// Profile constant for section in project-scoped player storage.
-const char kSection[] = ",\n    \"open-xy.players\": {\n      ";
-/// Profile constant for tracks open in project-scoped player storage.
-const char kTracksOpen[] = "\"tracks\": {\n        \"";
-/// Sentinel for an unavailable tracks.
-const char kNoTracks[] = "\"tracks\": {},\n      \"version\": 1\n    }";
-/// Profile constant for kept open in project-scoped player storage.
-const char kKeptOpen[] = "\"kept\": {\n        \"";
-/// Profile constant for kept next track in project-scoped player storage.
-const char kKeptNextTrack[] = "\n        },\n        \"";
-/// Profile constant for kept track in project-scoped player storage.
-const char kKeptTrack[] = "\": {\n          \"";
-/// Profile constant for kept next in project-scoped player storage.
-const char kKeptNext[] = ",\n          \"";
-/// Profile constant for kept ID in project-scoped player storage.
-const char kKeptId[] = "\": {\n            ";
-/// Profile constant for kept state in project-scoped player storage.
-const char kKeptState[] = "\"state\": \"";
-/// Profile constant for kept between in project-scoped player storage.
-const char kKeptBetween[] = ",\n            ";
-/// Kept words reserved for project-scoped player storage.
-const char kKeptWords[] = "\"words\": \"";
-/// Profile constant for kept end in project-scoped player storage.
-const char kKeptEnd[] = "\n          }";
-/// Profile constant for kept close in project-scoped player storage.
-const char kKeptClose[] = "\n        }\n      },\n      ";
-/// @brief Displayed character storage.
-/// @param s Character range supplied by the caller.
-/// @return Text in the representation used by project-scoped player storage.
-u32 text(const char* s) {
-    u32 n = 0;
-    while (s[n]) ++n;
-    return n;
-}
-/// @brief Resolve encoded for project-scoped player storage.
-/// @param count Number of valid elements.
-/// @return The encoded result `(count + 2) / 3 * 4`.
-constexpr u32 encoded(u32 count) { return (count + 2) / 3 * 4; }
-static_assert((sizeof kOpen - 1) == (sizeof kSection - 1) + (sizeof kTracksOpen - 1), "The section's opening");
-/// The most the section takes around the kept object with no track entry.
-const u32 kEmptySectionBytes = (sizeof kSection - 1) + (sizeof kNoTracks - 1);
 /// Number of bytes in a transport word.
 const u32 kWordBytes = 32;
 
@@ -676,8 +511,6 @@ KeptSpill* live_spill(u32 track, u32 type) {
         if (s.stage == kSpillLive && s.track == track && s.type == type) return &s;
     return nullptr;
 }
-// The kept copy's bytes a save writes (kept_copy): its output, or a spilled copy's block.
-const u8* kept_out;
 // Each loaded player's big room with its buffers (a slot's one row gives its waiting player or the player).
 template<class F> void each_loaded(F f) {
     for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -699,16 +532,6 @@ void big_unstage() {
 #endif
 }
 #endif
-// What room() measured for the kept object, which write() never exceeds, and whether size()
-// reserved the section around it.
-/// The kept object's bytes as room() measured them.
-u32 kept_room;
-/// And the room it was given, which write() keeps within.
-u32 kept_limit;
-/// A copy write() left out whole: it did not fit kept_limit.
-bool kept_dropped;
-/// Tracks whether framed applies during project-scoped player storage.
-bool framed;
 /// Tracks whether kept reading applies during project-scoped player storage.
 bool kept_reading;
 
@@ -743,7 +566,9 @@ u32 sorted_players(u32* order) {
 // A copy the track keeps of a player that is not its own: its save's bytes (into out, count
 // 0 for none) and its words. False when there is no such copy, or no whole one could be had
 // (a menu build changing the slot throughout).
-/// @brief A copy the track keeps of a player that is not its own: its save's bytes (into out, count 0 for
+/// The bytes of a kept copy a save writes (kept_copy): the player's output, or a spilled copy's block.
+const u8* kept_out;
+/// @brief A copy the track keeps of a player that is not its own: its save's bytes (kept_out, count 0 for
 ///     none) and its words.
 /// @param track Zero-based stock track index.
 /// @param p Read-only player borrowed for this call.
@@ -767,8 +592,8 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
         if (kept) __builtin_memcpy(words, kept, kWordBytes);
         __asm__ volatile("" ::: "memory");
         if (*writing != before) continue;
-#ifdef OPXY_PLAYER_PROJECT_LOADED
         kept_out = OPXY_OUT(p);
+#ifdef OPXY_PLAYER_PROJECT_LOADED
         if (KeptSpill* s = live_spill(track, p->type())) {
             if (!big_of(p)) {  // as it came, the words as they are kept now
                 count = s->count;
@@ -788,90 +613,98 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
     return false;
 }
 
-// The kept object, measured (file null) or written within `room`: its bytes (written, the
-// section's opening too). Writing opens the section first when it writes anything (`opened`).
-/// @brief The kept object, measured (file null) or written within room: its bytes (written, the section's
-///     opening too).
-/// @param file Open stream owned by the caller.
-/// @param room Maximum writable extent remaining.
-/// @param opened Borrowed opened for this call.
-/// @return Number of serialized bytes, including in sizing mode.
-u32 kept_object(void* file, u32 room, bool& opened) {
+/// @brief Write the copies the tracks keep of players that are not their own.
+/// @param part The part being written.
+void write_kept(PartWriter& part) {
     u32 order[kMostPlayers];
     const u32 players = sorted_players(order);
-    Writer w(file);
-    u32 total = 0;
-    bool any = false;
-    i32 words[8];
+    part.open("kept");
     for (u32 track = 0; track < kTracks; ++track) {
-        bool track_open = false;
+        part.open(kTrackKeys[track]);
         for (u32 n = 0; n < players; ++n) {
             const Player* p = sdk_players[order[n]].player();
             u32 count;
             bool has_words;
+            i32 words[8];
             if (!kept_copy(track, p, count, has_words, words)) continue;
-            const char* id = p->saved->id;
-            const u32 bytes = (track_open ? (sizeof kKeptNext - 1) : (any ? (sizeof kKeptNextTrack - 1) : (sizeof kKeptOpen - 1)) + 1 + (sizeof kKeptTrack - 1)) +
-                              text(id) + (sizeof kKeptId - 1) + (count ? (sizeof kKeptState - 1) + encoded(count) + 1 : 0) +
-                              (count && has_words ? (sizeof kKeptBetween - 1) : 0) +
-                              (has_words ? (sizeof kKeptWords - 1) + encoded(kWordBytes) + 1 : 0) + (sizeof kKeptEnd - 1);
-            if (total + bytes + (sizeof kKeptClose - 1) > room) {  // left out whole
-                if (file) kept_dropped = true;
-                continue;
-            }
-            if (file) {
-                if (!opened) w.put(kSection);
-                opened = true;
-                if (track_open) {
-                    w.put(kKeptNext);
-                } else {
-                    w.put(any ? kKeptNextTrack : kKeptOpen);
-                    w.byte(static_cast<char>('0' + track));
-                    w.put(kKeptTrack);
-                }
-                w.put(id);
-                w.put(kKeptId);
-                if (count) {
-                    w.put(kKeptState);
-#ifdef OPXY_PLAYER_PROJECT_LOADED
-                    w.base64(kept_out, count);
-#else
-                    w.base64(OPXY_OUT(p), count);
-#endif
-                    w.byte('"');
-                }
-                if (count && has_words) w.put(kKeptBetween);
-                if (has_words) {
-                    w.put(kKeptWords);
-                    w.base64(reinterpret_cast<const u8*>(words), kWordBytes);
-                    w.byte('"');
-                }
-                w.put(kKeptEnd);
-            }
-            total += bytes;
-            track_open = any = true;
+            part.mod(p->saved->id, true);
+            part.open(p->saved->id);
+            if (count) part.bytes("state", kept_out, count);
+            if (has_words) part.bytes("words", words, kWordBytes);
+            part.close();
         }
+        part.close();
     }
-    if (any) {
-        total += (sizeof kKeptClose - 1);
-        if (file) w.put(kKeptClose);
-    }
-    w.flush();
-    return file ? w.total() : total;  // written: with the section's opening, when it opened it
+    part.close();
 }
 
-/// @brief Any copy a track keeps of a player declaring projectState that is not its own.
-/// @return Whether a track has serializable player data.
-bool any_kept() {
-    for (u32 track = 0; track < kTracks; ++track)
-        for (u32 i = 0; i < sdk_player_count; ++i) {
-            const Player* p = sdk_players[i].player();
-            const void* state;
-            const i32* words;
-            if (p && p->saved && !player_object(track, p->vtable) && player_kept(track, p->type(), &state, &words))
-                return true;
-        }
-    return false;
+/// @brief Write one track's player.
+/// @param part The part being written.
+/// @param track Zero-based stock track index.
+/// @param id The player's ID.
+/// @param bytes Its state.
+/// @param count The state's bytes.
+/// @param here Whether the player saved them itself, not another build that had them before.
+void write_entry(PartWriter& part, u32 track, const char* id, const u8* bytes, u32 count, bool here) {
+    part.mod(id, here);
+    part.open(kTrackKeys[track]);
+    part.text("player", id);
+    part.bytes("state", bytes, count);
+    part.close();
+}
+
+/// @brief Write the player on a track, if it keeps anything.
+/// @param part The part being written.
+/// @param track Zero-based stock track index.
+void write_track(PartWriter& part, u32 track) {
+    Entry& e = entries[track];
+    // What the open project gave the track, which no build of its player has taken yet (the track's next build does): the
+    // project's bytes for the track, as they came, whatever the track holds until then. A build may take them meanwhile,
+    // but gives no block back, so they stay readable.
+    if (e.stage == kPending) return write_entry(part, track, e.id, OPXY_ENTRY_BYTES(e, track), e.count, false);
+    void* object;
+    const Player* p = saved_player(track, &object);
+    if (!p) return;
+    const char* const id = p->saved->id;
+    const bool ours = e.stage == kEmpty || e.stage == kSaved;  // else it is being read for another project
+    const bool last = e.stage == kSaved && e.type == p->type();  // the bytes last kept
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (last && spilled(e, p)) return write_entry(part, track, id, OPXY_ENTRY_BYTES(e, track), e.count, false);
+#endif
+    OPXY_PROJECT_EXTRA_PREPARE(p, track);
+    if (!copy_state(track, p->vtable, object)) {
+        if (last) write_entry(part, track, id, OPXY_ENTRY_BYTES(e, track), e.count, true);
+        return;
+    }
+    const u32 count = p->saved->save(snapshot, OPXY_OUT(p), OPXY_PROJECT_ROOM(p));
+    if (!count || count > OPXY_PROJECT_ROOM(p)) {  // nothing, or more than fits: none of it
+        if (last) e.stage = kEmpty;
+        return;
+    }
+    write_entry(part, track, id, OPXY_OUT(p), count, true);
+    if (!ours) return;
+#ifdef OPXY_PLAYER_PROJECT_SIZES
+    e.big = big_of(p);
+#endif
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (e.big || count <= kBytes) unspill(e);  // its room, or the service's own, holds it
+#endif
+    __builtin_memcpy(OPXY_ENTRY_BYTES(e, track), OPXY_OUT(p), count);
+    e.count = count;
+    e.type = p->type();
+    e.stage = kSaved;
+}
+/// @brief Forget the kept copies that are staged or waiting.
+void forget_kept() {
+    for (u32 track = 0; track < kTracks; ++track) pool_used[track] = 0;
+#ifdef OPXY_PLAYER_PROJECT_LOADED
+    drop_spills(kSpillStaged);
+    drop_spills(kSpillPending);
+#endif
+#ifdef OPXY_PLAYER_PROJECT_SIZES
+    big_unstage();
+#endif
+    kept_reading = false;
 }
 }}}
 
@@ -892,163 +725,26 @@ using opxy::platform::player_state;
 /// @return Pointer into the storage used for project-scoped player storage.
 using opxy::platform::player_owned;
 
-/// @brief Measure the buffer needed to encode the current selection (player state).
-/// @return Byte count for the selected storage layout.
-u32 sdk_player_project_size() {
+/// @brief Write the players' members of the project being saved.
+/// @param to The part being written (ProjectPart.hpp).
+void sdk_player_project_write(void* to) {
     sdk_machine_tables();
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-    pp::give_retired();  // the last write() is done with them
+    pp::give_retired();  // the last save is done with them
 #endif
-    u32 tracks = 0, entries = 0;  // each track to write, and its entry's bytes
-    for (u32 track = 0; track < kTracks; ++track) {
-        void* object;
-        const Player* p = pp::saved_player(track, &object);
-        pp::Planned& planned = pp::planned[track];
-        planned = {pp::kSkip, p, nullptr, 0};
-        pp::Entry& e = pp::entries[track];
-        // What the open project gave the track, which no build of its player has taken yet (the track's next build
-        // does): the project's bytes for the track, as they came, whatever the track holds until then.
-        if (e.stage == pp::kPending) {
-            planned.how = pp::kHeld;
-            planned.bytes = OPXY_ENTRY_BYTES(e, track);
-            planned.count = e.count;
-            entries += pp::entry_bytes(e.id_length, e.count);
-            ++tracks;
-            continue;
-        }
-        if (!p) continue;
-#ifdef OPXY_PLAYER_PROJECT_LOADED
-        if (e.stage == pp::kSaved && e.type == p->type() && pp::spilled(e, p)) {  // as they came
-            planned = {pp::kKept, p, OPXY_ENTRY_BYTES(e, track), e.count};
-            entries += pp::entry_bytes(pp::text(p->saved->id), e.count);
-            ++tracks;
-            continue;
-        }
-#endif
-        if (e.stage == pp::kEmpty || e.stage == pp::kSaved) {
-            const bool last = e.stage == pp::kSaved && e.type == p->type();  // the bytes last kept
-            OPXY_PROJECT_EXTRA_PREPARE(p, track);
-            if (pp::copy_state(track, p->vtable, object)) {
-                const u32 count = p->saved->save(pp::snapshot, OPXY_OUT(p), OPXY_PROJECT_ROOM(p));
-                if (!count || count > OPXY_PROJECT_ROOM(p)) {  // nothing, or more than fits: none of it
-                    if (last) e.stage = pp::kEmpty;
-                    continue;
-                }
-#ifdef OPXY_PLAYER_PROJECT_SIZES
-                e.big = pp::big_of(p);
-#endif
-#ifdef OPXY_PLAYER_PROJECT_LOADED
-                if (e.big || count <= pp::kBytes) pp::unspill(e);  // its room, or the service's own, holds it
-#endif
-                __builtin_memcpy(OPXY_ENTRY_BYTES(e, track), OPXY_OUT(p), count);
-                e.count = count;
-                e.type = p->type();
-                e.stage = pp::kSaved;
-            } else if (!last) {
-                continue;  // no whole copy, and nothing kept for it
-            }
-            planned = {pp::kKept, p, OPXY_ENTRY_BYTES(e, track), e.count};  // just saved, or last saved or loaded
-            entries += pp::entry_bytes(pp::text(p->saved->id), e.count);
-        } else {
-            planned.how = pp::kFresh;  // an entry being read for another project: saved as the section is written
-            entries += pp::entry_bytes(pp::kIdBytes, OPXY_PROJECT_ROOM(p));
-        }
-        ++tracks;
-    }
-    // With no track entry, the section still holds the tracks' kept copies, if any.
-    const u32 size = tracks ? pp::kSectionBytes + entries : pp::any_kept() ? pp::kEmptySectionBytes : 0;
-    pp::framed = size != 0;
-    pp::kept_room = pp::kept_limit = 0;
-    return size;
+    auto& part = *static_cast<pp::PartWriter*>(to);
+    pp::write_kept(part);
+    part.open("tracks");
+    for (u32 track = 0; track < kTracks; ++track) pp::write_track(part, track);
+    // Readers want it there, also with kept copies alone.
+    if (!part.close() && part.written()) part.empty("tracks");
 }
 
-/// @brief After size() and open-xy.locks: the kept object's bytes within room, which the next write() never
-///     exceeds (0 when size() answered 0: no section to hold them).
-/// @param room Maximum writable extent remaining.
-/// @return Byte count for the selected storage layout.
-u32 sdk_player_project_room(u32 room) {
-    sdk_machine_tables();
-    bool opened = false;
-    pp::kept_room = pp::framed ? pp::kept_object(nullptr, room, opened) : 0;
-    pp::kept_limit = pp::framed ? room : 0;
-    return pp::kept_room;
-}
-
-// The section as size() and room() measured it: its bytes, or kWriteDropped when a kept copy
-// (one a build changed or made since room()) no longer fit the room room() was given. It may be
-// written again (a companion's fallback) until the next size().
-/// @brief The section as size() and room() measured it: its bytes, or kWriteDropped when a kept copy (one a
-///     build changed or made since room()) no longer fit the room room() was given.
-/// @param file Open stream owned by the caller.
-/// @return Value of `pp::kept_dropped ? kWriteDropped : kept + w.total()` on completion.
-u32 sdk_player_project_write(void* file) {
-    sdk_machine_tables();
-    bool opened = false;
-    pp::kept_dropped = false;
-    const u32 kept = pp::kept_limit ? pp::kept_object(file, pp::kept_limit, opened) : 0;
-    pp::Writer w(file);
-    u32 written = 0;
-    for (u32 track = 0; track < kTracks; ++track) {
-        // What size() measured: the bytes it kept for the player it found, whatever the track
-        // holds now, so the section takes no more than it said.
-        const pp::Planned planned = pp::planned[track];
-        const Player* p = planned.player;
-        if (planned.how == pp::kSkip) continue;
-        pp::Entry& e = pp::entries[track];
-        const opxy::u8* bytes;
-        u32 count;
-        if (planned.how == pp::kHeld) {  // under the entry's own ID, as size() measured it
-            // Whatever a build did to the entry since size() (took it, or another player's build dropped it): the
-            // song file stock wrote before this names the player the entry is for, and its bytes are still there.
-            w.put(written++ ? pp::kNext : opened ? pp::kTracksOpen : pp::kOpen);
-            w.byte(static_cast<char>('0' + track));
-            w.put(pp::kKey);
-            for (u32 i = 0; i < e.id_length; ++i) w.byte(e.id[i]);
-            w.put(pp::kStateKey);
-            w.base64(planned.bytes, planned.count);
-            w.put(pp::kEndEntry);
-            continue;
-        }
-        if (planned.how == pp::kKept) {  // the bytes size() measured, as for kHeld
-            bytes = planned.bytes;
-            count = planned.count;
-        } else {
-            void* object = opxy::platform::player_object(track, p->vtable);
-            OPXY_PROJECT_EXTRA_PREPARE(p, track);
-            if (!object || !pp::copy_state(track, p->vtable, object)) continue;
-            count = p->saved->save(pp::snapshot, OPXY_OUT(p), OPXY_PROJECT_ROOM(p));
-            if (!count || count > OPXY_PROJECT_ROOM(p)) continue;  // nothing, or more than fits: none of it
-            bytes = OPXY_OUT(p);
-        }
-        w.put(written++ ? pp::kNext : opened ? pp::kTracksOpen : pp::kOpen);
-        w.byte(static_cast<char>('0' + track));
-        w.put(pp::kKey);
-        w.put(p->saved->id);
-        w.put(pp::kStateKey);
-        w.base64(bytes, count);
-        w.put(pp::kEndEntry);
-    }
-    if (written) w.put(pp::kClose);
-    else if (opened) w.put(pp::kNoTracks);
-    w.flush();
-    return pp::kept_dropped ? kWriteDropped : kept + w.total();
-}
-
-/// @brief Process an externally stored portion of a large companion (player state).
-/// @param part Current section of a split project file.
-void sdk_player_project_part(u32 part) {
-    if (part) {  // the kept object
-        for (u32 track = 0; track < kTracks; ++track) pp::pool_used[track] = 0;
+/// @brief Start staging a new payload without disturbing the live state (player state).
+void sdk_player_project_begin() {
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-        pp::drop_spills(pp::kSpillStaged);
-        pp::drop_spills(pp::kSpillPending);
+    pp::give_retired();
 #endif
-#ifdef OPXY_PLAYER_PROJECT_SIZES
-        pp::big_unstage();
-#endif
-        pp::kept_reading = false;
-        return;
-    }
     for (u32 track = 0; track < kTracks; ++track) {
         pp::Entry& e = pp::entries[track];
 #ifdef OPXY_PLAYER_PROJECT_LOADED
@@ -1059,15 +755,7 @@ void sdk_player_project_part(u32 part) {
         if (e.stage != pp::kPending) e.stage = pp::kEmpty;
     }
     pp::reading = kTracks;
-}
-
-/// @brief Start staging a new payload without disturbing the live state (player state).
-void sdk_player_project_begin() {
-#ifdef OPXY_PLAYER_PROJECT_LOADED
-    pp::give_retired();
-#endif
-    sdk_player_project_part(0);
-    sdk_player_project_part(1);
+    pp::forget_kept();
     pp::kept_staged = false;
     pp::staged_project = 0;
 }
@@ -1185,7 +873,7 @@ void sdk_player_project_byte(u32 byte) {
             pp::kept_bytes[pp::kept_count++] = static_cast<opxy::u8>(byte);
 #ifdef OPXY_PLAYER_PROJECT_LOADED
         } else if (pp::kept_id && !pp::kept_overflow && !pp::kept_spill &&
-                   (pp::kept_big = pp::grown(pp::kept_id, pp::id_length(pp::kept_id)))) {
+                   (pp::kept_big = pp::grown(pp::kept_id, opxy::platform::project_file::lengthOf(pp::kept_id)))) {
             // A loaded player's copy outgrew the service's buffer: on in its room's.
             __builtin_memcpy(pp::big_read(pp::kept_big), pp::kept_bytes, pp::kept_count);
             pp::big_read(pp::kept_big)[pp::kept_count++] = static_cast<opxy::u8>(byte);
@@ -1193,7 +881,7 @@ void sdk_player_project_byte(u32 byte) {
             // Or, no room, in a spilled block as an entry's.
             if (pp::kept_count == (pp::kept_spill ? pp::kept_spill_bytes : pp::kBytes)) {
                 const u32 more = pp::kept_count + pp::kBytes < pp::kLoadedMost ? pp::kept_count + pp::kBytes : pp::kLoadedMost;
-                opxy::u8* block = sdk_loader_player_spill(pp::kept_id, pp::id_length(pp::kept_id), pp::kept_spill, more);
+                opxy::u8* block = sdk_loader_player_spill(pp::kept_id, opxy::platform::project_file::lengthOf(pp::kept_id), pp::kept_spill, more);
                 if (block && !pp::kept_spill) __builtin_memcpy(block, pp::kept_bytes, pp::kept_count);
                 if (block) pp::kept_spill = block, pp::kept_spill_bytes = more;
                 else pp::kept_overflow = true;
@@ -1377,7 +1065,7 @@ void sdk_player_project_publish(u32 project) {
     for (pp::KeptSpill& s : pp::kept_spills)
         if (pp::kept_pending && s.stage == pp::kSpillStaged) s.stage = pp::kSpillPending;
 #endif
-    if (!pp::kept_pending) sdk_player_project_part(1);
+    if (!pp::kept_pending) pp::forget_kept();
     pp::staged_project = 0;
     pp::reading = kTracks;
 }

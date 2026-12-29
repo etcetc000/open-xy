@@ -83,19 +83,18 @@ class MasterFilter(unittest.TestCase):
         check_outlines({'probe_node_0': node}, 'probe', display)
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
-    def test_multi_parameter_companion_and_defaults(self):
-        import json
+    def test_parameters_come_back_with_defaults_for_those_the_file_lacks(self):
+        from project_fixture import as_pair, opened, stored
         from test_projects import host_writer
         with tempfile.TemporaryDirectory(prefix='master-parameters-') as directory:
             folder = Path(directory)
             writer, reader = host_writer(folder), host_writer(folder, 'project_load.cpp')
-            project = folder / 'song.xy'
+            project = folder / 'song.openxy'
             saved = subprocess.run([str(writer), str(project), '1', str((1 << 30) | 123), 'multi'],
                                    capture_output=True, text=True, timeout=30)
             self.assertEqual(saved.returncode, 0, saved.stderr)
-            path = project.with_suffix('.oxy')
-            document = json.loads(path.read_bytes())
-            parameters = document['sections']['open-xy.master-filter']['parameters']
+            saved = opened(project)
+            parameters = saved.parts['open-xy.master-filter']['parameters']
             self.assertEqual(parameters, dict(sweep=123 << 21, gain=1234567, mix=2469134,
                                              mode=3703701, alt=4938268))
             def load():
@@ -106,36 +105,42 @@ class MasterFilter(unittest.TestCase):
             self.assertEqual(load(), ['0:41', f'parameters:1,{123 << 21},1234567,2469134,3703701,4938268'])
             parameters.pop('mix')
             parameters['future'] = 999
-            path.write_text(json.dumps(document))
+            stored(project, saved)
             self.assertEqual(load(), ['0:41', f'parameters:1,{123 << 21},1234567,200,3703701,4938268'])
             parameters['gain'] = True
-            path.write_text(json.dumps(document))
+            stored(project, saved)
             self.assertEqual(load(), ['0:41', 'parameters:0,1073741824,100,200,0,300'])
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
     def test_processor_identity_survives_reordering_and_missing_plugins(self):
-        import json
+        from project_fixture import as_pair, opened, stored
         from test_projects import host_writer
         with tempfile.TemporaryDirectory(prefix='master-identity-') as directory:
             folder=Path(directory);writer=host_writer(folder);reader=host_writer(folder,'project_load.cpp')
-            project=folder/'song.xy'
+            project=folder/'song.openxy'
             result=subprocess.run([str(writer),str(project),'1',str((1<<30)|123)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
-            path=project.with_suffix('.oxy');document=json.loads(path.read_bytes())
-            section=document['sections']['open-xy.master-filter']
+            saved=opened(project)
+            del saved.parts['open-xy.control']  # which this reader has no service for
+            section=saved.parts['open-xy.master-filter']
             # JSON field order is not semantic; parameters can precede identity.
             section.clear();section.update(parameters={'depth':777,'rate':888},processor='second',version=2)
-            path.write_text(json.dumps(document))
-            def load(mode):
+            stored(project,saved)
+            def load(mode,left_out=False):
                 result=subprocess.run([str(reader),str(project),'1',mode,'0:36'],capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual('left-out' in result.stderr,left_out)
                 return result.stdout.strip().splitlines()[-1]
             self.assertEqual(load('master-two'),'parameters:2,777,888,0,0,0')
             self.assertEqual(load('master-two-reverse'),'parameters:1,777,888,0,0,0')
+            # A processor that isn't here is no loss: its choice waits for it, and saves keep it.
             self.assertEqual(load('master-multi'),'parameters:0,1073741824,100,200,0,300')
+            section['parameters']={'depth':'loud'}
+            stored(project,saved)
+            self.assertEqual(load('master-two',left_out=True),'parameters:0,1073741824,0,0,0,0')
             section.clear();section.update(version=2)
             section['processor']='probe';section['parameters']={'sweep':12345}
-            path.write_text(json.dumps(document))
+            stored(project,saved)
             self.assertEqual(load('master-two'),'parameters:1,12345,0,0,0,0')
             self.assertEqual(load('master-two-reverse'),'parameters:2,12345,0,0,0,0')
 
@@ -284,6 +289,7 @@ class MasterFilter(unittest.TestCase):
                 'extern "C" const ExtensionRecord* first() __asm__("sdk_extension_first_entry");\n'
                 'extern "C" const ExtensionRecord* second() __asm__("sdk_extension_second_entry");\n'
                 'const Registration* sdkExtensionsMaster(opxy::u32 row){return row==1 ? first()->master : row==4 ? second()->master : nullptr;}\n'
+                'const char* sdkExtensionsMasterMod(opxy::u32 row){return row==1 ? first()->id : second()->id;}\n'
                 'int main(){const Registration* a=registration(2);const Registration* b=registration(5);\n'
                 'if(!a || !b || registration(0) || registration(1) || registration(3) || registration(17) || first_processor()!=2)return 1;\n'
                 'if(std::strcmp(a->id,"first") || std::strcmp(b->id,"second"))return 2;\n'
@@ -313,10 +319,10 @@ class MasterFilter(unittest.TestCase):
                     extensions.extension_at(folder.declare(master_filter={'artwork':'panel.svg','state_id':invalid}))
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
-    def test_filter_state_survives_streamed_companion_with_high_machine_numbers(self):
-        import json
+    def test_filter_state_survives_with_high_machine_numbers(self):
+        from project_fixture import as_pair, opened, stored
         from test_projects import host_writer
-        layout = {f'm{i:03d}': {'engine': 34 + i, 'page': 100} for i in range(219)}
+        layout = {f'm{i:03d}': {'engine': 34 + i, 'page': 100} for i in range(9 * 16 - 1)}
         layout['karplus'] = {'engine': 253, 'page': 254}
         table = ''.join(f'    {{"{name}", number({n["engine"]}), number({n["page"]}), false}},\n'
                         for name, n in layout.items())
@@ -331,58 +337,62 @@ class MasterFilter(unittest.TestCase):
                                table + source[end:])
             writer = host_writer(folder, fixture)
             reader = host_writer(folder, 'project_load.cpp')
-            project = folder / 'song.xy'
+            project = folder / 'song.openxy'
             packet = (1 << 30) | 987
             saved = subprocess.run([str(writer), str(project), '1', str(packet)],
                                    capture_output=True, text=True, timeout=30)
             self.assertEqual(saved.returncode, 0, saved.stderr)
-            raw = project.with_suffix('.oxy').read_bytes()
-            self.assertGreater(len(raw), 8 * 1024)
-            document = json.loads(raw)
-            self.assertEqual(document['sections']['open-xy.machines']['machines'], layout)
-            self.assertEqual(document['sections']['open-xy.master-filter'],
-                             dict(version=2, processor='probe', parameters={'sweep':987<<21}))
+            saved = opened(project)
+            self.assertIn({'id': 'test.master'}, saved.mods)
+            self.assertEqual({mod['id']: mod['engine'] for mod in saved.mods if 'engine' in mod},
+                             {name: numbers['engine'] for name, numbers in layout.items()})
+            self.assertEqual(saved.parts['open-xy.master-filter'],
+                             dict(version=2, processor='probe', mod='test.master', parameters={'sweep':987<<21}))
             loaded = subprocess.run([str(reader), str(project), '1', 'master', '0:253,34'],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(loaded.returncode, 0, loaded.stderr)
             self.assertEqual(loaded.stdout.strip().splitlines(), ['0:41,18', f'master:{packet},512'])
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
-    def test_companion_round_trip_remapping_and_safe_defaults(self):
-        import json
+    def test_round_trip_remapping_and_safe_defaults(self):
+        from project_fixture import as_pair, opened, stored
         from test_projects import host_writer
         with tempfile.TemporaryDirectory(prefix='master-project-') as directory:
             folder=Path(directory)
             writer=host_writer(folder)
             reader=host_writer(folder,'project_load.cpp')
-            project=folder/'song.xy'
+            project=folder/'song.openxy'
             packet=(1<<30)|123
             result=subprocess.run([str(writer),str(project),'1',str(packet)],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
-            path=project.with_suffix('.oxy')
-            saved=path.read_bytes()
-            document=json.loads(saved)
-            section=document['sections']['open-xy.master-filter']
-            self.assertEqual(section,dict(version=2,processor='probe',parameters={'sweep':123<<21}))
+            saved=opened(project)
+            section=saved.parts['open-xy.master-filter']
+            self.assertEqual(section,dict(version=2,processor='probe',mod='test.master',parameters={'sweep':123<<21}))
             def load():
                 result=subprocess.run([str(reader),str(project),'1','master','0:36,18'],capture_output=True,text=True)
                 self.assertEqual(result.returncode,0,result.stderr)
                 return result.stdout.strip().splitlines()
             self.assertEqual(load(),['0:41,18',f'master:{packet},512'])
             # Missing/future/foreign processor and bad values restore EQ/neutral;
-            # the upstream machine mapping still applies to a valid companion.
+            # the mods' numbers still apply.
             for changes in (dict(version=3),dict(processor='missing'),*(dict(parameters={'sweep':bad}) for bad in (-1,1<<31,True))):
                 section.update(version=2,processor='probe',parameters={'sweep':123<<21})
                 section.update(changes)
-                path.write_text(json.dumps(document))
+                stored(project,saved)
                 self.assertEqual(load(),['0:41,18','master:512,512'])
-            # Older machine-only companions preserve remapping and default the filter.
-            document['sections'].pop('open-xy.master-filter')
-            path.write_text(json.dumps(document))
+            # Whose it is only names the mod.
+            for mod in ('other',7,'No ID'):
+                section.clear();section.update(version=2,processor='probe',mod=mod,parameters={'sweep':123<<21})
+                stored(project,saved)
+                self.assertEqual(load(),['0:41,18',f'master:{packet},512'])
+            # A file without the part.
+            saved.parts.pop('open-xy.master-filter')
+            stored(project,saved)
             self.assertEqual(load(),['0:41,18','master:512,512'])
-            # No companion or a binding mismatch also preserves stock pattern numbers.
-            path.unlink()
-            self.assertEqual(load(),['0:36,18','master:512,512'])
-            path.write_bytes(saved)
+            # An earlier version's pair of files, then one that stock saved since.
+            saved.parts['open-xy.master-filter']=dict(version=2,processor='probe',parameters={'sweep':123<<21})
+            project=project.with_suffix('.xy')
+            as_pair(project,saved)
+            self.assertEqual(load(),['0:41,18',f'master:{packet},512'])
             project.write_bytes(project.read_bytes()+b'changed')
             self.assertEqual(load(),['0:36,18','master:512,512'])

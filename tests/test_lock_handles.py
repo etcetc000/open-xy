@@ -45,11 +45,11 @@ def host_stock(folder):
 
 class LockHandles(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_handles_follow_stock_and_round_trip_through_the_companion(self):
+    def test_handles_follow_stock_and_round_trip_through_the_project(self):
         with tempfile.TemporaryDirectory(prefix='lock-handles-') as folder:
             folder = Path(folder)
             host_stock(folder)
-            for name in (*PROJECT_UNITS, 'LockHandles.cpp', 'FileDelete.hpp'):
+            for name in ('LockHandles.cpp', *PROJECT_UNITS):
                 copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
@@ -57,7 +57,7 @@ class LockHandles(unittest.TestCase):
                          str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'LockHandles.cpp'),
                          '-o', str(binary)], timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-            result = run([str(binary), str(folder / 'song.xy')], timeout=120)
+            result = run([str(binary), str(folder / 'song.openxy')], timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('lock handles ok', result.stdout)
 
@@ -80,11 +80,11 @@ class LockHandles(unittest.TestCase):
 
     def test_startup_reaches_the_handles_only_when_linked(self):
         linked, plain = render(locks=True), render()
-        for name in ('size', 'write', 'begin', 'byte', 'loaded'):
+        for name in ('copying', 'copied', 'write', 'begin', 'byte', 'loaded'):
             self.assertIn(f'sdk_step_locks_{name}(', linked)
             self.assertNotIn(f'sdk_step_locks_{name}', plain)
             self.assertIn(f'sdk_project_locks_{name}(', plain)
-        self.assertIn('u32 sdk_project_locks_size(void*, u32) { return 0; }', plain)
+        self.assertIn('void sdk_project_locks_write(void*, void*) {}', plain)
         self.assertIn('u32 sdk_project_locks_loaded(void*, u32) { return 0; }', plain)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')

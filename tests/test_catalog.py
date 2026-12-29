@@ -765,6 +765,10 @@ class FetchedCollection(unittest.TestCase):
                              catalog.HOT_CODE_PLAN.resolve().as_posix())
             self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(apart))
             self.assertIn({'path': str(folder.resolve())}, read_collection(apart))
+            tagged = catalog.write_collection(cache, [folder], [], versions={folder: 'v1.2.0'})
+            self.assertIn({'path': str(folder.resolve()), 'version': 'v1.2.0'}, read_collection(tagged))
+            tagged = catalog.write_collection(cache, [], [folder], versions={folder: 'v1.2.0'})
+            self.assertIn({'extension': str(folder.resolve()), 'version': 'v1.2.0'}, read_collection(tagged))
         # The plan is the SDK's firmware's, in the shape the step reads.
         profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
         self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])

@@ -87,6 +87,8 @@ class Machine:
     manifest_kind: str = None
     # Linked apart and loaded at run time: its place in --loadable, from 1 (tooling/loadable/).
     loadable: int = False
+    # The catalog's tag of the release it was fetched at. A folder of one's own has none.
+    version: str = None
 
     @property
     def sample_page(self):

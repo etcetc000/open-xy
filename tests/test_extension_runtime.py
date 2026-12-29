@@ -138,7 +138,7 @@ class Runtime(unittest.TestCase):
         from tooling.extensions import Extension, generate_collection
         def prepare(folder):
             generate_collection(folder, [
-                Extension('capture', PROBE, ('record_double_tap',), ('edit_notes',), {}),
+                Extension('capture', PROBE, ('record_double_tap',), ('edit_notes',), {}, version='v1.2.0'),
                 Extension('observer', PROBE, (), (), {}),
             ])
         self.run_fixture('extension_selection', prepare)

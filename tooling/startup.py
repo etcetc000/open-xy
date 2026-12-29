@@ -10,12 +10,13 @@ TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup.cpp.in'
 
 # Every call into the step-lock handles (LockHandles.cpp, the drum_locks service) from
 # units every build links: result, name, parameters and the body without the service.
-# The companion's open-xy.locks (size, write, begin, byte, loaded); a padMix kit's or a
+# A project's open-xy.locks (copying, copied, write, begin, byte, loaded); a padMix kit's or a
 # Shift-row synth's held step, which its Shift row edits and shows (held_value, held_set); and the GUI frame,
 # which expires a step note's handle that no note start took (frame). Without the
 # service each answers 0 or does nothing, as the browser builder's fallback kit_absent does.
-LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
-              ('void', 'write', ('void*',), ''),
+LOCK_CALLS = (('u32', 'copying', (), 'return 0;'),
+              ('u32', 'copied', ('void*', 'u32'), 'return 0;'),
+              ('void', 'write', ('void*', 'void*'), ''),
               ('void', 'begin', (), ''),
               ('void', 'byte', ('u32',), ''),
               ('u32', 'loaded', ('void*', 'u32'), 'return 0;'),
@@ -25,13 +26,12 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
 
 
 # Every call into players' project state (PlayerProject.cpp, the player_project service) from
-# units every build links: the companion's open-xy.players (size, write, begin, entry, id,
+# units every build links: a project's open-xy.players (write, begin, entry, id,
 # state, byte, end, loaded) and the player_lifecycle service's publication and builds (publish,
 # restore). startup.cpp calls the service's entry points in every build, so it is the same
 # object whether or not a machine declares projectState; a selection without the service
 # resolves them to kit_absent at link time (native.py service_fallbacks), which answers 0.
-PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
-                ('void', 'write', ('void*',), ''),
+PLAYER_CALLS = (('void', 'write', ('void*',), ''),
                 ('void', 'begin', (), ''),
                 ('void', 'entry', ('u32',), ''),
                 ('void', 'id', ('const char*', 'u32'), ''),
@@ -41,9 +41,7 @@ PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
                 ('void', 'loaded', ('void*', 'u32'), ''),
                 ('void', 'publish', ('u32',), ''),
                 ('void', 'restore', ('u32', 'u32', 'void*'), ''),
-                # The tracks' kept copies of other players (room, part, kept, words, install).
-                ('u32', 'room', ('u32',), 'return 0;'),
-                ('void', 'part', ('u32',), ''),
+                # The tracks' kept copies of other players (kept, words, install).
                 ('void', 'kept', ('u32', 'const char*', 'u32'), ''),
                 ('void', 'words', (), ''),
                 ('void', 'install', (), ''))
@@ -71,11 +69,11 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (MachineRecord.hpp) at run time: only the services a build links
     shape it, never its machines.
-    control: the build links the control service. Without it, the companion's
+    control: the build links the control service. Without it, a project's
     calls into the service do nothing.
     aux: the build links the aux service (aux tracks), which starts after it.
     locks: the build links the step-lock handles (LockHandles.cpp, the drum_locks
-    service). Without them, the companion's open-xy.locks calls do nothing.
+    service). Without them, a project's open-xy.locks calls do nothing.
     drumline: the collection links the drumline service (a drumline_page extension,
     stock Drumline's second page). The shared hooks reach it through
     sdk_drumline_get, defined here: without the service it answers null; with it,
@@ -90,7 +88,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     "frame" once a GUI frame; the initializers record their runs in its log and the audio
     role's registers its slots after the built-in engines."""
     declarations, screens = [], []
-    kept = 'u32 sdk_project_kept(void*) { return 0; }'
+    kept = 'void sdk_project_kept(void*, const char*) {}'
     load = []
     if l2:
         declarations.append('void sdk_l2_startup() __asm__("sdk_l2_startup");')
@@ -98,9 +96,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         declarations.append('void sdk_checkpoint_discard() __asm__("sdk_checkpoint_discard");')
         load.append('sdk_checkpoint_discard();')
     if control:
-        declarations += ['u32 sdk_control_kept_write(void*) __asm__("sdk_control_kept_write");',
+        declarations += ['void sdk_control_kept_write(void*, const char*) __asm__("sdk_control_kept_write");',
                          'u32 sdk_control_kept_load(void*, const char*) __asm__("sdk_control_kept_load");']
-        kept = 'u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }'
+        kept = 'void sdk_project_kept(void* part, const char* path) { sdk_control_kept_write(part, path); }'
         load.append('return sdk_control_kept_load(section, path);')
     else:
         load.append('return 0;')

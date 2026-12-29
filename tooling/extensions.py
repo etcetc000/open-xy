@@ -9,6 +9,7 @@ loading or arbitrary hooks.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
+import json
 import re
 import sys
 import base64
@@ -255,6 +256,7 @@ class Extension:
     prototype: Path = None
     note_edit_claim: str = None
     sdk: tuple = ()
+    version: str = None  # the catalog's tag of the release it was fetched at; a folder of one's own has none
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -559,6 +561,12 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
+def mod_fields(extension):
+    """What a project file says of an extension, as an ExtensionMod (ExtensionRecord.hpp)."""
+    return ', '.join([f'"{extension.id}"', json.dumps(extension.native_name),
+                      json.dumps(extension.version) if extension.version else 'nullptr'])
+
+
 def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
     """The collection (its extensions' records) and the registry tables the runtime reads: each claim's
     key, and the claims that grant each action (0: any claim its holder owns)."""
@@ -605,7 +613,11 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
               'const ExtensionRecord* const* extension_collection(u32& count) {', '    count = 0;']
     for e in extensions:
         lines += [f'    if (const auto* record = sdk_extension_{e.id}_entry())', '        collection_records[count++] = record;']
-    lines += ['    return collection_records;', '}', '}}', '']
+    lines += ['    return collection_records;', '}', '}}',
+              'const opxy::platform::ExtensionMod* sdkExtensionsMods() {',
+              '    static const opxy::platform::ExtensionMod mods[] = {',
+              *(f'        {{{mod_fields(e)}}},' for e in extensions),
+              '        {nullptr, nullptr, nullptr}};', '    return mods;', '}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
     return target

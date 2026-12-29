@@ -110,6 +110,8 @@ struct Slot {
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
     char id[contract::kIdBytes], name[16];
+    /// Its version as its manifest states it, empty until the file has been read.
+    char version[24];
     /// @var Slot::number
     /// Its engine, effect or player number, or an extension's row in the extension table.
     /// @var Slot::page
@@ -173,6 +175,9 @@ struct Slot {
     /// GUI: a set without it was made, so it waits for the audio processor's answer even if it is
     /// active here.
     bool away; // GUI: wanted no more, so the audio role may not have it
+    /// GUI: it has run since the open project was loaded, and stopped (stopGui): what it kept for the
+    /// project is its own.
+    bool ran;
     /// GUI: a pattern named it, or a track held it, at the last scan (followUse).
     bool used; // GUI: something used it since the last scan that found nothing
     /// @var Slot::usedAt

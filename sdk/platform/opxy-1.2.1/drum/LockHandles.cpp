@@ -2,9 +2,13 @@
 
 // SDK step locks by handle (LockHandles.hpp): the handle word in stock's patterns,
 // clipboards and recorder snapshot, the active and staged pools, and the companion's
-// open-xy.locks section. GUI role only: the sequencer, the editor, note start, save and
-// load all run there.
+// open-xy.locks section. GUI role only. Its GUI task runs the sequencer, the editor and note
+// start, and its file task, which any of those interrupts, saves and loads. So the file task
+// never reads or changes the active pool in place: a save writes from a copy (frozen), and a
+// load fills the staged pool.
 #include "LockHandles.hpp"
+#include "CodeCache.hpp"
+#include "ProjectPart.hpp"
 #include "Stock.hpp"
 
 namespace opxy { namespace platform { namespace step_locks {
@@ -64,17 +68,23 @@ Pool pools[2];
 u32 active_pool;
 /// The buffer a load staged pools[1 - active_pool] for, until active.
 Address pending;
+/// The pool as it was when stock copied the project to save it. The file task's own.
+Pool frozen;
+/// Counts the changes to the active pool, for the file task to see that one interrupted it.
+volatile u32 edits;
+/// Counts those that took a handle away, which a copy of the project made meanwhile may still hold.
+volatile u32 removals;
 /// Byte budget for mark in storage and recall of drum step locks.
 const u32 kMarkBytes = (kHandles + 7) / 8;
 /// Fixed storage for marks in storage and recall of drum step locks.
 u8 marks[kMarkBytes];
+/// The handles of the project being saved. The file task's own.
+u8 saved_marks[kMarkBytes];
 /// The sequencer's step hook: by track, the handle its lock pass applied for the note about to start, while
 ///     that note start has not taken it.
 u16 step_handle[kAllTracks];
 /// Tracks whether step fresh applies during storage and recall of drum step locks.
 bool step_fresh[kAllTracks];
-/// The section text's budget for the save being written (sdk_step_locks_size).
-u32 saved_limit;
 
 /// @brief Resolve word at for storage and recall of drum step locks.
 /// @param address Profile-specific location of the target.
@@ -188,15 +198,17 @@ void clear_slot(const Slot& slot) {
 
 /// Boundary used to recognize a complete stored record.
 struct Marker {
+    /// The bitmap, kMarkBytes long.
+    u8* to;
     /// @brief Transfer or compare the active marker state.
     /// @param h Operand 2 in the stock calling convention.
-    void operator()(const Slot&, u32 h) { marks[h >> 3] = static_cast<u8>(marks[h >> 3] | 1u << (h & 7)); }
+    void operator()(const Slot&, u32 h) { to[h >> 3] = static_cast<u8>(to[h >> 3] | 1u << (h & 7)); }
 };
 /// @brief Marks every handle the project (and stock's copies) holds.
 /// @param project Current project binding, invalidated on project change.
 void mark(Address project) {
     for (u32 i = 0; i < kMarkBytes; ++i) marks[i] = 0;
-    Marker marker;
+    Marker marker = {marks};
     each_reference(project, true, marker);
 }
 
@@ -210,41 +222,13 @@ Pool& live() {
     return pools[active_pool];
 }
 
-/// Whether every handle one project's patterns hold, another's hold too.
-struct Covered {
-    /// Tracks whether all applies during storage and recall of drum step locks.
-    bool all = true;
-    /// @brief Transfer or compare the active covered state.
-    /// @param h Operand 2 in the stock calling convention.
-    void operator()(const Slot&, u32 h) {
-        if (!(marks[h >> 3] & 1u << (h & 7))) all = false;
-    }
-};
-/// @brief Check the covers condition for storage and recall of drum step locks.
-/// @param marked Whether the current record was selected.
-/// @param other Second record in the comparison.
-/// @return Whether the covers check succeeded.
-bool covers(Address marked, Address other) {
-    for (u32 i = 0; i < kMarkBytes; ++i) marks[i] = 0;
-    Marker marker;
-    each_reference(marked, false, marker);
-    Covered covered;
-    each_reference(other, false, covered);
-    return covered.all;
-}
-/// @brief Stock saves from a copy of the active project, not from the project itself: a buffer whose
-///     patterns hold exactly the active project's handles is that copy.
-/// @param saved State preserved across replacement of the active selection.
-/// @param active This instance currently owns the resource.
-/// @return True when `saved == active || (active && covers(saved, active) && covers(active, saved))`.
-bool same_handles(Address saved, Address active) {
-    return saved == active || (active && covers(saved, active) && covers(active, saved));
-}
-
 /// @brief Garbage collection: only what the active project and stock's copies hold stays.
-void collect() {
+/// @param pool The active pool.
+/// @param keep A handle that stays too, or 0.
+void collect(Pool& pool, u32 keep) {
     mark(active_project());
-    pools[active_pool].keep_only(marks);
+    if (keep) Marker{marks}({}, keep);
+    if (pool.keep_only(marks)) removals = removals + 1;
 }
 
 /// Carrying stock's copies over to a newly active project's pool, each old handle once under a new number
@@ -295,7 +279,7 @@ void commit() {
     Pool& to = pools[1 - active_pool];
     // The new project's own handles are taken; then each copy gets a free one.
     for (u32 i = 0; i < kMarkBytes; ++i) marks[i] = 0;
-    Marker marker;
+    Marker marker = {marks};
     each_reference(pending, false, marker);
     carry.from = &from;
     carry.to = &to;
@@ -304,6 +288,8 @@ void commit() {
     active_pool = 1 - active_pool;
     pending = 0;
     from.clear();
+    edits = edits + 1;
+    removals = removals + 1;
     for (u32 t = 0; t < kAllTracks; ++t) step_fresh[t] = false;
 }
 
@@ -354,7 +340,7 @@ bool shared(u32 h, const Slot& self) {
 u32 fresh_handle(Pool& pool) {
     mark(active_project());
     if (const u32 h = pool.unused(marks)) return h;
-    pool.keep_only(marks);
+    collect(pool, 0);
     return pool.unused(marks);
 }
 
@@ -362,84 +348,7 @@ u32 fresh_handle(Pool& pool) {
 ///     8d5ad4d6).
 void edited() { stock<void(Address)>(OPXY_STOCK(8d54b3b6))(stock<Address()>(OPXY_STOCK(8d54b438))()); }
 
-/// The section's text around its base64.
-const char kOpen[] = "    \"open-xy.locks\": {\n      \"pool\": \"";
-/// Profile constant for close in storage and recall of drum step locks.
-const char kClose[] = "\",\n      \"version\": 1\n    },\n";
-/// @brief Recover the length from the supplied record.
-/// @param s Character range supplied by the caller.
-/// @return Extent available to the caller for storage and recall of drum step locks.
-u32 length_of(const char* s) {
-    u32 n = 0;
-    while (s[n]) ++n;
-    return n;
-}
-/// @brief Resolve base64 bytes for storage and recall of drum step locks.
-/// @param bytes Extent in bytes.
-/// @return The encoded result `4 * ((bytes + 2) / 3)`.
-u32 base64_bytes(u32 bytes) { return 4 * ((bytes + 2) / 3); }
 
-/// @brief Newlib's fwrite, as stock's project writer calls it (8d591304).
-/// @param data Storage valid for the current call.
-/// @param size Extent of the supplied storage.
-/// @param count Number of valid elements.
-/// @param file Open stream owned by the caller.
-/// @return Whole elements transferred before EOF or an error.
-u32 file_write(const void* data, u32 size, u32 count, void* file) {
-    return stock<u32(const void*, u32, u32, void*)>(OPXY_STOCK(8fed0780))(data, size, count, file);
-}
-/// Encoding alphabet for companion payloads.
-const char kBase64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-/// Encodes byte groups incrementally without keeping the whole project in memory.
-class Base64Out {
-public:
-    /// @brief Encodes byte groups incrementally without keeping the whole project in memory.
-    /// @param file Open stream owned by the caller.
-    explicit Base64Out(void* file) : file_(file) {}
-    /// @brief Put the current record for storage and recall of drum step locks.
-    /// @param s Character range supplied by the caller.
-    void put(const char* s) { while (*s) text(*s++); }
-    /// @brief Handle byte during storage and recall of drum step locks.
-    /// @param b Right operand.
-    void byte(u8 b) {
-        group_[held_++] = b;
-        if (held_ == 3) emit();
-    }
-    /// @brief Finish the current record for storage and recall of drum step locks.
-    void finish() {
-        if (held_) emit();
-        if (length_) file_write(buffer_, length_, 1, file_);
-        length_ = 0;
-    }
-
-private:
-    /// @brief Displayed character storage.
-    /// @param c Character or code from the current record.
-    void text(char c) {
-        if (length_ == sizeof buffer_) {
-            file_write(buffer_, length_, 1, file_);
-            length_ = 0;
-        }
-        buffer_[length_++] = c;
-    }
-    /// @brief Emit the current record for storage and recall of drum step locks.
-    void emit() {
-        const u32 v = group_[0] << 16 | (held_ > 1 ? group_[1] << 8 : 0) | (held_ > 2 ? group_[2] : 0);
-        text(kBase64[v >> 18]);
-        text(kBase64[v >> 12 & 63]);
-        text(held_ > 1 ? kBase64[v >> 6 & 63] : '=');
-        text(held_ > 2 ? kBase64[v & 63] : '=');
-        held_ = 0;
-    }
-    /// Handle owned by this stream until close.
-    void* file_;
-    /// Borrowed storage bounded by the supplied length.
-    char buffer_[256];
-    u32 length_ = 0, /**< Extent of the active range. */
-        held_ = 0; /**< Input retained until its matching release. */
-    /// Fixed storage for group in storage and recall of drum step locks.
-    u8 group_[3];
-};
 }
 
 /// @brief Check the step held condition for storage and recall of drum step locks.
@@ -491,11 +400,16 @@ bool held_set(u32 track, u32 key, u32 field, bool present, i32 value) {
     i32 old;
     const bool had = h && pool.own(h, key, field, old);
     if (present ? had && old == value : !had) return true;
+    edits = edits + 1;
     u32 next = h;
     // Copy-on-write: a handle another holder shares gets a copy for this step.
     if (h && shared(h, slot)) {
         next = fresh_handle(pool);
-        if (!next || !pool.copy(next, pool, h)) return false;
+        if (!next) return false;
+        if (!pool.copy(next, pool, h)) {
+            collect(pool, 0);
+            if (!pool.copy(next, pool, h)) return false;
+        }
     }
     if (!next) {
         if (!present) return true;
@@ -505,9 +419,7 @@ bool held_set(u32 track, u32 key, u32 field, bool present, i32 value) {
     if (present) {
         if (!pool.set(next, key, field, value)) {
             // Room may come back from records nothing holds any longer.
-            mark(active_project());
-            marks[next >> 3] = static_cast<u8>(marks[next >> 3] | 1u << (next & 7));
-            pool.keep_only(marks);
+            collect(pool, next);
             if (!pool.set(next, key, field, value)) {
                 if (next != h) pool.free(next);
                 return false;
@@ -515,6 +427,7 @@ bool held_set(u32 track, u32 key, u32 field, bool present, i32 value) {
         }
     } else {
         pool.erase(next, key, field);
+        if (!pool.has(next)) removals = removals + 1;
     }
     // The step's handle word: the handle through stock's own writer, which sets the
     // mask and union bits; none left, the word cleared.
@@ -569,45 +482,52 @@ u32 sdk_lock_step(u32 project, u32 track, u32 position) {
     return result;
 }
 
-/// @brief Measure the buffer needed to encode the current selection (step locks).
-/// @param project Current project binding, invalidated on project change.
-/// @param budget Maximum work or storage available to this pass.
-/// @return Byte count for the selected storage layout.
-u32 sdk_step_locks_size(void* project, u32 budget) {
-    saved_limit = 0;
-    Pool& pool = live();
-    // Only the active project's values are known: a buffer holding other handles
-    // saves no section.
-    const Address saved = reinterpret_cast<Address>(project);
-    if (!saved || !same_handles(saved, active_project())) return 0;
-    collect();
-    const u32 fixed = length_of(kOpen) + length_of(kClose);
-    if (budget <= fixed + 4) return 0;
-    // Whole blocks, as many as the budget's base64 takes.
-    u32 limit = (budget - fixed) / 4 * 3;
-    if (limit > kSavedBytes) limit = kSavedBytes;
-    const u32 bytes = pool.saved_bytes(limit);
-    if (!bytes) return 0;
-    saved_limit = limit;
-    return fixed + base64_bytes(bytes);
+/// @brief Stock is about to copy the open project, to save it.
+/// @return What sdk_step_locks_copied takes.
+u32 sdk_step_locks_copying() { return removals; }
+
+/// @brief Stock has copied the open project: take the values of the handles its copy holds.
+/// @param project The project's own buffer.
+/// @param before What sdk_step_locks_copying gave.
+/// @return 0 when they are taken. Else a handle went meanwhile that the copy may hold, and the project has to be
+///     copied again.
+u32 sdk_step_locks_copied(void* project, u32 before) {
+    const Address open = reinterpret_cast<Address>(project);
+    for (;;) {
+        const u32 now = edits;
+        // The GUI task may not have made the pool of a project just loaded the active one yet.
+        const Pool* pool = open == pending ? &pools[1 - active_pool] : open == active_project() ? &pools[active_pool] : nullptr;
+        __asm__ volatile("" ::: "memory");
+        if (pool) frozen = *pool;
+        __asm__ volatile("" ::: "memory");
+        if (now == edits) return pool && before == removals ? 0 : 1;
+    }
 }
 
-/// @brief Emit the stored payload to the companion writer (step locks).
-/// @param file Open stream owned by the caller.
-void sdk_step_locks_write(void* file) {
-    if (!saved_limit || !file) return;
-    Base64Out out(file);
-    out.put(kOpen);
-    pools[active_pool].write(out, saved_limit);
-    out.finish();
-    out.put(kClose);
-    out.finish();
-    saved_limit = 0;
+// The pool's room is what a load takes, so it is always written whole.
+/// @brief Write the locks' member of the project being saved.
+/// @param project Stock's copy of it.
+/// @param part The part being written (ProjectPart.hpp).
+void sdk_step_locks_write(void* project, void* part) {
+    for (u32 i = 0; i < kMarkBytes; ++i) saved_marks[i] = 0;
+    Marker marker = {saved_marks};
+    each_reference(reinterpret_cast<Address>(project), false, marker);
+    frozen.keep_only(saved_marks);
+    if (!frozen.handles()) return;
+    auto& out = *static_cast<opxy::platform::project_file::PartWriter*>(part);
+    out.beginBytes("pool");
+    frozen.write(out, kSavedBytes);
+    out.endBytes();
 }
 
 /// @brief Start staging a new payload without disturbing the live state (step locks).
 void sdk_step_locks_begin() {
-    live();  // a project already made active takes its staged pool first
+    if (pending) {
+        // A project already made active takes its staged pool first. The GUI task does that every frame, so there is
+        // rarely anything left to do here, where it could interrupt.
+        const InterruptsMasked masked;
+        live();
+    }
     pools[1 - active_pool].begin();
 }
 
@@ -638,6 +558,7 @@ u32 sdk_step_locks_held_set(u32 track, u32 key, u32 field, u32 present, i32 valu
 ///     handle still fresh a frame later is one whose note start returned before the payload builder
 ///     (8d59576a, 8d59582e, 8d595a02).
 void sdk_step_locks_frame() {
+    live();  // a project loaded since takes its pool here, not in the file task
     for (u32 t = 0; t < kAllTracks; ++t) step_fresh[t] = false;
 }
 
@@ -647,7 +568,7 @@ void sdk_step_locks_byte(u32 byte) { pools[1 - active_pool].byte(static_cast<opx
 
 /// @brief Commit the validated payload after stock finishes loading (step locks).
 /// @param project Current project binding, invalidated on project change.
-/// @param valid Success indicator propagated to the caller.
+/// @param valid Whether the project file or companion holds a valid open-xy.locks for this project.
 /// @return Whether the staged pool is taken.
 u32 sdk_step_locks_loaded(void* project, u32 valid) {
     Pool& staged = pools[1 - active_pool];

@@ -548,4 +548,5 @@ bool sdkExtensionsRelease(u32 row) {
 const master_processor::Registration* sdkExtensionsMaster(u32 row) {
     return ready() && row < extension_rows && rows[row].active ? rows[row].master : nullptr;
 }
+const char* sdkExtensionsMasterMod(u32 row) { return rows[row].record->id; }
 const ExtensionRecord* sdkExtensionsRunning() { return running; }

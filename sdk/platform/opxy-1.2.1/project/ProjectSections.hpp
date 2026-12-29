@@ -173,6 +173,23 @@ inline bool masterName(char (&to)[master_processor::Saved::name_bytes], const Te
     to[from.length] = 0;
     return true;
 }
+/// Read which mod's the master processor is.
+/// @param p The document, at its ID.
+/// @return False for malformed JSON.
+inline bool masterMod(Parser& p)
+{
+    static_assert(master_processor::Saved::mod_bytes == kModIdBytes + 1);
+    Text id;
+    const bool read = p.text(id);
+    if (!isModId(id.bytes, id.length)) {
+        sections.leftOut = true;
+        return read;
+    }
+    for (u32 i = 0; i <= id.length; ++i) {
+        masterSaved.mod[i] = id.bytes[i];
+    }
+    return read;
+}
 /// Read the master processor's parameters.
 /// @param p The document, at the object.
 /// @param good Set to whether each has a value it can have.
@@ -213,7 +230,11 @@ inline bool masterSection(Parser& p, u32& version)
     bool owner = false;
     bool values = true;
     masterSaved.count = 0;
+    masterSaved.mod[0] = 0;
     const bool read = readSection(p, version, [&](const Text& key) {
+        if (key.is("mod")) {
+            return masterMod(p);
+        }
         if (key.is("parameters")) {
             return masterValues(p, values);
         }

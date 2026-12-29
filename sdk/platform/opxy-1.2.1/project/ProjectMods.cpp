@@ -203,6 +203,15 @@ void ProjectMods::use(ModKind kind, u32 number, const char* id)
     }
 }
 
+void ProjectMods::useNumbers(void* project, const char* (*idOf)(ModKind kind, u32 number))
+{
+    eachNumber(project, [&](ModKind kind, u32& number) {
+        if (const char* const id = idOf(kind, number)) {
+            use(kind, number, id);
+        }
+    });
+}
+
 void ProjectMods::wrote(const char* id, bool itself)
 {
     if (!find(id)) {
@@ -265,8 +274,8 @@ void ProjectMods::addPlayers(const void* project,
         const __SIZE_TYPE__ pattern = current[track];
         if (players[track].length &&
             pattern < *reinterpret_cast<const u32*>(block + kPatternCount)) {
-            const u32 type = *reinterpret_cast<const u32*>(
-                block + pattern * kPatternStride + kPlayerWord);
+            const u32 type =
+                *reinterpret_cast<const u32*>(block + pattern * kPatternStride + kPlayerWord);
             types[track] = type < kFirstPlayerType ? 0 : type;
         }
     }

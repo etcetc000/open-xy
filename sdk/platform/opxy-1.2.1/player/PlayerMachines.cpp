@@ -1,7 +1,7 @@
 /// @file
 
 // What each player type number of this build means, by machine ID: the project companion
-// (ProjectCompanion.cpp) writes it with every save, open-xy.player-types, and translates a saved
+// (ProjectLoad.cpp) writes it with every save, open-xy.player-types, and translates a saved
 // project's types by it (docs/projects.md). Linked with the players service; a build without
 // players resolves sdk_player_machine to kit_absent (tooling/native/services.py), which answers
 // null. A built-in player's ID is its record's companion row (tooling/adapters/controls.py

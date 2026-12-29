@@ -217,6 +217,13 @@ u32 place(Slot& s, File* file, Placed& o)
     if (!reason) {
         reason = placeFile(s, f, size, o);
     }
+    if (!reason) { // for an extension, whose manifest nothing else reads (readManifest)
+        contract::Json j{};
+        if (contract::parse(j, f + get32(f + 20), get32(f + 24),
+                            reinterpret_cast<contract::Token*>(f + size))) {
+            contract::modVersion(j, s.version);
+        }
+    }
     heapGive(f);
     if (reason) {
         giveBack(s);

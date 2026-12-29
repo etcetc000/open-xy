@@ -302,9 +302,9 @@ class TrackControl(unittest.TestCase):
         from tooling.startup import render
         plain_startup, control_startup = render(), render(control=True)
         self.assertNotIn('sdk_overlay_startup', plain_startup + control_startup)
-        self.assertIn('u32 sdk_project_kept(void*) { return 0; }', plain_startup)
+        self.assertIn('void sdk_project_kept(void*, const char*) {}', plain_startup)
         self.assertNotIn('sdk_control_kept_write', plain_startup)
-        self.assertIn('{ return sdk_control_kept_write(file); }', control_startup)
+        self.assertIn('{ sdk_control_kept_write(part, path); }', control_startup)
         # The aux service starts with control only.
         aux_startup = render(control=True, aux=True)
         self.assertNotIn('sdk_aux_startup', control_startup)

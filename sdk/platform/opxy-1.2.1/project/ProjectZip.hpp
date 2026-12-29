@@ -33,6 +33,8 @@ inline constexpr u32 kLocalMark = 0x04034b50, kEntryMark = 0x02014b50, kEndMark 
 inline constexpr u32 kLocalBytes = 30, kEntryBytes = 46, kEndBytes = 22;
 /// Where the CRC-32, the stored size and the size stand in a local header, 4 bytes each.
 inline constexpr u32 kLocalSums = 14;
+/// Where they stand in a directory record.
+inline constexpr u32 kEntrySums = 16;
 /// The largest file, the furthest stock's fseek reaches.
 inline constexpr u32 kMostBytes = 0x7fffffff;
 

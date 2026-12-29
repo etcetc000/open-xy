@@ -372,8 +372,8 @@ def symbol_names(objects):
     return {n for o in objects for names in object_names(base64.b64decode(o['bytes'])) for n in names}
 
 
-# SDK objects no bundle relies on: the boot label, whose text is the release version (tooling/startup_label.py), and
-# which only the stock startup hook calls.
+# SDK objects no bundle relies on: the boot label, whose texts are the release version (tooling/startup_label.py), and
+# which only the stock startup hook and the SDK's own project files use.
 UNBOUND = (startup_label.OBJECT,)
 
 

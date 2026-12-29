@@ -58,7 +58,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](extensions/drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player project state | none | Writes and reads the companion's `open-xy.players` through the project companion's save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
+| Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
 | Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only in a [loader base](loadable.md#note-players) or with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
@@ -67,7 +67,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Synth and effect controls | 8 | Lets an encoder press on an owned synth's or send effect's page select an alternate parameter, which its turns, titles and values then follow; scales fine turns on owned synth and send-effect pages; steps owned enums one choice per detent; names owned enums' choices, and an owned effect's division values on the send page; extends the track menu's scramble to an owned synth's alternates; turns, names and captions a synth's [Shift row](#a-synths-shift-row) while Shift is held |
 | LFO destinations | 15 | Selects and modulates all declared engine parameters on owned instrument machines with five to eight parameters, using their assigned encoder icons |
 | Display note releases | 2 | Observes both stock note-off map updates while preserving their original calls |
-| Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
+| Projects | 36 | Saves every project as one [`.openxy` file](project-file.md), opens those and stock's `.xy` with their [companions](projects.md#companions), maps machine numbers on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows the files in the project list and over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`DspBlock.cpp`), which arms the output slack (`OutputSlack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
 | Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
 | Developer tools | 1 | Answers a computer's requests of types `0xd0` to `0xd3` over USB MIDI and passes every other one to stock ([Developer tools](#developer-tools)); [`dev_tools` capability](dev-tools.md) only |
@@ -141,7 +141,7 @@ A [`drumline_page` extension](extensions/drumline-page.md) uses the `drumline` s
 also those of samples, octaves, drum transport, sends and the note-start hooks,
 whose hooks it extends ([Drumline's second page](#drumlines-second-page)).
 Otherwise their sites stay stock. The track control rows (and the project read of the
-project companion rows) form the `control` service in the same way: a build
+projects rows) form the `control` service in the same way: a build
 uses them only when it includes a machine with [track control](machines/track-control.md#track-control)
 or [hidden pages](parameters.md#alternate-controls). The aux track rows form the `aux`
 service, used only by a machine that [takes over aux tracks](machines/track-control.md#aux-tracks).
@@ -1190,7 +1190,7 @@ and `8d5877e4` sets, marking the project changed. Stock keeps 18 there on aux
 tracks, copies the word with a pattern and saves it; its readers on aux tracks
 only compare it with stock engines (MIDI 29, Drumline 4, the sample engines).
 Taking a pattern over keeps the role's eight controls aside, with the project
-in its [companion](projects.md#open-xycontrol)
+in its [file](projects.md#open-xycontrol)
 ([`AuxTracks.cpp`](../sdk/platform/opxy-1.2.1/track/AuxTracks.cpp)). GUI and
 audio share no memory: while a machine holds track 12, the GUI writes the mark
 `0x4f584155` to its last live word (57), which stock never locks, through
@@ -1484,33 +1484,69 @@ publishes each change. Audio maps notes with that snapshot and the same
 integer mapping, without calling GUI project or pattern getters. Choke uses
 the canonical pad; the raw note minus the canonical pad is `drum_transpose`.
 
-## Project companions
+## Projects
 
-Stock saves every project, the workspace included, through one function,
+What the user sees is in [What a project keeps](projects.md), the file in
+[Project file](project-file.md).
+
+**Save.** Stock saves every project, the workspace included, through one function,
 `save(project, path)` (`0x8d599074`), which `0x8d585e98` calls once, at
-`0x8d585eda`, with stock's project object. That call is hooked: the SDK calls
-stock `save`, and when it succeeds reads the saved file back with stock's
-newlib `fopen`, `fread` and `fclose` (`0x8fed0348`, `0x8fed05bc`,
-`0x8fed00ae`) for its size and CRC-32, then writes the companion beside it with
-`fwrite` (`0x8fed0780`) ([`ProjectCompanion.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp)).
-The machines it lists are the collection's, from their link-time numbers; a
-kit leaves out machines with number 0. A failed save writes nothing.
+`0x8d585eda`, and whose result it returns: 0 is "failed". That call is hooked
+([`ProjectSave.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectSave.cpp)). Stock's
+writer opens `path.tmp`, writes, closes and renames, and halts the device when one
+of these fails. Nothing else uses it, so its four calls come to the SDK too:
 
-Stock loads every project, the workspace at startup and each project opened,
-through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the file
-into the inactive of its two project buffers with one call,
-`deserialize(project, path)` (`0x8d599b10`, at `0x8d58913e`), then validates
-the buffer (`0x8d589024`) and makes it pending. The buffer is the inactive one,
-so no other reader should see it mid-edit (inferred from the buffer selection,
-not traced end to end). That call is hooked: the SDK calls stock `deserialize`, and when it
-succeeds opens the `.oxy` beside the `.xy`, measures the `.xy` as the writer
-does, and uses the companion only when its binding matches, its
-`open-xy.machines` section is version 1 for `opxy-1.2.1`, and the whole file
-is valid JSON of at most 144 KiB ([format](projects.md#format)). The reader
-streams the file through a 4 KiB buffer and keeps no document; its
-[limits](projects.md#reader-limits) are part of the format. Any problem
-leaves the project as saved, and the load never fails because of its
-companion.
+| Call | Is |
+| --- | --- |
+| `0x8d5911c0` | `fopen` (`0x8fed0348`): opens the file and starts its first entry, `project.xy` |
+| `0x8d591304` | `fwrite` (`0x8fed0780`): writes into that entry |
+| `0x8d59155a` | `fclose` (`0x8fed00ae`): leaves the file open |
+| `0x8d59159e` | `rename` (`0x8fed0908`): writes the other entries, closes the file, reads all of it back and only then puts it in the old one's place |
+
+They always succeed for stock; `save` returns 0 afterwards when one of them
+failed. The card's rename doesn't replace a file, so newlib's deletes the old one
+first. A power cut between the two leaves a whole `path.tmp` alone, which the next
+start gives its name ([`ProjectNames.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectNames.cpp)).
+One within the rename itself leaves both names for the same clusters. Deleting
+the second of them is harmless while nothing has used the clusters again: FatFs
+ends at an empty chain (`0x8c04caae`). So a save that finds a `path.tmp` writes to
+`path.tmp.tmp`, and one that finds only that gives it the first name.
+Stock saves on its file thread, whose stack is 32 KiB and whose priority is the
+lowest: an edit interrupts it any time. So `0x8d585e98` first copies the project,
+at `0x8d585ebc`, and saves the copy. That call is hooked too: the step locks'
+values are not in the project and are [taken with the copy](#step-lock-handles).
+
+"Save" (`0x8d574804`) copies the old file to the project's history first, then
+saves, and leaves its result in the byte `0x8406f47c`, which stock never reads.
+Hooks where it is queued (`0x8d572546`), called by "save as" and "rename"
+(`0x8d572896`, `0x8d572ce0`) and reported as done (`0x8d571f10`) delete the
+history copy of a save that failed and show "not saved" instead of stock's
+"saved". Stock's `copy` (`0x8c040a6c`) returns 1 also when the card is full, so
+the SDK compares the sizes.
+
+**Load.** Stock loads every project, the workspace at startup and each project
+opened, through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the
+file into the inactive of its two project buffers with one call,
+`deserialize(project, path)` (`0x8d599b10`, at `0x8d58913e`), then validates the
+buffer (`0x8d589024`) and makes it pending. That call is hooked
+([`ProjectLoad.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectLoad.cpp)).
+An `.openxy` file is checked and its other entries are read first; then the hook on
+stock's `fopen` (`0x8d590d7c`) hands stock's reader the same file where
+`project.xy` starts. It only reads forward and reads as much as it needs. For an
+`.xy` stock reads first and its [companion](projects.md#companions) follows. Both
+are streamed through one 4 KiB buffer.
+
+**Names.** Stock has `.xy` as a text in each function that makes, looks for or
+lists a name. The calls that get it are hooked
+([`ProjectNames.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectNames.cpp)): the
+name of "save as", "rename" and a new project (`0x8d5728bc`, `0x8d572c26`,
+`0x8d573bf6`), whether a name is taken (`0x8d572190`, `0x8d5721c0`, `0x8d573c30`,
+`0x8d573cc2`), the number it gets then (`0x8d573caa`), history files and autosaves
+(`0x8d5752be`, `0x8d5731b6`, `0x8d574bc8`), the oldest version that goes
+(`0x8d574048`), "duplicate" of a project that isn't open (`0x8d56e4a6`) and the
+list (`0x8d57017a`, `0x8d57077e`). The patterns of paths that file transfer shows,
+and the name of `op1.json`'s entry for the open project, are texts that the build
+replaces.
 
 A project holds its machine per pattern: track `t` (0–15) starts at
 `project + 0xd7c + t * 0x53f44`, its pattern count is the word at track
@@ -1520,8 +1556,8 @@ getter reads. Instrument tracks 0–7 hold engine numbers there and send tracks
 14 and 15 effect numbers. Stock keeps 18 on tracks 8–13; on the CV track (11) a
 pattern a machine [took over](#aux-tracks) holds its engine number. Projects
 store no page number. The reader maps every pattern's number on tracks 0–7 and
-11 through the companion's engines and on 14–15 through its effects, all at
-once, so two machines can trade numbers. A number the companion does not list,
+11 through the file's engines and on 14–15 through its effects, all at
+once, so two machines can trade numbers. A number the file does not list,
 a stock machine's, stays.
 
 A listed machine this firmware lacks (absent, left out of a kit, or now the
@@ -1530,9 +1566,7 @@ on an instrument track, which on the CV track is stock's own value, so the
 pattern is CV again, and no effect (0) on a send. No pattern is left with a
 number stock would have to correct, and none can open the machine this
 firmware's layout gave the old number. A number two listed machines claim is
-treated the same way, and a machine listed twice counts once, by its last
-entry, as in `tooling/projects.py`. The firmware shows no notice for a missing
-machine yet.
+treated the same way.
 
 Each pattern's note player type is the word at pattern `+ 0x34`. Stock reads it
 only after deserialize: `load_project` calls its validation (`0x8d589024`, at
@@ -1540,8 +1574,7 @@ only after deserialize: `load_project` calls its validation (`0x8d589024`, at
 `0x8d588d80` for each pattern, where the players hook (`0x8d588d94`) keeps a type
 a player of the build has and stock turns 1 and every other type from 5 into
 Arpeggio (2). So the same hook, after the machines, maps every pattern's type on
-all 16 tracks through the companion's `open-xy.player-types`, all at once, when
-the companion's machines apply ([format](projects.md#open-xyplayer-types)).
+all 16 tracks through the file's players, all at once.
 Its machine IDs are matched against `sdk_player_machine`
 ([`PlayerMachines.cpp`](../sdk/platform/opxy-1.2.1/player/PlayerMachines.cpp),
 the players service; `kit_absent` without it): each row of the player table with
@@ -1549,18 +1582,14 @@ its type, the ID from a built-in player's record (its companion row, which the
 machine tables keep out of `sdk_companion_machines`) or from the loader's slot
 (`sdk_loader_player_id`, for a file that is off, refused or missing too). A listed
 player this firmware lacks, and a type two listed players claim, become Arpeggio.
-A companion without the section takes the types its `open-xy.players` names
-(read from the players' part first, when it has one): the current scene is the
-byte at project `+ 6` and track `t`'s current pattern its record's byte
-`+ 0x98 + scene * 33 + t`. The writer lists the same players, sorted by ID,
-between `open-xy.parts` and `open-xy.players`, and the locks' budget leaves 128
-bytes for the section and 32 for each player. The loader then loads the slots
+A companion from before `open-xy.player-types` takes the types its
+`open-xy.players` names: the current scene is the byte at project `+ 6` and track
+`t`'s current pattern its record's byte `+ 0x98 + scene * 33 + t`. The loader then loads the slots
 the translated types name, and publication finds them.
 
 After those numbers, the same hook gives track control machines what they kept:
 in builds with the control service (through `startup.cpp`), it decodes each
-machine's `open-xy.control` entry from a companion whose binding matches and
-calls its `control_load`; with no matching entry, `control_load` gets 0 bytes.
+machine's `open-xy.control` entry and calls its `control_load`; without one, `control_load` gets 0 bytes.
 A failed load changes nothing. The same save and load hooks keep the
 [step-lock handles'](#step-lock-handles) `open-xy.locks` section, in builds that
 link them.
@@ -1572,11 +1601,11 @@ no machine has kept anything yet). Both calls are hooked: unless a project is
 loading (the word at `0x840a0528`, which makes both clears do nothing), every
 track control machine that keeps data then gets 0 bytes from `control_load`.
 
-Stock's MTP view lists only paths matching a table of regular expressions
-(`0x840ae0c4`…), and under `/projects` only `.xy`. Three text edits rewrite
-the workspace and project patterns in place to `\.o?xy$`. Dropping a redundant
-`\d` (already in `\w`) from one character class keeps each string's length;
-the workspace pattern uses its padding.
+Stock's MTP view lists only paths matching a table of rules (`0x840ae0c4`…),
+and under `/projects` only `.xy`. Seven text edits also let `.openxy` and
+`.oxy` through, for the open project, the projects and their histories. Stock's
+matcher (`8d5c1bb0`) takes no groups and no `{4}`: a rule with one of them hides
+everything it is meant to show.
 
 ## Presets
 
@@ -2776,27 +2805,22 @@ they hold: a step copied from another track, with a value in word 37 that equals
 a live handle, is renumbered with it when another project is opened. That word
 37 is unused on aux and send tracks is not verified.
 
-**Saving.** Before the companion is written, garbage collection marks every
-handle the saved project's client patterns (each pattern below its count, all
-128 steps), the pattern and step clipboards and the snapshot hold, and frees the
-rest of the pool. The companion then gets `open-xy.locks`
-([format](projects.md#open-xylocks)). Its size comes first: the writer gives it
-up to 64 KiB less 2 KiB and 128 bytes for each machine listed, and
-`open-xy.control`, written before it, takes what is left
-(`sdk_companion_reserved`), so the locks take room before track control's state
-and the players (which go to their part when they do not fit beside the locks).
-A build with the step-lock service refuses more machines than leave the whole
-pool room (`native.check_companion_room`); blocks that do not fit, in handle
-order, would be left out; a save of a buffer other
-than the active one writes no section. A build without a `padMix` kit, a
-Shift-row synth or a `drumline_page` extension writes no section: a project saved there keeps its steps' handles but loses their values.
+**Garbage collection** marks every handle the open project's client patterns
+(each pattern below its count, all 128 steps), the pattern and step clipboards
+and the snapshot hold, and frees the rest of the pool.
 
-**Loading.** The section's pool decodes into the staged pool while the
-companion streams. When the companion is valid, matches the project and holds a
-whole version 1 pool, every step of the loaded buffer whose handle the pool
+**Saving.** Right after stock has copied the project to save it, the pool is
+copied too, again if an edit changed it meanwhile. The part `open-xy.locks`
+([format](projects.md#open-xylocks)) gets from that copy the handles that stock's
+copy holds. A handle the pool lost since stock began to copy may still be in
+stock's copy, so stock copies again then. If that happens eight times in a row,
+the save fails and says so: no project is saved without the values of its locks. A build without a `padMix` kit, a
+Shift-row synth or a `drumline_page` extension writes no part: a project saved there keeps its steps' handles but loses their values.
+
+**Loading.** The part's pool decodes into the staged pool as it is read. When it
+is a whole version 1 pool, every step of the loaded buffer whose handle the pool
 lacks (a block left out at save) has its word 37 cleared, and each pattern's
-union is recomputed once. Otherwise (no companion, one stock or another build
-rewrote, a newer version, a section cut short or malformed) the staged pool is
+union is recomputed once. Otherwise (no part, a newer version, one cut short or malformed) the staged pool is
 empty and the handles stay as saved: they play nothing here, no new lock takes
 their numbers (an edit's fresh handle is one no step holds), and firmware that
 reads their values still finds them. The staged pool becomes the active one the
@@ -3004,9 +3028,9 @@ press switches nothing, the turn hook edits parameters 0..3 and encoder 4's
 click continues to the stock query.
 
 Player types use the profile's unused 6..31 range and `seq_types` catalog IDs
-are type + 4. A project stores each pattern's type; its companion records them
+are type + 4. A project stores each pattern's type; its file records them
 by machine ID and the reader translates them before stock's check
-([project companions](#project-companions)). The UI selects Maestro's controller for owned types, keeping
+([projects](#projects)). The UI selects Maestro's controller for owned types, keeping
 its five-entry controller table in bounds. The compositor substitutes an
 owned, ready player page for Maestro's page at its original layer, skips
 the replacement's later slot, and retains stock overlays. Page construction
@@ -3273,25 +3297,19 @@ GUI instructions, so it never reads a buffer being filled.
 
 Players' project state (SDK 1.41, `projectState`) adds no hook site. A build
 with a declaring player links the `player_project` service
-(`PlayerProject.cpp`); the project companion and the lifecycle service reach
+(`PlayerProject.cpp`); saving, loading and the lifecycle service reach
 it through `startup.cpp`'s `sdk_project_players_*` calls. `startup.cpp` calls
 the service's `sdk_player_project_*` entry points in every build, so it is the
 same object whether or not a machine declares the option (a sealed site bundle
 may add SDK objects, never change one); a selection without the service
 resolves each entry point to `kit_absent` (`tooling/native/services.py`
-`service_fallbacks`, in every collection), which answers 0, so the companion
-writes no section and builds restore nothing. A declaring player's `Player` ends with a pointer to
+`service_fallbacks`, in every collection), which answers 0, so a save
+writes no part and builds restore nothing. A declaring player's `Player` ends with a pointer to
 its machine ID and its adapter's calls of its own `save` and `load` on a
 `State`; every other player's `Player` leaves it null.
 
-- **Save.** The companion writer (`ProjectCompanion.cpp`, after stock's save
-  `8d599074`) asks the service's size first: 77 bytes plus 1455 per instrument
-  track whose live player (its method table is a declaring player's, as
-  `Players.cpp` finds it) declares the option, exactly what the section takes
-  when every entry has a 15-character ID and 1024 bytes (11,717 bytes for eight
-  tracks). `open-xy.locks` is sized in the room left, and
-  `open-xy.control` leaves room for both. After `open-xy.master-filter` the
-  service writes the section itself: for each such track it copies `State`
+- **Save.** After stock's own data (`ProjectSave.cpp`) the
+  service writes its part itself: for each such track it copies `State`
   (2048 bytes) into its own buffer, calls the player's `save` with a 1024-byte
   buffer, and lists the track only for an answer of 1 to 1024. The copy is kept
   only when the lifecycle words' writing count (`+0x10f0`) was even before it and
@@ -3311,8 +3329,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   entry of a version 1 section to the service, which stages it whole (track,
   ID, bytes) or not at all, with this build's type for the ID; the patterns'
   types are translated to this build's before the project is published
-  ([project companions](#project-companions)), so builds find the entries. Only when the companion's binding matches the
-  project does the service note the project buffer they were loaded for, with a
+  ([projects](#projects)), so builds find the entries. When the project has loaded,
+  the service notes the project buffer they were loaded for, with a
   hash of its instrument tracks' pattern counts and machine numbers as loaded.
 - **Publication.** `sdk_life_project` (the lifecycle service's entry at
   `8d598aaa`), before removing every SDK player, passes the active project to
@@ -3353,34 +3371,10 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   bank into the copy's beside each copy of `State` it saves (`copy_state` and
   `kept_copy`, inside the same writing count check). A project load's `load` runs on
   the track's slot, so it fills the track's bank.
-- **Sizing and the players' part.** `sdk_project_players_size` runs each track's
-  save and answers the section with those bytes; the next write writes them (a
-  track whose entry is being loaded saves then, reserved at its room). After the
-  locks are sized, whole, the service measures every kept copy
-  (`sdk_project_players_room`). When the section and the copies fit in the room
-  the locks leave, they go in the companion; else `write_part` writes them all to
-  `song@players.oxy` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
-  the companion, which then holds `open-xy.parts` with the part's size and CRC-32
-  (`kPartsBytes`, 134, and 64 more: `kPartsRoom`, taken off the locks' budget). The part counts as
-  written only when its measured size is what the writers wrote and no kept copy
-  was left out; else (or when `song@players.xy` exists) the companion keeps what
-  fits whole and says `"players": "unwritten"` if anything was left out.
-  `sdk_project_players_write` answers its bytes, or `0xffffffff` when a kept copy
-  changed since measuring no longer fits: `sdk_project_save` then writes the
-  companion again (`write_companion`'s answer), with the players in the part, or,
-  the part unwritten, saying `"unwritten"`; three writes at most. A save that
-  leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
-  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (Players.cpp's
-  GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
-  own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
-  reads it only when both match and its binding does; else its players stage nothing.
-- **Kept copies of other players.** The service measures the `kept` object and
-  writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
-  leaves room too. The base budget is 64 KiB plus 80 KiB reserved for extra LFO patterns and their locks. Each copy is a non-current declaring type's kept area (its
+- **Kept copies of other players.** Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
-  above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
-  bytes and the words), plus 23 to 25 per track and 26 for the close. While a
-  companion is read, valid copies are staged in the track's slot past the kept
+  above) and its kept words. While a
+  project is read, valid copies are staged in the track's slot past the kept
   copies (`+0xec60` to the slot's end, 5024 bytes: a 44-byte header and the
   bytes, 4-aligned, each); one that does not fit is dropped, and an ID given
   twice in a track keeps its last value. Publication makes
@@ -3792,7 +3786,7 @@ role; processing is 64 stereo Q31 samples at 44.1 kHz. A committed reset request
 advances an audio epoch so a later parameter update cannot erase it. Audio block
 boundaries implement the reset/fade policy in the [processor contract](extensions/master-filter.md#parameters-and-audio).
 
-Project publication calls getter `8d584210` after activation. Companion
+Project publication calls getter `8d584210` after activation. Its
 state is associated with the deserialized project buffer and consumed once
 when that buffer is published; new-project preparation clears pending state.
 The existing deserialize call at `8d58913e` still performs machine remapping

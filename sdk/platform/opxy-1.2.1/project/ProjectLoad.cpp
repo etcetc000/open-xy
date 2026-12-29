@@ -274,15 +274,16 @@ u32 sdkProjectLoad(void* project, const char* path)
     sdk_machine_tables();
     opxy::platform::master_processor::clear_pending();
     file::beginSections();
+    const file::Path here = file::toLoad(path);
     const char* why = nullptr;
     bool loaded = false;
-    if (file::endsWith(path, file::kEnding)) {
-        why = file::loadFile(project, path);
+    if (file::endsWith(here.text(), file::kEnding)) {
+        why = file::loadFile(project, here.text());
         loaded = !why;
     } else {
-        loaded = file::deserialize(project, path);
+        loaded = file::deserialize(project, here.text());
         if (loaded) {
-            file::loadCompanion(project, path);
+            file::loadCompanion(project, here.text());
         }
     }
     if (!loaded) {
@@ -291,11 +292,13 @@ u32 sdkProjectLoad(void* project, const char* path)
         opxy::platform::multi_lfo::loadEnd(0, false, project);
 #endif
         // Stock opens a duplicate also when there was no room for it, which has been said by then.
-        if (why && file::isThere(path)) {
+        if (why && file::isThere(here.text())) {
             file::notify(why);
         }
+        file::keepAside(here.text());
     } else if (file::sections.leftOut) {
         file::notify(file::kLeftOut);
+        file::keepAside(here.text());
     }
     return loaded ? 1 : 0;
 }

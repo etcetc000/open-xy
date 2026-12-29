@@ -99,6 +99,14 @@ struct MachineRecord {
     /// Reference to defaults used by binding machine IDs to firmware layout slots.
     const i32* defaults;
 };
+/// A built-in machine's record, with what project files call the machine. The loader takes both from a mod's
+/// manifest and reads MachineRecord alone, which stays as older mods have it.
+struct NamedRecord : MachineRecord {
+    /// Its name.
+    const char* name;
+    /// Its release, or null when the build doesn't know it.
+    const char* version;
+};
 
 // The bytes of table rows the shared tables may copy for one record, at most: a
 // synth's or a kit's (MachineTables.cpp checks it). machine_records.o reserves
@@ -117,7 +125,7 @@ const __UINTPTR_TYPE__ kEmptyRow = 0x80000001u;
 extern "C" {
 // machine_records.o: the selected machines' records and the space their tables take.
 /// @return Linker-supplied address for binding machine IDs to firmware layout slots.
-extern const opxy::platform::MachineRecord* const sdk_machine_records[] __asm__("sdk_machine_records");
+extern const opxy::platform::NamedRecord* const sdk_machine_records[] __asm__("sdk_machine_records");
 /// @return Linker-supplied address for binding machine IDs to firmware layout slots.
 extern const opxy::u32 sdk_machine_record_count __asm__("sdk_machine_record_count");
 /// @return Linker-supplied address for binding machine IDs to firmware layout slots.

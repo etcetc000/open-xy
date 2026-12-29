@@ -121,6 +121,17 @@ static bool displayName(const Json& j, char* nameOut)
     }
     return true;
 }
+/// The mod's version, which a project file states with the mod's data.
+/// @param j The manifest.
+/// @param version Set to it, empty when there is none or it doesn't fit.
+static void modVersion(const Json& j, char (&version)[24])
+{
+    const u32 t = member(j, 0, "version");
+    const u32 n = t && j.tokens[t].type == String ? j.tokens[t].end - j.tokens[t].start : 0;
+    for (u32 i = 0; i < sizeof version; ++i) {
+        version[i] = n < sizeof version && i < n ? static_cast<char>(j.text[j.tokens[t].start + i]) : '\0';
+    }
+}
 /// Check a package's manifest against this base, in the standard's order.
 /// @param text The manifest.
 /// @param bytes Its size.

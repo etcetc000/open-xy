@@ -54,6 +54,13 @@ public:
     /// @param bytes The most to read.
     /// @return How many were read, 0 at the end of the entry or when reading failed.
     u32 read(void* to, u32 bytes);
+    /// Write over bytes of the entry find() found, and correct its CRC-32 in both headers. For a
+    /// file that is open to change.
+    /// @param at Where, from the entry's start.
+    /// @param data The new bytes.
+    /// @param bytes How many. They end within the entry.
+    /// @return False when it failed, which can leave the file damaged.
+    [[nodiscard]] bool replace(u32 at, const void* data, u32 bytes);
     /// Whether read() stopped at a failure, not at the entry's end. What it gave before is then
     /// only a part.
     /// @return True when it did.
@@ -78,6 +85,8 @@ private:
         u32 bytes;
         /// Where its local header starts.
         u32 at;
+        /// Where its record in the directory starts.
+        u32 record;
         /// The length of its name.
         u32 nameBytes;
         /// The CRC-32 of its name.
@@ -97,9 +106,15 @@ private:
                 get32(record) != kEntryMark) {
                 return false;
             }
-            Entry entry = {
-                get16(record + 8),  get16(record + 10), get32(record + 16), get32(record + 20),
-                get32(record + 24), get32(record + 42), get16(record + 28), 0};
+            Entry entry = {get16(record + 8),
+                           get16(record + 10),
+                           get32(record + 16),
+                           get32(record + 20),
+                           get32(record + 24),
+                           get32(record + 42),
+                           at,
+                           get16(record + 28),
+                           0};
             const u32 bytes =
                 kEntryBytes + entry.nameBytes + get16(record + 30) + get16(record + 32);
             if (!sum(entry.nameBytes, entry.nameCrc) || !use(entry)) {

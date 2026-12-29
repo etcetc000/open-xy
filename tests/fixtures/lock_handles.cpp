@@ -4,39 +4,25 @@
 // lock writer (8d586f40), union (8d5843ec), current pattern (8d586014), held step and
 // lock pass (8d5936c0) as traced. Stock's step operations are replayed as the traced
 // code moves a step's row: its 42 values (0x54 bytes) and its 64-bit mask together.
-// The real project companion (ProjectCompanion.cpp) writes and reads open-xy.locks
-// through stock's save and deserialize, modelled as a disk image of the project.
+// The real project units (project_stock.hpp) write and read open-xy.locks; stock's save
+// and deserialize are modelled as a disk image of the project.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
-#include "project_units.hpp"
 #include "player_machines.hpp"
 #include "project_master.hpp"
+#define PROJECT_LOCKS
+#include "project_stock.hpp"
 #include "LockHandles.hpp"
 
-extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" opxy::u32 sdkProjectLoaded(void*, const char*) { return 0; }
-extern "C" opxy::u32 sdk_project_locks_size(void* p, opxy::u32 b) { return sdk_step_locks_size(p, b); }
-extern "C" void sdk_project_locks_write(void* f) { sdk_step_locks_write(f); }
+extern "C" opxy::u32 sdkProjectLocksCopying() { return sdk_step_locks_copying(); }
+extern "C" opxy::u32 sdkProjectLocksCopied(void* project, opxy::u32 before) { return sdk_step_locks_copied(project, before); }
+extern "C" void sdkProjectLocksWrite(void* project, void* part) { sdk_step_locks_write(project, part); }
 extern "C" void sdkProjectLocksBegin() { sdk_step_locks_begin(); }
 extern "C" void sdkProjectLocksByte(opxy::u32 b) { sdk_step_locks_byte(b); }
 extern "C" opxy::u32 sdkProjectLocksLoaded(void* p, opxy::u32 v) { return sdk_step_locks_loaded(p, v); }
-// What startup.cpp gives a build without players' project state.
-extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" unsigned sdk_project_players_write(void*) { return 0; }
-extern "C" void sdkProjectPlayersBegin() {}
-extern "C" void sdkProjectPlayersEntry(opxy::u32) {}
-extern "C" void sdkProjectPlayersId(const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersState() {}
-extern "C" void sdkProjectPlayersByte(opxy::u32) {}
-extern "C" opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
-extern "C" void sdkProjectPlayersLoaded(void*, opxy::u32) {}
-extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
-extern "C" void sdk_project_players_part(opxy::u32) {}
-extern "C" void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
-extern "C" void sdkProjectPlayersWords() {}
 
 using opxy::platform::Address;
 using opxy::u32;
@@ -68,6 +54,7 @@ const u32 kSnapshot = 0x860c6adc + 0x461c, kSnapBytes = 0x3188 + 128 * 8;
 const u32 kLive = 0x86bd027c + 0x4080;
 
 unsigned char* buffers[2];
+alignas(8) unsigned char saved_copy[kProjectBytes];  // what stock saves from
 Address active;            // 0x840a0524
 std::vector<unsigned char> disk;  // the saved project's bytes, as stock's save wrote them
 unsigned char clip[kClipEnd - kClipBase];
@@ -167,29 +154,20 @@ void restore_step(u32 track, u32 step) {   // 8d5adde4
     union_of(p);
 }
 
-// Stock's file calls on host stdio; save writes the project's bytes, deserialize reads them.
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
-u32 read_file(void* data, u32 size, u32 n, void* file) { return static_cast<u32>(std::fread(data, size, n, static_cast<std::FILE*>(file))); }
-u32 write_file(const void* data, u32 size, u32 n, void* file) { return static_cast<u32>(std::fwrite(data, size, n, static_cast<std::FILE*>(file))); }
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
-u32 save_project(void* p, const char* path) {
-    // The file stands for the project: a digest of its pattern words, and the image kept.
+// The file has a digest of the project's pattern words; the image is kept.
+std::string save_project(void* p) {
     disk.assign(project(reinterpret_cast<Address>(p)), project(reinterpret_cast<Address>(p)) + kProjectBytes);
     u32 digest = 2166136261u;
     for (u32 i = 0; i < kProjectBytes; i += 4) digest = (digest ^ *reinterpret_cast<u32*>(&disk[i])) * 16777619u;
-    std::FILE* file = std::fopen(path, "wb");
-    std::fprintf(file, "project %08x\n", digest);
-    std::fclose(file);
-    return 1;
+    return "project " + std::to_string(digest);
 }
-u32 deserialize_project(void* p, const char*) {
+u32 deserialize_project(void* p, std::FILE*) {
     std::memcpy(p, disk.data(), kProjectBytes);
     return 1;
 }
 }
 
 Address opxy::platform::host_stock_address(Address address) {
-    if (const Address at = host_heap::at(address)) return at;
     switch (address) {
     case 0x840a0524: return reinterpret_cast<Address>(&active);
     case 0x8d586f40: return reinterpret_cast<Address>(&lock_writer);
@@ -201,18 +179,14 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d54b438: return reinterpret_cast<Address>(&redraw_owner);
     case 0x8d54b3b6: return reinterpret_cast<Address>(&redraw);
     case 0x8d5936c0: return reinterpret_cast<Address>(&lock_pass);
-    case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
-    case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
-    case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
-    case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
-    case 0x8d599074: return reinterpret_cast<Address>(&save_project);
-    case 0x8d599b10: return reinterpret_cast<Address>(&deserialize_project);
     }
+    if (const Address at = project_stock::at(address)) return at;
     if (address >= kClipBase && address < kClipEnd) return reinterpret_cast<Address>(clip) + (address - kClipBase);
     if (address >= kSnapshot && address < kSnapshot + kSnapBytes) return reinterpret_cast<Address>(snapshot) + (address - kSnapshot);
     if (address >= kLive && address < kLive + sizeof live) return reinterpret_cast<Address>(live) + (address - kLive);
     for (unsigned char* b : buffers)
         if (address >= reinterpret_cast<Address>(b) && address < reinterpret_cast<Address>(b) + kProjectBytes) return address;
+    if (address >= reinterpret_cast<Address>(saved_copy) && address < reinterpret_cast<Address>(saved_copy) + kProjectBytes) return address;
     std::fprintf(stderr, "unmodelled stock address %lx\n", static_cast<unsigned long>(address));
     std::abort();
 }
@@ -228,21 +202,43 @@ void opxy::platform::step_locks::step_applied(u32, u32, u32) {}
 namespace {
 const u32 kKick = 53, kSnare = 54;
 const char* path;
-std::string companion_text() {
-    std::string name(path);
-    name = name.substr(0, name.size() - 2) + "oxy";
-    std::FILE* file = std::fopen(name.c_str(), "rb");
-    if (!file) return "";
+// An entry of the saved project; empty when there is none.
+std::string entry(const char* name) {
+    namespace file = opxy::platform::project_file;
+    std::FILE* const from = std::fopen(path, "rb");
+    CHECK(from);
+    unsigned char room[64];
+    file::ZipReader zip(from, room, sizeof room);
+    CHECK(zip.open());
     std::string text;
-    for (int c; (c = std::fgetc(file)) != EOF;) text += static_cast<char>(c);
-    std::fclose(file);
+    char bytes[256];
+    if (zip.find(name) == file::ZipReader::Found::Ready)
+        while (const u32 n = zip.read(bytes, sizeof bytes)) text.append(bytes, n);
+    std::fclose(from);
     return text;
 }
-void remove_companion() {
-    std::string name(path);
-    std::remove((name.substr(0, name.size() - 2) + "oxy").c_str());
+const char kPart[] = "parts/open-xy.locks.json";
+// Whether the last load left something out.
+bool left_out() { return opxy::platform::project_file::sections.leftOut; }
+std::string locks_text() { return entry(kPart); }
+// The saved project with another part, or without one.
+void write_locks_text(const std::string& text) {
+    const std::string stock = entry("project.xy"), mods = entry("openxy.json");
+    std::FILE* const to = std::fopen(path, "wb");
+    opxy::platform::project_file::ZipWriter zip;
+    zip.start(to);
+    const auto add = [&](const char* name, const std::string& data) {
+        zip.begin(name);
+        zip.write(data.data(), static_cast<u32>(data.size()));
+        zip.end();
+    };
+    add("project.xy", stock);
+    add("openxy.json", mods);
+    if (!text.empty()) add(kPart, text);
+    CHECK(zip.finish());
+    std::fclose(to);
 }
-// The pool a companion's open-xy.locks holds, decoded; and the text with another pool.
+// The pool the part holds, decoded; and the text with another pool.
 const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 std::vector<u8> pool_bytes(const std::string& text, size_t& at, size_t& end) {
     const std::string open = "\"pool\": \"";
@@ -281,13 +277,8 @@ std::string with_pool(const std::string& text, const std::vector<u8>& bytes) {
     }
     return text.substr(0, at) + encoded + text.substr(end);
 }
-void write_companion_text(const std::string& text) {
-    std::string name(path);
-    std::FILE* file = std::fopen((name.substr(0, name.size() - 2) + "oxy").c_str(), "wb");
-    std::fwrite(text.data(), 1, text.size(), file);
-    std::fclose(file);
-}
 void hold(u32 step) { held_step = step; }
+u32 save() { return project_stock::save_open(reinterpret_cast<void*>(active), path, saved_copy, kProjectBytes); }
 bool set(u32 key, u32 field, i32 value) { return sl::held_set(0, key, field, true, value); }
 i32 value(u32 key, u32 field) {
     i32 v = 9999;
@@ -354,7 +345,7 @@ void pool_tests() {
     pool.clear();
     CHECK(pool.set(7, kKick, 1, -3) && pool.set(2, sl::kStepWide, 0, 300) && pool.set(7, sl::kStepWide, 5, 9));
     struct Bytes { std::vector<u8> b; void byte(u8 x) { b.push_back(x); } } out;
-    CHECK(pool.write(out, sl::kSavedBytes) == out.b.size() && out.b.size() == pool.saved_bytes(sl::kSavedBytes));
+    CHECK(pool.write(out, sl::kSavedBytes) == out.b.size());
     CHECK(out.b.size() == 2 * (5 + 2 + 3 + 3) && out.b[0] == 2 && out.b[1] == 0);
     other.begin();
     for (u8 b : out.b) other.byte(b);
@@ -386,6 +377,8 @@ void pool_tests() {
 }
 
 int main(int argc, char** argv) {
+    project_stock::write = save_project;
+    project_stock::read = deserialize_project;
     CHECK(argc == 2);
     path = argv[1];
     pool_tests();
@@ -496,12 +489,11 @@ int main(int argc, char** argv) {
 
     // Saving: garbage collection keeps what the project, the clipboards and the
     // snapshot hold, and the section holds their values.
-    remove_companion();
     const u32 written = writes;
-    CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-    std::string text = companion_text();
-    CHECK(text.find("    \"open-xy.locks\": {\n      \"pool\": \"") != std::string::npos);
-    CHECK(text.find("\",\n      \"version\": 1\n    },\n    \"open-xy.machines\"") != std::string::npos);
+    CHECK(save() == 1);
+    std::string text = locks_text();
+    CHECK(text.find("{\n  \"pool\": \"") == 0);
+    CHECK(text.find("\",\n  \"version\": 1\n}\n") != std::string::npos);
     CHECK(writes == written);
     // Step 4's copy (6, locked at 33) lost its only holder when the pattern was pasted
     // back over it: collected. Every handle a step, a clipboard or the snapshot holds
@@ -516,34 +508,40 @@ int main(int argc, char** argv) {
         CHECK(kept.get(h, kSnare, 0, v) && v == -15 && kept.get(h3, kKick, 0, v) && v == 22);
     }
 
-    // Stock saves from a copy of the active project: the copy's section is the
-    // project's own. A buffer that holds other handles saves none.
+    // An edit while stock copies the project: whatever the copy holds of it is saved with its values. Once a handle
+    // is gone that the copy may hold, stock copies again, and a save that never gets both doesn't happen.
     {
-        unsigned char* copy = buffers[1];
-        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
-        remove_companion();
-        CHECK(sdk_project_save(copy, path) == 1);
-        CHECK(companion_text() == text);
-        const Address c = pattern_at(reinterpret_cast<Address>(copy), 0, 0);
-        const u32 h12 = handle(c, 12);
-        u32 cleared = 0;
-        for (u32 s = 0; s < 128; ++s)   // the copy lacks h, on every step that held it
-            if (handle(c, s) == h12) { mask(c, s)[1] &= ~kBit; ++cleared; }
-        CHECK(cleared > 0);
-        remove_companion();
-        CHECK(sdk_project_save(copy, path) == 1);
-        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
-        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
-        CHECK(!handle(c, 30));
-        row(c, 30)[kWord] = 0x3ff;  // the copy holds a handle the project does not
-        mask(c, 30)[1] |= kBit;
-        remove_companion();
-        CHECK(sdk_project_save(copy, path) == 1);
-        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
-        std::memset(copy, 0, kProjectBytes);
-        remove_companion();
-        CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-        CHECK(companion_text() == text);
+        static u32 copies;
+        const auto during = [](void (*edit)()) {
+            copies = 0;
+            project_stock::copying = edit;
+            const u32 done = save();
+            project_stock::copying = nullptr;
+            return done;
+        };
+        const auto whole = [&]() {
+            const Address c = pattern_at(reinterpret_cast<Address>(saved_copy), 0, 0);
+            const std::string now = locks_text();
+            sl::Pool& kept = saved(now);
+            for (u32 s = 0; s < 128; ++s) CHECK(!handle(c, s) || kept.has(handle(c, s)));
+        };
+        const std::vector<unsigned char> before(buffers[0], buffers[0] + kProjectBytes);
+        CHECK(during([] { ++copies; hold(100); CHECK(set(kKick, 0, 5)); }) == 1 && copies == 1);  // a new lock
+        whole();
+        CHECK(during([] { ++copies; hold(12); CHECK(set(kKick, 0, 7)); }) == 1 && copies == 1);   // a shared one's own
+        whole();
+        // A lock that goes, in a step that the copy has already.
+        CHECK(during([] { if (!copies++) { hold(100); CHECK(sl::held_set(0, kKick, 0, false, 0)); } }) == 1 && copies == 2);
+        whole();
+        // One that goes every time.
+        const std::string last = locks_text();
+        CHECK(during([] { ++copies; hold(100); CHECK(set(kKick, 0, 5) && sl::held_set(0, kKick, 0, false, 0)); }) == 0);
+        CHECK(copies == 8 && locks_text() == last);
+        std::memcpy(buffers[0], before.data(), kProjectBytes);
+        CHECK(save() == 1);
+        CHECK(locks_text() == text);
+        const Address c = pattern_at(reinterpret_cast<Address>(saved_copy), 0, 0);
+        CHECK(handle(c, 26) == h9);
     }
 
     // Loading it back into the other buffer: staged, nothing swept, then active.
@@ -567,42 +565,33 @@ int main(int argc, char** argv) {
     make_active(0);
     make_active(1);
 
-    // Only a whole version 1 pool from a matching companion says which handles have
+    // Only a whole version 1 pool from the file says which handles have
     // values. Without one the loaded project's handles all stay, as saved: they play
     // nothing here, and firmware that reads their values still finds them.
-    CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-    text = companion_text();
+    CHECK(save() == 1);
+    text = locks_text();
     const Address r = pattern_at(reinterpret_cast<Address>(buffers[0]), 0, 0);
     auto all_kept = [&]() {
         CHECK(handle(r, 4) == handle(q, 4) && handle(r, 12) == handle(q, 12) && handle(r, 20) == handle(q, 20));
         CHECK(reinterpret_cast<u32*>(r + kUnion)[1] & kBit);
     };
-    // A missing companion (saved by a build without these locks, or by stock).
-    remove_companion();
-    CHECK(sdkProjectLoad(buffers[0], path) == 1);
+    // No part (saved by a build without these locks).
+    write_locks_text("");
+    CHECK(sdkProjectLoad(buffers[0], path) == 1 && !left_out());
     all_kept();
     // A newer version of the section, which this firmware can't read.
     {
         std::string newer = text;
-        const size_t at = newer.find("\"version\": 1\n    },\n    \"open-xy.machines\"");
+        const size_t at = newer.find("\"version\": 1\n}");
         CHECK(at != std::string::npos);
         newer.replace(at, std::strlen("\"version\": 1"), "\"version\": 2");
-        write_companion_text(newer);
+        write_locks_text(newer);
     }
-    CHECK(sdkProjectLoad(buffers[0], path) == 1);
+    CHECK(sdkProjectLoad(buffers[0], path) == 1 && left_out());
     all_kept();
-    // A malformed pool, from a companion that matches.
-    write_companion_text(with_pool(text, {1, 2, 3}));
-    CHECK(sdkProjectLoad(buffers[0], path) == 1);
-    all_kept();
-    // A mismatched companion (the project saved again since, by other firmware).
-    write_companion_text(text);
-    {
-        std::FILE* file = std::fopen(path, "ab");
-        std::fputs("changed elsewhere\n", file);
-        std::fclose(file);
-    }
-    CHECK(sdkProjectLoad(buffers[0], path) == 1);
+    // A malformed pool.
+    write_locks_text(with_pool(text, {1, 2, 3}));
+    CHECK(sdkProjectLoad(buffers[0], path) == 1 && left_out());
     all_kept();
     // A load that never becomes active changes nothing for the active project.
     hold(4);
@@ -619,15 +608,15 @@ int main(int argc, char** argv) {
     reinterpret_cast<u32*>(other_machine + 0x18)[0] = kStockMachine;
     if (count(active, 1) < 1) count(active, 1) = 1;
     if (count(active, 9) < 1) count(active, 9) = 1;
-    CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-    text = companion_text();
+    CHECK(save() == 1);
+    text = locks_text();
     {
         sl::Pool& kept = saved(text);
         CHECK(kept.has(handle(q, 4)) && kept.has(handle(q, 12)) && !kept.has(999));
         kept.free(handle(q, 12));
         struct Bytes { std::vector<u8> b; void byte(u8 x) { b.push_back(x); } } out;
         kept.write(out, sl::kSavedBytes);
-        write_companion_text(with_pool(text, out.b));
+        write_locks_text(with_pool(text, out.b));
     }
     {
         const u32 before = unions;
@@ -639,18 +628,32 @@ int main(int argc, char** argv) {
             CHECK(handle(o, 7) == 999);
     }
 
+    // A project that was just opened is saved with its own values, also before the GUI has taken its pool.
+    {
+        sl::Pool& kept = saved(text);
+        CHECK(kept.set(handle(q, 4), kKick, 0, 44));
+        struct Bytes { std::vector<u8> b; void byte(u8 x) { b.push_back(x); } } out;
+        kept.write(out, sl::kSavedBytes);
+        write_locks_text(with_pool(text, out.b));
+        CHECK(sdkProjectLoad(buffers[0], path) == 1);
+        make_active(0);
+        CHECK(save() == 1);
+        i32 v;
+        CHECK(saved(locks_text()).get(handle(r, 4), kKick, 0, v) && v == 44);
+    }
+
     // Neutral: a project with no locks writes no section and plays no handle.
     for (unsigned char* b : buffers) std::memset(b, 0, kProjectBytes);
     std::memset(clip, 0, sizeof clip);
     std::memset(snapshot, 0, sizeof snapshot);
     make_active(1);
     for (u32 t = 0; t < 16; ++t) count(active, t) = 16;
-    CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-    CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+    CHECK(save() == 1);
+    CHECK(locks_text().empty());
     CHECK(play(3) == 0);
 
     // The limit: the pool fills, an edit is refused and changes nothing, and saving
-    // keeps the companion within 64 KiB however full the pool.
+    // keeps all of it.
     u32 locked = 0;
     for (u32 t = 0; t < 8; ++t)
         for (u32 k = 0; k < 16; ++k) {
@@ -671,9 +674,9 @@ full:
         held_step = 0;
         CHECK(sl::held_set(0, kKick, 0, true, -1) && value(kKick, 0) == -1);
     }
-    CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
-    text = companion_text();
-    CHECK(text.size() < 64 * 1024 && text.find("open-xy.locks") != std::string::npos);
+    CHECK(save() == 1);
+    text = locks_text();
+    CHECK(!text.empty());
     CHECK(sdkProjectLoad(buffers[0], path) == 1);
     make_active(0);
     u32 kept = 0;
@@ -681,14 +684,10 @@ full:
         for (u32 k = 0; k < 16; ++k)
             for (u32 s = 0; s < 128; ++s) kept += handle(pattern_at(active, t, k), s) != 0;
     CHECK(kept == locked);
-    std::printf("lock handles ok: %u locked steps fill the pool; companion %u bytes\n", locked,
+    std::printf("lock handles ok: %u locked steps fill the pool; its part %u bytes\n", locked,
                 static_cast<unsigned>(text.size()));
     return 0;
 }
-
-// The machine tables are this fixture's own (above); startup would build them on the device.
-extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
-void sdk_machine_tables() {}
 
 // LockHandles.cpp's step entry tells players' pattern loops after its pass (PlayerLoops.cpp);
 // none here.

@@ -1091,6 +1091,10 @@ class Glue(unittest.TestCase):
             for word in ('giveBack(', 'loadSlot(', 'workGui('):
                 self.assertNotIn(word, body(head))
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, work ? guiJob : writeJob, 0);', body('void postGui() {'))
+        # A mod that ran with the open project is known to have, before a save can miss it running.
+        stops = body('void stopGui(u32 k) {')
+        self.assertLess(stops.index('s.ran = true;'), stops.index('stopMachine(s);'))
+        self.assertIn('slots[k].ran = false;', body('void sdkLoaderProject(void* project) {'))
         show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
@@ -2773,7 +2777,7 @@ class RuntimeControlOffTests(unittest.TestCase):
         # project has what each kept until then ('a', 'b').
         for case in (refused, damaged, silent):
             self.assertEqual(case.returncode, 0, case.stdout)
-            self.assertIn('"first": "YQ==",\n        "second": "Yg=="', case.stdout)
+            self.assertIn('"machines": {\n    "first": "YQ==",\n    "second": "Yg=="\n  }', case.stdout)
         # One that goes and comes back has its row where it was.
         self.assertEqual((again.returncode, again.stdout), (0, ''))
         # An extension whose callbacks run keeps its row and memory; one only held gives both back.

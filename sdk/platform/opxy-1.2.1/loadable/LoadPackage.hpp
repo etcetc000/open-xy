@@ -197,6 +197,7 @@ void readManifest(u32 k)
         const contract::Json j{text, bytes, 0, 0, tokens, true}; // the values checkManifest found
         if (reason != 12) {
             readContent(k, j); // 12: there may be none
+            contract::modVersion(j, s.version);
         }
         // A player's room: what the slot's waiting player keeps for a project, and its buffers (LoadRooms.hpp).
         s.playerKnown = !reason && !contract::playerRoom(j, s.playerRoom, s.playerExtra);

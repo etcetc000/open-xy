@@ -105,6 +105,10 @@ public:
     /// @param project Stock's project buffer.
     /// @param players Each instrument track's player, or an empty text.
     void addPlayers(const void* project, const project_json::Text (&players)[kPlayerTracks]);
+    /// Add the mods whose numbers a project's patterns hold.
+    /// @param project Stock's project buffer.
+    /// @param idOf Gives the ID of the mod that has a number, or null for one of stock's.
+    void useNumbers(void* project, const char* (*idOf)(ModKind kind, u32 number));
     /// Say who wrote the data of a mod that is being saved.
     /// @param id The mod's ID.
     /// @param itself Whether the mod did, not another build that had the data before.

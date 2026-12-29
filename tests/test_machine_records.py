@@ -153,9 +153,9 @@ int main() {
 def records_source(machines):
     """The host's stand-in for machine_records.o (records.assembly): the same symbols."""
     ordered = record_order(machines)
-    return ('#include "MachineRecord.hpp"\nusing namespace opxy;\nusing opxy::platform::MachineRecord;\nextern "C" {\n' +
-            ''.join(f'extern const MachineRecord {records.symbol(m)} __asm__("{records.symbol(m)}");\n' for m in ordered) +
-            'const MachineRecord* const sdk_machine_records[] = {' + ', '.join('&' + records.symbol(m) for m in ordered) +
+    return ('#include "MachineRecord.hpp"\nusing namespace opxy;\nusing opxy::platform::NamedRecord;\nextern "C" {\n' +
+            ''.join(f'extern const NamedRecord {records.symbol(m)} __asm__("{records.symbol(m)}");\n' for m in ordered) +
+            'const NamedRecord* const sdk_machine_records[] = {' + ', '.join('&' + records.symbol(m) for m in ordered) +
             '};\n' + f'const u32 sdk_machine_record_count = {len(ordered)};\n'
             f'const u32 sdk_machine_record_space_bytes = {len(ordered) + 1} * opxy::platform::kRecordTableBytes;\n'
             f'alignas(8) u8 sdk_machine_record_space[{len(ordered) + 1} * opxy::platform::kRecordTableBytes];\n}}\n')
@@ -249,6 +249,11 @@ class RecordOrder(unittest.TestCase):
         for m in every_row():
             self.assertEqual(records.render(m), alone[m.id])
             self.assertNotIn('probe', alone[m.id].replace(m.id, '').replace(m.prefix, ''), m.id)
+
+    def test_a_record_has_the_name_and_release_for_project_files(self):
+        m = fixture('probesynth')
+        self.assertIn(f'}},\n    "{m.name}", nullptr\n}};', records.render(m))
+        self.assertIn(f'}},\n    "{m.name}", "v1.2.0"\n}};', records.render(dataclasses.replace(m, version='v1.2.0')))
 
     def test_a_synth_or_kit_without_its_own_page_has_no_record(self):
         m = dataclasses.replace(fixture('probesynth'), display='stock')

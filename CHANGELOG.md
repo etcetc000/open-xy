@@ -5,6 +5,8 @@
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable
   the experimental `synthVelocity` feature in the machine manifest.
+- A project's companion lists only the machines and players the project uses, not every one installed. Installed
+  machines no longer take room from its step locks, so a build with step locks may hold any number of machines.
 
 ## 0.9.8 beta
 

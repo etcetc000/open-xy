@@ -22,7 +22,7 @@ bool same(const char* a, const char* b) {
 /// @brief Copy a name, cut to fit with its NUL.
 /// @param to Set to the name.
 /// @param from The name, NUL-terminated.
-void copy(char (&to)[Saved::name_bytes], const char* from) {
+template <u32 kBytes> void copy(char (&to)[kBytes], const char* from) {
     u32 n = 0;
     for (; n + 1 < sizeof to && from[n]; ++n) to[n] = from[n];
     to[n] = 0;
@@ -106,13 +106,16 @@ State restore_state(u32 project) {
 }
 /// @brief The choice to save with the current project: the kept one, else what plays now.
 /// @param saved Set to it.
+/// @param plays Set to whether it is what plays now.
 /// @return Whether there is one: not with no processor and nothing kept.
-bool save_state(Saved& saved) {
-    if(kept.owner[0]){saved=kept;return true;}
+bool save_state(Saved& saved, bool& plays) {
+    plays=!kept.owner[0];
+    if(!plays){saved=kept;return true;}
     if(!first_processor())return false;
     const State now=current();
     const Registration* const entry=registration(now.type);
     copy(saved.owner,entry ? entry->id : "eq");
+    copy(saved.mod,sdkExtensionsMasterMod((entry ? now.type : first_processor())-1));
     const Parameter* p=parameters(saved.count);
     for(u32 i=0;i<saved.count;++i){copy(saved.values[i].id,p[i].id);saved.values[i].value=now.values[i];}
     return true;
