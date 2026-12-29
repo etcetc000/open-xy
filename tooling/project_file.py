@@ -1,7 +1,8 @@
 """Project files: the `.openxy` file that holds a whole project, the reference reader and writer.
 
 An ordinary ZIP file with stock's own data, the list of the mods it uses and one part for each other
-kind of data. The format is in docs/project-file.md."""
+kind of data. The format is in docs/project-file.md; the firmware's reader and writer are
+sdk/platform/opxy-1.2.1/project/ProjectZipReader.hpp and ProjectZipWriter.hpp."""
 from collections import Counter, namedtuple
 import io
 import json
@@ -39,7 +40,7 @@ def part_name(section):
 
 
 def pack(entries):
-    """The ZIP file of (name, bytes) pairs."""
+    """The ZIP file of (name, bytes) pairs, byte for byte as the firmware writes them."""
     file = io.BytesIO()
     with zipfile.ZipFile(file, 'w', zipfile.ZIP_STORED) as archive:
         for name, data in entries:

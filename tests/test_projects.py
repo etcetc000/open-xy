@@ -138,8 +138,8 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'FileDelete.hpp', 'PlayerProject.cpp',
-                 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
+    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectZip.hpp', 'ProjectFiles.hpp', 'FileDelete.hpp',
+                 'PlayerProject.cpp', 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
     # Use the SDK's host implementation of InterruptsMasked in all included units.
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))

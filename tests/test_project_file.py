@@ -1,13 +1,22 @@
-"""Project files (docs/project-file.md): the reference reader and writer (tooling/project_file.py) against the files in
-fixtures/project_files.json, which every later version has to go on reading."""
+"""Project files (docs/project-file.md): the firmware's writer and reader (ProjectZipWriter.hpp, ProjectZipReader.hpp),
+built for the host, against the reference ones (tooling/project_file.py) and the files in fixtures/project_files.json,
+which every later version has to go on reading."""
 import base64
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
 import unittest
 import zipfile
 
-from tooling.project_file import MANIFEST, PROJECT, NewerProject, Project, pack, part_name, read, write
+from platform_fixture import copy_unit
+from tooling import platform_files
+from tooling.language import PORTABLE_STD
+from tooling.project_file import ENTRY, MANIFEST, PROJECT, NewerProject, Project, pack, part_name, read, write
 from tooling.projects import canonical_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,6 +115,149 @@ class Reference(unittest.TestCase):
                 self.assertEqual(read(raw, KNOWN), Project(DATA, [], {}, [LOCKS]))
         with self.assertRaises(ValueError):
             write(DATA, parts={'nodot': {'version': 1}})
+
+
+class Firmware(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        temporary = tempfile.TemporaryDirectory(prefix='project-file-')
+        cls.addClassCleanup(temporary.cleanup)
+        cls.folder = folder = Path(temporary.name)
+        stock = (platform_files.PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8')
+        stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
+                              'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
+        stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
+        (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+        for name in ('StockSymbol.hpp', 'ProjectZip.hpp', 'ProjectZipReader.hpp', 'ProjectZipWriter.hpp'):
+            copy_unit(folder, name)
+        cls.binary = folder / ('project_file.exe' if os.name == 'nt' else 'project_file')
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(folder),
+                                 '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/project_file.cpp'),
+                                 '-o', str(cls.binary)], capture_output=True, text=True, timeout=120)
+        if result.returncode:
+            raise AssertionError(result.stdout + result.stderr)
+
+    def run_fixture(self, *args):
+        result = subprocess.run([str(self.binary), *map(str, args)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def file(self, raw, name='song'):
+        path = self.folder / name
+        path.write_bytes(raw)
+        return path
+
+    def firmware_reads(self, raw, names=NAMES):
+        """None when it refuses the file, or the entries it found, by name."""
+        output = self.run_fixture('read', self.file(raw), *names)
+        if output == 'refused':
+            return None
+        found = dict(line.split(' ', 1) for line in output.splitlines())
+        return {name: bytes.fromhex(data) for name, data in found.items() if data != 'missing'}
+
+    def given(self, entries):
+        return [f'{name}={self.file(data, str(i))}' for i, (name, data) in enumerate(entries)]
+
+    def test_it_writes_what_the_reference_writes(self):
+        for sample in ('no-mods', 'mods'):
+            with zipfile.ZipFile(io.BytesIO(SAMPLES[sample])) as archive:
+                entries = [(name, archive.read(name)) for name in archive.namelist()]
+            written = self.folder / 'written.openxy'
+            self.run_fixture('write', written, *self.given(entries))
+            self.assertEqual(written.read_bytes(), SAMPLES[sample])
+        if shutil.which('unzip'):
+            result = subprocess.run(['unzip', '-t', str(written)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_it_reads_what_the_reference_writes(self):
+        for name, raw in SAMPLES.items():
+            with self.subTest(sample=name), zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                self.assertEqual(self.firmware_reads(raw), {entry: archive.read(entry) for entry in NAMES
+                                                            if entry in archive.namelist()})
+        for raw in (DATA, b'PK\x03', b''):   # stock's data is no project file, whatever the name says
+            self.assertIsNone(self.firmware_reads(raw))
+            self.assertTrue(refused(raw))
+
+    def test_both_readers_agree_on_unusual_files(self):
+        entries = [(PROJECT, DATA), (MANIFEST, manifest())]
+        whole = pack(entries)
+
+        def changed(entry, field, value):
+            """`whole` with one field of an entry's directory record changed."""
+            raw, at = bytearray(whole), whole.index(b'PK\x01\x02')
+            for _ in range(entry):
+                at += ENTRY.size + struct.unpack_from('<H', raw, at + 28)[0]
+            struct.pack_into('<I' if field >= 16 else '<H', raw, at + field, value)
+            return bytes(raw)
+
+        class Pipe(io.RawIOBase):
+            """Can't seek back, so zipfile puts lengths and checksums behind the data."""
+            raw = b''
+
+            def writable(self):
+                return True
+
+            def write(self, data):
+                self.raw += bytes(data)
+                return len(data)
+
+        def zipped(target, method=zipfile.ZIP_STORED, comment=b'', more=()):
+            with zipfile.ZipFile(target, 'w', method) as archive:
+                archive.comment = comment
+                for name, data in [*entries, *more]:
+                    archive.writestr(zipfile.ZipInfo(name), data, method)
+            return target.raw if isinstance(target, Pipe) else target.getvalue()
+
+        directory = whole.index(b'PK\x01\x02')
+        for name, raw, opens in (
+                ('another order', pack(entries[::-1]), True),
+                ('written to a pipe', zipped(Pipe()), True),
+                ('no list of mods', pack(entries[:1]), False),
+                ('no project', pack(entries[1:]), False),
+                ('compressed', zipped(io.BytesIO(), zipfile.ZIP_DEFLATED), False),
+                ('a comment', zipped(io.BytesIO(), comment=b'made by hand'), False),
+                ('an entry twice', pack([*entries, ('openxy.jsoN', manifest())]).replace(b'jsoN', b'json'), False),
+                ('an unknown entry twice', pack([*entries, ('notes.txt', b'a'), ('notes.txT', b'b')]).replace(b'txT', b'txt'), True),
+                ('bytes in front', b'PK\x03\x04' + whole, False),
+                ('bytes behind', whole + b'\0', False),
+                ('bytes before the end record', whole[:-22] + b'\0' + whole[-22:], False),
+                ('encrypted', changed(0, 8, 1), False),
+                ('the offset of another entry', changed(1, 42, 0), False),
+                ('an offset outside the file', changed(1, 42, 0xffffffff), False),
+                ('data into the directory', changed(1, 20, directory), False),
+                ('sizes that differ', changed(0, 24, len(DATA) - 1), False),
+        ):
+            with self.subTest(name):
+                self.assertEqual(not refused(raw), opens)
+                found = self.firmware_reads(raw)
+                self.assertEqual(found is not None and {PROJECT, MANIFEST} <= set(found), opens)
+                if opens:
+                    self.assertEqual((found[PROJECT], read(raw).data), (DATA, DATA))
+
+    def test_no_cut_or_flipped_bit_gives_wrong_data(self):
+        cuts, flips = self.run_fixture('damage', self.file(WHOLE), *NAMES).splitlines()
+        self.assertEqual(cuts, 'r' * len(WHOLE))
+        self.assertEqual(set(flips), {'r', '='})
+        whole = read(WHOLE, KNOWN)
+        for length in range(len(WHOLE)):
+            self.assertTrue(refused(WHOLE[:length]), length)
+        for bit, firmware in enumerate(flips):
+            raw = bytearray(WHOLE)
+            raw[bit // 8] ^= 1 << bit % 8
+            try:
+                verdict = '=' if read(bytes(raw), KNOWN) == whole else '!'
+            except ValueError:
+                verdict = 'r'
+            self.assertEqual(verdict, firmware, f'bit {bit % 8} of byte {bit // 8}')
+
+    def test_no_failed_call_goes_unnoticed(self):
+        with zipfile.ZipFile(io.BytesIO(WHOLE)) as archive:
+            entries = [(name, archive.read(name)) for name in NAMES]
+        self.assertGreater(int(self.run_fixture('write-faults', self.folder / 'faults', *self.given(entries))), 100)
+        self.assertGreater(int(self.run_fixture('read-faults', self.file(WHOLE), *NAMES)), 100)
 
 
 if __name__ == '__main__':

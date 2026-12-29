@@ -4,7 +4,7 @@
 // (TrackControlProject.cpp), in a namespace of its own: the project companion
 // (ProjectCompanion.cpp) keeps its own copy, and host tests build both in one unit.
 #pragma once
-#include "../runtime/Stock.hpp"
+#include "ProjectZip.hpp"
 
 namespace kept_files { namespace {
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
@@ -13,6 +13,7 @@ using opxy::u32;
 /// @param address Profile-specific location of the target.
 /// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
+using opxy::platform::crc32;
 
 /// Local name for `void` in project companion serialization.
 typedef void File;
@@ -51,27 +52,6 @@ const u32 kPathBytes = 256;
 unsigned char chunk[4096];
 /// Fixed storage for companion in project companion serialization.
 char companion[kPathBytes];
-/// Fixed storage for CRC table in project companion serialization.
-u32 crc_table[256];
-
-// zlib's CRC-32.
-/// @brief Resolve crc32 for project companion serialization.
-/// @param crc Running checksum of the serialized payload.
-/// @param data Storage valid for the current call.
-/// @param count Number of valid elements.
-/// @return 32-bit checksum of the supplied bytes.
-u32 crc32(u32 crc, const unsigned char* data, u32 count) {
-    if (!crc_table[1]) {
-        for (u32 i = 0; i < 256; ++i) {
-            u32 c = i;
-            for (int bit = 0; bit < 8; ++bit) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
-            crc_table[i] = c;
-        }
-    }
-    crc = ~crc;
-    while (count--) crc = crc_table[(crc ^ *data++) & 0xff] ^ (crc >> 8);
-    return ~crc;
-}
 
 /// @brief The project's bytes as saved: false when it cannot be read back.
 /// @param path Storage path valid for this operation.

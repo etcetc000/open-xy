@@ -40,6 +40,7 @@
 #include "Stock.hpp"
 #include "FileDelete.hpp"
 #include "MasterProcessor.hpp"
+#include "ProjectZip.hpp"
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 namespace multi_lfo = opxy::platform::multi_lfo;
@@ -56,6 +57,7 @@ using opxy::platform::CompanionMachine;
 /// @param address Profile-specific location of the target.
 /// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
+using opxy::platform::crc32;
 
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
@@ -208,32 +210,11 @@ char companion[kPathBytes];
 unsigned char read_chunk[kChunkBytes];
 /// Fixed storage for read companion path in project companion serialization.
 char read_companion_path[kPathBytes];
-/// Fixed storage for CRC table in project companion serialization.
-u32 crc_table[256];
 
 /// @brief Word associated with the selected slot.
 /// @param symbol Byte range for symbol.
 /// @return Unsigned word represented by the linker symbol.
 u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
-
-// zlib's CRC-32.
-/// @brief Accumulate the project payload checksum over the supplied bytes.
-/// @param crc Running checksum of the serialized payload.
-/// @param data Storage valid for the current call.
-/// @param count Number of valid elements.
-/// @return 32-bit checksum of the supplied bytes.
-u32 crc32(u32 crc, const unsigned char* data, u32 count) {
-    if (!crc_table[1]) {
-        for (u32 i = 0; i < 256; ++i) {
-            u32 c = i;
-            for (int bit = 0; bit < 8; ++bit) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
-            crc_table[i] = c;
-        }
-    }
-    crc = ~crc;
-    while (count--) crc = crc_table[(crc ^ *data++) & 0xff] ^ (crc >> 8);
-    return ~crc;
-}
 
 /// @brief The project's bytes as saved: false when it cannot be read back.
 /// @param path Storage path valid for this operation.
