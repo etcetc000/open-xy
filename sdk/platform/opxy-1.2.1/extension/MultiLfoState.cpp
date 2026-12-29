@@ -25,8 +25,9 @@ const void* turned_on_by;
 /// While off, a project's section as it was read, for its next save.
 struct Kept {
     const void* project; ///< The buffer it was loaded for.
-    u32 size, version;
-    unsigned char data[save_bytes];
+    u32 size;            ///< Bytes of data in use.
+    u32 version;         ///< The format they are in.
+    unsigned char data[save_bytes]; ///< The section as it was read.
 };
 /// The last load's, and the one before: stock can still refuse a project it has read, and the one
 /// that was open stays open.
@@ -34,9 +35,13 @@ Kept* kept;
 Kept* kept_before;
 /// The one being read.
 Kept* reading;
-/// A companion is being written from `kept`, and it was cleared meanwhile. Saves and loads are one
-/// task's, the file worker's, so only a clear can come between.
-bool writing, cleared;
+/// A companion is being written from `kept`. Saves and loads are one task's, the file worker's, so
+/// only a clear can come between.
+bool writing;
+/// It was cleared meanwhile.
+bool cleared;
+/// Give a kept section back.
+/// @param[in,out] k The block, or null. Null afterwards.
 void drop(Kept*& k)
 {
     if (k) {
@@ -613,7 +618,8 @@ bool show(u32 track, u32 lfo)
     return true;
 }
 
-volatile bool missedPattern, missedSound;
+volatile bool missedPattern;
+volatile bool missedSound;
 
 /// Mirror a complete stock pattern copy or paste. A partial cross-family
 /// paste leaves the destination sound in place.
@@ -673,6 +679,7 @@ void wipe()
     dirty = refresh_mask;
 }
 
+/// A new project: every LFO is as it starts, and nothing is kept of the one before.
 void clear()
 {
     const Turn turn(Turn::Always);
@@ -983,7 +990,9 @@ u32 sectionVersion(const unsigned char* data, u32 size)
     return bankVersion(data, size);
 }
 
-/// The same, for a caller that has the state.
+/// save, for a caller that has the state.
+/// @param[out] out save_bytes bytes.
+/// @return Encoded length, or zero when no pattern needs extra settings.
 u32 encodeBank(unsigned char* out)
 {
     synchronize();

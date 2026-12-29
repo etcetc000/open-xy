@@ -164,7 +164,11 @@ class Turn {
 public:
     /// How long a caller may sleep until the state is free: the sequencer not at all, what a person
     /// waits for up to 200 ticks, and what would lose a project's data until it is.
-    enum Wait : u32 { Never = 0, Short = 200, Always = 0xffffffff };
+    enum Wait : u32 {
+        Never = 0,          ///< Not at all.
+        Short = 200,        ///< Up to 200 ticks.
+        Always = 0xffffffff ///< Until it is free.
+    };
     /// @param wait The most ticks to sleep.
     explicit Turn(Wait wait) : held(takeTurn())
     {
@@ -173,23 +177,28 @@ public:
             held = takeTurn();
         }
     }
+    /// Gives the state back, if this has it.
     ~Turn()
     {
         if (held) {
             endTurn();
         }
     }
+    /// A turn is one caller's.
     Turn(const Turn&) = delete;
+    /// A turn is one caller's.
     Turn& operator=(const Turn&) = delete;
     /// @return Whether the state is the caller's.
     explicit operator bool() const { return held; }
 
 private:
-    bool held;
+    bool held; ///< Whether this caller has the state.
 };
-// Stock copied a pattern or a sound whose LFOs could not be: a paste of it clears them, rather than
-// bringing an earlier copy's.
-extern volatile bool missedPattern, missedSound;
+/// Stock copied a pattern whose LFOs could not be: a paste of it clears them, rather than bringing an
+/// earlier copy's.
+extern volatile bool missedPattern;
+/// The same for a sound.
+extern volatile bool missedSound;
 // Four LFOs is on in a build with the capability built in, or from when an extension's file turns
 // it on until it is given back. Its memory is the GUI processor's alone.
 bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");

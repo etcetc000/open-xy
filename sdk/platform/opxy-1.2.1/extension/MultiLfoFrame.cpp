@@ -150,6 +150,7 @@ void refreshTrack(u32 t)
 }
 
 /// The same, for a caller that has the state.
+/// @param t Stock track receiving a new pattern.
 void refreshNow(u32 t)
 {
     if (!synchronize()) {
@@ -194,6 +195,8 @@ void step(u32 t, u32 position)
 }
 
 /// The same, for a caller that has the state.
+/// @param t Track at note start.
+/// @param position Stock ticks, 480 per step.
 void stepNow(u32 t, u32 position)
 {
     if (!room || t >= tracks || (!room->automation.size() && !locked && !boundaries && view.count[t] <= 1)) {
