@@ -110,17 +110,9 @@ void sdkLoaderEvent(u32 kind)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderCatalog(const void* name, u32 id)
 {
-    const auto is = [&](u32 k) {
-        return slots[k].pool == contract::Engines && slots[k].registered &&
-               sdk_name_matches(&slots[k].record, name);
-    };
-    if (const u32 k = slotNumbered(contract::Engines, id); k < slot_count && is(k)) {
+    const u32 k = slotNumbered(contract::Engines, id);
+    if (k < slot_count && slots[k].registered && sdk_name_matches(&slots[k].record, name)) {
         return readyOf(k) == 1 ? 1 : -1;
-    }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (is(k)) {
-            return -1;
-        }
     }
     return 0;
 }
@@ -453,6 +445,19 @@ void sdkLoaderPresetEnd(void* json)
 
 // END preset hold
 
+// BEGIN menu lists
+/// Build the next of the engine, effect and player lists stock keeps for its menus, once the
+/// project's machines are in use. Stock would build each when it is first opened, and with
+/// a thousand rows that holds the screen up for a moment. One a frame, as all three take longer.
+static void buildNextList()
+{
+    static const u32 lists[] = {OPXY_STOCK(8d4e7f78), OPXY_STOCK(8d4e0f80), OPXY_STOCK(8d4e1054)};
+    static u32 built;
+    if (startup_agreed && built < sizeof lists / sizeof *lists) {
+        stock<const void*()>(lists[built++])();
+    }
+}
+
 /// Once a GUI frame.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderFrame()
@@ -469,9 +474,12 @@ void sdkLoaderFrame()
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
+    buildNextList();
     noteRoomsLost();
     postGui();
 }
+
+// END menu lists
 
 /// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
 /// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI role's

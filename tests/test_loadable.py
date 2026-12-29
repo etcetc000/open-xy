@@ -848,7 +848,7 @@ class Glue(unittest.TestCase):
         from tooling.firmware import active_services, hook_symbol
         from tooling.pipeline import config
         profile = config()
-        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board')]
+        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board') and p['kind'] == 'hook']
         board = next(p for p in own if p['address'] == '0x8d5b18c4')
         self.assertEqual(hook_symbol(board, {'multi_lfo'}), 'sdk_lfo_board')
         self.assertEqual(hook_symbol(board, {'loadable', 'multi_lfo'}), 'sdk_loader_board')

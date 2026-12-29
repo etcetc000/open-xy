@@ -80,6 +80,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
+| Long lists | 3 | Keeps the engine list once it is built, and writes no log line for an unknown engine or effect name ([stock browser](#stock-browser)); in builds with the machine loader |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` or `"deviceSeed": 1`, and in every [loader base](loadable.md#a-machines-part) |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
@@ -355,6 +356,15 @@ caller filled, each holding items, as a second column: it shows that column's
 controls (`8d5501ec(screen, 1)`, as stock's preset browser does), where knobs
 2..4 scroll and confirm. An optional `highlight(context, mode, id)` callback
 receives every highlight stock reports.
+
+**Stock's own lists** are vectors of the same 72-byte rows, sorted by name. `8d5bd600(list, name)` finds a row or adds
+one, for the menus' lists (`8d5bd928`) and the preset scan (`8d5bd958`). It compares the name with one row after the
+other, so the time grows with the square of the rows. The machine loader's builds change this:
+
+| Address | Edit |
+|---|---|
+| `8d4e7fa2` | The engine list (`8d4e7f78`) is kept once it is built, as stock keeps the effect (`8d4e0f80`) and player (`8d4e1054`) lists |
+| `8d506d62`, `8d506e42` | The name lookups for engines (`8d506cd8`) and effects (`8d506db4`) write no log line for a name that isn't registered. The loader asks for each mod's name before it registers it, and 500 such lines in one go stop stock's OS |
 
 The shared host fixture exercises two clients, input rejection, both stock
 click paths, cancellation, modal ownership and callback reentry. Native build
