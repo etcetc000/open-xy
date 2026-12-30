@@ -1,5 +1,10 @@
 # SDK changelog
 
+## 0.9.4 beta
+
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
+
 ## 0.9.3 beta
 
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
