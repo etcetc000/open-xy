@@ -856,6 +856,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.equal(await wizardOptions.onFirmware({name:'Recovered with old capability values', size:1,
     arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
   assert.deepEqual(wizardOptions.getSelected(), ['probe']);
+  assert.deepEqual([$('extension-name').textContent, $('extension-tag').hidden], ['CPU', true]);   // no Experimental tag
   assert.ok(linkSettings.length > 0);
   assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
   await $('build').onclick();
