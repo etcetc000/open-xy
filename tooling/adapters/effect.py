@@ -71,7 +71,7 @@ def generate_effect_preview(directory, m):
 # delay and reverb use it, only for the two send slots (docs/abi-1.2.1.md).
 FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way.
     object->buffer = slot == 14 || slot == 15
-        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
+        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(OPXY_STOCK(8d50e048))(slot, {bytes}u) : nullptr;'''
 
 # With l2_data (L2Data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.

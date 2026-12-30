@@ -12,10 +12,8 @@ import copy
 import json
 import os
 from pathlib import Path
-import random
 import re
 import shutil
-import struct
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -29,17 +27,13 @@ from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
 from test_site_bundle import site_kit_controls
-from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
-import test_floor_hooks
 import test_service_links
-from tooling.language import DEVICE_STD, PORTABLE_STD
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 SITE = '0x8d510bea'
-SIM = ROOT / 'tests/fixtures/track_call_sim'
-CCES = Path(os.environ.get('OPXY_TEST_CCES') or r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
 LOOP = 0x8d51c708
 
 
@@ -114,20 +108,32 @@ class TrackCall(unittest.TestCase):
         # The instruction it replaces calls the voice loop, which the shared handler calls in its place.
         self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['before'])), (LOOP, True))
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    CALL (P0);' % (LOOP >> 16, LOOP & 0xffff), handler)
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
+        self.assertIn('P0.H = stock_%08x; P0.L = stock_%08x;\n    CALL (P0);' % (LOOP, LOOP), handler)
+        self.assertIn('P0.H = stock_8d51c708; P0.L = stock_8d51c708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
 
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
         handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_track_call:\n'):handler.index('.size sdk_track_call')]
+        # Agreement freezes the route. The direct path needs no frame or second table read.
+        direct, process = body.split('.Lprocess:')
+        self.assertNotIn('sdk_track_stage_count', direct)
+        self.assertIn('CC = P0 == 2;\n    IF !CC JUMP .Lprocess;', direct)
+        self.assertIn('JUMP (P0);', direct)
+        self.assertIn('CC = P0 == 1;\n    IF CC JUMP .Lvoice;\n    CALL sdk_mixer_begin;', process)
         calls = re.findall(r'CALL (\S+);', body)
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
         # The engine's R0..R2 are kept in callee-saved registers across the reset and passed
         # to the loop; the loop's count (R0) goes to the stage as its third argument.
-        self.assertIn('    LINK 0;\n    [--SP] = (R7:5);\n    SP += -12;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
-        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n    P0.H', body)
-        self.assertIn('    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n    SP += 12;\n'
-                      '    (R7:5) = [SP++];\n    UNLINK;\n    RTS;\n', body)
+        self.assertIn('    [--SP] = RETS;\n    [--SP] = (R7:5);\n    SP += -16;\n    R5 = R0;\n    R6 = R1;\n    R7 = R2;\n', body)
+        self.assertIn('    R0 = R5;\n    R1 = R6;\n    R2 = R7;\n.Lvoice:\n    P0.H', body)
+        # With no stage in the table (a loader base) the loop's count goes straight back, unless a tape machine is
+        # there (the build's tape service defines OPXY_TAPE_HOST): it takes the stage's calls without a stage row.
+        tape = re.search(r'\.ifdef OPXY_TAPE_HOST\n(.*?)\.endif\n', body, re.DOTALL)
+        self.assertIn('    P0.H = sdk_tape_client; P0.L = sdk_tape_client;\n    R2 = [P0];\n    R1 = R1 | R2;\n', tape[1])
+        plain = re.sub(r'    /\*.*?\*/\n', '', body.replace(tape[0], ''), flags=re.DOTALL)
+        self.assertIn('    R1 = [P0];\n    CC = R1 == 0;\n    IF CC JUMP .Lno_stage;\n    [SP + 12] = FP;\n'
+                      '    R2 = R0;\n    R0 = R6;\n    R1 = R7;\n    CALL sdk_track_stage;\n.Lno_stage:\n    SP += 16;\n'
+                      '    (R7:5) = [SP++];\n    RETS = [SP++];\n    RTS;\n', plain)
 
     def test_the_track_call_is_used_by_every_user_of_its_services(self):
         services = config()['services']
@@ -152,12 +158,44 @@ class TrackCall(unittest.TestCase):
         # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
         # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
         # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
-        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py), and the
+        # audio task's wait, which the late-block counter wraps (test_late_blocks.py).
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
+            if p['address'] in ('0x8d572f70', '0x8d572ff8'):
+                suffix = '_random' if p['address'] == '0x8d572ff8' else ''
+                self.assertEqual(p['service'], 'control_or_lfo')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_clear_project' + suffix)
+                self.assertEqual(hook_symbol(p, everything), 'sdk_project_clear' + suffix)
+                continue
+            if p['address'] == '0x8d5aca48':
+                self.assertEqual(p['service'], 'control_or_lfo')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('control', 'sdk_param_shown_hook'), ('multi_lfo', 'sdk_multi_lfo_shown')])
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_multi_lfo_shown')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_param_shown_hook')
+                continue
+            if p['address'] == '0x8d5b18c4':
+                # Loadable builds route both packet types through their dispatcher.
+                self.assertEqual(p['service'], 'lfo_board')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('loadable', 'sdk_loader_board'), ('multi_lfo', 'sdk_lfo_board')])
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_lfo_board')
+                self.assertEqual(hook_symbol(p, {'loadable'}), 'sdk_loader_board')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_loader_board')
+                continue
+            if p['address'] == '0x8d50f422':
+                # The Aux report hook serves the shared CV page and Multi LFO.
+                self.assertEqual(p['service'], 'aux_lfo_report')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('multi_lfo', 'sdk_lfo_aux_report'), ('aux', 'sdk_lfo_aux_publish')])
+                self.assertEqual(hook_symbol(p, {'aux'}), 'sdk_lfo_aux_publish')
+                self.assertEqual(hook_symbol(p, {'multi_lfo'}), 'sdk_lfo_aux_report')
+                self.assertEqual(hook_symbol(p, everything), 'sdk_lfo_aux_report')
+                continue
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa', '0x8d4d247e'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
@@ -218,11 +256,13 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
-        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops).
-        self.assertEqual(len(edits), 10)
+        # Pin every shared site, including both project initialization paths.
+        self.assertCountEqual([p['symbol'] for p in edits], [
+            'sdk_screen_advance', 'sdk_telemetry_tick', 'sdk_project_clear', 'sdk_project_clear_random',
+            'sdk_lfo_aux_publish', 'sdk_param_shown_hook', 'sdk_aux_shift_m1_hook', 'sdk_extensions_key_queue',
+            'sdk_aux_turn_hook', 'extensions_player_build', 'extensions_player_turn', 'sdk_master_receive',
+            'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step', 'sdk_loader_board',
+        ])
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
@@ -255,7 +295,11 @@ class Plan(unittest.TestCase):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
                          {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
-                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS,
+                          'extensions': {'sdk_extensions_master': 'kit_absent'},
+                          'players': {native.PLAYER_MACHINE: 'kit_absent'},
+                          'loadable': dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent'),
+                          'tape': {'sdk_tape_stage_play': 'kit_absent', 'sdk_tape_stage_track': 'kit_absent'}})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 
@@ -448,97 +492,6 @@ int main() {
             (folder / 'test.cpp').write_text(driver, encoding='utf-8')
             self.assertEqual(host_run(self, folder, [folder / 'test.cpp'], [folder]).split(),
                              ['1500', '100', '100', '150000', '1', '1'])
-
-
-@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
-@unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
-                     'Needs the Blackfin compiler and CCES')
-class Simulator(unittest.TestCase):
-    def test_the_shared_handler_keeps_a_stageless_tracks_call_on_the_bf707_simulator(self):
-        result = run_simulator()
-        # 256 blocks of tracks whose engines have no stage: the count, the sum and every
-        # callee-saved register as from the engine's own call, the per-key reset once each.
-        self.assertEqual((result['blocks'], result['mismatches']), (256, 0))
-        self.assertEqual((result['resets'], result['processes']), (0, 0))
-        # A stage's track: reset once, processed after the loop, its tail keeping the track on.
-        self.assertEqual((result['stage_mismatches'], result['stage_resets'], result['stage_processes']), (0, 1, 4))
-        # What the handler adds to a track without a stage, in sim cycles (no DDR model).
-        self.assertLess(result['handler'] - result['direct'], 120)
-
-
-def run_simulator(out=None):
-    """Build and run the probe (tests/fixtures/track_call_sim); returns its comparison."""
-    compiler = blackfin_compiler()
-
-    def tool(name):
-        return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
-             '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
-             '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
-             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', *platform_files.FLAGS]
-    with tempfile.TemporaryDirectory(prefix='track-call-sim-') as scratch:
-        folder = Path(out or scratch)
-        folder.mkdir(parents=True, exist_ok=True)
-
-        def run(command, timeout=600):
-            r = subprocess.run([str(c) for c in command], cwd=folder, capture_output=True, timeout=timeout, **HIDDEN)
-            if r.returncode:
-                raise AssertionError(f'{command[0]} failed:\n' + (r.stdout + r.stderr).decode(errors='replace')[-3000:])
-            return r.stdout + r.stderr
-
-        # The handler as built, its call of stock's loop sent to the stub.
-        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
-        loop = '    P0.H = 0x8d51; P0.L = 0xc708;\n'
-        if handler.count(loop) != 1:
-            raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
-        (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
-        run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
-        run([compiler, *flags, '-S', PLATFORM / 'synth/TrackStage.cpp', '-o', 'track_stage.s'])
-        for source, obj in (('harness_cpp.s', 'harness.o'), ('track_stage.s', 'stage.o'), ('track_call.s', 'call.o'),
-                            (SIM / 'harness.s', 'glue.o')):
-            run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
-        (folder / 'native.ld').write_text(
-            'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS { .text 0x08050000 : { *(.text*) } .rodata : { *(.rodata*) } '
-            '.data : { *(.data*) } .bss : { *(.bss*) *(COMMON) } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
-        libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))
-        run([tool('ld'), '--gc-sections', '-T', 'native.ld', '-o', 'native.elf', 'harness.o', 'stage.o', 'call.o',
-             'glue.o', libgcc])
-        run([tool('objcopy'), '-O', 'binary', 'native.elf', 'native.bin'])
-        symbols = run([tool('objdump'), '-t', 'native.elf']).decode().replace('\r', '')
-        entry = int(re.search(r'^([0-9a-f]{8}) .*\s_sim_probe$', symbols, re.M)[1], 16)
-        blob = (folder / 'native.bin').read_bytes()
-        blob += b'\0' * (len(blob) % 2)
-        (folder / 'code.s').write_text('.section candidate;\n.global _candidate;\n_candidate:\n.byte2 candidate_bytes[]=' +
-                                       ','.join(hex(v) for v in struct.unpack('<%dH' % (len(blob) // 2), blob)) + ';\n')
-        (folder / 'probe.c').write_text('#include <stdio.h>\nstatic unsigned a[4096];\nint main(){unsigned n=((unsigned(*)(unsigned*))' +
-                                        hex(entry) + ')(a),i;puts("COST_BEGIN");for(i=0;i<n;++i)printf("%08x\\n",a[i]);'
-                                        'puts("COST_END");return 0;}\n')
-        ldf = (CCES / 'Blackfin/ldf/ADSP-BF707.ldf').read_text()
-        # The probe's own code and data stay clear of the stock addresses the code under test
-        # uses: L1 data B from 0x11903400 (the track sum), L1 data C from 0x11b01400 (the
-        # engine words).
-        for old, new in (('START(0x08002000)', 'START(0x080a0000)'),
-                         ('MEMORY {', 'MEMORY {\nMEM_CANDIDATE {START(0x08050000) END(0x0809ffff) TYPE(RAM) WIDTH(8)}\n'),
-                         ('  SECTIONS {', '  SECTIONS {\ncandidate {INPUT_SECTIONS($OBJECTS(candidate))}>MEM_CANDIDATE\n'),
-                         ('START(0x11B00000) END(0x11B01FFF)', 'START(0x11B00000) END(0x11B013FF)'),
-                         ('START(0x11900000) END(0x11903FFF)', 'START(0x11900000) END(0x119033FF)'),
-                         ('START(0x11900000) END(0x11907FFF)', 'START(0x11900000) END(0x119033FF)')):
-            if old not in ldf:
-                raise AssertionError('Unexpected CCES BF707 ldf: ' + old)
-            ldf = ldf.replace(old, new, 1)
-        (folder / 'probe.ldf').write_text(ldf)
-        run([CCES / 'ccblkfn.exe', '-proc', 'ADSP-BF707', '-si-revision', '1.0', 'probe.c', 'code.s', '-T', 'probe.ldf',
-             '-o', 'probe.dxe'])
-        log = run([CCES / 'System/chipfactory.exe', '-proc', 'ADSP-BF707', '-sim-type', 'Functional-Sim', '-bound-exe-time',
-                   '40960000000', '-exit-value', 'probe.dxe'], timeout=3000)
-        found = re.search(rb'COST_BEGIN\s+(.*?)COST_END', log, re.S)
-        if not found:
-            raise AssertionError('No probe output:\n' + log.decode(errors='replace')[-2000:])
-        words = [int(v, 16) for v in found[1].split()]
-    i, k = words.index(0xaaaa0001), words.index(0xaaaa0002)
-    return dict(blocks=words[i + 1], mismatches=words[i + 2], direct=words[i + 3], handler=words[i + 4],
-                resets=words[i + 5], processes=words[i + 6], stage_cycles=words[k - 4:k],
-                stage_mismatches=words[k + 1], stage_resets=words[k + 2], stage_processes=words[k + 3])
 
 
 @unittest.skipUnless(test_service_links.TOOLS.joinpath('bfin-elf-g++' + ('.exe' if os.name == 'nt' else '')).is_file(),

@@ -12,7 +12,8 @@ namespace opxy { namespace platform {
 /// @return Synth audio track in the representation used by cross-processor delivery of audio snapshots.
 inline u32 synth_audio_track(const i32* parameters) {
     const Address address = reinterpret_cast<Address>(parameters);
-    const Address base = 0x84eab39c, stride = 0xe8;
+    OPXY_STOCK_AT(base, 84eab39c);
+    const Address stride = 0xe8;
     return address >= base && address < base + 8 * stride && (address - base) % stride == 0
         ? static_cast<u32>((address - base) / stride) : 8;
 }
@@ -23,6 +24,6 @@ inline u32 synth_audio_track(const i32* parameters) {
 /// @param parameters Borrowed parameters for this call.
 /// @return Borrowed pointer, null if no matching record is available.
 inline const i32* synth_prepared_amplitude(const i32* parameters) {
-    return synth_audio_track(parameters)<8 ? reinterpret_cast<const i32*>(0x11903400u) : nullptr;
+    return synth_audio_track(parameters)<8 ? at<const i32>(OPXY_STOCK(11903400)) : nullptr;
 }
 }}

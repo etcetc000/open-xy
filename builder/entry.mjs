@@ -1,5 +1,7 @@
 import './style.css';
 import {Audition} from './audition.mjs';
+import {supportsSerial} from './browser.mjs';
+import {createConnect} from './connect.mjs';
 
 try {
   const compressed = import.meta.env.PROD;
@@ -13,7 +15,8 @@ try {
 }
 try {
   const {createBuilder} = await import('./app.mjs');
-  await createBuilder({audition:Audition});
+  await createBuilder({audition:Audition,
+    connect:builder => createConnect(builder, supportsSerial() ? {} : {serial:null})});
 } catch (error) {
   console.error('open-xy failed to load.', error);
   const notice = document.createElement('div');

@@ -7,7 +7,9 @@
 using namespace opxy;
 using namespace opxy::platform;
 // SampleMachines.cpp routes owned drum kits; this fixture has none.
+u8 sdk_drum_possible[256];
 const DrumMachine* sdk_drum_machine(u32) { return nullptr; }
+bool sdk_drum_kit_engine(u32) { return false; }
 static void check(bool value) { if (!value) std::abort(); }
 static u32 bits(float value) { u32 result; std::memcpy(&result, &value, 4); return result; }
 static float number(u32 value) { float result; std::memcpy(&result, &value, 4); return result; }
@@ -30,7 +32,7 @@ static void rate_callback(const SampleSlice* input, SampleSliceRate* output) {
 extern "C" {
 static const SampleMachine sdk_sample_machines_rows[] = {
     {reinterpret_cast<const char*>(35), 7, ready, defaults, nullptr, nullptr, nullptr,
-     0, nullptr, nullptr, nullptr, nullptr, rate_callback}
+     0, nullptr, nullptr, nullptr, nullptr, rate_callback, 0, 0}
 };
 const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
 u32 sdk_sample_machine_count = 1;

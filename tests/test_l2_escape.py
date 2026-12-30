@@ -31,6 +31,32 @@ def high(code):
     return l2_escape.escapes(code, F + 0 + 2)
 
 
+class LongCalls(unittest.TestCase):
+    def test_scratch_call_or_tail_jump(self):
+        for op in ('CALL', 'JUMP'):
+            code = module(('f', [PAIR[0], 'R1 = P5', PAIR[1], 'R0 += 0x4', f'{op} (P2)']))
+            self.assertEqual(l2_escape.call_pair(code, F, 'P2'), F + 8)
+
+    def test_saved_target_must_be_restored(self):
+        body = ['P4.H = 0x8d20', 'P4.L = 0x1000', 'CALL (P4)', 'R1 = SP', 'CALL (P4)']
+        restore = ['(R7:4, P5:3) = [SP++]', 'RTS']
+        def pair(tail):
+            return l2_escape.call_pair(module(('f', body + tail)), F, 'P4')
+        self.assertEqual(pair(restore), F + 4)
+        self.assertIsNone(pair(['RTS']))
+        self.assertIsNone(pair(['[P5] = P4'] + restore))
+
+    def test_other_uses_and_ambiguous_control_flow_are_left_alone(self):
+        for text in ('R0 = P2', '[SP + 0x4] = P2', 'P2 = [P3]', 'CALL (P1)', 'JUMP (P3)',
+                     'IF CC JUMP 0x8d000100', 'P2.H = 0x1', 'ILLEGAL'):
+            with self.subTest(text=text):
+                code = module(('f', PAIR + [text, 'CALL (P2)']))
+                self.assertIsNone(l2_escape.call_pair(code, F, 'P2'))
+        for prefix in ('IF CC JUMP 0x8d000008', 'LSETUP (0x8d000008, 0x8d00000c) LC0 = P1'):
+            code = module(('f', [prefix] + PAIR + ['CALL (P2)']))
+            self.assertIsNone(l2_escape.call_pair(code, F + 4, 'P2'))
+
+
 class Escape(unittest.TestCase):
     def test_load_base_only_is_proven(self):
         code = module(('f', PAIR + ['R0 = [P2 + 0x4]', 'P1 = P2 + P0', 'R1 = W[P1++] (Z)', 'I0 = P1',

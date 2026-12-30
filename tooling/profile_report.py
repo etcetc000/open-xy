@@ -54,6 +54,8 @@ def aggregate(captures, expected, identity, name, commit, url):
     own = [c for c in expected if c['name'] == name and c['source'] == 'sdk']
     require(own and 'benchmark' in own[0], 'Machine is not in this diagnostic package')
     case = own[0]
+    require(not case.get('loaded'), f'{name} was loaded from its file in this build: its run compares placements '
+            '(tools/cpu_compare.py), it is not a catalog record; measure a build with it built in')
     if case['kind'] == 'drum':
         return aggregate_drum(captures, expected, identity, name, commit, url, own)
     # The stage run is the stage's alone: kept out of the voice runs, published beside them.
@@ -195,6 +197,12 @@ def aggregate_drum(captures, expected, identity, name, commit, url, own):
     return measurement, values[worst], case, [(own[index], medians[index], maxima[index]) for index in values], [], []
 
 
+def catalog_peak_run(runs):
+    """Select the workload whose maximum contributes to the catalog peak."""
+    eligible = (row for row in runs if row[0].get('drum', {}).get('run') not in ('fixed', 'filter'))
+    return max(eligible, key=lambda row: row[2])[0]
+
+
 def create(package, paths, name, url, out, source_sdk=None):
     from . import native, catalog
     manifest, report, identity = package_data(package, source_sdk=source_sdk)
@@ -215,6 +223,13 @@ def create(package, paths, name, url, out, source_sdk=None):
         require(actual == {k: v for k, v in report['sources'].items() if k.startswith(prefix)},
                 'Machine source differs from the measured build')
         for path in files.values():
+            # Linked worktrees store Git's directory pointer as a file. Its bytes
+            # still have to match the build above. Verify it with Git itself.
+            if path == machine.root / '.git' and not path.is_symlink():
+                pointer = catalog.git('rev-parse', '--resolve-git-dir', '.git', cwd=machine.root).strip()
+                active = catalog.git('rev-parse', '--absolute-git-dir', cwd=machine.root).strip()
+                require(Path(pointer).samefile(active), 'Machine worktree points to a different Git directory')
+                continue
             catalog.git('ls-files', '--error-unmatch', '--', str(path.relative_to(machine.root)), cwd=machine.root)
     captures = [json.loads(Path(path).read_text()) for path in paths]
     measurement, values, case, runs, combinations, silent = aggregate(captures, report['benchmark_cases'],
@@ -274,11 +289,13 @@ def create(package, paths, name, url, out, source_sdk=None):
             published = (f"Median of {len(values)} run means: **{measurement['block_percent']:.3f}%** of the stock "
                          f"580,352-cycle block budget. Run means: {', '.join(f'{v:.3f}%' for v in values)}.")
         limits = 'maximum polyphony or a settings sweep. '
-    peak_run = max(runs, key=lambda run: run[2])[0]
+    peak_run = catalog_peak_run(runs)
+    if case['kind'] == 'drum':
+        published += '\n\nThe catalog peak excludes M3 and optional comparison runs.'
     peak_label = (combined_label(combinations[0]) if peak_run.get('combined') and
                   all(c == combinations[0] for c in combinations) else case_label(peak_run))
     published += (f"\n\nWorst observed block: **{measurement['peak_percent']:.3f}%** ({peak_label}), "
-                  "the maximum across every measured setting/workload and every supplied capture. "
+                  "the maximum across the standard workloads in every capture. "
                   "Peaks are never averaged or reduced to a median. This is an observed spike, "
                   "not a proven worst-case bound for untested settings or live projects.")
     if 'stage_percent' in measurement:

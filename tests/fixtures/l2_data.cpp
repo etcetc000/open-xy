@@ -1,9 +1,9 @@
 // Host test of the l2_data capability's planner (L2Loader.hpp, L2Data.hpp; compiled with -DOPXY_L2_WIDE=1
 // -DOPXY_L2_DATA=1): send effects' buffers placed in the spare L2 beside the on-chip loader's code, on a fixed split:
-// code only in the loader's ranges (up to 0x08070000), data only in its range 0x08070000-0x080FFFFF (576 KiB).
+// code only in the loader's ranges (up to 0x08080000), data only in its range 0x08080000-0x080FFFFF (512 KiB).
 // Fixed cases: a lone buffer at the top on a whole 8 KB way; a second one 4 KB of cache phase away; offers no init
-// has taken placed again largest first; a taken region never moves; the split (two buffers of 256 KiB, 265 + 265 and
-// 265 + 256 KiB fit, 265 + 345 and 265 + 396 do not; any single buffer up to the API's 512 KiB alone; a pair over 576 KiB
+// has taken placed again largest first; a taken region never moves; the split (two buffers of 256 KiB fit, 265 + 265 and
+// 265 + 256 KiB miss, 265 + 345 and 265 + 396 do not; any single buffer up to the API's 512 KiB alone; a pair over 512 KiB
 // leaves the smaller on scratch even with the code range
 // empty; a worst-case selection and a full arena of lingering code never reach the data range, nor data the code's);
 // a leaving region freed only once its effect is gone and a block boundary has passed, taken back when selected again
@@ -11,7 +11,7 @@
 // Then random selections of code and effects with inits, ticks and block flips, checking after every step: data
 // regions inside the data range, line-aligned, apart from each other; code blobs inside the loader's ranges, below the
 // data range; regions never moved or freed while an effect that took one may run; no code byte ever written into the
-// data pages. FIXTURE_WIDE_BYTES (the code's 192 KiB of the wide page, from tooling) lets a test stretch the code's range
+// data pages. FIXTURE_WIDE_BYTES (the code's 256 KiB of the wide page, from tooling) lets a test stretch the code's range
 // to prove the checks catch code in the data range.
 #include <algorithm>
 #include <cstdio>
@@ -158,6 +158,9 @@ void check_layout() {
         const dd::Region& r = s.data.region[k];
         if (r.state == dd::kFree) continue;
         require(r.base >= dd::kFloor && r.base + r.bytes <= dd::kTop, "a data region outside the data range");
+#ifdef OPXY_MULTI_LFO_FAST
+        if (s.data.lfo_reserved) require(r.base >= dd::kFloor + 24 * 1024, "effect overlaps LFO state");
+#endif
         require(r.base % 32 == 0, "a data region not on a cache line");
         for (u32 j = k + 1; j < dd::kRegions; ++j) {
             const dd::Region& o = s.data.region[j];
@@ -227,17 +230,24 @@ void fixed_cases() {
     ll::data_offer(s, kEffects, 14, kSquare, current[14]);
     require(ll::data_take(s, 14, kSquare) == dd::kTop - 262144, "a 256 KiB buffer is not at the top");
     ll::data_offer(s, kEffects, 15, kSquare, current[15]);
-    require(region_of(15, kSquare).base >= dd::kFloor && s.data.count.misses == 0 && s.data.count.fallbacks == 0,
-            "two 256 KiB buffers do not fit on their cache phases");
+    require(ll::data_take(s, 15, kSquare) == dd::kFloor && s.data.count.misses == 0 && s.data.count.fallbacks == 1,
+            "two 256 KiB buffers do not fit after falling back to line alignment");
+    // Fill both code ranges while both sends own their buffers. A record one line too
+    // long must cause a visible overlap even when random selections leave slack.
+    blobs[0].bytes = segs[0].bytes = kA0n;
+    blobs[1].bytes = segs[1].bytes = kA1n;
+    select_code(0, 1);
+    select_code(1, 2);
+    require(s.at[0] == kA0 && s.at[1] == kA1, "buffers reduced code capacity");
     check_layout();
-    // The owner's examples: 265 + 265 KiB and 265 + 256 KiB fit; 265 + 345 and 265 + 396 KiB do not (576 KiB in all).
+    // None of these pairs fit, even if the code range is empty.
     const u32 pair[4][2] = {{k265, k265}, {k265, kSquare}, {k265, k345}, {k265, k396}};
     for (u32 c = 0; c < 4; ++c) {
         reset_state(1);
         ll::data_offer(s, kEffects, 14, pair[c][0], current[14]);
         require(ll::data_take(s, 14, pair[c][0]) != 0, "the first of a pair is not in L2");
         ll::data_offer(s, kEffects, 15, pair[c][1], current[15]);
-        require((s.data.count.misses == 0) == (c < 2), c < 2 ? "a pair that fits 576 KiB missed" : "a pair over 576 KiB fit");
+        require(s.data.count.misses == 1 && !ll::data_take(s, 15, pair[c][1]), "a pair over 512 KiB fit");
         check_layout();
     }
     check_layout();
@@ -251,7 +261,7 @@ void fixed_cases() {
     reset_state(1);
     ll::data_offer(s, kEffects, 14, kMax, current[14]);
     require(ll::data_take(s, 14, kMax) == dd::kTop - 524288 && s.data.count.fallbacks == 0, "the largest buffer did not fit alone");
-    // A pair over 576 KiB: the second (the smaller: placed again largest first) stays on scratch, with the code range
+    // A pair over 512 KiB: the second (the smaller: placed again largest first) stays on scratch, with the code range
     // empty: the boundary does not move.
     make_table(8, 4000);
     for (ll::Blob& b : blobs) if (b.number <= 8) b.bytes = 20000; else if (b.cls && b.number != kPlain) b.bytes = 12000;
@@ -259,7 +269,7 @@ void fixed_cases() {
     ll::data_offer(s, kEffects, 14, kHuge, current[14]);
     ll::data_offer(s, kEffects, 15, kLarge, current[15]);
     require(s.data.count.misses == 1 && region_of(14, kHuge).base >= dd::kFloor && ll::data_take(s, 15, kLarge) == 0,
-            "a pair over 576 KiB did not leave the smaller on scratch");
+            "a pair over 512 KiB did not leave the smaller on scratch");
     // The worst-case selection after the buffers: every machine loads into its ranges.
     select_worst();
     check_layout();
@@ -464,7 +474,7 @@ void fixed_cases() {
     require(ll::data_split_ok(*table) == (kA1 + kA1n <= dd::kFloor), "the loaded split is not checked");
     {
         ll::Table wider = *table;
-        wider.range[1].bytes = 0x40000;
+        wider.range[1].bytes = dd::kFloor - kA1 + 32;
         require(!ll::data_split_ok(wider), "a code range past kFloor was accepted");
         wider.range[1].bytes = dd::kFloor - kA1;
         require(ll::data_split_ok(wider), "a code range ending at kFloor was refused");
@@ -504,6 +514,9 @@ void random_cases() {
     for (u32 round = 0; round < 40; ++round) {
         make_table(10, round % 2 ? 40000 : 12000);
         reset_state(1);
+#ifdef OPXY_MULTI_LFO_FAST
+        require(dd::reserve_lfo(s.data), "no room at startup");
+#endif
         Object object[16] = {};
         u32 now = 0;
         for (u32 n = 0; n < 4000; ++n) {
@@ -580,9 +593,76 @@ void random_cases() {
 }
 }
 
+static void file_cases() {
+    make_table(8, 4000);
+    reset_state(1);
+    require(!ll::data_file_take(s, 13, kPing, 4) && !ll::data_file_take(s, 14, 0, 4) &&
+            !ll::data_file_take(s, 14, kPing, 3) && !ll::data_file_take(s, 14, kPing, 524292), "invalid file");
+    const u32 a = ll::data_file_take(s, 14, kPing, 352800);
+    require(a && ll::data_file_take(s, 14, kPing, 352800) == a, "file reset moved its buffer");
+    require(!ll::data_file_take(s, 15, kPing, 352800), "second file overfilled pool");
+    current[14] = kPing;
+    ll::data_offer(s, kEffects, 14, kPlain, current[14]);
+    for (u32 n = 0; n < 3; ++n)
+        require(!ll::data_release(s, alive, built, n & 1, n, 1000, built), "file freed during fade");
+    current[14] = kPlain;
+    require(!ll::data_release(s, alive, built, 1, 5, 1000, built), "file freed before boundary");
+    require(ll::data_release(s, alive, built, 0, 6, 1000, built) == 1, "file buffer leaked");
+    require(ll::data_file_take(s, 15, kMax, 524288) == dd::kFloor, "file missed whole pool");
+    require(ll::data_file_take(s, 15, kSquare, 262144) == dd::kTop - 262144, "file replacement");
+    ll::data_offer(s, kEffects, 14, kSquare, current[14]);
+    require(ll::data_take(s, 14, kSquare) == dd::kFloor, "mixed built-in and file buffers");
+    check_layout();
+    reset_state(2);
+    require(!ll::data_file_take(s, 15, kSquare, 262144), "file ignored bank refusal");
+    std::printf("file buffers ok\n");
+}
+
 int main() {
+    require(ll::startup_banks(0, 0, 0, true) == 0xfc, "warm start did not request the six spare banks");
+    require(ll::startup_banks(0, 0, 0, false) == 0x0c, "wide-only start requested data banks");
+    for (u32 status = 1; status < 256; ++status)
+        require(!ll::startup_banks(status, 0, 0, true), "initialized or partial banks were reset");
+    for (u32 bit = 4; bit < 256; bit <<= 1) {
+        const u32 allowed = bit < 16 ? 0 : 0x0c;
+        require(ll::startup_banks(0, bit, 0, true) == allowed &&
+                ll::startup_banks(0, bit << 16, 0, true) == allowed &&
+                ll::startup_banks(0, 0, bit, true) == allowed, "inaccessible bank selected");
+    }
     fixed_cases();
+#ifdef OPXY_MULTI_LFO_FAST
+    reset_state(2);
+    require(!dd::reserve_lfo(s.data), "refused board reserved L2");
+    reset_state(0);
+    require(!dd::reserve_lfo(s.data), "pending board reserved L2");
+    reset_state(1);
+    require(dd::reserve_lfo(s.data) && !dd::reserve_lfo(s.data), "reservation must occur once");
+    const u32 floor = dd::kFloor + 24 * 1024, available = 488 * 1024;
+    require(dd::buffer_floor(s.data) == floor && floor + available == dd::kTop, "reservation size");
+    u32 status = 0;
+    require(!ll::data_borrow(s, available + 4, &status) && status == 3, "oversize benchmark buffer");
+    require(ll::data_borrow(s, available, &status) == floor && status == 1, "exact benchmark buffer");
+    ll::data_give_back(s, floor);
+    require(!ll::data_file_take(s, 14, kMax, 524288), "oversize file buffer");
+    require(ll::data_file_take(s, 14, kSquare, 262144) == dd::kTop - 262144, "file placement");
+    ll::data_offer(s, kEffects, 15, kSquare, 0);
+    require(!ll::data_take(s, 15, kSquare), "too-large pair did not fall back");
+    ll::data_offer(s, kEffects, 15, kSmall, 0);
+    require(ll::data_take(s, 15, kSmall) >= floor, "small pair did not fit");
+    check_layout();
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kMax, 0);
+    require(!dd::reserve_lfo(s.data) && ll::data_take(s, 14, kMax) == dd::kFloor, "late reservation moved FX");
+    reset_state(1);
+    require(dd::reserve_lfo(s.data), "audio startup");
+    ll::data_offer(s, kEffects, 14, kPing, 0);
+    ll::data_offer(s, kEffects, 15, kSmall, 0);
+    require(ll::data_take(s, 14, kPing) >= floor && ll::data_take(s, 15, kSmall) >= floor, "Ping Pong pair");
+    check_layout();
+    std::printf("LFO reservation ok\n");
+#endif
     random_cases();
+    file_cases();
     std::printf("ok\n");
     return 0;
 }

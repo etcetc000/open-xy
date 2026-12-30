@@ -2,6 +2,7 @@
 
 // One block of output slack on the DSP board (OutputSlack.hpp). DSP board, audio task only.
 #include "OutputSlack.hpp"
+#include "Stock.hpp"
 
 namespace os = opxy::platform::output_slack;
 /// Local name for `__UINT32_TYPE__` in audio deadline monitoring.
@@ -45,7 +46,7 @@ inline void ssync() { __asm__ __volatile__("SSYNC;" : : : "memory"); }
 void sdk_slack_tick() {
     os::Slack& s = slack;
     if (s.state != os::kIdle) return;
-    const bool dsp_board = *reinterpret_cast<const volatile unsigned char*>(os::kRole) == 0;
+    const bool dsp_board = opxy::platform::byte(os::kRole) == 0;
     if (os::arm(s, dsp_board, word(os::kTaskBlock))) word(os::kTaskBlock) = reinterpret_cast<u32>(&sdk_slack_block);
 }
 

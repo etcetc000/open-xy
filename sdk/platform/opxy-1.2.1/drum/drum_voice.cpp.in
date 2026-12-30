@@ -93,16 +93,22 @@ static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from 
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
               "Declared shared size differs from the compiled type");
-static const opxy::u32* const stock_increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements);
+static const opxy::u32* const stock_increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer());
 // The alternate stock renderer prepares this gain/envelope vector but leaves
 // its application to the drum DSP (stock Drumline consumes it at 11a0743e).
-static const opxy::i32* const stock_amplitude = reinterpret_cast<const opxy::i32*>(0x11903400);
+OPXY_STOCK_AT(kStockAmplitude, 11903400);
+static const opxy::i32* const stock_amplitude = reinterpret_cast<const opxy::i32*>(kStockAmplitude.pointer());
 // The track filter (DrumFilter.hpp): each track's M3 on/off and type, the
 // voice's filter envelope this block, and stock's filter factory.
-static const volatile opxy::u8* const stock_filter_on = reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8);
-static const volatile opxy::u32* const stock_filter_type = reinterpret_cast<const volatile opxy::u32*>(0x84042700);
-static const volatile opxy::i32* const stock_filter_envelope = reinterpret_cast<const volatile opxy::i32*>(0x11903500);
-static const opxy::platform::DrumFilterFactory stock_filter_factory = reinterpret_cast<opxy::platform::DrumFilterFactory>(0x8d505220);
+OPXY_STOCK_AT(kStockFilterOn, 11b01dc8);
+static const volatile opxy::u8* const stock_filter_on = reinterpret_cast<const volatile opxy::u8*>(kStockFilterOn.pointer());
+OPXY_STOCK_AT(kStockFilterType, 84042700);
+static const volatile opxy::u32* const stock_filter_type = reinterpret_cast<const volatile opxy::u32*>(kStockFilterType.pointer());
+OPXY_STOCK_AT(kStockFilterEnvelope, 11903500);
+static const volatile opxy::i32* const stock_filter_envelope = reinterpret_cast<const volatile opxy::i32*>(kStockFilterEnvelope.pointer());
+OPXY_STOCK_AT(kStockFilterFactory, 8d505220);
+static const opxy::platform::DrumFilterFactory stock_filter_factory =
+    reinterpret_cast<opxy::platform::DrumFilterFactory>(kStockFilterFactory.pointer());
 // A stable nonzero voice ID: the stock voice index plus one.
 static opxy::u32 owner(const Handle* handle) { return static_cast<opxy::u32>(handle - handles) + 1; }
 // How the kit's keys are stored, from its models' control counts: built on the

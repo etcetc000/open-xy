@@ -256,10 +256,9 @@ class Switches(unittest.TestCase):
 
     def test_a_browser_kit_refuses_only_what_changes_machines_code(self):
         # A kit's objects serve every selection, so it cannot carry a capability that changes every
-        # machine's generated code: the registry marks those (`"adapters": true`: idle, and l2_data, whose effect
-        # adapters take their buffer from the on-chip loader).
+        # machine's generated code. The data switch carries both buffer adapters.
         from tooling import browser_kit
-        self.assertEqual(extensions.adapter_capabilities(), ('idle', 'l2_data'))
+        self.assertEqual(extensions.adapter_capabilities(), ('idle',))
         for shape in ({'adapters': True}, {'build': True, 'adapters': False}, {'build': True, 'units': ['divide'],
                       'adapters': True}):
             with self.subTest(shape=shape), registry_with(fast_helpers=shape, idle=shape), self.assertRaises(ValueError):
@@ -267,8 +266,7 @@ class Switches(unittest.TestCase):
         browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['long_samples', 'block_trims', 'fast_helpers']))])
         with self.assertRaisesRegex(ValueError, "change every machine's generated code.*sdk.py build.*: idle"):
             browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['idle', 'block_trims']))])
-        with self.assertRaisesRegex(ValueError, "change every machine's generated code.*: l2_data"):
-            browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['l2_loader', 'l2_wide', 'l2_data']))])
+        browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['l2_loader', 'l2_wide', 'l2_data']))])
         # The SDK's cpu extension declares none of them, so a kit carries it whole.
         browser_kit.refuse_adapter_capabilities([extension_at(ROOT / 'extensions' / 'cpu')])
 
@@ -299,11 +297,9 @@ class Switches(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'pinned commits'):
                     browser_kit.extension_origins([cpu], personal=False)
 
-    def test_only_the_registry_mark_changes_generated_adapters(self):
+    def test_only_idle_and_the_buffer_switch_change_generated_adapters(self):
         # For every fixture machine, the generated adapter sources with a build capability's service
-        # differ from those without it exactly when the registry marks it `adapters` (idle): the mark
-        # that keeps it out of browser kits is the code generation's own behavior. The effect declares a buffer
-        # (l2_data changes only a buffered effect's init).
+        # differ only for idle and the data switch. The kit carries both versions of the buffered effect.
         from dataclasses import replace
         entries = [{'path': str(FIXTURES / name)} for name in
                    ('probesynth', 'probefx', 'probesample', 'probeshift', 'probesources', 'probekit21', 'probecanvas')]
@@ -328,7 +324,7 @@ class Switches(unittest.TestCase):
         plain = sources(base)
         for name in extensions.build_capabilities():
             with self.subTest(capability=name):
-                self.assertEqual(sources(base | {name}) != plain, bool(REGISTRY[name].get('adapters')))
+                self.assertEqual(sources(base | {name}) != plain, bool(REGISTRY[name].get('adapters')) or name == 'l2_data')
 
     def test_sdk_py_kit_refuses_an_adapters_capability_before_building(self):
         # sdk.py kit refuses it from the collection alone, before the native build or any output.
@@ -422,21 +418,21 @@ class Built(unittest.TestCase):
 
 
 class Extensions(unittest.TestCase):
-    def test_one_cpu_extension_labelled_experimental(self):
-        # One CPU extension, labelled experimental, always; it carries the
+    def test_one_cpu_extension(self):
+        # One CPU extension, not labelled experimental (owner, 2026-12-29); it carries the
         # load governor (a switch: named, it is on), the fast helpers, hot code and the on-chip loader: no settings,
         # every capability it names is on.
-        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
+        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu', 'dev'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
-                         ('cpu', 'CPU (experimental)',
+                         ('cpu', 'CPU',
                           ('block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                           'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'fast_memory'),
+                           'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'l2_data', 'fast_memory'),
                           False, {}))
         self.assertNotIn('settings', document(ROOT / 'extensions/cpu/extension.json'))
         for key in ('description', 'note'):
-            self.assertIn('experimental', cpu.text[key].lower(), key)
+            self.assertNotIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
             self.assertNotIn('(off)', cpu.text[key], key)
         self.assertIn('Governor on', cpu.text['note'])
@@ -445,7 +441,7 @@ class Extensions(unittest.TestCase):
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
         self.assertEqual(services, set(CPU) - {'idle'} | {'load_governor', 'pitch_constants', 'fast_helpers',
-                                                          'hot_code', 'l2_loader', 'l2_wide',
+                                                          'hot_code', 'l2_loader', 'l2_wide', 'l2_data',
                                                           'audio_tick'})   # the loader's tick shares its site
         # Without a plan the hot-code step cannot run (sdk.py build warns); with the collection's plan it does.
         self.assertFalse(native.hot_code_on(Machines(cpu), config()))
@@ -528,17 +524,17 @@ class StockAddresses(unittest.TestCase):
     edit's `before` is checked against the image's bytes, not only the profile's own copy."""
     # address -> (unit source, the text that must name the decoded stock address there)
     TARGETS = {
-        '0x8d5116a0': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d511908': ('SendFx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>({:#x})(voice, output);'),
-        '0x8d503878': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};\n    CALL (P2);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};'),
-        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {:#x};\n    CALL (P1);'),
+        '0x8d5116a0': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d511908': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>(OPXY_STOCK({address:08x}))(voice, output);'),
+        '0x8d503878': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};\n    CALL (P2);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{low:04x}; P1.H = 0x{high:04x};'),
+        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {address:#x};\n    CALL (P1);'),
     }
     # address -> (unit source, the text that resumes stock at the address right after the replaced bytes)
     RESUMES = {
-        '0x8d503878': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};\n    JUMP (P1);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};'),
+        '0x8d503878': ('floor_hooks.s', 'P1.L = stock_{address:08x}; P1.H = stock_{address:08x};\n    JUMP (P1);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};'),
     }
 
     @staticmethod
@@ -554,7 +550,7 @@ class StockAddresses(unittest.TestCase):
 
     @staticmethod
     def text(form, address):
-        return form.format(address) if '{:' in form else form.format(address & 0xffff, address >> 16)
+        return form.format(address=address, low=address & 0xffff, high=address >> 16)
 
     def test_each_hook_names_the_stock_address_it_replaces(self):
         hooks = {p['address']: p for p in config()['patches'] if p.get('service') in CPU and p['kind'] == 'hook'}
@@ -570,7 +566,8 @@ class StockAddresses(unittest.TestCase):
             after = int(address, 16) + hooks[address]['length']
             with self.subTest(resume=address):
                 self.assertIn(self.text(form, after), source)
-        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182) and the
+        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182, or to
+        # 8d511088 for a track whose key sends its own amount) and the
         # LFO pass check, which replaces its helper call with the helper's own work (tests/test_floor_hooks.py).
         self.assertEqual(set(hooks) - checked, {'0x8d511014', '0x8d510f04', '0x11a044e6'})
 

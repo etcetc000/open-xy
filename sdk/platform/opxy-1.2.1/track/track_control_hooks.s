@@ -29,7 +29,28 @@ sdk_param_shown_hook:
     R6 = R0;
     R0 = [SP + 12];
     SP += 16;
-    P0.L = 0xca8e;
-    P0.H = 0x8d5a;
+    P0.L = stock_8d5aca8e;
+    P0.H = stock_8d5aca8e;
     JUMP (P0);
 .size sdk_param_shown_hook, .-sdk_param_shown_hook
+
+/* OS 1.2.1 filter.svg frame at 8d539660. Match its frame and registers,
+ * replacing only the two selected-instrument queries with the caller's
+ * model and parameter vector. The original epilogue returns to the caller. */
+.align 2
+.global sdk_tape_graph_body
+.type sdk_tape_graph_body, STT_FUNC
+sdk_tape_graph_body:
+    LINK 380;
+    [--SP] = (R7:4, P5:3);
+    SP += -20;
+    P4 = R0;
+    R6 = R0;
+    [FP - 28] = R1;
+    [FP - 36] = R0;
+    R4 = R2;
+    R0 = [FP + 20];
+    P0.L = stock_8d539686;
+    P0.H = stock_8d539686;
+    JUMP (P0);
+.size sdk_tape_graph_body, .-sdk_tape_graph_body

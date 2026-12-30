@@ -41,13 +41,16 @@ PROTECTED = (
 PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup', 'move')
 
 
-def reviewed_protected_edit(patch):
+def reviewed_protected_edit(patch, profile=None):
     """A fixed-byte edit reviewed inside protected code: one of the l2_loader capability's moves of stock's
     debug-log ring (tooling/l2_loader.py RING_SITES, check_profile: each changes only the immediate of
     `R0/R1 = imm32`, from the ring's start to its new home), and only as that capability's build edit."""
+    from .full_memory import place_for
     from .l2_loader import RING_SITES, SERVICE
+    place = place_for(profile) if profile else (lambda a: a)
+    sites = {place(site) for site in RING_SITES}
     return (patch.get('kind') == 'limit' and patch.get('service') == SERVICE and patch.get('build') is True and
-            int(patch['address'], 16) in RING_SITES and patch.get('length') == 8)
+            int(patch['address'], 16) in sites and patch.get('length') == 8)
 
 
 def check_patch_boundaries(profile, count):
@@ -101,9 +104,12 @@ def check_patch_boundaries(profile, count):
         # A data move may change the immediate of exactly the audited sites listed in data_moves.PROTECTED_SITES
         # (data_moves.check_profile verifies that only the immediate changes, by the block's delta).
         from .data_moves import PROTECTED_SITES
-        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch) or
+        from .full_memory import place_for
+        place = place_for(profile)
+        protected = tuple((place(lo), place(lo) + (hi - lo)) for lo, hi in PROTECTED)
+        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch, profile) or
                 (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
-                not any(start < hi and lo < end for lo, hi in PROTECTED), 'Protected code/data edit')
+                not any(start < hi and lo < end for lo, hi in protected), 'Protected code/data edit')
         positions = set(range(start, end))
         require(not occupied.intersection(positions), 'Overlapping instruction edits')
         occupied.update(positions)
@@ -169,26 +175,32 @@ def host_platform():
     return system + '-' + {'amd64': 'x86_64', 'aarch64': 'arm64'}.get(machine, machine)
 
 
+# The profile names the Windows reference build. Each additional release host
+# must reproduce its own bytes with its pinned tools (docs/toolchain.md).
+ADDITIONAL_RELEASE_HOSTS = ('darwin-arm64',)
+
+
 def check_toolchains(pins):
     require(pins['schema'] == 1, 'Incompatible toolchain pins')
     require(all('executable_suffix' in host for host in pins['hosts'].values()), 'Missing executable suffix')
-    release = pins['hosts'].get(pins['release'], {})
-    require('tools' in release and 'compiler' in release, 'The release host needs pinned tools and compiler')
+    for name in (pins['release'], *ADDITIONAL_RELEASE_HOSTS):
+        host = pins['hosts'].get(name, {})
+        require(host.get('tools') and host.get('compiler'), f'Release host {name} needs pinned tools and compiler')
     return pins
 
 
 def toolchains():
-    """Reviewed tool pins of every host; the release host builds published packages and kits."""
+    """Reviewed tool pins for each build host."""
     data = read(ROOT / TOOLCHAINS)
     require(sha(data) == TOOLCHAINS_SHA256, 'Reviewed toolchain pins changed')
     return check_toolchains(json.loads(data))
 
 
 def require_release_host():
-    """Only the release host reproduces the reference module bytes (docs/toolchain.md)."""
-    release = toolchains()['release']
-    require(host_platform() == release,
-            f'Release packages and browser kits are built and verified on {release}, not {host_platform()}')
+    """Publishing and independent verification use the same pinned host family."""
+    hosts = (toolchains()['release'], *ADDITIONAL_RELEASE_HOSTS)
+    host = host_platform()
+    require(host in hosts, f'Release packages and browser kits require {" or ".join(hosts)} (running on {host})')
 
 
 def host_pins(kind):

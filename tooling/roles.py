@@ -9,7 +9,7 @@ from .formats import require
 
 VOICE = ('voiceBytes', 'voiceAlignment', 'voiceCapacity', 'sharedBytes', 'outputPeakQ31', 'display')
 COMMON_SERVICES = ('deviceIdentity', 'romFloat')
-SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming')
+SAMPLE_FLAGS = ('chokeSameKey', 'padSettings', 'drumControls', 'stereoOutput', 'sliceTiming', 'extraShiftPresses')
 PAD_CONTROLS = ('padVolume', 'padRandom')
 ENVELOPES = ('ampEnvelope', 'trackEnvelope')
 DRUM_KIT_CONTROLS = PAD_CONTROLS + ENVELOPES
@@ -69,6 +69,8 @@ class Role:
             allowed.update(COMMON_SERVICES)
             if major != 1:
                 allowed.add('deviceSeed')
+        if major != 1 and self.kind == 'synth' and not self.aux:
+            allowed.add('transport')
         if major != 2 and self.kind == 'synth':
             allowed.add('trackControl')
         return allowed
@@ -84,7 +86,7 @@ class Role:
 
 ROLES = {
     'synth': Role('synth', VOICE, optional=('stereoOutput', 'releaseCallback', 'outputGainDb'),
-                  linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport'),
+                  linked=('trackStage',), derived=('hidePages', 'synthShift', 'audioTransport', 'controlInteraction'),
                   presets=PresetKind.INSTRUMENT, extended=True),
     'drum': Role('drum', (*VOICE, 'modelCount'),
                  optional=('modelGroups', 'chokeSameKey', 'padControls', 'parameterEdit', 'modelEdit',
@@ -93,7 +95,7 @@ ROLES = {
                  derived=('hidePages', 'playedPad', 'kitControls'), pitch='kitTonePitch',
                  presets=PresetKind.INSTRUMENT, extended=True),
     'sample': Role('sample', ('voiceCapacity',),
-                   optional=('sampleAnalysis', *SAMPLE_FLAGS, 'display', 'stockShift', 'outputGainDb'),
+                   optional=('sampleAnalysis', *SAMPLE_FLAGS, 'padReleaseMask', 'display', 'stockShift', 'outputGainDb'),
                    presets=PresetKind.INSTRUMENT),
     'effect': Role('effect', optional=('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames'),
                    derived=('audioTransport',), extended=True),
@@ -101,7 +103,7 @@ ROLES = {
                    linked=('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState',
                            'patternLoop', 'globalState', 'noteSource'), pitch='tonePitch', extended=True),
     # Controllers share the synth record and compiler. They have no instrument output.
-    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes',),
+    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes', 'controlInteraction'),
                        presets=PresetKind.AUX, extended=True),
 }
 KINDS = tuple(ROLES)

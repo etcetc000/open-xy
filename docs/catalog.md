@@ -283,6 +283,100 @@ python -m tooling.site_bundle seal ... --unlock <first-build> --unlock <second-b
 With the earlier bundle's salt, a browser that kept the unlock of a bundle
 sealed to one of those files opens this one without the file.
 
+### Bundles of machine files
+
+A site whose OS loads machines from files (a [loader base](builder.md),
+`sdk.py kit --loader-base --packages <folder>`) takes a bundle of those files
+instead. Package the bundle's machines as the site's (`index.json` and one
+`<id>.xymod` each, `tooling/native/loaded.py` `package_machines`) into a folder
+of their own, and seal that folder in place of a combined kit:
+
+```sh
+python -m tooling.site_bundle seal --site <site>/kit.json --packages <folder> --unlock <unlock-file> --label "your license file" --name extra-machines --out <folder>
+```
+
+The payload holds each machine's package index entry, without its `content`
+list and `crc32` (the file gives them), `source` or `origin`, and its file. Once unlocked, the files
+are the site's own packages: the builder lists them, selects, sizes and
+numbers them, writes them into the ZIP and sends them over USB as it does the
+files the site publishes, taking their bytes from the unlocked bundle instead
+of fetching `packages/`. **Forget unlock** takes them away again. A bundle
+holds machines only, not extensions.
+
+A folder with [preview files](loadable.md#browser-previews) seals them too,
+each beside its machine's file, as `opxy-site-bundle/5`: the builder shows
+an unlocked machine's screen and plays it from the bundle's copy, checked
+against its listing's SHA-256, and never asks the site for it. A folder
+without previews seals `opxy-site-bundle/4`; a format-4 entry listing a
+preview the bundle does not hold opens without one. A folder with a
+[grayscale design's own file](loadable.md#a-grayscale-design-with-its-own-display-code)
+seals `opxy-site-bundle/6`: that file and its preview ride with the machine's as
+`grayscale`, and the builder installs and shows them from the bundle in
+grayscale.
+
+Nothing of a bundle of files is linked into the site's OS, so it does not
+depend on the site kit's objects. Its listing requires a site kit whose loader
+is for the same device and package format, of the same interface major and a
+minor at least the highest its files were built for, offering every capability
+a file `needs`; the numbers the site reserves for its machines, unchanged; and
+none of its IDs a site machine, extension, package or fixed number. Any later
+release that still meets this opens the same bundle: list it again. `check`
+says whether one does. `--site` names the release the printed entry is for,
+and `seal` refuses a site that does not take the bundle.
+
+Its machines can have [generated content](#generated-content) too, with the
+same spec, `--generated` and `--folder`, but `data` and `fields` only, and
+`fields` of `artwork` and `presets`. Give `package_machines` `places=True`: it
+then writes each machine's `<id>.places.json` beside its file (its parts' data
+symbols, where its artwork's fragment sits in its display file and its own
+presets' names), which `seal` reads from the folder. `seal` refuses a data
+rule that matches no symbol in the record (a table in code or on-chip memory,
+or one without a size, is not in it), a record whose presets are not those in
+the file, a machine with aux presets, a field with nothing in the file, and
+a file that leaves out fewer than 16 bytes in all, which its SHA-256 would give
+away. The record names
+content, so it stays with you; the files are the same with or without it. What
+`seal` leaves out of a file, as zeros:
+
+- each named data symbol's bytes, in any part, unless a fix-up writes into it;
+- for `artwork`, the fragment of the machine's display file that is its
+  artwork (the generated `artwork` value's UTF-8 bytes);
+- for `presets`, each of its own presets' file, its name in that file's path
+  and in the manifest's `content` list, and, with its own `default`, the
+  manifest's `default_params`. The generated `presets` value is an object of
+  presets by name, each as the file holds it; the file's bytes are Python's
+  `json.dumps(preset, indent=2)` and a newline, so `seal` refuses a preset
+  holding a fraction or an integer key, which a browser writes otherwise;
+- the same bytes anywhere else in the file (parts of at least 8 bytes, not all
+  zeros);
+- the CRC-32 in `SUMS` of each section holding any of these, and the head's;
+- in its preview file, the artwork, and each of these parts (at least 8 bytes,
+  not all zeros) wherever its bytes are in the preview's module or, as JSON
+  writes them, in its text; its grayscale design with `fields` of
+  `grayscaleArtwork`; then the module's SHA-256, the artwork's and the
+  design's. `seal` refuses a preview whose artwork is not the file's, one
+  holding a grayscale design of generated artwork that the folder does not
+  make, and one leaving out fewer than 16 bytes. Every data part must be found
+  whole in the module: where one is not, the preview is sealed without its
+  module (its picture still shows) and `seal` names the machine and parts.
+
+The payload records each place (machine, file offset and size, and what the
+generator makes there) and no digest of a part: at unlock the builder runs the
+generator, puts every place back (each must still hold zeros), computes the
+CRC-32s and digests, and then requires the whole file's SHA-256 (and its
+preview's) to be its index entry's;
+one wrong file unlocks nothing. The made files, not the folder's, are kept in
+this browser's IndexedDB by that SHA-256, as made parts are below. Sizes stay
+as they are: each place's size is in the record anyway.
+
+To see what of the generated content a sealed bundle still holds, run
+`python -m tooling.site_bundle leftovers --bundle <bundle> --unlock <unlock-file> --packages <folder>`
+where you sealed it. It lists every run of 8 or more bytes of each left-out
+part found in the sealed files, preview files and preview modules or the rest
+of the payload, also as JSON text, and as the
+presets' integers in int16, int32 and float32, longest first. Short runs of
+JSON keys and SVG attribute names are expected.
+
 ### Generated content
 
 A bundle can leave parts of its machines out of its payload and have the builder
@@ -474,18 +568,23 @@ its own machines.
 
 ### Format
 
-A bundle is one JSON document, identified as `opxy-site-bundle/3`. A builder
-also opens the second format (no wrapped keys: the payload sealed under the
-unlock file's key itself) and refuses earlier ones:
+A bundle is one JSON document, identified as `opxy-site-bundle/3`, or
+`opxy-site-bundle/4` for a [bundle of machine files](#bundles-of-machine-files),
+`opxy-site-bundle/5` for one with preview files and `opxy-site-bundle/6` for
+one with a grayscale design's own file.
+A builder also opens the second format (no wrapped keys: the payload sealed
+under the unlock file's key itself) and refuses earlier ones:
 
 | Key | Meaning |
 |---|---|
 | `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `fixed`, `objects` (SDK object name to SHA-256), `alternatives` (`units/<capability>/<value>/<object>` or `switch/<capability>/<object>` to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers); `absent` (`ids`, `prefixes`, `objects`, `services`, `traits`, `names`, `fallbacks` and, with plans, `l2`: what the site must not hold) and `runtime` (each runtime member it carries: `sha256` and the `names` it defines). A site kit lacking any required part, holding one changed, or holding what is absent leaves the bundle out. Numbers are integers, written without fraction or exponent |
+| `requires` (formats 4 and 5) | `device`, `format` (the package format), `interface` (the highest its files were built for), `needs` (every capability its files need), `reserved` and `ids` (its machines, none of which the site may hold) |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for, and, beside it, `version`: the path there of a file naming the unlock file's version. `wraps`: the content key wrapped for each accepted unlock file, 1 to 16 distinct base64 strings of 60 bytes (a 12-byte IV, the 32-byte key sealed with AES-256-GCM, the 16-byte tag), in sorted order. Bundles without `help`, `folder` or `version` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
+| `payload` (formats 4 and 5) | Encrypted as below: `packages`, each machine's index entry without `content`, `crc32` and `source`, its file's bytes (base64) and in format 5 its `preview` file's where it has one, and, with generated content, `generated`: the generator's source, the folder `files` with their SHA-256 and the left-out `places` |
 | `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their grayscale designs' own units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
 The payload is sealed under a random 32-byte content key, drawn anew at each
@@ -532,6 +631,7 @@ reload.
 | `python sdk.py catalog check [--base <ref>] [--allow-control-changes]` | Validates the catalog. With `--base`, also against an earlier catalog: every entry stays, with its kind, and its status only moves forward, except published back to draft; a published machine whose commit moved is fetched at both commits and its [controls compared](#controls); and each new or moved synth release, and each new or changed sweep record's release, is fetched to check that it has [stage fields](profiling.md#add-the-catalog-field) exactly when the release declares a track stage |
 | `python sdk.py catalog fetch [--tags] [--prune] [--repositories <folder>]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. Repositories are read side by side, and a failed network read is tried twice more; each read gives up after 3 minutes without an answer (or 30 s below 1 KB/s) and is not tried again, stopping every process it started (a lock it left is removed once older than any command lives), and every git command of a fetch finishes within 20 minutes of that fetch's start (each `fetch` run, and each machine `catalog check` fetches) (`OPXY_CATALOG_FETCH_DEADLINE`, seconds). `--tags` also confirms each tag still names its commit (one listing per repository); `--prune` then deletes fetched folders the catalog no longer pins; `--repositories` (or `OPXY_CATALOG_REPOSITORIES`) keeps each repository in that folder between fetches, so a pinned commit crosses the network only when that folder lacks it, and every folder is made from it and checked as before (`catalog check` does not use it) |
 | `python sdk.py catalog test [--tags] [--repositories <folder>] [--changed-from <revision>] [--jobs <n>] [--no-cpu] [--keep-going] [--report <file>]` | Fetches (as `fetch`), then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once; `--keep-going` checks every entry even after one fails, then fails if any did; `--report` writes each entry's result to a JSON file ([canary](#catalog-canary)) |
+| `python sdk.py catalog package --out <folder> [--cache <dir>] [--tags] [--id <id>]` | Builds and verifies a standalone format-4 `<id>.xymod` (with `CONT` artwork and presets) for every published machine of a kind the loader loads that can be a file, naming the others and why (or for each `--id`, where one that can't is an error), without stock files, and writes `<folder>/index.json` ([machine files](loadable.md#standalone-catalog-packages)) |
 
 A fetched folder that changed is refused; delete it to fetch again. Pass the
 collection to any build command:
@@ -562,7 +662,7 @@ Check the exit code and the report's overall `status`. The `passed` and
 The report also records the selected module memory. The default is
 `standard`. For a bundle built with the browser's experimental expanded
 memory, add `--memory expanded` to the command above. This layout reduces
-the stock application heap.
+the stock application heap. For one built with full memory, add `--memory full`.
 
 A failed fetch counts as a failed folder. A partial fetch never writes a
 collection.
@@ -630,8 +730,10 @@ else ([Catalog label](../.github/workflows/catalog-label.yml)).
 The [Catalog workflow](../.github/workflows/catalog.yml) runs on every pull
 request that changes `catalog/` or anything published machines build against
 (the SDK, tooling, profiles or linker script). It validates the catalog, fetches each
-published machine and checks it as its own repository's CI does, and compiles
-the firmware module with all of them on the pinned Windows tools. People choose
+published machine and checks it as its own repository's CI does, compiles
+the firmware module with all of them on the pinned Windows tools, and packages
+and verifies a standalone `.xymod` for every published machine that can be one (`catalog-xymod-packages`
+artifact, with `index.json`). People choose
 which machines they install, so the catalog doesn't need to fit the module at
 once: when it doesn't, the reference module links Open-XY's own machines and
 the catalog's extensions. Each other machine must fit on its own, and each

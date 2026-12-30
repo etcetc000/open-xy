@@ -252,6 +252,8 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
 };
 const opxy::platform::DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 opxy::u32 sdk_drum_machine_count = sizeof(sdk_drum_machines_rows) / sizeof(sdk_drum_machines_rows[0]);
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u32 sdk_drum_mark_count = 0;
 #if OPXY_MODEL_EDIT
 static const opxy::platform::DrumModelEdit sdk_drum_model_edits_rows[] = {
     {reinterpret_cast<const char*>(45), dial_edit},
@@ -1523,6 +1525,16 @@ int main() {
         require(stock_scrambles == 1);
         engine = 77;
         require(sdk_scramble_engine(0) == 77);
+        // A kit that isn't loaded: stock's editor and scramble would store Drumline's sounds in its pads.
+        engine = 78;
+        drum_mark_engine(78, kDrumKnown);
+        i32 kept[sizeof(regions) / sizeof(i32)];
+        std::memcpy(kept, regions, sizeof(regions));
+        const u32 turned[3] = {0, 5, 0}, edits = fallback;
+        require(sdk_scramble_engine(0) == 4);
+        sdk_drum_scramble();
+        require(sdk_drum_edit(53, 0, turned, 0) == 0 && fallback == edits && stock_scrambles == 1 &&
+                !std::memcmp(kept, regions, sizeof(regions)));
         rolling = false;
         std::memcpy(regions, saved, sizeof(regions));
         engine = saved_engine; key = saved_key; publications = saved_publications; dirty = saved_dirty;

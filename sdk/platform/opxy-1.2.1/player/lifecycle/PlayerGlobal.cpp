@@ -94,24 +94,24 @@ typedef void File;
 /// @param path Storage path valid for this operation.
 /// @param mode Encoding or operating mode.
 /// @return Pointer into the storage used for device-wide player settings.
-File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode); }
+File* file_open(const char* path, const char* mode) { return stock<File*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, mode); }
 /// @brief Read a bounded range through the stock file service.
 /// @param data Storage valid for the current call.
 /// @param size Extent of the supplied storage.
 /// @param file Live file used by device-wide player settings.
 /// @return Whole elements transferred before EOF or an error.
-u32 file_read(void* data, u32 size, File* file) { return stock<u32(void*, u32, u32, File*)>(0x8fed05bc)(data, 1, size, file); }
+u32 file_read(void* data, u32 size, File* file) { return stock<u32(void*, u32, u32, File*)>(OPXY_STOCK(8fed05bc))(data, 1, size, file); }
 /// @brief Write a bounded range and propagate a short transfer.
 /// @param data Storage valid for the current call.
 /// @param size Extent of the supplied storage.
 /// @param file Live file used by device-wide player settings.
 /// @return Whole elements transferred before EOF or an error.
 u32 file_write(const void* data, u32 size, File* file) {
-    return stock<u32(const void*, u32, u32, File*)>(0x8fed0780)(data, 1, size, file);
+    return stock<u32(const void*, u32, u32, File*)>(OPXY_STOCK(8fed0780))(data, 1, size, file);
 }
 /// @brief Release the file handle after the last operation.
 /// @param file Live file used by device-wide player settings.
-void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
+void file_close(File* file) { stock<int(File*)>(OPXY_STOCK(8fed00ae))(file); }
 
 /// @brief FNV-1a over the bytes.
 /// @param data Storage valid for the current call.

@@ -64,11 +64,11 @@ class ControlInteraction(unittest.TestCase):
         # The capture calls stock's displayed-value getter with the four arguments
         # SynthControls.cpp shown_value passes; a shorter call leaves the last one undefined.
         platform=ROOT/'sdk/platform/opxy-1.2.1'
-        shown='stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1)'
+        shown='stock<opxy::i32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, track, slot, 1)'
         self.assertIn(shown,(platform / platform_files.relative('SynthControls.cpp')).read_text(encoding='utf-8'))
         inc=(platform / platform_files.relative('control_interaction_native.inc')).read_text(encoding='utf-8')
-        self.assertEqual(inc.count('0x8d5ac9dc'),1)
-        self.assertIn('stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(0x8d5ac9dcu)(project,track,parameter,1)',inc)
+        self.assertEqual(inc.count('8d5ac9dc'),1)
+        self.assertIn('stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(OPXY_STOCK(8d5ac9dc))(project,track,parameter,1)',inc)
     @unittest.skipUnless(HOST_CXX,'Host C++ compiler unavailable')
     def test_host_baselines_bounds_order_and_wrap(self):
         with tempfile.TemporaryDirectory() as temp:

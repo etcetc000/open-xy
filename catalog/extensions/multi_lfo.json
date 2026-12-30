@@ -1,0 +1,10 @@
+{
+  "id": "multi_lfo",
+  "kind": "extension",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-core-machines",
+  "tag": "v1.15.1",
+  "commit": "94d5a39f80bc15a17d627d1f943ecfdcc23d2659",
+  "path": "extensions/multi_lfo"
+}

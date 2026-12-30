@@ -335,7 +335,7 @@ is set to grayscale, always with the design's artwork (never the original, even
 an already-grayscale one), and links the machine's own units otherwise. The
 design's bindings keep their IDs, types and mutable-outline form; as its display
 code is its own, their origins, ancestor transforms and fill behaviour may
-change. The memory bar and the build's size follow the chosen look. `sdk.py
+change. The build's size follows the chosen look. `sdk.py
 build` and the browser preview build the original design.
 
 ## Extended drawing
@@ -396,7 +396,7 @@ A synth's screen (not an effect's, a kit's or a player's) can include
 [`opxy/ui/ControlInteraction.hpp`](../sdk/include/opxy/ui/ControlInteraction.hpp)
 and call `control_interaction::latest(track)` for the last control pressed or
 turned on that track: its physical encoder, parameter and value. Only a build
-whose machines include the header captures it. Encoder activity says which
+whose machines include the header, or a loader base, captures it. Encoder activity says which
 encoders moved this frame, for motion; this says which parameter was last
 edited and its value, and stays until the next edit.
 

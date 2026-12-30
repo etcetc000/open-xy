@@ -96,7 +96,21 @@ extern "C" {
 extern const opxy::platform::ControlMachine* sdk_control_machines __asm__("sdk_control_machines");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
 extern opxy::u32 sdk_control_machine_count __asm__("sdk_control_machine_count");
+/// What to call with a running machine's row before its code goes, so the project keeps its data; null until the
+///     control service has seen a project (TrackControlProject.cpp).
+extern void (*sdk_control_stopping)(const opxy::platform::ControlMachine&) __asm__("sdk_control_stopping");
+/// What to call with a machine's row once its code is there, before it is ready: it gets what the project holds for
+///     it. On the worker. Null as sdk_control_stopping is.
+extern void (*sdk_control_starting)(const opxy::platform::ControlMachine&) __asm__("sdk_control_starting");
+/// @brief GUI-side work, once per stock controller update.
 void sdk_gui_tick() __asm__("sdk_gui_tick");
+/// @brief The base has the page keys (trackControl.pageKeys).
+/// @return 1.
+int sdk_control_page_keys() __asm__("sdk_control_page_keys");
+/// @brief Draw the step lights of the page that owns them, after stock has composed the key levels.
+/// @param context Stock's argument, passed on.
+/// @param levels The 72 key levels.
+void sdk_step_lights(opxy::u32 context, opxy::u16* levels) __asm__("sdk_step_lights");
 // A project replacement invalidates transient edits/overlays without touching stock's buffers.
 void sdk_control_forget() __asm__("sdk_control_forget");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
@@ -125,6 +139,28 @@ void sdk_param_edit_set(opxy::u32 project, opxy::u32 track, opxy::u32 index, opx
 /// @return Whether the control turn offer check succeeded.
 bool sdk_control_turn_offer(opxy::u32 track, opxy::u32 slot, const opxy::i32* event)
     __asm__("sdk_control_turn_offer");
+/// @brief A keyboard key, before stock plays it (extension_stock.cpp): 1 when a page that takes the keyboard
+/// took it (track_control.cpp).
+/// 0 keeps stock routing, 1 consumes the key. Bit 8 selects preview routing.
+/// The low byte is the track. The upper half is zero for the original pitch
+/// or the destination MIDI pitch plus one (including MIDI pitch zero).
+/// @param track The track it is for: the selected one, or the one a MIDI channel plays.
+/// @param note The key.
+/// @param pressed Its press, or 0 for its release.
+/// @param event Null for the device's keys; a MIDI-in note's message, 4 bytes on.
+/// @return The routing above.
+opxy::u32 sdk_control_key_offer(opxy::u32 track, opxy::u32 note, opxy::u32 pressed, const void* event)
+    __asm__("sdk_control_key_offer");
+/// @brief A queued key event (extension_stock.cpp, before the extensions' router): 1 when a page that takes the
+/// track keys took it.
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
+opxy::u32 sdk_control_track_key(const opxy::u32* event) __asm__("sdk_control_track_key");
+/// @brief A queued key event, first (extension_stock.cpp): 1 when a page that takes Record (own_record_key) took
+/// it. Every event also tells the SDK the queued-key hook runs (Input::record_key_owned).
+/// @param event The queued key: its number, its value (0 on release) and its time.
+/// @return 1 when the page took it, 0 for stock.
+opxy::u32 sdk_control_record_key(const opxy::u32* event) __asm__("sdk_control_record_key");
 /// @brief The value stock's displayed-value getter shows before its LFO amount, through the jump hook
 ///     sdk_param_shown_hook (track_control_hooks.s).
 /// @param track Zero-based stock track index.

@@ -19,6 +19,9 @@ constexpr u32 tag = 0x40000000u, /**< Discriminator checked before decoding this
 /// @param scale Scale of the stored value relative to unity.
 /// @return Option bits in the representation used by the external audio page.
 inline u32 option_bits(const live_input::Controls& controls, const u32* choices, u32 scale) {
+    // Scale codes 25..28 reserve a contiguous 20-bit payload above the lease.
+    if (controls.performance && choices[controls.performance->row] == controls.performance->choice)
+        return (25u << 24) + ((controls.performance->encode(choices, scale) & 0xfffffu) << 6);
     u32 result = scale << 24;
     u32 shift = 6;
     for (u32 row = 0; row < live_input::row_count; ++row) {
@@ -44,6 +47,12 @@ inline u32 brain(u32 value) {
 /// @return Computed parameters for this operation.
 inline live_input::Parameters parameters(const live_input::Controls& controls, u32 value) {
     live_input::Parameters result = {};
+    const u32 scale = (value >> 24) & 31u;
+    if (controls.performance && scale >= 25 && scale <= 28) {
+        result.choices[controls.performance->row] = controls.performance->choice;
+        result.performance = ((value & option_mask) - (25u << 24)) >> 6;
+        return result;
+    }
     result.brain = brain(value);
     u32 shift = 6;
     for (u32 row = 0; row < live_input::row_count; ++row) {

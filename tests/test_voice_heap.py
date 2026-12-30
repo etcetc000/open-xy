@@ -115,7 +115,7 @@ class Placement(unittest.TestCase):
                         continue
                     voice = generate_voice(folder, m).read_text(encoding='utf-8')
                     registration = generate_registration(folder, m).read_text(encoding='utf-8')
-                    self.assertIn('struct Slot { Voice voice; opxy::u32 owner', voice)
+                    self.assertIn('struct Slot : opxy::platform::pool::SlotBase { Voice voice; ', voice)
                     self.assertIn('probe::render(slot->voice,', voice)
                     self.assertIn('opxy::platform::zero_voice(slot.voice);', voice)
                     for marker in ('voice_heap', 'voice_arena', 'voice_of'):
@@ -127,15 +127,15 @@ class Placement(unittest.TestCase):
             m = synth(dict(voiceBytes=65536, voiceCapacity=8, releaseCallback=1))
             voice = generate_voice(folder, m).read_text(encoding='utf-8')
             registration = generate_registration(folder, m).read_text(encoding='utf-8')
-        self.assertIn('struct Slot { opxy::u32 owner', voice)
+        self.assertIn('struct Slot : opxy::platform::pool::SlotBase {  };', voice)
         self.assertNotIn('slot.voice', voice)
         self.assertNotIn('slot->voice', voice)
         self.assertIn('== %d, "Heap voice arena' % (65536 * 9 + 3), voice)
-        self.assertIn('if (!voice_arena.voices) return 0;', voice)
+        self.assertIn('return voice_arena.voices != nullptr; }', voice)
         self.assertIn('opxy::platform::zero_voice(voice_of(slot));', voice)
         self.assertIn('return voice_arena.reserve(opxy::platform::voice_heap::kStockHeap); }', voice)
         self.assertNotIn('@', voice)
-        self.assertIn('probe::release(voice_of(*slot), shared, slot->owner);', voice)
+        self.assertIn('probe::release(voice_of(slot), shared, owner);', voice)
         self.assertIn('int probe_register() { return (probe_voice_heap_reserve(), sdk_register_engine(&record)); }',
                       registration)
 
@@ -167,7 +167,7 @@ class Layouts(unittest.TestCase):
             with mock.patch.object(voice_heap, 'STATIC_VOICE_LIMIT', 1 << 30):
                 self.assertFalse(voice_heap.on_heap(m))
                 self.assertEqual(expanded, (text(generate_voice), text(generate_registration)))
-        self.assertIn('struct Slot { Voice voice; opxy::u32 owner', expanded[0])
+        self.assertIn('struct Slot : opxy::platform::pool::SlotBase { Voice voice; ', expanded[0])
         for marker in ('voice_heap', 'voice_arena', 'voice_of'):
             self.assertNotIn(marker, ''.join(expanded))
 
@@ -209,6 +209,28 @@ class Budget(unittest.TestCase):
             (root / 'core.h').write_text(core, encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'exceed the 1048576 bytes of stock heap'):
                 machines.collection([{'path': str(root)}])
+
+    def test_synths_a_build_loads_from_files_take_none_of_it(self):
+        # Two pools of 560,336 bytes: together over the megabyte built in, nothing of it loaded (voice_heap.on_heap).
+        with tempfile.TemporaryDirectory() as folder:
+            entries = []
+            for id in ('bigheapa', 'bigheapb'):
+                root = Path(folder) / id
+                shutil.copytree(FOLDER / 'voiceheap', root)
+                for path in root.iterdir():
+                    path.write_text(path.read_text(encoding='utf-8').replace('voiceheap', id), encoding='utf-8')
+                definition = json.loads((root / 'definition.json').read_text(encoding='utf-8'))
+                definition['resources'].update(voiceCapacity=27, voiceBytes=20012)
+                (root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+                core = (root / 'core.h').read_text(encoding='utf-8').replace('kEchoFrames = 4096', 'kEchoFrames = 5000')
+                (root / 'core.h').write_text(core, encoding='utf-8')
+                entries.append({'path': str(root)})
+            with self.assertRaisesRegex(ValueError, r'Heap voices \(bigheapa, bigheapb: '):
+                machines.collection(entries)
+            self.assertEqual([m.id for m in machines.collection(entries, loadable=('bigheapa',))], ['bigheapa', 'bigheapb'])
+            from tooling import native
+            self.assertEqual([m.id for m in native.configuration(entries, loadable=('bigheapa', 'bigheapb'))[1]],
+                             ['bigheapa', 'bigheapb'])
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
@@ -259,7 +281,7 @@ class HostTraces(unittest.TestCase):
             with self.subTest(heap=heap):
                 self.build(m, test_voices.CORE, test_voices.ENGINE, trace, heap)
         # The release callback's lifecycle (test_synth_release), voices read through voice_in.
-        native, count = re.subn(r'(held\(static_cast<Handle\*>\(h\)\)|started)->voice\.', r'voice_in(*\1).',
+        native, count = re.subn(r'(sdk_pool\.held\(static_cast<Handle\*>\(h\)\)|started)->voice\.', r'voice_in(*\1).',
                                 test_synth_release.NATIVE)
         self.assertEqual(count, 4)
         release = synth(dict(voiceBytes=16, voiceAlignment=4, voiceCapacity=1, sharedBytes=12, releaseCallback=1))

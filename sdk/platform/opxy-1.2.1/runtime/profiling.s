@@ -93,16 +93,16 @@ sdk_profile_voice_end:
 .global sdk_profile_alt_voice_start
 .type sdk_profile_alt_voice_start, STT_FUNC
 sdk_profile_alt_voice_start:
-    P0.H = 0x8d51;
-    P0.L = 0xb2a2;
+    P0.H = stock_8d51b2a2;
+    P0.L = stock_8d51b2a2;
     JUMP (P0);
 .size sdk_profile_alt_voice_start, .-sdk_profile_alt_voice_start
 
 .global sdk_profile_alt_osc_start
 .type sdk_profile_alt_osc_start, STT_FUNC
 sdk_profile_alt_osc_start:
-    P0.H = 0x8d51;
-    P0.L = 0xb53e;
+    P0.H = stock_8d51b53e;
+    P0.L = stock_8d51b53e;
     JUMP (P0);
 .size sdk_profile_alt_osc_start, .-sdk_profile_alt_osc_start
 
@@ -110,15 +110,15 @@ sdk_profile_alt_osc_start:
 .type sdk_profile_alt_osc_end, STT_FUNC
 sdk_profile_alt_osc_end:
     P1 = [P4+0x94];
-    P0.H = 0x8d51;
-    P0.L = 0xb67e;
+    P0.H = stock_8d51b67e;
+    P0.L = stock_8d51b67e;
     JUMP (P0);
 .size sdk_profile_alt_osc_end, .-sdk_profile_alt_osc_end
 
 .global sdk_profile_alt_voice_end
 .type sdk_profile_alt_voice_end, STT_FUNC
 sdk_profile_alt_voice_end:
-    P0.H = 0x8d51;
-    P0.L = 0xb87e;
+    P0.H = stock_8d51b87e;
+    P0.L = stock_8d51b87e;
     JUMP (P0);
 .size sdk_profile_alt_voice_end, .-sdk_profile_alt_voice_end

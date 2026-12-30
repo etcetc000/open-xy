@@ -45,6 +45,19 @@ void sdk_studio_master(i32* left, i32* right) __asm__("sdk_studio_master");
 /// @param value Source value in the caller's representation.
 /// @return Whether the Studio receiver handled this message.
 u32 sdk_studio_receive(u32 id, i32 value) __asm__("sdk_studio_receive");
+/// @brief A tape machine's tap on the mix before the master processing (tape/TapeHost.cpp).
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
+void sdk_tape_source(i32* left, i32* right) __asm__("sdk_tape_source");
+/// @brief Its record tap on the master, and its playback into it.
+/// @param left The left sum of the block.
+/// @param right The right sum of the block.
+void sdk_tape_master(i32* left, i32* right) __asm__("sdk_tape_master");
+/// @brief Offer it a global parameter.
+/// @param id The parameter.
+/// @param value Its value.
+/// @return Nonzero when it was the tape's.
+u32 sdk_tape_receive(u32 id, i32 value) __asm__("sdk_tape_receive");
 /// @brief Resolve kit absent for master-bus processing.
 /// @return Kit absent in the representation used by master-bus processing.
 int kit_absent() __asm__("kit_absent");
@@ -55,7 +68,7 @@ namespace {
 typedef opxy::platform::Address Address;
 /// The audio board's parameter setter (stock's master EQ, 8d511b80's own call, is in L1: loaded whole
 ///     below).
-const u32 kStockSet = 0x8d50eb8c;
+OPXY_STOCK_AT(kStockSet, 8d50eb8c);
 // Whether a selection links the master processor. The empty asm keeps the compiler from
 // assuming two functions' addresses differ (as DeviceIdentity.cpp's forward).
 /// @brief Whether a selection links the master processor.
@@ -76,9 +89,13 @@ bool processor_linked() {
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param left,right Independent channel state retained across blocks.
 void sdk_master_process(void* object, i32* left, i32* right) {
+    // The tape's record source, when it records the mix before the master processing.
+    sdk_tape_source(left, right);
     if (processor_linked()) sdk_processor_process(object, left, right);
     else stock_whole<void(void*, i32*, i32*), 0x11a02c10>()(object, left, right);
     sdk_studio_master(left, right);
+    // The tape records the bus as it is now, then adds its own tracks.
+    sdk_tape_master(left, right);
 }
 
 // 8d5b145e (after the device identity's receiver in a build with it): the player's numbers,
@@ -91,6 +108,7 @@ void sdk_master_process(void* object, i32* left, i32* right) {
 /// @param value Source value in the caller's representation.
 void sdk_master_receive(u32 base, u32 id, i32 value) {
     if (sdk_studio_receive(id, value)) return;
+    if (sdk_tape_receive(id, value)) return;
     if (processor_linked()) sdk_processor_receive(base, id, value);
     else stock<void(u32, u32, i32)>(kStockSet)(base, id, value);
 }

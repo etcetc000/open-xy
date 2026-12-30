@@ -10,7 +10,7 @@ namespace wire = opxy_transport::telemetry;
 /// @brief The engine on a track as the audio processor renders it.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `word(0x11b01d48u + track * 4)`.
-inline u32 audio_track_engine(u32 track) { return word(0x11b01d48u + track * 4); }
+inline u32 audio_track_engine(u32 track) { return word(OPXY_STOCK(11b01d48) + track * 4); }
 u32 enter();
 void leave(u32 token);
 wire::Bank* construct_bank(void* storage, volatile u32* words, u32 count, u32 mode, bool reset, u32 prefix);
@@ -28,12 +28,16 @@ void reset_screen(u32 engine);
 /// An effect's wire key: its effect number with this bit, never a synth engine's number (both are below it);
 ///     its wire track is its send, 0 or 1 (tooling/audio_telemetry.py EFFECT_KEY).
 const u32 effect_key = 0x8000;
+/// An SDK service's wire key: this bit and the service's number, never an engine's or an effect's. A service has
+/// one bank, on wire track 0. The tape (tape/TapeHost.cpp) is the first.
+const u32 service_key = 0x4000;
+const u32 tape_key = service_key | 1; ///< The tape's.
 const u32 effect_first_send = 14, /**< Track index of the first send. */
     effect_sends = 2; /**< Number of effect sends. */
 /// @brief Stock's effect object per track on the audio processor; 14 and 15 are the sends.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `*at<const void* const volatile>(0x11b01d88u + track * 4)`.
-inline const void* effect_object(u32 track) { return *at<const void* const volatile>(0x11b01d88u + track * 4); }
+inline const void* effect_object(u32 track) { return *at<const void* const volatile>(OPXY_STOCK(11b01d88) + track * 4); }
 /// @brief The send whose slot holds this object: 0, 1, or effect_sends for neither (a call stock makes
 ///     outside the sends, or a benchmark).
 /// @param object Borrowed object supplied by the current stock callback.
@@ -143,6 +147,7 @@ const Owner* owner(u32 engine);
 inline wire::Bank* resolve_bank(void*, wire::u16 engine, wire::u8 track) {
     const Owner* o = owner(engine);
     if (!o) return nullptr;
+    if (engine & service_key) return track == 0 ? o->bank(0) : nullptr;
     if (o->effect) return track < effect_sends ? o->bank(track) : nullptr;
     return track < 8 && audio_track_engine(track) == engine ? o->bank(track) : nullptr;
 }
@@ -166,6 +171,7 @@ inline bool configuration(u32 engine, u32& words, u32& mode, bool& reset, u32& p
 /// @param track Zero-based stock track index.
 /// @return Wire track in the representation used by cross-processor delivery of audio snapshots.
 inline u32 wire_track(u32 owner, u32 track) {
+    if (owner & service_key) return track == 0 ? 0 : 8;
     if (owner & effect_key) return track - effect_first_send < effect_sends ? track - effect_first_send : 8;
     return track < 8 && track_engine(track) == owner ? track : 8;
 }
@@ -175,7 +181,7 @@ inline u32 wire_track(u32 owner, u32 track) {
 /// @param track Zero-based stock track index.
 /// @return Whether the audio owner check succeeded.
 inline bool audio_owner(u32 owner, u32 track) {
-    if (owner & effect_key) return resolve_bank(nullptr, static_cast<wire::u16>(owner), static_cast<wire::u8>(track)) != nullptr;
+    if (owner & (effect_key | service_key)) return resolve_bank(nullptr, static_cast<wire::u16>(owner), static_cast<wire::u8>(track)) != nullptr;
     return track < 8 && audio_track_engine(track) == owner;
 }
 }}}

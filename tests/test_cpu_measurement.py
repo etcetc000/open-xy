@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tooling import catalog, cpu_measurement
 from tooling.benchmark import cases
-from tooling.profile_report import aggregate, create, package_data
+from tooling.profile_report import aggregate, catalog_peak_run, create, package_data
 from tooling.formats import sha
 from machine_fixtures import fixture
 from test_catalog import PUBLISHED, document
@@ -101,6 +101,11 @@ class Measurements(unittest.TestCase):
                     aggregate(broken, expected, identity, machine.id, 'e'*40, None)
 
     def test_report_binds_clean_committed_sources_and_omits_device_identity(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.check_report_sources(linked)
+
+    def check_report_sources(self, linked):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             machine_root = root / 'machine'
@@ -112,8 +117,15 @@ class Measurements(unittest.TestCase):
             catalog.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com',
                         '-c', 'commit.gpgsign=false', 'commit', '-m', 'Fixture', cwd=machine_root)
             commit = catalog.git('rev-parse', 'HEAD', cwd=machine_root).strip()
-            machine = SimpleNamespace(id='probesynth', root=machine_root,
-                                      files=lambda: {'external/probesynth/engine.cpp': source})
+            if linked:
+                checkout = root / 'linked'
+                catalog.git('worktree', 'add', '--detach', str(checkout), commit, cwd=machine_root)
+                machine_root = checkout
+                source = checkout / 'engine.cpp'
+            files = {'external/probesynth/engine.cpp': source}
+            if linked:
+                files['external/probesynth/.git'] = machine_root / '.git'
+            machine = SimpleNamespace(id='probesynth', root=machine_root, files=lambda: files)
             expected = cases([fixture('probesynth')], sweep=True)
             package = root / 'package'
             (package / 'candidate').mkdir(parents=True)
@@ -122,7 +134,7 @@ class Measurements(unittest.TestCase):
             firmware = b'non-firmware test placeholder'
             (package / 'candidate/os.ldr').write_bytes(firmware)
             report = dict(profiling=True, benchmark_cases=expected,
-                          sources={'external/probesynth/engine.cpp': sha(source.read_bytes())})
+                          sources={key: sha(path.read_bytes()) for key, path in files.items()})
             report_bytes = json.dumps(report).encode()
             (package / 'analysis/compile-report.json').write_bytes(report_bytes)
             (package / 'manifest.json').write_text(json.dumps(dict(profiling=True, files={
@@ -365,6 +377,9 @@ class Measurements(unittest.TestCase):
         record, _, _, detail, _, _ = aggregate([trial], extra, identity, 'probedrum', 'e'*40, None)
         self.assertEqual(record, result)
         self.assertEqual(len(detail), len(own) + 2)
+        peak = catalog_peak_run(detail)
+        self.assertNotIn(peak['drum']['run'], ('filter', 'fixed'))
+        self.assertEqual(next(high for run, _, high in detail if run == peak), record['peak_percent'])
         # A saturated run names itself, and a heavy voice warns as a synth's does.
         averages[own[-2]] = 65535
         with self.assertRaisesRegex(ValueError, 'the heaviest model, 8 voices'):

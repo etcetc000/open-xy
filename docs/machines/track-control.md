@@ -39,8 +39,22 @@ In SDK 2.x, omit `writes` for a read-only controller. List only the operations y
 
 The adapter discards requests without permission before the host applies them.
 Live input (`inputNotes`) and controller state (`savedBytes`) are independent.
+
+With `"pageKeys": true` in `trackControl`, the machine's own page can take the keyboard, the track, step, page and
+transport keys and the encoders' presses, and light the steps (`Input::keys`, `Overlay::own_keys` and the fields after
+them in `opxy/track_control/TrackControl.hpp`). What a page doesn't ask for stays with stock. Such a machine's file needs
+interface 1.3; every other file keeps the version it needed.
+
 None of these permissions writes sequencer notes. SDK 1.x Aux synths keep their
 existing access.
+
+`opxy::control::project_name(out, capacity)` copies the open project's name, and follows a rename. It answers 0 while a
+project loads. A machine file that calls it needs interface 1.4.
+
+`opxy::control::project_copied()`, inside `control_load` only, says whether the project is a copy of one that is still
+there. A machine that keeps a file of its own outside the project makes the copy one from it: the answer is a number to
+name it by, the same each time the copy is opened until it is saved. It is 0 for any other project. A machine file that
+calls it needs interface 1.8.
 
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side once per stock GUI tick while its machine holds
@@ -203,7 +217,7 @@ is not in tracks 1-8's engine list: it is chosen on its aux track only.
   saved like any track parameter, and `values[11]` holds them. Taking a
   pattern over sets the machine's defaults; giving it back restores the role's
   values (a pattern copied from one the machine held takes another pattern's). A project opened with a build that lacks the machine gets the role's
-  values back too. Opened on stock firmware, CV plays the machine's values.
+  values back too; one whose [file](../loadable.md) is off or refused [stays the machine's](../projects.md#open-xycontrol), silent. Opened on stock firmware, CV plays the machine's values.
 - **Presets:** Shift + track key on track 12 lists presets in two columns, as
   stock's preset browser does: folders, then the presets in them that can run
   on the track. Choosing one gives the track to its machine (or role) and sets

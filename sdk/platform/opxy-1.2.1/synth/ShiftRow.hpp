@@ -8,12 +8,14 @@
 // packs it; the effect's adapter (fx_object.cpp.in) unpacks it for the DSP.
 #pragma once
 #include <opxy/types.hpp>
+#include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform { namespace shift_row {
 /// The send track's word, and the audio side's copy of every track's words.
 const u32 kWord = 36;
-const u32 kAudioWords = 0x84eab39c, /**< Stock address for audio words in this firmware profile. */
-    kTrackBytes = 0xe8; /**< Storage occupied by one stock track. */
+/// First track parameter word on the audio board.
+OPXY_STOCK_AT(kAudioWords, 84eab39c);
+const u32 kTrackBytes = 0xe8; /**< Storage occupied by one stock track. */
 /// Profile constant for controls in the active synth control bank.
 const u32 kControls = 4;
 
