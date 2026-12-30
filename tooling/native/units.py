@@ -324,7 +324,7 @@ def own_unit_defines(m):
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
     without a modelEdit kit, but a loader base, which may load one."""
-    stock = any(getattr(m, 'drum_synth', False) for m in built_in(machines))
+    stock = any(getattr(m, 'drumsynth', False) for m in built_in(machines))
     extra = ('-DOPXY_SYNTH_EXTRAS=1',) if stock else ()
     return extra + ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
             'model_edit' in site_features() else ())
@@ -732,7 +732,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             from .compile import MachineIncludes
             # One translation unit keeps the block callbacks inline. Trace includes from
             # extension code with the same SDK 2 boundary as its voice and display.
-            slot, = (m for m in built_in(machines) if getattr(m, 'drum_synth', False))
+            slot, = (m for m in built_in(machines) if getattr(m, 'drumsynth', False))
             path = Path(folder) / 'stock_drumline.cpp'
             path.write_text('#include "DrumlineVoice.hpp"\n#include "release.h"\n'
                             '#include "repeat.h"\n#include "delay.h"\n#include "StockDrumline.cpp"\n',

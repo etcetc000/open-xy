@@ -574,19 +574,19 @@ of one to four per-key parameters, with step locks, and processes each hit's
 voice through the SDK's `drumline_page` capability. One extension per build owns
 it; the builder offers it like a claim.
 
-## Drum Synth
+## drumsynth
 
-Experimental on OP-XY OS 1.2.1. Build the `drumsynth` extension to add **Drum Synth**
-to the instrument picker. A track plays one Drumline model chromatically with its
-own patch, M1 model controls and an M2 envelope. Stock Drumline stays on engine 4.
+Experimental on OP-XY OS 1.2.1. Select **drumsynth** in the instrument picker
+to play one Drumline model chromatically across the keyboard. Each track has
+its own patch, M1 model controls and an M2 envelope. Stock Drumline stays on engine 4.
 The [Drumline page](#drumline-page) remains available to a different extension.
 
-The extension declares `"drum_synth": {}` in its SDK 2 `extension.json` with
+The extension declares `"drumsynth": {}` in its SDK 2 `extension.json` with
 empty `claims` and `actions`. Its entry point is `extension.cpp`. It supplies
 per-model tuning, the patch mapping, controls, animations and host tests.
 The extension owns loop timing, repeat scheduling, fractional delays and
 gate release in `timing.h`, `repeat.h`, `delay.h` and `release.h`. The
-[platform adapter](abi-1.2.1.md#drum-synth) handles the voice lifecycle, device
+[platform adapter](abi-1.2.1.md#drumsynth) handles the voice lifecycle, device
 graphics and registration. The extension runs through the audio and screen
 callbacks, so it needs no controller subscription. The SDK checks the fixed
 control order and voice layout before assigning the instrument and page numbers.

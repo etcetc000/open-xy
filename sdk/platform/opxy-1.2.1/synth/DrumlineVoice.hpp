@@ -1,7 +1,7 @@
 /// @file
-/// @brief Private voice implementation for the Drum Synth extension on OS 1.2.1.
+/// @brief Private voice implementation for the drumsynth extension on OS 1.2.1.
 //
-// The SDK binds the device's renderer only for Drum Synth. Its host tests
+// The SDK binds the device's renderer only for drumsynth. Its host tests
 // use silent callbacks and exercise pitch, repeat and release calculations.
 #pragma once
 #include <opxy/hardware/AudioFormat.hpp>

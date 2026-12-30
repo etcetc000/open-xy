@@ -1,4 +1,4 @@
-"""Drum Synth registration, extension isolation and native audio binding."""
+"""drumsynth registration, extension isolation and native audio binding."""
 import json
 from pathlib import Path
 import tempfile
@@ -28,15 +28,15 @@ def definition():
     controls.append(dict(id='rndpitch', label='rnd ptch', default=0, display='enum',
                          mapping=dict(kind='enum', labels=['off', 'on']), control=1))
     display = dict(stateBytes=40, stateAlignment=4, paths=0, points=0, nodes=62, texts=1, palette=1)
-    return upgrade(dict(schema=1, id='drumsynth', name='Drum Synth', parameters=controls,
+    return upgrade(dict(schema=1, id='drumsynth', name='drumsynth', parameters=controls,
                         presets={'Kick': {p['id']: 0 for p in controls}},
                         resources=dict(voiceBytes=896, voiceAlignment=4, voiceCapacity=27, sharedBytes=0,
                                        outputPeakQ31=1073741824, releaseCallback=1, display=display)))
 
 
 def extension(root):
-    manifest = dict(id='drumsynth', name='Drum Synth', description='Chromatic drums', sdk='^2.0',
-                    claims=[], actions=[], drum_synth={})
+    manifest = dict(id='drumsynth', name='drumsynth', description='Chromatic drums', sdk='^2.0',
+                    claims=[], actions=[], drumsynth={})
     (root / 'extension.json').write_text(json.dumps(manifest))
     (root / 'definition.json').write_text(json.dumps(definition()))
     for name in ('extension.cpp', 'core.h', 'timing.h', 'repeat.h', 'release.h', 'delay.h',
@@ -60,6 +60,8 @@ class StockDrumline(unittest.TestCase):
             slot, = collection
             owner, = collection.extensions
             self.assertEqual(slot.id, 'drumsynth')
+            self.assertEqual(slot.name, 'drumsynth')
+            self.assertEqual(slot.title, 'drumsynth')
             self.assertEqual(slot.identity, layout['machines']['drumsynth'])
             self.assertEqual(slot.preset_defaults['amp']['release'], 16384)
             self.assertFalse(native.linked_extensions(collection))
@@ -70,8 +72,8 @@ class StockDrumline(unittest.TestCase):
             self.assertNotIn('stock_voices', native.selected_services(config(), [fixture('probesynth')]))
             self.assertIn('built-in', disqualified(owner))
             self.assertIn('built-in', disqualified(slot))
-            self.assertIn('DrumSynth.hpp', generate_voice(output, slot).read_text())
-            self.assertNotIn('DrumSynth.hpp', generate_voice(output, fixture('probesynth')).read_text())
+            self.assertIn('Drumsynth.hpp', generate_voice(output, slot).read_text())
+            self.assertNotIn('Drumsynth.hpp', generate_voice(output, fixture('probesynth')).read_text())
             controls = generate_stock_controls(output, collection).read_text()
             self.assertIn('{16, {6, 0, 0, 0, 0}, {60, 0, 0, 0, 0}, true, drumsynth_env_screen_register', controls)
             self.assertIn('row.id == drumsynth_engine_id', controls)
@@ -134,7 +136,7 @@ class StockDrumline(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             manifest = extension(root)
-            for fields in (dict(id='another'), dict(sdk='1.47'), dict(drum_synth={'artwork': 'other'}),
+            for fields in (dict(id='another'), dict(sdk='1.47'), dict(drumsynth={'artwork': 'other'}),
                            dict(sample_studio={}), dict(claims=['record_double_tap'])):
                 (root / 'extension.json').write_text(json.dumps({**manifest, **fields}))
                 with self.subTest(fields=fields), self.assertRaises(ValueError):

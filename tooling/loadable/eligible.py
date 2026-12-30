@@ -130,8 +130,8 @@ def disqualified(m):
     """Why a machine cannot be loadable, or None. Shared state is a request block, and a large voice pool is the
     loader's (voice_heap.on_heap). Nor is a player that needs a service no base links (PLAYER_REFUSED); every base
     serves the most room and extra state a player may declare."""
-    if getattr(m, 'drum_synth', False) or getattr(m, 'instrument', None) is not None:
-        return 'the Drum Synth extension needs a built-in instrument'
+    if getattr(m, 'drumsynth', False) or getattr(m, 'instrument', None) is not None:
+        return 'the drumsynth extension needs a built-in instrument'
     if m.kind == 'extension':
         return disqualified_extension(m)
     if m.kind not in KINDS:

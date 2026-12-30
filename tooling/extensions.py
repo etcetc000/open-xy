@@ -261,7 +261,7 @@ class Extension:
     sdk: tuple = ()
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
-    instrument: 'Machine | None' = None  # private registration for the Drum Synth extension
+    instrument: 'Machine | None' = None  # private registration for the drumsynth extension
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
     kind = 'extension'
@@ -312,10 +312,10 @@ def extension_at(folder):
     linked = (root / 'extension.cpp').is_file()
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
-            keys <= set(data) <= keys | {'note', 'drum_synth', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
+            keys <= set(data) <= keys | {'note', 'drumsynth', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
                                     'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, drum_synth, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+            'master_processor, drumline_page, drumsynth, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -324,8 +324,8 @@ def extension_at(folder):
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
     slot = None
-    if 'drum_synth' in data:
-        from .drum_synth import instrument
+    if 'drumsynth' in data:
+        from .drumsynth import instrument
         slot = instrument(root, data, version)
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True

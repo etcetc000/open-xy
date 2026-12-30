@@ -1,5 +1,5 @@
 /// @file
-/// @brief Private adapter for the Drum Synth extension's instrument slot.
+/// @brief Private adapter for the drumsynth extension's instrument slot.
 #pragma once
 #include "DrumlineVoice.hpp"
 

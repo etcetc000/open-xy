@@ -48,9 +48,9 @@ def host_tests(m, host_cxx, scratch):
         from .native import own_unit_defines
         flags = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
                  *('-I' + str(path) for path in includes)]
-        if getattr(m, 'drum_synth', False):
+        if getattr(m, 'drumsynth', False):
             from .platform_files import PLATFORM
-            flags.extend(['-include', str(PLATFORM / 'synth/DrumSynth.hpp')])
+            flags.extend(['-include', str(PLATFORM / 'synth/Drumsynth.hpp')])
         # Drum tests link their extra units. The other kinds include the sources they exercise.
         sources = [test, *machine_modules.sources(m), *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
         if getattr(m, 'kind', None) in ('synth', 'drum', 'sample', 'effect', 'player'):

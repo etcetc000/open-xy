@@ -69,7 +69,7 @@ def loaded_modules(machines):
 
 
 def linked_extensions(machines):
-    """Subscribers to the controller runtime. Drum Synth uses a dedicated audio and GUI adapter."""
+    """Subscribers to the controller runtime. drumsynth uses a dedicated audio and GUI adapter."""
     return tuple(e for e in extensions_of(machines) if e.linked)
 
 
@@ -129,7 +129,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     selected = extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers())
     slots = [e.instrument for e in selected if e.instrument is not None]
-    require(not any(m.id in loadable for m in slots), 'Drum Synth needs a native build and cannot be loadable')
+    require(not any(m.id in loadable for m in slots), 'drumsynth needs a native build and cannot be loadable')
     machines = Collection(collection(entries, layout, allow_empty=loader_base, loadable=loadable, instruments=slots), selected,
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {}),

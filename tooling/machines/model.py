@@ -87,7 +87,7 @@ class Machine:
     manifest_kind: str = None
     # Linked apart and loaded at run time: its place in --loadable, from 1 (tooling/loadable/).
     loadable: int = False
-    drum_synth: bool = False  # private instrument slot owned by the Drum Synth extension
+    drumsynth: bool = False  # private instrument slot owned by the drumsynth extension
 
     @property
     def sample_page(self):

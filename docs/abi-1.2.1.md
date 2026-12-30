@@ -55,7 +55,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
 | A kit's amp envelope | 1 | Wraps the drum renderer's filter-envelope step for each voice to publish the voice's note-off to its adapter; linked only with a kit declaring [`ampEnvelope`](#the-drum-kit-controls) or `trackEnvelope` |
 | A kit's track envelope page | 2 | Answers stock's drum test as a synth's at M2's page choice and the envelope page's tabs, so a `trackEnvelope` kit's M2 is the synth ADSR page; linked only with such a kit |
-| [Drum Synth](#drum-synth) | 1 plus a shared hook | Selects M2 for the Drum Synth extension and shares the filter envelope test with track-envelope kits. |
+| [drumsynth](#drumsynth) | 1 plus a shared hook | Selects M2 for the drumsynth extension and shares the filter envelope test with track-envelope kits. |
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](extensions/drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
@@ -138,7 +138,7 @@ kit declaring `padVolume`, `padRandom`, `ampEnvelope` or `trackEnvelope`; the
 declaring `ampEnvelope` or `trackEnvelope`; and the `track_envelope` service,
 M2's kit page choice, only with a kit declaring `trackEnvelope`. The
 `drum_envelope` service also selects its filter envelope test when either that
-kit or the [Drum Synth extension](#drum-synth) is present. The [track filter](#the-track-filter-on-kit-voices) on
+kit or the [drumsynth extension](#drumsynth) is present. The [track filter](#the-track-filter-on-kit-voices) on
 kit voices needs no hook: it is in every kit's adapter.
 A [`drumline_page` extension](extensions/drumline-page.md) uses the `drumline` service and
 also those of samples, octaves, drum transport, sends and the note-start hooks,
@@ -3924,9 +3924,9 @@ every eight ticks, giving 240 player steps per quarter. These last two
 rates are inferred from code and still need hardware timing.
 See the [player clock](machines/player.md).
 
-## Drum Synth
+## drumsynth
 
-The experimental [extension](extensions.md#drum-synth) targets the
+The experimental [extension](extensions.md#drumsynth) targets the
 authenticated 1.2.1 image. The address evidence below comes from the stock
 Drumline factory, method table, instrument controller and alternate render
 path used for the original port. The profile verifies the bytes at each edit.
@@ -3949,14 +3949,14 @@ The SDK contains neither the renderer nor its artwork.
   helpers. Their include paths are checked against the SDK 2 boundary.
 - The instrument controller at `8c0b1198` selects M2 at `8c0b1266`.
   `stock_drumline_hooks.s` replays the original instructions for other
-  engines. Once Drum Synth is ready, its M2 page takes an unoccupied
+  engines. Once drumsynth is ready, its M2 page takes an unoccupied
   slot after numbered pages register. Page 9 is the fallback. The filter
   toggle at `8400dfe0` returns control to stock.
-- At `8d529384` the filter page calls the drum classifier. With Drum Synth
+- At `8d529384` the filter page calls the drum classifier. With drumsynth
   enabled the hook checks its instrument first, then delegates to
   the track-envelope kit handler if present, otherwise to stock at
   `8d5b79f0`. A kit-only build keeps its original handler. A build with
   neither feature leaves the call untouched.
 - `OPXY_SYNTH_EXTRAS` enables the GUI helpers only for a build that
-  includes Drum Synth. An engine-ID lookup keeps the optional M2 callbacks and
+  includes drumsynth. An engine-ID lookup keeps the optional M2 callbacks and
   press controls out of the shared machine record and loader ABI.

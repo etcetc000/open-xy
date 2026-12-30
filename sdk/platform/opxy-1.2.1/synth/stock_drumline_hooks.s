@@ -1,4 +1,4 @@
-/* OS 1.2.1 hooks for the Drum Synth extension.
+/* OS 1.2.1 hooks for the drumsynth extension.
  * Linked with StockDrumline.cpp. Each replaces whole decoded
  * instructions on the authenticated image.
  */

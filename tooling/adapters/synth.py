@@ -105,8 +105,8 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(level_values(m))
     if m.kind == 'synth':
         values.update(STOCK_CALLER='', PARAMETER_TITLE='', VOICE_SOURCE='#include "core.h"\n#include "engine.cpp"')
-        if getattr(m, 'drum_synth', False):
-            values['VOICE_SOURCE'] = '#include "DrumSynth.hpp"\n#include "extension.cpp"'
+        if getattr(m, 'drumsynth', False):
+            values['VOICE_SOURCE'] = '#include "Drumsynth.hpp"\n#include "extension.cpp"'
             values['SWEEP_DECLARATIONS'] += (
                 'opxy::i32 sdk_drumline_level(const void*) __asm__("sdk_drumline_level");\n'
                 'void sdk_drumline_caller(const void*, const void*) __asm__("sdk_drumline_caller");\n')

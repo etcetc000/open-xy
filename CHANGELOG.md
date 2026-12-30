@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add a native [Drum Synth extension](docs/extensions.md#drum-synth) for
+- Add a native [drumsynth extension](docs/extensions.md#drumsynth) for
   chromatic Drumline playback on OS 1.2.1. The platform handles voice rendering,
   device artwork and the M2 envelope page.
 

@@ -1,7 +1,7 @@
 /// @file
-// Drum Synth supplies a patch shared by all keys. The instrument pitch path
+// drumsynth supplies a patch shared by all keys. The instrument pitch path
 // drives the stock OS 1.2.1 Drumline renderer for each note. Only the extension
-// links this adapter. See docs/abi-1.2.1.md, Drum Synth.
+// links this adapter. See docs/abi-1.2.1.md, drumsynth.
 #include "DrumlineVoice.hpp"
 #include "Stock.hpp"
 #include "StockVoice.hpp"
@@ -230,7 +230,7 @@ __attribute__((noinline)) void restorePitch(u32* pitch, const u32* saved)
     }
 }
 
-/// The eight-word patch block stock's render reads (docs/abi-1.2.1.md, "Drum Synth"):
+/// The eight-word patch block stock's render reads (docs/abi-1.2.1.md, "drumsynth"):
 /// the model and play mode, the four controls, pan, random and unity gain.
 /// @param patch Current model and tuning.
 /// @param mode Stock play mode within the selected family.

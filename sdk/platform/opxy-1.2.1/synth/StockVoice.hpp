@@ -16,7 +16,7 @@ struct SynthExtras {
     /// Its choice count, which a press moves through a choice per detent, though
     /// a turn moves the enum through 00 to 99; 0 without a press step.
     u8 pressCounts[parameter_slots];
-    /// Drum Synth uses the device's Drumline voices and its
+    /// drumsynth uses the device's Drumline voices and its
     /// own M2 page (resources.envelopeDisplay), null without one
     /// (stock_drumline.cpp): the page's registration, which startup calls after
     /// every other screen's, and the page while that screen is ready, else 0.
