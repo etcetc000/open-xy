@@ -102,8 +102,8 @@ class StockDrumline(unittest.TestCase):
             unit = source(out, 'stock_drumline')
             adapter = Path(unit[1])
             text = adapter.read_text()
-            for name in ('StockDrumline.cpp', 'release.h', 'repeat.h', 'delay.h'):
-                self.assertIn(f'#include "{name}"', text)
+            self.assertEqual(text.splitlines(), [f'#include "{name}"' for name in
+                             ('DrumlineVoice.hpp', 'release.h', 'repeat.h', 'delay.h', 'StockDrumline.cpp')])
             # A local platform overlay in a mixed build must not discard compiler tracing.
             stage = local_platform.Stage(out, [], [], None)
             stage.patched['example'] = 'test'

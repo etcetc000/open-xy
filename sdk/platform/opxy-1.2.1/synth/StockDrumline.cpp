@@ -14,26 +14,27 @@ using opxy::platform::stock_whole;
 using opxy::stock_drumline::Patch;
 using opxy::stock_drumline::Voice;
 
-// Implemented by the extension in this translation unit. Playback has no
-// firmware pointers. Only the adapter reads stock words or calls the renderer.
+// The native build includes the extension definitions before this adapter.
+// The declarations also let the SDK compile this file alone for stock-load checks.
+// Playback holds no firmware pointers. Only the adapter reads the stock voice.
 namespace drumsynth {
 /// Reset the timing and release state before a new hit.
-static void restart(Playback*);
+void restart(Playback*);
 /// Test the gate.
 /// @return True when the release ramp has finished.
-static bool releasedOut(const Playback*);
+bool releasedOut(const Playback*);
 /// Test the quiet tail.
 /// @return True while the tail is active.
-static bool holding(const Playback*);
+bool holding(const Playback*);
 /// Add the remaining quiet tail to the output.
-static void addHold(Playback*, i32*);
+void addHold(Playback*, i32*);
 /// Schedule a repeat. A null hit leaves tempo sync.
 /// @return Q8 restart position, or -1 to leave the hit playing.
-static i32 schedule(Playback*, const Hit*);
+i32 schedule(Playback*, const Hit*);
 /// Align the outgoing and incoming hits across the block boundary.
-static void finishBlock(Playback*, i32*, bool, i32);
+void finishBlock(Playback*, i32*, bool, i32);
 /// Apply the release ramp and optional quiet tail.
-static void applyGate(Playback*, i32*, i32);
+void applyGate(Playback*, i32*, i32);
 } // namespace drumsynth
 
 namespace {

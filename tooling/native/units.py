@@ -734,8 +734,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             # extension code with the same SDK 2 boundary as its voice and display.
             slot, = (m for m in built_in(machines) if getattr(m, 'drum_synth', False))
             path = Path(folder) / 'stock_drumline.cpp'
-            path.write_text('#include "StockDrumline.cpp"\n#include "release.h"\n'
-                            '#include "repeat.h"\n#include "delay.h"\n', encoding='utf-8', newline='\n')
+            path.write_text('#include "DrumlineVoice.hpp"\n#include "release.h"\n'
+                            '#include "repeat.h"\n#include "delay.h"\n#include "StockDrumline.cpp"\n',
+                            encoding='utf-8', newline='\n')
             return 'cxx', str(path), MachineIncludes(slot, [*includes(), slot.source()]), defines
         if step == 'stock_synth_controls':
             from ..adapters.controls import generate_stock_controls
