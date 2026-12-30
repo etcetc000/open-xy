@@ -10,10 +10,11 @@
 // A mod that isn't here gets a number from the loader, which keeps its place and what the project
 // has for it (loadable/LoadMissing.hpp). Without the loader, stock's own machine stands in.
 //
-// An `.openxy` is checked and read first, so a file that can't be opened changes nothing. Stock's
-// reader then gets the file at its project (sdkProjectOpen). An `.xy` loads as on stock, and then
-// its companion is looked for. The loader is asked what a number means that none lists, and those
-// it doesn't know stay as saved.
+// An `.openxy` is checked first, and stock's reader then gets the file at its project
+// (sdkProjectOpen). Its parts are read last: staging players lets go of what the open project has
+// for them, so a file that can't be opened must not get that far. An `.xy` loads as on stock, and
+// then its companion is looked for. The loader is asked what a number means that none lists, and
+// those it doesn't know stay as saved.
 #include "CompanionReader.hpp"
 #include "MachineRecord.hpp"
 #include "ProjectCompanion.hpp"
@@ -113,7 +114,21 @@ bool readParts(ZipReader& zip)
         return ready && !zip.failed();
     });
 }
-/// Check a project file, read all but stock's own part of it, and go to that.
+/// Read the parts of a project that stock has loaded.
+/// @param path The file.
+/// @return False when one is damaged.
+bool readParts(const char* path)
+{
+    File* const file = openFile(path, "rb");
+    if (!file) {
+        return false;
+    }
+    ZipReader zip(file, project_json::chunk, project_json::kChunkBytes);
+    const bool read = zip.open() && readParts(zip);
+    closeFile(file);
+    return read;
+}
+/// Check a project file, read its mods, and go to stock's own part of it.
 /// @param zip The file.
 /// @return Null, or why it can't be opened.
 const char* readFile(ZipReader& zip)
@@ -126,10 +141,7 @@ const char* readFile(ZipReader& zip)
     if (read != ProjectMods::Read::Whole || zip.failed()) {
         return read == ProjectMods::Read::Newer ? kTooNew : kCantOpen;
     }
-    if (!readParts(zip) || zip.find("project.xy") != ZipReader::Found::Ready) {
-        return kCantOpen;
-    }
-    return nullptr;
+    return zip.find("project.xy") == ZipReader::Found::Ready ? nullptr : kCantOpen;
 }
 /// Let the control service read its part, now that the project is loaded.
 /// @param path The file.
@@ -171,7 +183,7 @@ const char* loadFile(void* project, const char* path)
         closeFile(handed);
         handed = nullptr;
     }
-    if (!loaded) {
+    if (!loaded || !readParts(path)) {
         return kCantOpen;
     }
     sdk_companion_outcome = 2;

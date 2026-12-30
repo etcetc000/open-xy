@@ -19,7 +19,7 @@
 //   steps: `edit` puts each player on its track 3.. with bytes of its room (seed = track) and makes track 0 keep
 //   a copy of every player and track 3 one of the last player (seed 100 + i); `open <song>` loads the project
 //   as stock does (deserialize, check, publication); `open-lazy <song>` the same with no player built before the
-//   publication, and `update` builds each track's player then; `pick <track> <i>` chooses player i on the track
+//   publication, and `update` builds each track's player then; `refuse <song>` opens one that can't be opened; `pick <track> <i>` chooses player i on the track
 //   in the player menu; `change <track> <seed>` edits the track's player (its bytes made anew); `save <song>` (with
 //   FIXTURE_BETWEEN=update or pick:<track>:<i>, that happens once between stock's copy of the project and the write of its players); `print` prints "<track>:<id>:<count>:<sum>" for each track's player's
 //   bytes and "kept<track>:<id>:<count>:<sum>" for each kept copy, as its own save would give them (a
@@ -84,7 +84,9 @@ std::string project_bytes(void*) {
 }
 u32 read_project(void*, std::FILE* file) {
     for (u32 t = 0; t < 8; ++t) {
-        if (std::fread(&pattern_count(t), 4, 1, file) != 1) break;
+        u32 count;
+        if (std::fread(&count, 4, 1, file) != 1 || count > 16) return 0;  // no project of stock's
+        pattern_count(t) = count;
         for (u32 k = 0; k < 4; ++k)
             if (std::fread(&pattern_type(t, k), 4, 1, file) != 1) break;
     }
@@ -597,6 +599,8 @@ int main(int argc, char** argv) {
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
             const bool lazy = !std::strcmp(argv[i], "open-lazy");
             if (!open(argv[++i], lazy)) return 1;
+        } else if (!std::strcmp(argv[i], "refuse") && i + 1 < argc) {
+            if (open(argv[++i], false)) return 1;
         } else if (!std::strcmp(argv[i], "update")) {
             for (u32 t = 0; t < 8; ++t) stock_update(t);
         } else if ((!std::strcmp(argv[i], "pick") || !std::strcmp(argv[i], "seqpick") || !std::strcmp(argv[i], "change")) &&

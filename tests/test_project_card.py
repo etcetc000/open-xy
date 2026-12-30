@@ -557,7 +557,7 @@ class Opening(Card):
                 self.assertEqual(self.files(), {SONG: raw})
 
     def test_nothing_of_it_stays_behind(self):
-        """Neither its parts, which are read first, nor its numbers in the next project that is opened."""
+        """Neither its parts, nor its numbers in the next project that is opened."""
         self.saved_song()
         whole = opened(self.path(SONG))
         other = '/fat32/projects/a/other.openxy'

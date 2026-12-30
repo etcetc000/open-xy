@@ -1654,6 +1654,20 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         kept = self.saved('other').parts.get(projects.PLAYERS, {}).get('kept', {})
         self.assertNotEqual(kept.get('0', {}).get('probeheld', {}).get('state'), first['probeheld']['state'])
 
+    def test_a_project_that_cant_be_opened_takes_nothing_from_the_open_one(self):
+        before = self.edited()
+        whole = (Path(self.work) / 'song.openxy').read_bytes()
+        stored(Path(self.work) / 'stock.openxy', self.saved('song')._replace(data=b'\xff' * 4))
+        for name, raw in (("stock's data", whole[:42] + b'?' + whole[43:]),
+                          ("stock can't read it", (Path(self.work) / 'stock.openxy').read_bytes())):
+            for opening in ('open', 'open-lazy'):
+                with self.subTest(name, opening=opening):
+                    (Path(self.work) / 'song.openxy').write_bytes(whole)
+                    (Path(self.work) / 'damaged.openxy').write_bytes(raw)
+                    self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', opening, 'song.openxy', 'refuse',
+                                   'damaged.openxy', 'save', 'song.openxy')
+                    self.assertEqual(self.reopened(), before)
+
     # A big room's entry waiting for its track's build when the player's file leaves (its room given back, no copy
     # of it kept anywhere): its bytes go to a spilled block, which the next save writes.
     def test_a_room_given_back_keeps_the_entries_waiting_in_it(self):
