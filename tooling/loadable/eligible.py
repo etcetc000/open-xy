@@ -109,7 +109,7 @@ def unseen_services(m):
     from ..extensions import ROOMS
     if m.kind == 'extension':
         uses = [name for name in ROOMS if name in m.capabilities]
-        if m.linked and 'with_name_editor_command' in (m.root / 'extension.cpp').read_text(encoding='utf-8'):
+        if m.linked and 'with_name_editor_command' in (m.prototype or m.root / 'extension.cpp').read_text(encoding='utf-8'):
             uses.append('name_editor')
         return uses
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
