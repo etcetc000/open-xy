@@ -1618,12 +1618,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
   $('extension-remove').onclick = () => { toggleRemoval(inspectedExtension); renderExtensions(); };
+  // Extensions whose details no longer wear the Experimental tag.
+  const settledExtensions = new Set(['cpu', 'multi_lfo']);
   function inspectExtension(id) {
     const extension = offeredExtensions().find(e => e.id === id);
     inspectedExtension = extension?.id;
     $('extension-details').hidden = !extension;
     if (!extension) return;
     $('extension-name').textContent = extension.name;
+    $('extension-tag').hidden = settledExtensions.has(extension.id);
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;

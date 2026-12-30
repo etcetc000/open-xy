@@ -717,6 +717,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual(texts($('extensions')).filter(text => /someone|KiB|Community/.test(text)),
     ['someone', (capture.pkg.bytes / 1024).toFixed(1) + ' KiB', 'Community']);
   assert.equal($('extension-name').textContent, 'Retrospective capture');
+  assert.equal($('extension-tag').hidden, false);
   assert.ok(texts($('extension-source')).includes('@someone'));
 
   // Chosen, it counts as an extension; a preset of the machines leaves it on.

@@ -418,21 +418,21 @@ class Built(unittest.TestCase):
 
 
 class Extensions(unittest.TestCase):
-    def test_one_cpu_extension_labelled_experimental(self):
-        # One CPU extension, labelled experimental, always; it carries the
+    def test_one_cpu_extension(self):
+        # One CPU extension, not labelled experimental (owner, 2026-12-29); it carries the
         # load governor (a switch: named, it is on), the fast helpers, hot code and the on-chip loader: no settings,
         # every capability it names is on.
         self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu', 'dev'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
-                         ('cpu', 'CPU (experimental)',
+                         ('cpu', 'CPU',
                           ('block_trims', 'output_slack', 'load_governor', 'pitch_constants',
                            'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'l2_data', 'fast_memory'),
                           False, {}))
         self.assertNotIn('settings', document(ROOT / 'extensions/cpu/extension.json'))
         for key in ('description', 'note'):
-            self.assertIn('experimental', cpu.text[key].lower(), key)
+            self.assertNotIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
             self.assertNotIn('(off)', cpu.text[key], key)
         self.assertIn('Governor on', cpu.text['note'])
