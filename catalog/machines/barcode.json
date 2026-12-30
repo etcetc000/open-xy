@@ -4,25 +4,25 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-barcode",
-  "tag": "v1.1.1",
-  "commit": "485e9e8fc1de8231e7e47d153091aa80e6bfcb5d",
+  "tag": "v1.1.2",
+  "commit": "5d566c3c948a6dc6d1f4c8eb21f19641821ea120",
   "path": ".",
   "keywords": [
     "fm"
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "485e9e8fc1de8231e7e47d153091aa80e6bfcb5d",
-    "firmware_sha256": "e63125e57621a1e7a47d5b2232fffaf0140fcca3cb0cec340dd09c99080bf0ec",
+    "commit": "5d566c3c948a6dc6d1f4c8eb21f19641821ea120",
+    "firmware_sha256": "b47d0d791215d00f972585ff4e1b9e02e7eaa1ba642305ab532d99a1b17ca29d",
     "runs": 1,
-    "block_percent": 2.236973,
-    "peak_percent": 2.77409,
-    "midpoint_percent": 2.131685,
-    "combined_percent": 2.180514,
+    "block_percent": 2.201877,
+    "peak_percent": 2.760357,
+    "midpoint_percent": 2.111849,
+    "combined_percent": 2.200351,
     "worst_setting": {
       "control": 0,
       "label": "ratio",
-      "value": 268435455
+      "value": 0
     }
   }
 }
