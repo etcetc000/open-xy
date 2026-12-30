@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-gem",
-  "tag": "v1.1.1",
-  "commit": "e77c472e3c6d0643e60262ed006c5ebeccb40f1e",
+  "tag": "v1.1.2",
+  "commit": "d48c47bcb736acb6bb39fb4314e8e1dfbe7db1a3",
   "path": ".",
   "keywords": [
     "fm",
@@ -13,16 +13,16 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "e77c472e3c6d0643e60262ed006c5ebeccb40f1e",
-    "firmware_sha256": "e63125e57621a1e7a47d5b2232fffaf0140fcca3cb0cec340dd09c99080bf0ec",
+    "commit": "d48c47bcb736acb6bb39fb4314e8e1dfbe7db1a3",
+    "firmware_sha256": "14035984be16e1d6d28c7afed09acbba6adf7794d2be1470ee2559c3c3dd7fc0",
     "runs": 1,
-    "block_percent": 2.322423,
-    "peak_percent": 2.761883,
-    "midpoint_percent": 2.255283,
-    "combined_percent": 2.247654,
+    "block_percent": 2.319371,
+    "peak_percent": 2.746624,
+    "midpoint_percent": 2.256809,
+    "combined_percent": 2.261387,
     "worst_setting": {
-      "control": 1,
-      "label": "polish",
+      "control": 2,
+      "label": "clang",
       "value": 1342177279
     }
   }
