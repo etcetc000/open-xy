@@ -274,6 +274,9 @@ const attributes = new Set(['id', 'd', 'x', 'y', 'width', 'height', 'cx', 'cy', 
   'points', 'fill', 'stroke', 'fill-opacity', 'stroke-opacity', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'stroke-miterlimit', 'transform',
   'font-family', 'font-size', 'text-anchor']);
 
+// The device's own font isn't in the browser, which would draw its text in serif.
+const fallbackFonts = ', Helvetica Neue, Helvetica, Arial, sans-serif';
+
 const escape = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // The device page's four-control header, as the SDK screen template draws it
 // (sdk/platform/opxy-1.2.1/display/screen.svg): a stepped grey bar 20 px tall with each
@@ -389,7 +392,7 @@ export class SvgDisplay {
           // artwork load an external paint server, including entity-encoded URLs
           // and CSS escapes (a backslash), which presentation attributes decode.
           if (attributes.has(attribute.name) && !/url\s*\(|\\/i.test(attribute.value))
-            node.setAttribute(attribute.name, attribute.value);
+            node.setAttribute(attribute.name, attribute.name === 'font-family' ? attribute.value + fallbackFonts : attribute.value);
         }
         if (child.localName === 'text') node.textContent = child.textContent;
         else copy(child, node);

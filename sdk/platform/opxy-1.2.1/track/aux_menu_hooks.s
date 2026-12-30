@@ -46,7 +46,7 @@ sdk_aux_turn_hook:
     UNLINK;
     RTS;
 1:
-    P5.L = 0x0534;
-    P5.H = 0x840a;
+    P5.L = stock_840a0534;
+    P5.H = stock_840a0534;
     RTS;
 .size sdk_aux_turn_hook, .-sdk_aux_turn_hook

@@ -17,7 +17,8 @@ INTERNAL_NAMES = re.compile(r'\bopxy\s*::\s*(?:platform|detail)\s*::')
 EXTENSIONS = frozenset(('extension', 'double_tap', 'live_input', 'usb_host', 'drumline_page',
                         'master_processor', 'master_filter', 'sample_studio'))
 TRACE = re.compile(r'^(\.+) (.+)$')
-DISPLAY = ('opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display')
+DISPLAY = ('opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display',
+           'sdk_control_project_name', 'sdk_control_project_copied')
 
 
 def violation(message, strict):
@@ -149,7 +150,9 @@ def internal_includes(source, platform):
         if not header.is_file():
             return match[0]
         try:
-            path = Path(os.path.relpath(header, source.parent))
+            # The compiler runs in the physical directory. A logical temp path
+            # such as macOS /var can change how many parents ".." must climb.
+            path = Path(os.path.relpath(header.resolve(), source.parent.resolve()))
         except ValueError:  # Windows builds can target another volume.
             path = header
         return '#include "' + path.as_posix() + '"'

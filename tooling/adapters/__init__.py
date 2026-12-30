@@ -33,7 +33,7 @@ from .common import (
 )
 from .synth import (
     DRUM_IDLE, VOICE_IDLE, audio_preview_values, audio_voice_values, generate_voice,
-    generate_voice_preview, idle_values, voice_values
+    generate_loaded_voice, generate_voice_preview, idle_values, voice_values
 )
 from .controls import (
     CONTROL_USINGS, SHIFT_ROW, check_track_controls, companion_row, control_callbacks,
@@ -62,7 +62,7 @@ from .effect import (
 )
 from .display import (
     audio_binding, display_extension, display_input_type, drawing_layout, encoder_binding,
-    extended_frame, extended_layout, generate_display, generate_extended_display,
+    extended_frame, extended_layout, generate_display, generate_extended_display, generate_loaded_display,
     generate_extended_screen, generate_screen, generate_screen_order, levels_binding, player_frame,
     screen_bytes
 )

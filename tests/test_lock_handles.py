@@ -49,7 +49,7 @@ class LockHandles(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='lock-handles-') as folder:
             folder = Path(folder)
             host_stock(folder)
-            for name in ('ProjectCompanion.cpp', 'LockHandles.cpp'):
+            for name in ('ProjectCompanion.cpp', 'LockHandles.cpp', 'FileDelete.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
@@ -70,7 +70,7 @@ class LockHandles(unittest.TestCase):
         self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
         source = (PLATFORM / 'drum/LockHandles.cpp').read_text(encoding='utf-8')
-        self.assertIn('(0x%08x)' % target, source)
+        self.assertIn('OPXY_STOCK(%08x)' % target, source)
         self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'drum/LockHandles.hpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['lock_handles'], 'drum_locks')
         with_mix, plain = test_drum_locks.kit(), test_drum_locks.kit(0)

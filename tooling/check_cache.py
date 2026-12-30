@@ -8,7 +8,7 @@ keyed on the whole checkout:
   interpreter), the platform, every Python file of the test folder (each module's process imports them all), the
   environment (fixture paths by their contents), the compilers and other programs found on PATH (a compiler driver
   also by its own report: its -v output and the assembler, linker and runtime library it resolves; a report that
-  cannot be read in full turns reuse and recording off for the run), and the simulator install the tests use.
+  cannot be read in full turns reuse and recording off for the run).
   Another context never sees this one's records.
 - The paths: the name of every file and folder in the checkout (a test may only ask whether a file exists, which
   Python does not report), outside .git, __pycache__, local/checks and node_modules (whose lock file stands for it).
@@ -46,8 +46,6 @@ FORMAT = 2  # Domain-qualified SDK paths and generated dependencies.
 MAX_AGE = 21 * 24 * 3600
 PER_MODULE = 4
 MAX_BYTES = 128 << 20
-# The simulator install the stock-code tests run (tests/test_floor_hooks.py CCES).
-CCES = r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1'
 # Programs the tests or the tools they start may run by name: each is keyed by the file PATH finds.
 PROGRAMS = ('g++', 'gcc', 'c++', 'cc', 'clang++', 'clang', 'wasm-ld', 'ld.lld', 'llvm-ar', 'llvm-objcopy', 'node',
             'npm', 'git', 'python', 'python3', 'make', 'cmake', 'ninja')
@@ -114,8 +112,8 @@ def listing_state(path):
         return f'unreadable {error.errno}'
 
 
-def folder_contents(folder, stat_only=False):
-    """Every file's relative path and contents (or, stat_only, size and time) under folder, links followed."""
+def folder_contents(folder):
+    """Every file's relative path and contents under folder, links followed."""
     folder, digest, seen = os.path.realpath(folder), hashlib.sha256(), set()
     if not os.path.isdir(folder):
         return file_state(folder)
@@ -128,14 +126,7 @@ def folder_contents(folder, stat_only=False):
         seen.add(real)
         for name in sorted(names):
             path = os.path.join(top, name)
-            if stat_only:
-                try:
-                    info = os.stat(path)
-                    state = f'{info.st_size}:{info.st_mtime_ns}'
-                except OSError:
-                    state = 'unreadable'
-            else:
-                state = file_state(path)
+            state = file_state(path)
             digest.update(f'{os.path.relpath(path, folder)}\0{state}\n'.encode('utf-8'))
     return digest.hexdigest()
 
@@ -248,8 +239,6 @@ def environment_facts(env):
             continue
         if name in PACKAGE_VARIABLES:
             facts[name] = 'set'
-        elif name == 'OPXY_TEST_CCES':
-            facts[name] = folder_contents(value, stat_only=True)
         elif name.startswith('OPXY_') and value and os.path.exists(value):
             facts[name] = folder_contents(value)
         elif name.startswith('OPXY_') and value:
@@ -260,13 +249,12 @@ def environment_facts(env):
     return facts
 
 
-def context_facts(kind, start, env, cces=None):
+def context_facts(kind, start, env):
     return dict(format=FORMAT, kind=kind, root=str(ROOT), python=sys.version, executable=sys.executable,
                 interpreter=file_state(sys.executable), platform=platform.platform(), machine=platform.machine(),
                 tests={p.name: file_state(p) for p in sorted(Path(start).glob('*.py'))},
                 environment=environment_facts(env),
-                programs={name: program(name, env.get('PATH')) for name in PROGRAMS},
-                cces=folder_contents(env.get('OPXY_TEST_CCES') or cces or CCES, stat_only=True))
+                programs={name: program(name, env.get('PATH')) for name in PROGRAMS})
 
 
 def contents_left_out(relative):
@@ -445,7 +433,7 @@ class Cache:
 
     def __init__(self, kind, start, env, folder=None, root=ROOT):
         self.folder, self.start, self.env = Path(folder or home()), Path(start), dict(env)
-        self.kind, self.root, self.cces = kind, root, CCES
+        self.kind, self.root = kind, root
         began = time.monotonic()
         self.context, self.paths, self.contents, self.git = self.snapshot()
         self.place = self.folder / self.context[:24]
@@ -458,7 +446,7 @@ class Cache:
         asked again, so a tool changed since the last snapshot is seen."""
         with IDENTITIES_LOCK:
             IDENTITIES.clear()
-        context = digest_text(context_facts(self.kind, self.start, self.env, self.cces))
+        context = digest_text(context_facts(self.kind, self.start, self.env))
         paths, contents = checkout_facts(self.root)
         return context, paths, contents, digest_text(git_facts(self.env, self.root))
 

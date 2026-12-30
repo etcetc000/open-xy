@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from machine_fixtures import fixture
@@ -24,12 +25,12 @@ HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else
 DEFINES = ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_DATA=1')
 
 
-def run_fixture(header_dir, wide_bytes=None):
+def run_fixture(header_dir, wide_bytes=None, extra=()):
     # The fixture's code range: tooling's, an l2_data build's second range (blob_limit(DATA)), unless a test stretches it.
     wide_bytes = l2_loader.blob_limit(l2_loader.DATA) if wide_bytes is None else wide_bytes
     with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
-        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, *extra, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
                    '-I' + str(header_dir),
                    *platform_files.FLAGS, str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
@@ -45,9 +46,16 @@ class Planner(unittest.TestCase):
         result = run_fixture(PLATFORM)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'switch ok', 'late offer ok',
-                     'records ok', 'glue ok', 'reset ok', 'random ok:'):
+                     'records ok', 'glue ok', 'reset ok', 'random ok:', 'file buffers ok'):
             self.assertIn(line, result.stdout)
         self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
+
+    def test_wide_code_and_send_buffers_with_multi_lfo(self):
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler')
+        result = run_fixture(PLATFORM, extra=('-DOPXY_MULTI_LFO_FAST=1',))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('LFO reservation ok', result.stdout)
+        self.assertIn('random ok:', result.stdout)
 
     def mutant(self, old, new, expect):
         """The fixture fails against L2Loader.hpp with `old` replaced by `new`, naming `expect`."""
@@ -68,9 +76,9 @@ class Planner(unittest.TestCase):
                     'outside the data range|do not fit|overlaps code')
 
     def test_code_in_the_data_pages_is_caught(self):
-        # The code's range stretched over the wide page's data part (the whole page, as before the split): refused.
+        # The code's range stretched over the first line of the data pages: refused.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        result = run_fixture(PLATFORM, l2_loader.WIDE_END - l2_loader.WIDE_START)
+        result = run_fixture(PLATFORM, l2_loader.WIDE_END - l2_loader.WIDE_START + 32)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stderr, 'code in the data range|written into the data range|overlaps code')
 
@@ -85,15 +93,14 @@ class Planner(unittest.TestCase):
         self.assertNotIn('mask', code)
 
     def test_the_ranges_meet_only_at_the_boundary(self):
-        # The loader's ranges (generated from tooling/l2_loader.py) end at the data range's start (CODE_END), inside
-        # the wide page; the data range runs from there to the end of the l2_data pages.
+        # The code and data ranges meet exactly at the end of the wide page.
         self.assertTrue(all(end <= l2_loader.CODE_END for _start, end in l2_loader.arena(l2_loader.DATA)))
         self.assertEqual(max(end for _start, end in l2_loader.arena(l2_loader.DATA)), l2_loader.CODE_END)
-        # 256 KiB of code in all, less 1 KiB for a boundary on an 8 KB cache way; the rest of the spare L2 is data's.
+        # The arena contributes 63 KiB in addition to the full 256 KiB page.
         code = sum(end - start for start, end in l2_loader.arena(l2_loader.DATA))
-        self.assertEqual((code, l2_loader.CODE_END % 8192), (255 * 1024, 0))
-        self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 576 * 1024)
-        self.assertTrue(l2_loader.WIDE_START < l2_loader.CODE_END < l2_loader.WIDE_END)
+        self.assertEqual((code, l2_loader.CODE_END % 8192), (319 * 1024, 0))
+        self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 512 * 1024)
+        self.assertEqual(l2_loader.CODE_END, l2_loader.WIDE_END)
         header = (PLATFORM / 'runtime/L2Data.hpp').read_text(encoding='utf-8')
         self.assertIn(f'kFloor = {l2_loader.CODE_END:#010x};', header)
         self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
@@ -116,20 +123,19 @@ class Planner(unittest.TestCase):
         self.mutant('        const bool orphan = r.state == data::kOffered && !r.taken;\n',
                     '        const bool orphan = false;\n', 'never took was kept|freed room')
 
-    def test_without_it_the_code_range_is_staging_s(self):
-        # Only l2_data moves the boundary: a build with l2_wide alone keeps the whole wide page and the largest blob,
-        # and its records are the ones before l2_data, byte for byte; with l2_data the range ends at CODE_END.
+    def test_buffers_preserve_the_entire_code_range(self):
+        self.assertEqual(l2_loader.arena(True), l2_loader.arena(l2_loader.DATA))
         self.assertEqual(l2_loader.arena(True), ((0x08025000, 0x08034c00), (0x08040000, 0x08080000)))
         self.assertEqual((l2_loader.BLOB_LIMIT, l2_loader.blob_limit(True)), (0x40000, 0x40000))
-        self.assertEqual(l2_loader.blob_limit(l2_loader.DATA), 0x30000)
-        self.assertEqual(l2_loader.arena(l2_loader.DATA)[1], (0x08040000, 0x08070000))
+        self.assertEqual(l2_loader.blob_limit(l2_loader.DATA), 0x40000)
+        self.assertEqual(l2_loader.arena(l2_loader.DATA)[1], (0x08040000, 0x08080000))
         import struct
         self.assertEqual(l2_loader.records_data([], 0x8d400000, True),
                          struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x40000))
         self.assertEqual(l2_loader.records_data([], 0x8d400000, l2_loader.DATA),
-                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x30000))
+                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x40000))
         self.assertIn('.long 0x8040000, 262144', l2_loader.records_text([], True))
-        self.assertIn('.long 0x8040000, 196608', l2_loader.records_text([], l2_loader.DATA))
+        self.assertIn('.long 0x8040000, 262144', l2_loader.records_text([], l2_loader.DATA))
         # The build's choice follows its services.
         from unittest import mock
         from tooling import native
@@ -150,7 +156,7 @@ class Planner(unittest.TestCase):
         l2_loader.check_split(l2_loader.DATA)
         l2_loader.check_split(True)
         l2_loader.records_text([], l2_loader.DATA)
-        with mock.patch.object(l2_loader, 'code_end', return_value=l2_loader.WIDE_END):
+        with mock.patch.object(l2_loader, 'code_end', return_value=l2_loader.WIDE_END + 32):
             with self.assertRaisesRegex(ValueError, 'l2_data'):
                 l2_loader.records_text([], l2_loader.DATA)
             with self.assertRaisesRegex(ValueError, 'l2_data'):
@@ -161,6 +167,16 @@ class Planner(unittest.TestCase):
         source = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
         check = source.split('void data_check() {', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('ll::data_split_ok(sdk_l2_table)', check)
+
+    def test_first_file_effect_can_use_the_pool_before_the_first_tick(self):
+        source = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
+        startup = source.split('void sdk_l2_startup() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertNotIn('if (!banks) return;', startup)
+        self.assertLess(startup.index('word(kL2Init) = banks'), startup.index('data_check();'))
+        self.assertIn('(word(kL2Istat) & required) == required', startup)
+        init = source.split('int* sdk_l2_file_buffer(u32 track, u32 bytes) {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('ll::data_file_take(', init)
+        self.assertNotIn('data_check()', init)
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',
@@ -233,6 +249,31 @@ class Build(unittest.TestCase):
         for services in ({'l2_data'}, {'l2_loader', 'l2_data'}):
             with self.assertRaisesRegex(ValueError, 'l2_data needs'):
                 native.check_l2_services(services)
+
+    def test_multi_lfo_l1_needs_fast_memory_and_wide_startup_but_l2_also_needs_data(self):
+        from tooling import native
+        m = self.effect()
+        full = {'fast_memory', 'multi_lfo', 'l2_data', 'l2_wide', 'l2_loader'}
+        with tempfile.TemporaryDirectory() as folder:
+            for off in (None, 'fast_memory', 'multi_lfo', 'l2_data', 'l2_wide'):
+                services = full - {off}
+                if off == 'l2_wide':
+                    services.discard('l2_data')
+                # A loader base compiles the same CPU acceleration but never the built-in GUI room.
+                based = native.sdk_unit_source([m], (), (), services | {'loadable'}, '0.0.0')
+                self.assertNotIn('OPXY_MULTI_LFO_ROOM', str(based(folder, 'multi_lfo_state')))
+                lfos = SimpleNamespace(id='lfos', capabilities=('multi_lfo',), loadable=0)
+                source = native.sdk_unit_source(native.Collection([m], [lfos]), (), (), services, '0.0.0')
+                self.assertIn('OPXY_MULTI_LFO_ROOM', str(source(folder, 'multi_lfo_state')))
+                for name in ('multi_lfo_audio', 'multi_lfo_state', 'multi_lfo_hooks', 'l2_loader'):
+                    with self.subTest(off=off, name=name):
+                        unit = str(source(folder, name))
+                        fast = (name == 'multi_lfo_audio' and off in (None, 'l2_data') or
+                                name == 'l2_loader' and off is None)
+                        self.assertEqual('OPXY_MULTI_LFO_FAST' in unit, fast)
+                        self.assertEqual('OPXY_MULTI_LFO_FAST' in str(based(folder, name)), fast)
+                        if name == 'multi_lfo_audio':
+                            self.assertEqual(native.L2_DATA_DEFINE in unit, off is None)
 
     def test_only_a_build_with_it_compiles_the_units_with_it(self):
         from tooling import native
@@ -307,7 +348,7 @@ class Build(unittest.TestCase):
         self.assertIn('if (l2_armed && bytes == l2_armed) {', source)
         self.assertIn('l2_armed = sdk_l2_effects.effect[k].bytes;', source)
         loader = (PLATFORM / 'runtime/L2Loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);', loader)
+        self.assertIn('ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle, file_alive);', loader)
 
 
 if __name__ == '__main__':

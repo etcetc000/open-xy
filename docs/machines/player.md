@@ -166,8 +166,10 @@ player's unit.
 
 Player types remain stable when a subsequent build uses the saved layout.
 Stock firmware replaces an unknown saved player with Arpeggio. Project
-companions currently describe engine/effect identities only: preserve the
-firmware's `layout.json` for player identities.
+companions record each player type by machine ID
+([`open-xy.player-types`](../projects.md#open-xyplayer-types)), so a project
+opens with its players in a build that numbers them differently; a player the
+build lacks becomes Arpeggio.
 
 ### A player's Shift layer
 

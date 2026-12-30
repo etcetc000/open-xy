@@ -226,11 +226,17 @@ def machine_at(root, identity=None):
     # Only a set flag needs 1.12: an explicit 0 is the mono, callback-free default.
     if kind == 'synth' and any(definition['resources'].get(k) for k in ('stereoOutput', 'releaseCallback')):
         require_sdk(version, (1, 12), 'Stereo synth output and voice release callbacks (stereoOutput, releaseCallback)')
+    if 'padReleaseMask' in definition['resources']:
+        require_sdk(version, (2, 0), 'Pad encoder release events (padReleaseMask)')
+    if 'extraShiftPresses' in definition['resources']:
+        require_sdk(version, (2, 0), 'Extra sample encoder presses (extraShiftPresses)')
     if definition['resources'].get('sliceTiming'):
         require_sdk(version, (1, 7), 'A sample slicing clock (sliceTiming)')
     if 'bufferBytes' in definition['resources']:
         require_sdk(version, (1, 2), 'An effect buffer (bufferBytes)')
-    if definition['resources'].get('transport'):
+    if kind == 'synth' and 'transport' in definition['resources']:
+        require_sdk(version, (2, 0), 'Synth transport')
+    elif definition['resources'].get('transport'):
         require_sdk(version, (1, 2), "An effect's tempo (transport)")
     if definition['resources'].get('busShift'):
         require_sdk(version, (1, 16), "An effect's bus shift (busShift)")
@@ -471,12 +477,13 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None):
+def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
     """Machines in firmware order, with their numbers in the layout: the order sets
-    startup, catalog and link layout, never numbers. Entries come from read_collection."""
+    startup, catalog and link layout, never numbers. Entries come from read_collection.
+    `loadable`: the IDs the build loads from files, whose voices never take the stock heap."""
     from . import assign_numbers, check_kept_room, check_players_part
     entries = entries or []
-    require(any('path' in e or 'extension' in e for e in entries),
+    require(allow_empty or any('path' in e or 'extension' in e for e in entries),
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
     machines = [machine_at(e['path']) for e in entries if 'path' in e]
@@ -490,7 +497,7 @@ def collection(entries=None, layout=None):
             'Conflicting engine, effect or page ID')
     # Heap voices are reserved at boot, so their budget is checked here. Sample analyses
     # come and go: the device shares one allowance among them (SampleCache.cpp).
-    voice_heap.check_budget(machines)
+    voice_heap.check_budget([m for m in machines if m.id not in loadable])
     check_kept_room(machines)
     check_players_part(machines)
     return machines

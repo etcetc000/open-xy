@@ -33,9 +33,9 @@ int kit_absent() __asm__("kit_absent");
 namespace opxy { namespace platform {
 namespace {
 /// The selected track's live or stored type (Players.cpp).
-const u32 kSelectedType = 0x8d57efb8;
+OPXY_STOCK_AT(kSelectedType, 8d57efb8);
 /// Stock's queued key dispatch (event).
-const u32 kDispatch = 0x8c0b5d58;
+OPXY_STOCK_AT(kDispatch, 8c0b5d58);
 /// The queue address stock loads after the call.
 const u32 kQueue = 0x08023c78;
 /// Byte: stock takes key input.

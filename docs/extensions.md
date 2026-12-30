@@ -168,7 +168,8 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
 
 - **A claim** is an exclusive control on one key: a `label` the site shows and
   the `key` it governs. One owner per build; two extensions with the same claim
-  cannot be built together, and the site will not offer both. The owner
+  cannot be built together, and the site will not offer both. Of two loaded from
+  files, the first by ID loads and the other stays off. The owner
   recognizes its gesture itself; the shared
   [`DoubleTap`](../sdk/include/opxy/extension/DoubleTap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
@@ -309,8 +310,12 @@ show as Core, others as Community, and folders outside the catalog as Yours.
 The SDK's own extensions (`extensions/`, such as `cpu`, tracked and unchanged in
 the checkout) show as Core without a catalog entry ([builder](builder.md)).
 
+A build with the loader can also take an extension from a file at start
+([machine files](loadable.md#extensions)): `--loadable <id>` beside `--extension <folder>`, or a package of
+`sdk.py catalog package`. The same source serves both.
+
 A build's collection lists its extensions after its machines; that order is the
-callback order. Native builds include the whole collection. The site's Extensions step follows
+callback order, and those loaded from files come after it. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
 `extensions` service: a build with no extension selected and no track-control
@@ -352,6 +357,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `dev_tools` | | A computer reads the screen and state, presses keys and selects patterns over USB MIDI ([developer tools](dev-tools.md)). A build capability for developers: `sdk.py build` or a personal kit, never a published one or `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
@@ -385,6 +391,88 @@ addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
+## Four LFOs
+
+The `multi_lfo` settings extension enables four LFOs in total on each of the
+eight instrument tracks and on every Aux track with the stock LFO page,
+including FX I and FX II. The site offers it as a file, which a base of
+interface 1.7 or later loads ([how](loadable.md#four-lfos)). While it is off the
+LFO page is stock's, and a project keeps its other three LFOs unchanged
+([companions](projects.md#sections)). Hold Shift and turn encoder 1 on that page to
+choose one. A popup identifies the number. Stock controls edit the selected
+LFO. A new slot starts switched off with a copy of the previous settings.
+Enabled background slots also animate their destination knobs on the selected
+track. Offsets targeting the same knob add together and can cancel. The display
+samples the latest reported voice, so it can miss fast edges or show just one
+note of a chord. The audio processor collects readings and sends at most one
+extra display packet every 32 ms. The GUI calculates the background offsets.
+
+The Aux roles use their own stock oscillator, rate, depth, group and target.
+A send retains its usual destinations, including the first four effect controls.
+Each Aux track keeps three phases and three parameter saves in ordinary memory.
+A controller that owns M4 keeps it. A controller that opts into the shared page
+receives the combined modulation on its first four controls.
+
+Fully muted instruments skip evaluation when no edits are pending. Tracks with
+only the selected LFO active skip the background slots.
+The audio role applies pending changes at the start of each track's block
+and skips copies whose destination cannot match the current render pass.
+Matching copies share one save and restore of the selected LFO's controls.
+Track-only copies leave voice processing to stock. The voice renderer can
+skip its second LFO pass when the first pass applied modulation and no
+enabled LFO needs the audio buffer. With per-note copies active, the
+renderer reads the selected LFO's live destination on each note so that
+step locks can change its routing without a page edit.
+The same Four LFOs file works with or without the CPU extension. With CPU,
+the 96 parameter restores use 576 bytes of L1 data SRAM. The audio processor
+can also reserve [24 KiB of L2](cpu-capabilities.md#l2_data) for the extra
+oscillator states. Without CPU both use ordinary RAM. These rules also apply
+to builds with Four LFOs compiled in.
+B3 IDs 223–253 carry the copies and swaps (a tape machine has 161–222). Other messages continue to the
+device identity, master bus or stock receiver as applicable. The SDK retries
+previously used slots in case the queue dropped a change. Each retry spans
+four idle ticks. Edits take priority and unchanged copies do not wake the
+audio handler.
+
+On a stock LFO page, the four markers at left run from LFO 1 at the top
+to LFO 4 at the bottom. The ring marks the slot being edited. A hollow
+marker means off. A solid white marker means on, even at zero depth.
+Playback and modulation leave the markers steady. Destination knobs
+still animate.
+
+Each pattern keeps its four LFOs and the selected number. Sound link uses
+the linked sound and applies the scene's step locks by LFO number.
+A new pattern inherits the scene pattern's settings even when another
+pattern supplies the linked sound. Full pattern copy and paste carries
+all four within the instrument or Aux group.
+Each changed track travels in one packet. The renderer takes the whole
+row at a block boundary. Different tracks can reach different blocks.
+
+Hold a step and turn a control on the selected LFO. Switching pages exchanges
+that slot's locks with the native editor. Up to 8,192 hidden control values
+fit in a project. A page switch or full pattern paste that would exceed
+this limit leaves the destination unchanged. Full pattern copies include
+locks. Synth presets and sound-only copies carry all four settings and
+keep the destination sequence. Plain presets clear background settings.
+If recalling the saved selection would exceed the limit, the imported
+front sound takes the current slot and the two imported slots trade places.
+The destination locks stay on their original LFO numbers.
+
+Scene checkpoint recall and undo include the
+background slots and locks when a checkpoint controller is enabled.
+
+Stock saves the selected oscillator and its locks. Keep the matching
+`.oxy` project companion for the selection, background settings and locks
+([format](projects.md#sections)). Back up both files before downgrading.
+New and randomized projects clear the extra slots.
+
+See the [hardware test collection](multi-lfo-hardware.json) and the test
+instructions in the core machines repository under `extensions/multi_lfo`.
+The builder lists it on the Extensions page, off by default. In a native build
+or a [personal kit](builder.md#export-a-kit) with at least one machine, use
+`--extension ../open-xy-core-machines/extensions/multi_lfo`. It cannot load from
+a file: its stock hooks and project storage are part of the firmware.
+
 ## Aux Brain
 
 The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
@@ -410,8 +498,10 @@ A settings extension turns it on:
  "claims": [], "actions": [], "capabilities": ["aux_brain"]}
 ```
 
+It also loads [from a file](loadable.md#extensions), as `long_samples` does.
+
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
-are not linked. The sites, and why each is where it is, are in
+are linked only in a build with the startup loader. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor
@@ -462,6 +552,20 @@ The callback runs before the monitored input is mixed into the dry and send
 buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
+
+### Optional live input performance setting
+
+The last member of `live_input::Controls` can point to a
+`live_input::Performance` with a zero-based row, a choice index in that
+row and a bounded GUI callback. When selected, the callback receives all
+choice indices and the Brain code (0 unavailable, 1–12 major, 13–24 minor,
+starting at C). Use the existing input activity hook for live notes.
+
+Encode the complete audio state in the low 20 bits of the return value.
+On the audio side, `Parameters.performance` carries those bits and
+`choices[row]` identifies the selected choice. The remaining rows and
+`brain` are zero. Other choices use the ordinary encoding. Omit the
+pointer to retain the default behavior.
 
 ## Drumline page
 
@@ -639,3 +743,22 @@ adapter, tests and documentation. Reviewers can reproduce the local prototype
 from its pinned inputs. After adoption, replace the experimental includes and
 remove the local manifest entry, patches and units. Build again without the flag
 and recheck sound, graphics, memory, saves and CPU before submission.
+
+## Companion display state
+
+Use `<opxy/ui/Companion.hpp>` to share up to 16 words per channel between
+one extension and a machine. Call `opxy::companionWords(channel, protocol)`
+with the same nonzero format ID in both packages. Check for an empty span
+before use. The first caller reserves the channel until restart. A conflicting
+ID gets an empty span. A missing writer leaves zeroes.
+
+An XYMod imports the channel storage from the loader. Both clients use
+the same storage on each processor. A loader without this service rejects
+the file. Install the matching writer and reader together.
+
+Use one writer per channel. Access each channel only from serialized callbacks
+on the same thread. Use `CompanionChannel::Audio` on the audio processor,
+`Display` for GUI updates and `Reply` for display feedback on the GUI thread.
+Use [audio snapshots](display.md) to move data between processors.
+Do not store pointers or call from background jobs. Host tests share storage
+within one executable. Browser previews have no live extension.

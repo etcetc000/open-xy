@@ -22,7 +22,9 @@ opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
     // Stock Drumline's page 2, with a drumline_page extension (Drumline.hpp).
     if (!machine && drumline_track(track) && drumline_service()->edit(track, key, control, event)) return 0;
-    if (!machine) return stock<u32(u32, u32, const u32*, u32)>(0x8d4d5f60)(key, control, event, fine);
+    // A kit that isn't loaded keeps its pads as they are: stock's editor would store Drumline's sounds in them.
+    if (!machine && track < kTracks && sdk_drum_kit_engine(track_engine(track))) return 0;
+    if (!machine) return stock<u32(u32, u32, const u32*, u32)>(OPXY_STOCK(8d4d5f60))(key, control, event, fine);
     if (!event || control >= kDrumControlCount) return 0;
     void* region = pad_region(track, key);
     u8 model, controls[kDrumControlCount];
@@ -178,8 +180,8 @@ opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event
         record[kDrumPan] = static_cast<unsigned char>(static_cast<signed char>(pan));
     if (machine->pad_mix && (choice == DrumMachine::kShiftLevel || setup))
         record[kDrumLevel] = static_cast<unsigned char>(static_cast<signed char>(level));
-    stock<void()>(0x8d585ee8)();
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void()>(OPXY_STOCK(8d585ee8))();
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
     return 0;
 }
 
@@ -200,10 +202,10 @@ opxy::u32 sdk_drum_edit(opxy::u32 key, opxy::u32 control, const opxy::u32* event
 /// @return Value of `result` on completion.
 opxy::u32 sdk_drum_preset_load(opxy::u32 preset, opxy::u32 flag) {
     using namespace opxy::platform;
-    const opxy::u32 result = stock<opxy::u32(opxy::u32, opxy::u32)>(0x8d4e35a8)(preset, flag);
+    const opxy::u32 result = stock<opxy::u32(opxy::u32, opxy::u32)>(OPXY_STOCK(8d4e35a8))(preset, flag);
     const opxy::u32 track = preset ? *at<const volatile opxy::u32>(static_cast<Address>(preset) + 4) : kTracks;
     if (track >= kTracks) return result;
-    const Address pattern = stock<Address(opxy::u32)>(0x8d587708)(track);
+    const Address pattern = stock<Address(opxy::u32)>(OPXY_STOCK(8d587708))(track);
     const DrumMachine* machine = pattern ? sdk_drum_machine(*at<const volatile opxy::u32>(pattern + kDrumPatternMachine)) : nullptr;
     // Not a kit: a synth's Shift row comes back from the first pad record.
     if (!machine) sdk_synth_shift_import(track);
@@ -255,10 +257,10 @@ opxy::i32 sdk_drum_export_random(const opxy::i32* word, const unsigned char* rec
 /// @return Value of `word` on completion.
 opxy::i32 sdk_drum_import_random(const void* value, unsigned char* record_4) {
     using namespace opxy::platform;
-    const opxy::i32 word = stock<opxy::i32(const void*)>(0x8d4e3558)(value);
+    const opxy::i32 word = stock<opxy::i32(const void*)>(OPXY_STOCK(8d4e3558))(value);
     if (!value || !record_4) return word;
-    const opxy::u32 number = stock<opxy::u32(const void*)>(0x8c0535a2)(value)
-        ? static_cast<opxy::u32>(stock<opxy::i32(const void*)>(0x8c054310)(value)) : 0;
+    const opxy::u32 number = stock<opxy::u32(const void*)>(OPXY_STOCK(8c0535a2))(value)
+        ? static_cast<opxy::u32>(stock<opxy::i32(const void*)>(OPXY_STOCK(8c054310))(value)) : 0;
     unsigned char* record = record_4 - 4;
     for (opxy::u32 send = 0; send < kDrumSends; ++send)
         record[kDrumSendByte[send]] = static_cast<unsigned char>((number >> (16 + kDrumSendIndexBits * send)) & kDrumSendIndexMask);
@@ -304,7 +306,7 @@ opxy::u32 sdk_drum_latch_key(opxy::u32 track) {
 /// @param track Zero-based stock track index.
 /// @return Layout identifier for this selection.
 opxy::u32 sdk_scramble_engine(opxy::u32 track) {
-    return sdk_drum_alias(opxy::platform::stock<opxy::u32(opxy::u32)>(0x8d58781c)(track));
+    return sdk_drum_alias(opxy::platform::stock<opxy::u32(opxy::u32)>(OPXY_STOCK(8d58781c))(track));
 }
 
 // A kit's key re-rolled as the track menu's scramble rolls it: a model (unless
@@ -359,13 +361,13 @@ static bool scramble_key(const opxy::platform::DrumMachine& machine, const opxy:
         static_cast<i32*>(region)[kDrumPadWord / 4] = static_cast<i32>(kDrumPadReady);
         record[kDrumLevel] = 0;
     }
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
     return true;
 }
 /// @brief Stock's own generator seeds a scramble, so each one differs.
 /// @return Scramble seed in the representation used by per-hit drum synthesis.
 static opxy::u32 scramble_seed() {
-    return static_cast<opxy::u32>(opxy::platform::stock<opxy::i32(opxy::u32, opxy::u32)>(0x8c0b5230)(0, 0)) | 1u;
+    return static_cast<opxy::u32>(opxy::platform::stock<opxy::i32(opxy::u32, opxy::u32)>(OPXY_STOCK(8c0b5230))(0, 0)) | 1u;
 }
 
 // 8c0b5430: the drum branch's one call. Stock's (8d4d622c) re-rolls each of the
@@ -378,12 +380,13 @@ void sdk_drum_scramble() {
     using namespace opxy::platform;
     const u32 track = byte(kSelectedTrack);
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
-    if (!machine) return stock<void()>(0x8d4d622c)();
+    if (!machine && track < kTracks && sdk_drum_kit_engine(track_engine(track))) return;  // not loaded: as the editor
+    if (!machine) return stock<void()>(OPXY_STOCK(8d4d622c))();
     const DrumCodec codec = drum_codec(machine->model_count, machine->count);
     if (!codec.fits() || !machine->model_count) return;
     u32 seed = scramble_seed();
     for (u32 key = 53; key < 77; ++key) scramble_key(*machine, codec, track, key, seed);
-    stock<void()>(0x8d585ee8)();
+    stock<void()>(OPXY_STOCK(8d585ee8))();
 }
 
 // Held-pad actions. With a pad held, the instrument key-down handler (8c0b2e4c) runs
@@ -419,11 +422,11 @@ void sdk_drum_pad_scramble(opxy::u32 key) {
     using namespace opxy::platform;
     const u32 track = byte(kSelectedTrack);
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
-    if (!machine) return stock<void(u32)>(0x8d4d60f4)(key);
+    if (!machine) return stock<void(u32)>(OPXY_STOCK(8d4d60f4))(key);
     const DrumCodec codec = drum_codec(machine->model_count, machine->count);
     if (key >= 128 || !codec.fits() || !machine->model_count) return;
     u32 seed = scramble_seed();
-    if (scramble_key(*machine, codec, track, key, seed, true)) stock<void()>(0x8d585ee8)();
+    if (scramble_key(*machine, codec, track, key, seed, true)) stock<void()>(OPXY_STOCK(8d585ee8))();
 }
 
 // 8c0b32d6: M4's call of Drumline's pad reset 8d582048(track, key), which writes stock's
@@ -443,21 +446,21 @@ opxy::u32 sdk_drum_pad_reset(opxy::u32 track, opxy::u32 key) {
     using namespace opxy;
     using namespace opxy::platform;
     const DrumMachine* machine = track < kTracks ? sdk_drum_machine(track_engine(track)) : nullptr;
-    if (!machine) return stock<u32(u32, u32)>(0x8d582048)(track, key);
+    if (!machine) return stock<u32(u32, u32)>(OPXY_STOCK(8d582048))(track, key);
     unsigned char* record = static_cast<unsigned char*>(pad_region(track, key));
     if (!record || key < 53 || key >= 53 + kDrumPatternPads) return 0;
     u8 model, controls[kDrumControlCount];
     machine->defaults(key, &model, controls);
     if (!drum_pack(model, controls, reinterpret_cast<i32*>(record) + 1, drum_codec(machine->model_count, machine->count)))
         return 0;
-    const u32 group = word(0x8409fce0 + 4 * (key - 53)) & 15u;
+    const u32 group = word(OPXY_STOCK(8409fce0) + 4 * (key - 53)) & 15u;
     record[24] = drum_mark(static_cast<u8>(group << 4));
     reinterpret_cast<i32*>(record)[kDrumPadWord / 4] = machine->pad_mix ? static_cast<i32>(kDrumPadReady) : 0;
     for (u32 send = 0; send < kDrumSends; ++send) record[kDrumSendByte[send]] = 0;
     record[kDrumLevel] = 0;
     record[kDrumPan] = 0;
-    stock<void()>(0x8d585ee8)();
-    stock<void(u32)>(0x8d4d5f18)(key);
+    stock<void()>(OPXY_STOCK(8d585ee8))();
+    stock<void(u32)>(OPXY_STOCK(8d4d5f18))(key);
     return 1;
 }
 
@@ -475,10 +478,10 @@ opxy::u32 sdk_drum_pad_reset(opxy::u32 track, opxy::u32 key) {
 opxy::u32 sdk_drum_shift_pad(opxy::u32 code) {
     using namespace opxy;
     using namespace opxy::platform;
-    const u32 pad = stock<u32(u32)>(0x8d5b8814)(code);
+    const u32 pad = stock<u32(u32)>(OPXY_STOCK(8d5b8814))(code);
     const u32 track = byte(kSelectedTrack);
     if (!pad || !owned_kit(track) || byte(kPlaying) || byte(kPlaying + 1)) return pad;
-    const i32 octave = stock<i32(u32)>(0x8d58f65c)(track);
-    *at<volatile u32>(kDrumEditKey) = stock<u32(u32, i32)>(0x8d5b89ac)(code, octave);
+    const i32 octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track);
+    *at<volatile u32>(kDrumEditKey) = stock<u32(u32, i32)>(OPXY_STOCK(8d5b89ac))(code, octave);
     return pad;
 }

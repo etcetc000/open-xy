@@ -9,6 +9,7 @@
 #include <SynthControls.cpp>
 // This fixture has no synthesis drum kits, Drumline page or other services.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
+bool sdk_drum_kit_engine(opxy::u32) { return false; }
 bool sdk_drum_values(opxy::u32, opxy::u8*, opxy::u8*) { return false; }
 void sdk_drum_pad_values(opxy::u32, opxy::i32*) { std::abort(); }
 const void* sdk_drumline_get() { return nullptr; }
@@ -56,7 +57,7 @@ bool format(u32, i32, char*) { return false; }
 }
 
 extern "C" {
-static const opxy::platform::SynthControls sdk_synth_controls_rows[] = {
+static opxy::platform::SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(73), ready, {4, 1, 2, 3, 0, 5, 6, 7}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, format, false, false},
     {nullptr, nullptr, {0, 1, 2, 3, 4, 5, 6, 7}, 0, {0, 0, 0, 0, 0, 0, 0, 0}, nullptr, false, false}};
 const opxy::platform::SynthControls* sdk_synth_controls = sdk_synth_controls_rows;
@@ -137,6 +138,29 @@ int main() {
     sdk_synth_turn(0x86bd027cu, 0, 1, 1);
     CHECK(!native_latest(0).available);
     role = 0; CHECK(!native_latest(1).available);
+    role = 1;
+    // A synth loaded from its file: its row joins the table while the base runs, under the number the
+    // device gave it (LoadRows.hpp). Its turns and presses are recorded under that number.
+    sdk_synth_controls_rows[1] = sdk_synth_controls_rows[0];
+    sdk_synth_controls_rows[1].id = reinterpret_cast<const char*>(201);
+    engines[2] = 201; clamp = false; controller = 0x8400dff8u;
+    CHECK(!native_latest(2).available);
+    sdk_synth_control_count = 2;
+    e = native_latest(2);
+    CHECK(e.available == 1 && e.serial == 0);
+    sdk_synth_turn(0x86bd027cu, 2, 1, 99);
+    e = native_latest(2);
+    CHECK(e.serial && e.track == 2 && e.physical_knob == 1 && e.parameter_index == 1 && e.normalized_value_at_event == value);
+    CHECK(interaction_bank.tracks[2].engine == 201);
+    const u32 turned = e.serial;
+    selected = 2; sdk_synth_press(0);
+    e = native_latest(2);
+    CHECK(e.serial == turned + 1 && e.physical_knob == 0 && e.parameter_index == 4);
+    // Its row leaves with its file; another machine with that number starts from an idle baseline elsewhere.
+    engines[3] = 201;
+    CHECK(native_latest(3).available == 1 && native_latest(3).serial == 0);
+    sdk_synth_control_count = 1;
+    CHECK(!native_latest(2).available);
     std::puts("control interaction ok");
     return 0;
 }

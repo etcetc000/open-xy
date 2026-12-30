@@ -1,6 +1,7 @@
 """Direct machine dependencies warn in the first migration phase. Private imports fail."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -20,6 +21,26 @@ class MachineBoundary(unittest.TestCase):
         self.assertNotIn('.', roots)
         self.assertNotIn('sdk/platform', roots)
         self.assertNotIn(native.TEMPLATES.rstrip('/'), roots)
+
+    def test_generated_include_reaches_the_sdk_from_the_compiler_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            platform = root / 'sdk'
+            header = platform / 'runtime/Stock.hpp'
+            header.parent.mkdir(parents=True)
+            header.touch()
+            folder = root / 'physical' / 'build'
+            folder.mkdir(parents=True)
+            if os.name == 'posix':
+                alias = root / 'alias'
+                alias.symlink_to(folder, target_is_directory=True)
+                folder = alias
+            source = folder / 'voice.cpp'
+            source.write_text('#include "Stock.hpp"\n', encoding='utf-8')
+            boundary.internal_includes(source, platform)
+            include = Path(source.read_text(encoding='utf-8').split('"')[1])
+            self.assertFalse(include.is_absolute())
+            self.assertEqual((folder.resolve() / include).resolve(), header)
 
     def test_parent_is_the_actual_compiler_includer(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -98,3 +119,4 @@ class MachineBoundary(unittest.TestCase):
             flags = boundary.host_providers(imports)
             self.assertIn('-DOPXY_PROVIDES_opxy_synth_shift', flags)
             self.assertNotIn('-DOPXY_PROVIDES_sdk_control_display', flags)
+            self.assertIn('-DOPXY_PROVIDES_sdk_control_project_name', flags)

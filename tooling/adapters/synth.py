@@ -80,13 +80,9 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(track_stage.adapter_values(m, bool(synth_shift(m.definition))))
     release = m.definition['resources'].get('releaseCallback', 0)
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
-                  RELEASE_FUNCTION=render('release',
-                      PREFIX=m.prefix,
-                      ID=m.definition['id'],
-                      VOICE_OF_HELD=values['VOICE_OF_HELD']) + '\n' if release else '')
-    values.update(RELEASE_STATE=', released' if release else '',
-                  RELEASE_CLEAR='    handle->released = 0;' if release else '',
-                  RELEASE_PENDING=f"    if (handle->released) {m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, id);" if release else '')
+                  RELEASE_FLAG='true' if release else 'false',
+                  RELEASE_CALL=f"{m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, owner);" if release else '',
+                  RELEASE_FUNCTION=render('release', PREFIX=m.prefix) + '\n' if release else '')
     # Expand to the original mono text when omitted, preserving its native code.
     values.update(OUTPUT_FRAMES='opxy::block_frames' if values['CHANNELS'] == 1 else '2 * opxy::block_frames',
                   STEREO_METHOD='zero' if values['CHANNELS'] == 1 else 'stereo',
@@ -95,6 +91,17 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '            for (opxy::i32 i = 0; i < frames; ++i) for (opxy::i32 channel = 0; channel < 2; ++channel)\n'
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
+    if m.kind == 'synth' and m.definition['resources'].get('transport'):
+        if getattr(m, 'loadable', False):
+            # Whole files use the project clock. The diagnostic clock belongs to the base.
+            values['AUDIO_CONTEXT'] += '        const auto time = opxy::platform::audio_transport();\n'
+        else:
+            values['AUDIO_INCLUDE'] += '#include "Benchmark.hpp"\n'
+            values['AUDIO_CONTEXT'] += (
+                '        auto& clock = opxy::benchmark::synth_clock;\n'
+                f'        const auto time = clock.engine == {m.prefix}_engine_id || clock.voice == &sdk_pool.handles[owner - 1]\n'
+                '            ? clock.read() : opxy::platform::audio_transport();\n')
+        values['AUDIO_ARGUMENT'] = ', time' + values['AUDIO_ARGUMENT']
     values.update(level_values(m))
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
@@ -119,6 +126,22 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
                               values.get('VOICE_OF_HELD', 'slot->voice')))
     path = expand('drum_voice.cpp.in' if m.kind == 'drum' else 'voice.cpp.in', values, Path(directory) / 'voice.cpp')
     return append_callback(path, m) if m.kind == 'drum' else path
+
+
+def generate_loaded_voice(directory, m):
+    """A loaded synth's audio part's entries (loaded_voice.cpp.in): its engine's callbacks behind the C signatures the
+    base's voice pool calls (LoadedVoices.hpp); the pool itself, and the output level, are the base's."""
+    from . import expand
+    release = m.definition['resources'].get('releaseCallback', 0)
+    transport = m.definition['resources'].get('transport')
+    values = dict(voice_values(m.definition), PREFIX=m.prefix,
+                  CLOCK_INCLUDE='#include "Stock.hpp"\n' if transport else '',
+                  CLOCK_ARGUMENT=', opxy::platform::audio_transport()' if transport else '',
+                  RELEASE_FUNCTION=render('loaded_release', NAMESPACE=m.definition['id']) + '\n' if release else '',
+                  RELEASE_ENTRY='reinterpret_cast<const void*>(&release)' if release else 'nullptr')
+    for key in ('PEAK', 'CHANNELS', 'RELEASE_CALLBACK'):
+        values.pop(key)
+    return expand('loaded_voice.cpp.in', values, Path(directory) / 'voice.cpp')
 
 
 # The idle cut's pieces of the synth voice adapter (voice.cpp.in), in builds with idle.
@@ -203,4 +226,12 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
                              if kind == 'drum' else '')
     values['DRUM_KEYS'] = DRUM_KEYS.replace('@NAMESPACE@', values['NAMESPACE']) if kind == 'drum' else ''
     values.update(audio_preview_values(definition, kind))
+    if kind == 'synth' and definition['resources'].get('transport'):
+        # All voices use the browser's track frame, including after silent blocks.
+        if not audio_telemetry.words(definition):
+            values['AUDIO_STORAGE'] = 'static opxy::u32 audio_frame;\n'
+            values['AUDIO_EXPORTS'] = 'void opxy_audio_frame(opxy::u32 frame) { audio_frame = frame; }\n'
+        # 64 frames at 44.1 kHz, 120 BPM and 96 ticks per beat.
+        clock = ', opxy::Transport{1200u, static_cast<opxy::u32>(audio_frame * 1024ull / 3675u), true}'
+        values['AUDIO_ARGUMENT'] = clock + values['AUDIO_ARGUMENT']
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')

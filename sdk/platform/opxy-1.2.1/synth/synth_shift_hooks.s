@@ -22,7 +22,7 @@ sdk_synth_shift_press_hook:
     SP += 12;
     UNLINK;
     R1 = 0;
-    P0.H = 0x8c0b;
-    P0.L = 0x28f6;
+    P0.H = stock_8c0b28f6;
+    P0.L = stock_8c0b28f6;
     JUMP (P0);
 .size sdk_synth_shift_press_hook, .-sdk_synth_shift_press_hook

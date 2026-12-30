@@ -229,6 +229,8 @@ def block_cost(m, host_cxx, scratch):
                 for p in shift]
         positions += rows
         counts += [len(values) for values in rows] + [0] * (8 - len(rows))
+    if m.kind == 'synth' and m.definition['resources'].get('transport'):
+        audio_argument = ', opxy::Transport{1200u, static_cast<opxy::u32>(b) * 1024u / 3675u, true}' + audio_argument
     source = (template.replace('@NS@', m.definition['id']).replace('@BLOCKS@', '400')
               .replace('@CHANNELS@', '2' if m.definition['resources'].get('stereoOutput') else '1')
               .replace('@AUDIO_INCLUDE@', '\n#include <opxy/audio_transport.hpp>' if audio else '')

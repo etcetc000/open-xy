@@ -18,8 +18,10 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
 def constants(path):
-    return {name: int(value, 16) for name, value in
-            re.findall(r'\b(k[A-Z]\w*) = (0x[0-9a-f]+);', path.read_text(encoding='utf-8'))}
+    """Each named address: a number, or a stock symbol (runtime/StockSymbol.hpp OPXY_STOCK_AT)."""
+    text = path.read_text(encoding='utf-8')
+    return {**{name: int(value, 16) for name, value in re.findall(r'\b(k[A-Z]\w*) = (0x[0-9a-f]+);', text)},
+            **{name: int(value, 16) for name, value in re.findall(r'OPXY_STOCK_AT\((k[A-Z]\w*), ([0-9a-f]{8})\);', text)}}
 
 
 def shimmed_stock(folder):
@@ -29,7 +31,8 @@ def shimmed_stock(folder):
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-    copy_unit(folder, 'SendFade.hpp')
+    for header in ('SendFade.hpp', 'StockSymbol.hpp'):
+        copy_unit(folder, header)
 
 
 def run_host(folder, source):

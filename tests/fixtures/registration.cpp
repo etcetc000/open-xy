@@ -78,6 +78,15 @@ static StockString key(const char* name) {
 }
 
 int main() {
+    require(!opxy_companion_words(0, 0));
+    require(!opxy_companion_words(3, 1));
+    auto* payload = opxy_companion_words(0, 7);
+    require(payload && payload[15] == 0);
+    payload[15] = 123;
+    require(!opxy_companion_words(0, 8));
+    require(opxy_companion_words(0, 7)[15] == 123);
+    require(opxy_companion_words(1, 8)[15] == 0);
+    require(opxy_companion_words(2, 7)[15] == 0);
     const Record probe = record("probe");
     // Known names resolve; unknown ones don't; before the name map exists every
     // name counts as known, without asking stock.

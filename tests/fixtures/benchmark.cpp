@@ -16,8 +16,17 @@ void export_records(u32 blocks) { need(blocks == 1500); ++exports; }
 void benchmark_one(void* controller, const Test* test, u32 index, u32 total) {
     need(controller == static_cast<void*>(stock_audio_engine));
     need(index == calls && total == 9 + available);
-    if (calls < 9) need(test == &stock_tests[calls]);
+    auto& clock = opxy::benchmark::synth_clock;
+    if (calls < 9) {
+        need(test == &stock_tests[calls]);
+        need(!clock.engine && !clock.voice);
+    }
     else {
+        need(clock.engine == unfamiliar_engine_id && !clock.voice);
+        for (u32 b = 0; b < 1500; ++b) {
+            const auto time = clock.read();
+            need(time.playing && time.bpm_x10 == 1200 && time.ticks96 == b * 1024u / 3675u);
+        }
         need(std::strcmp(test->name, "unfamiliar") == 0);
         need(test->engine == static_cast<u32>(reinterpret_cast<Address>(unfamiliar_engine_id)));
         need(test->setup == 19 && test->parameter == 0x40000000);
@@ -57,6 +66,8 @@ Address host_stock_address(Address address) {
 
 int main() {
     sdk_benchmark_run(); need(calls == 10);
+    need(!opxy::benchmark::synth_clock.engine);
+    calls = 0; sdk_benchmark_run(); need(calls == 10);
     calls = 0; available = 0;
     sdk_benchmark_run(); need(calls == 9);
     calls = 0; available = 1; lose_after_stock = 1;

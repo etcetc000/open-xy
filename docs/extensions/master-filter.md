@@ -89,7 +89,8 @@ project publication. Missing/unusable state selects stock EQ and declared
 parameter defaults, preserving stock EQ's own values. Identity is resolved by
 `state_id`, never a saved menu index, so changing collection order does not change
 the selected processor. State IDs and artwork filenames must be unique within
-a collection. Controls are remembered separately while switching processors in
+a collection. A build with the startup loader also [keeps the choice](../loadable.md#extensions) of a processor
+whose file is not running, and saves it again. Controls are remembered separately while switching processors in
 the current project; only the active processor's controls are persisted.
 
 The saved section name `open-xy.master-filter`, versions 1 and 2, and existing
@@ -98,7 +99,7 @@ state IDs (including `dj`) are unchanged. For source compatibility, legacy
 new extensions use the processor names above. Platform service and hook names
 retain their existing firmware identifiers.
 
-Native builds install the authored SVG. Kits include its source hash and install
+Native builds install the authored SVG; an extension's `.xymod` file carries it. Kits include its source hash and install
 it only when its owner is selected. Without an owner, capability hooks remain
 stock, service objects and artwork are omitted, and the shared companion support
 remains available. Addresses and native adapters belong to the SDK; audio,

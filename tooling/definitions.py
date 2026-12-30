@@ -272,7 +272,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes', 'pageKeys')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -408,7 +408,7 @@ def validate_legacy(value, kind, *, sdk=None):
         require(type(gain) in (int, float) and math.isfinite(gain) and 0 <= gain <= OUTPUT_GAIN_MOST,
                 'outputGainDb is a number of dB from 0 to %s' % OUTPUT_GAIN_MOST)
     if kind == 'synth':
-        for flag in ('stereoOutput', 'releaseCallback'):
+        for flag in ('transport', 'stereoOutput', 'releaseCallback'):
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
         if 'trackStage' in resources:
             validate_track_stage(resources['trackStage'])
@@ -432,6 +432,11 @@ def validate_legacy(value, kind, *, sdk=None):
                 'drumControls edits pad settings: it needs padSettings')
         require(resources.get('drumControls', 0) or not resources.get('sliceTiming', 0),
                 'sliceTiming needs drumControls')
+        require(resources.get('drumControls', 0) or not resources.get('extraShiftPresses', 0),
+                'extraShiftPresses needs drumControls')
+        mask = resources.get('padReleaseMask', 0)
+        require(type(mask) is int and 0 <= mask <= 15, 'padReleaseMask is a four-bit integer')
+        require(not mask or resources.get('drumControls', 0), 'padReleaseMask needs drumControls')
         if 'stockShift' in resources:
             validate_stock_shift(resources)
     if kind == 'effect' and 'bufferBytes' in resources:
@@ -711,6 +716,7 @@ def validate_synth_resources(resources):
         require(type(control.get('unique', False)) is bool, 'Track control unique must be true or false')
         require(type(control.get('sharedLfo', False)) is bool, 'Track control sharedLfo must be true or false')
         require(type(control.get('inputNotes', False)) is bool, 'Track control inputNotes must be true or false')
+        require(type(control.get('pageKeys', False)) is bool, 'Track control pageKeys must be true or false')
         require('savedBytes' not in control or control.get('unique') is True,
                 'A track control machine that keeps data with projects must be unique')
         # Track control runs on aux tracks only, so a machine that steers other

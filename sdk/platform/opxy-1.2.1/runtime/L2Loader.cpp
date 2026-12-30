@@ -39,6 +39,8 @@
 // (sdk_l2_data_buffer, audio task: a lookup, else stock's scratch). The benchmark's effect runs borrow a region the same way
 // (sdk_l2_data_borrow / sdk_l2_data_return, on the board that runs the diagnostic). Nothing is copied or zeroed.
 #include "L2Loader.hpp"
+#include "CodeCache.hpp"
+#include "Stock.hpp"
 
 namespace ll = opxy::platform::l2_loader;
 /// Local name for `unsigned` in residency of relocated machine code in L2.
@@ -47,17 +49,42 @@ using ll::u32;
 using ll::u16;
 
 extern "C" {
+void sdk_l2_startup() __asm__("sdk_l2_startup");
+#ifdef OPXY_MULTI_LFO_FAST
+void sdk_lfo_reserve(ll::data::Data*) __asm__("sdk_lfo_reserve");
+#endif
 void sdk_l2_request(u32 track, u32 number, u32 from) __asm__("sdk_l2_request");
 /// @param unused Required by the stock worker callback ABI. No payload is read.
 void sdk_l2_job(void* unused) __asm__("sdk_l2_job");
 u32 sdk_l2_step() __asm__("sdk_l2_step");
 void sdk_l2_note() __asm__("sdk_l2_note");
 void sdk_l2_tick() __asm__("sdk_l2_tick");
+/// @brief Registers a loaded machine's blob (L2Loader.hpp add).
+/// @param blob Its record, valid until it is removed.
+/// @param uses_pool Whether the machine needs the shared voice adapter.
+/// @param entry Receives its one-based table index, or zero on failure.
+/// @return An ll::Added.
+u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) __asm__("sdk_l2_add");
+/// @brief Removes a loaded machine's blob, called until it returns ll::kGone (L2Loader.hpp remove).
+/// @param number Its machine number.
+/// @param cls Its class.
+/// @return An ll::Removed.
+u32 sdk_l2_remove(u32 number, u32 cls) __asm__("sdk_l2_remove");
+/// @brief Where a blob runs from now.
+/// @param entry Index from sdk_l2_add.
+/// @param blob Record held by the calling slot.
+/// @return 1 it has no blob, 2 on-chip memory, 3 RAM, 4 RAM because on-chip memory had no room for it.
+u32 sdk_l2_where(u32 entry, const ll::Blob* blob) __asm__("sdk_l2_where");
+/// @brief Whose code an address in on-chip memory is. For the crash handler: it takes no lock and changes nothing.
+/// @param pc The address.
+/// @return The record of the blob copied there, or null.
+const ll::Blob* sdk_l2_owner(u32 pc) __asm__("sdk_l2_owner");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
 #ifdef OPXY_L2_DATA
 extern const ll::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");   // generated (tooling/native.py l2_data_unit)
 int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) __asm__("sdk_l2_data_buffer");
+int* sdk_l2_file_buffer(u32 track, u32 bytes) __asm__("sdk_l2_file_buffer");
 u32 sdk_l2_data_borrow(u32 bytes, u32* status) __asm__("sdk_l2_data_borrow");
 void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
 // The last borrow's status, address and bytes, for the benchmark's report (Benchmark.cpp callback_report).
@@ -66,16 +93,21 @@ u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
 /// @return Linker-supplied address for residency of relocated machine code in L2.
 ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
 // Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
-/// @return Linker-supplied address for residency of relocated machine code in L2.
-u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
+/// Stock's job submission routine.
+OPXY_STOCK_AT(kStockPost, 8d4dd728);
+/// @return Address of the job submission routine, replaceable by the simulator.
+u32 sdk_l2_post __asm__("sdk_l2_post") = reinterpret_cast<u32>(kStockPost.pointer());
 }
 
 namespace {
 // Stock: the processor's role byte (0 = the DSP board); the audio task's block flag (flipped 0 / 0x1000 before
 // every block by the task loop 8d4d247a); the return address of benchmark-one's call of the change function.
-const u32 kRole = 0x86c05ca4, /**< Stock address for role in this firmware profile. */
-    kFlag = 0x84038a1c, /**< Synchronization bit checked across audio block boundaries. */
-    kBenchmarkCall = 0x8d57c87e; /**< Stock address for benchmark call in this firmware profile. */
+/// Processor role byte, zero on the audio board.
+OPXY_STOCK_AT(kRole, 86c05ca4);
+/// Audio task flag that toggles at each block boundary.
+OPXY_STOCK_AT(kFlag, 84038a1c);
+/// Return address identifying an engine change made by the benchmark.
+OPXY_STOCK_AT(kBenchmarkCall, 8d57c87e);
 /// A wait for the block flag gives up after about 20 ms at 400 MHz (two blocks take about 2.7 ms).
 const u32 kWaitCycles = 8000000;
 
@@ -116,42 +148,10 @@ void copy(u32 to, u32 from, u32 bytes) {
 /// @param at Current position within the bounded range.
 /// @param value Source value in the caller's representation.
 void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
-// The Blackfin+ branch predictor remembers branches by address. Code rewritten at an address it has predicted (a
-// blob loaded where another machine's code ran) must not be predicted from the old code: a stale entry sends the new
-// code to the old branch's target with whatever its registers hold (seen on a device: a store through a null pointer
-// in a blob loaded over another). As the vendor's run-time library clears it after changing code
-// (adi_code_cache_invalidate): interrupts off, the predictor enabled while BP_CFG's clear bit is set, then disabled
-// for the clear's 150 cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
-// predictor stock left disabled.
-const u32 kBpCfg = 0x1fc0a000, /**< Stock address for bp cfg in this firmware profile. */
-    kClearPredictions = 1, /**< Profile constant for clear predictions in residency of relocated machine code in L2. */
-    kPredictorEnable = 0x100, /**< Profile layout value for predictor enable in residency of relocated machine code in L2. */
-    kClearCycles = 150; /**< Profile constant for clear cycles in residency of relocated machine code in L2. */
-/// @brief Invalidate old branch predictions before entering reused code space.
-void clear_predictor() {
-    u32 mask, syscfg;
-    __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory");
-    __asm__ __volatile__("CSYNC; %0 = SYSCFG;" : "=d"(syscfg) : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg | kPredictorEnable) : "memory");
-    word(kBpCfg) = word(kBpCfg) | kClearPredictions;
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg & ~kPredictorEnable) : "memory");
-    for (u32 i = 0; i < kClearCycles; ++i) __asm__ __volatile__("NOP;" : : : "memory");
-    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
-    __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory");
-}
-/// @brief Synchronize data and instruction caches before publishing executable addresses.
-/// @param first Endpoint of the selected range.
-/// @param end Boundary of the selected range.
-void flush(u32 first, u32 end) {
-    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
-        __asm__ __volatile__("FLUSHINV [%0];" : : "a"(line) : "memory");
-    __asm__ __volatile__("SSYNC;" : : : "memory");
-    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
-        __asm__ __volatile__("IFLUSH [%0];" : : "a"(line) : "memory");
-    __asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");
-    clear_predictor();
-}
+/// @brief Make copied code safe to run.
+/// @param first Its first address.
+/// @param end One past its last.
+void flush(u32 first, u32 end) { opxy::platform::publishCode(first, end); }
 // Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
 // address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.
 /// @return Linker-supplied address for residency of relocated machine code in L2.
@@ -160,14 +160,19 @@ const u32 kVoiceCount = 27, /**< Hardware voice slots to check before reclaiming
     kTaken = 0x50, /**< Stock field indicating a voice slot in use. */
     kVoiceEngine = 0x114, /**< Offset of the engine number in a voice. */
     kVoiceEffect = 0x48; /**< Offset of the effect binding in a voice. */
+/// Requested effect number for each track.
+OPXY_STOCK_AT(kRequested, 84042700);
+/// Effect number currently installed on each track.
+OPXY_STOCK_AT(kCurrent, 8404cb38);
 const u32 kEngines = 0x11b01d48, /**< Stock address for engines in this firmware profile. */
-    kRequested = 0x84042700, /**< Stock address for requested in this firmware profile. */
-    kCurrent = 0x8404cb38, /**< Stock address for current in this firmware profile. */
     kTracks = 16; /**< Total track slots in the active profile. */
 /// @brief Check whether active voices can still reference this copy.
 /// @param b Read-only blob borrowed for this call.
 /// @return True when active voices can still reference this copy.
 bool in_use(const ll::Blob& b) {
+    // The shared pool: no voice keeps an address in its code (its handles name rows, in DDR); a render running it
+    // is past once two block flips have passed, as for every eviction.
+    if (b.cls == ll::kShared) return false;
     for (u32 v = 0; v < kVoiceCount; ++v) {
         const u32 voice = word(reinterpret_cast<u32>(stock_voice_wrappers) + 4 * v);
         if (voice - 0x80000000u >= 0x10000000u || *reinterpret_cast<const volatile unsigned char*>(voice + kTaken) == 0xff) continue;
@@ -238,6 +243,30 @@ struct Masked {
     /// @brief Release the scoped resources acquired on entry to residency of relocated machine code in L2.
     ~Masked() { __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory"); }
 };
+/// The table the loader works on (L2Loader.hpp Live): the generated blobs, then the runtime ones loaded machines add
+///     (sdk_l2_add). Copied from the generated table at its first use, on whichever thread comes first, masked.
+ll::Live live;
+/// Whether live holds the generated table yet.
+volatile bool live_started;
+/// @brief The table the loader works on, started at its first use.
+/// @return The live table.
+const ll::Table& table() {
+    if (!live_started) {
+        Masked m;
+        if (!live_started) {
+            ll::start(live, sdk_l2_table);
+            barrier();
+            live_started = true;
+        }
+    }
+    return ll::table_of(live);
+}
+/// @brief The live table, started, for a change to it.
+/// @return live.
+ll::Live& live_of() {
+    table();
+    return live;
+}
 #ifdef OPXY_L2_DATA
 // l2_data: the spare L2 above the wide range (banks 4-7, 0x08080000-0x080FFFFF) is used only after this board shows it
 // is there, as wide_check shows banks 2-3: the wide range checked usable; the data page table holding the two cached
@@ -291,6 +320,13 @@ bool effect_alive(u32 track, u32 number) {
 }
 // Stock's words: the effect is the send's object (built).
 bool effect_built(u32 track, u32 number) { return word(kCurrent + 4 * track) == number; }
+/// @brief First word of the send's live object, as in SendFx.cpp. Only tracks 14 and 15.
+u32 file_owner(u32 track) {
+    const u32 object = word(0x11b01d88 + 4 * track);
+    return object ? word(object) : 0;
+}
+/// @brief A fading effect still owns its buffer until stock replaces the object.
+bool file_alive(u32 track, u32 owner) { return file_owner(track) == owner; }
 // A leaving region is freed after a block flag change, or this many cycles (8 blocks), without its effect.
 const u32 kSettle = 8 * 580352;
 #endif
@@ -331,8 +367,11 @@ void put(u32 metric, u32 value) {
 void case_status(u32 slot, u32 number, bool skipped) {
     if (slot == ll::kNone) return;
     const ll::State& s = sdk_l2_state;
-    const u32 i = ll::find(sdk_l2_table, number, ll::class_of(slot));
-    kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
+    const u32 i = ll::find(table(), number, ll::class_of(slot));
+    // A split synth runs from L2 only with the shared pool there too (L2Loader.hpp kShared).
+    const u32 pool = i != ll::kNone && s.uses_pool[i] ? ll::find(table(), ll::kSharedNumber, ll::kShared) : ll::kNone;
+    const bool with_pool = pool == ll::kNone || (s.at[pool] && !s.leaving[pool]);
+    kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] && with_pool ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
     kept.set = 1;
 }
 /// @brief Advance residency of relocated machine code in L2 for one service pass.
@@ -363,9 +402,50 @@ void run(bool sync) {
 }
 }
 
+/// @brief Recover spare L2 after a warm reset, once per processor before any machine registers.
+/// Never called from audio. First use still requires all mapping, bank status and alias checks.
+void sdk_l2_startup() {
+#ifdef OPXY_L2_WIDE
+    static bool attempted;
+    if (attempted || sdk_l2_state.wide) return;
+    attempted = true;
+    if ((word(kIdCode) & kFamilyMask) != kFamily || !mapped(kDcplbAddr, kDcplbData) ||
+        !mapped(kIcplbAddr, kIcplbData)) return;
+    bool upper = false;
+#ifdef OPXY_L2_DATA
+    upper = ll::data_split_ok(sdk_l2_table) && cached_page(ll::data::kUpper) &&
+            cached_page(ll::data::kUpper + 0x40000);
+#endif
+    // A software reset can clear even the two stock banks' status bits. Request only unused
+    // banks through L2CTL0_INIT. Never issue a memory read or write to a bank to initialize it.
+    const u32 banks = ll::startup_banks(word(kL2Istat), word(kL2Pctl), word(kL2Actl), upper);
+    if (banks) {
+        const u32 kL2Init = 0x20008024;
+        word(kL2Init) = banks;
+        __asm__ __volatile__("SSYNC;" : : : "memory");
+        // A missing bank must never stall boot, even if the cycle counter is stopped.
+        const u32 start = cycles();
+        for (u32 i = 0; i < 65536 && cycles() - start < 1600000; ++i)
+            if ((word(kL2Istat) & banks) == banks) break;
+    }
+#ifdef OPXY_L2_DATA
+    // A file effect can initialize before the first send selection or background tick. Validate
+    // the pool here, including on a cold boot. Leave a pending bank for the usual first-use check.
+    const u32 required = kWideBanks | kUpperBanks;
+    if (upper && (word(kL2Istat) & required) == required) {
+        Masked m;
+        data_check();
+#ifdef OPXY_MULTI_LFO_FAST
+        if (!opxy::platform::byte(kRole)) sdk_lfo_reserve(&sdk_l2_state.data);
+#endif
+    }
+#endif
+#endif
+}
+
 /// @brief Advance one bounded pass of the L2 loader state machine.
 /// @return KDone to finish, kAgain for immediate work or kWait for a block boundary.
-u32 sdk_l2_step() { return ll::step(sdk_l2_state, sdk_l2_table, platform); }
+u32 sdk_l2_step() { return ll::step(sdk_l2_state, table(), platform); }
 
 /// @brief Drain the pending residency requests on the stock background worker.
 void sdk_l2_job(void*) {
@@ -382,9 +462,9 @@ void sdk_l2_note() {
     put(0, ++kept.calls & 0xffff);
 #ifdef OPXY_L2_WIDE
     // With l2_wide: + 4 when its range is in use on this board, + 8 when its check refused it (0: not checked yet).
-    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u + 4u * sdk_l2_state.wide);
+    put(1, opxy::platform::byte(kRole) + 1u + 4u * sdk_l2_state.wide);
 #else
-    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u);
+    put(1, opxy::platform::byte(kRole) + 1u);
 #endif
     if (!kept.set) return;
     kept.set = 0;
@@ -401,13 +481,13 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
     // The USB-MIDI diagnostic runs on the GUI board (stock's USB device set-up is reached only from its GUI main,
     // 8c0b7268), so the benchmark's synchronous load runs on either board; jobs and every other request only on the
     // DSP board, the one that plays.
-    const bool gui = *reinterpret_cast<const volatile unsigned char*>(kRole) != 0;
+    const bool gui = opxy::platform::byte(kRole) != 0;
     if (gui && from != kBenchmarkCall) return;
     const u32 slot = ll::slot_of(track);
     const bool same = slot != ll::kNone && sdk_l2_state.wanted[slot] == number;
     bool post;
-    { Masked m; post = ll::request(sdk_l2_state, sdk_l2_table, track, number); }
-    if (slot != ll::kNone && !same && ll::find(sdk_l2_table, number, ll::class_of(slot)) == ll::kNone)
+    { Masked m; post = ll::request(sdk_l2_state, table(), track, number); }
+    if (slot != ll::kNone && !same && ll::find(table(), number, ll::class_of(slot)) == ll::kNone)
         ++sdk_l2_state.count.no_blob;
     if (from == kBenchmarkCall) {
         sdk_l2_state.sync = 1;
@@ -435,7 +515,20 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
 // effect whose number is `id`, else stock's per-send scratch (8d50e048), as an effect without the capability gets.
 int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) {
     if (const u32 at = ll::data_take(sdk_l2_state, track, reinterpret_cast<u32>(id))) return reinterpret_cast<int*>(at);
-    return reinterpret_cast<int* (*)(u32, u32)>(0x8d50e048)(track, bytes);
+    return opxy::platform::stock<int*(u32, u32)>(OPXY_STOCK(8d50e048))(track, bytes);
+}
+/// @brief File effects call the existing scratch export from init. No heap, clearing or bank probes here.
+/// @param track Send number.
+/// @param bytes Buffer size in bytes.
+/// @return The fixed pool region, or the original scratch result on a miss.
+int* sdk_l2_file_buffer(u32 track, u32 bytes) {
+    if ((track == 14 || track == 15) && opxy::platform::byte(kRole) == 0) {
+        Masked m;
+        const u32 at = ll::data_file_take(sdk_l2_state, track, file_owner(track), bytes);
+        if (at) return reinterpret_cast<int*>(at);
+        ++sdk_l2_state.data.count.scratch;
+    }
+    return opxy::platform::stock<int*(u32, u32)>(OPXY_STOCK(8d50e048))(track, bytes);
 }
 u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
     u32 at;
@@ -478,7 +571,7 @@ u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* 
             for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = k < count ? numbers[k] : ll::kNone;
             s.generation = s.generation + 1;
             s.spread = spread;
-            ll::release_all(s, sdk_l2_table, platform);
+            ll::release_all(s, table(), platform);
         }
         run(true);
         s.spread = 0;
@@ -488,10 +581,10 @@ u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* 
     barrier();
     s.sync = 0;
     for (u32 p = 0; p < count; ++p) {
-        const u32 i = ll::find(sdk_l2_table, numbers[p], 0);
+        const u32 i = ll::find(table(), numbers[p], 0);
         const bool there = i != ll::kNone && s.at[i] && !s.leaving[i];
         where[2 * p] = i == ll::kNone ? 2 : there ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
-        where[2 * p + 1] = there ? ((s.at[i] + (sdk_l2_table.blob[i]->entries ? sdk_l2_table.blob[i]->entry[0].offset : 0))
+        where[2 * p + 1] = there ? ((s.at[i] + (table().blob[i]->entries ? table().blob[i]->entry[0].offset : 0))
                                     & (ll::kWay - 1)) + 1 : 0;
     }
     *fallbacks = s.fallbacks - fell;
@@ -501,7 +594,7 @@ u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* 
 
 /// @brief Reconcile live assignments with the selections seen by the hook.
 void sdk_l2_tick() {
-    if (*reinterpret_cast<const volatile unsigned char*>(kRole) != 0) return;   // the DSP board only
+    if (opxy::platform::byte(kRole) != 0) return;   // the DSP board only
     u32 stock[ll::kSlots];
     for (u32 k = 0; k < ll::kSlots; ++k)
         stock[k] = k < 8 ? word(kEngines + 4 * k) : word(kRequested + 4 * ll::track_of(k));
@@ -510,8 +603,8 @@ void sdk_l2_tick() {
     static u32 ticks;
     {
         Masked m;
-        post = ll::reconcile(sdk_l2_state, sdk_l2_table, stock);
-        if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state, sdk_l2_table, platform);
+        post = ll::reconcile(sdk_l2_state, table(), stock);
+        if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state, table(), platform);
     }
 #ifdef OPXY_L2_DATA
     // The sends' selections the hook did not see (the loader's own, after reconcile), then the leaving regions.
@@ -521,8 +614,60 @@ void sdk_l2_tick() {
     }
     {
         Masked m;
-        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);
+        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle, file_alive);
     }
 #endif
     if (post) post_job();
 }
+
+// A machine loaded from a file (loadable/loadable.cpp.in): its blob added to the live table (L2Loader.hpp
+// add: ll::kAdded, else why not). On the board that plays, in bg_worker as the job runs, with a job posted when a slot
+// selects it already; on the GUI board (a preloading build, for the benchmark's synchronous loads) never a job, as
+// sdk_l2_request. In a build without the capability the module loader's call answers 0 (kit_absent).
+u32 sdk_l2_add(const ll::Blob* blob, bool uses_pool, u32* entry) {
+    const bool gui = opxy::platform::byte(kRole) != 0;
+    bool post = false;
+    if (entry) *entry = 0;
+    // Outside the mask: a record of thousands of patches would hold the audio task's wake up.
+    u32 result = ll::check(blob, table());
+    if (result) return result;
+    {
+        Masked m;
+        result = ll::enter(sdk_l2_state, live_of(), blob, &post, uses_pool, entry);
+        if (gui) post = false;
+        if (post && !sdk_l2_state.pending) {
+            sdk_l2_state.pending = 1;
+            ++sdk_l2_state.count.posts;
+        } else {
+            post = false;
+        }
+    }
+    if (post) post_job();
+    return result;
+}
+// Its removal (L2Loader.hpp remove), called again until it answers ll::kGone; only then may the memory behind its
+// originals and its record go. A drain it starts gets a job.
+u32 sdk_l2_remove(u32 number, u32 cls) {
+    if (opxy::platform::byte(kRole) != 0) return ll::kBuiltIn;
+    bool post = false;
+    u32 result;
+    {
+        Masked m;
+        if (sdk_l2_state.sync) return ll::kRemoving;
+        result = ll::remove(sdk_l2_state, live_of(), number, cls, platform);
+        if (result == ll::kRemoving && !sdk_l2_state.pending && !sdk_l2_state.busy) {
+            sdk_l2_state.pending = 1;
+            ++sdk_l2_state.count.posts;
+            post = true;
+        }
+    }
+    if (post) post_job();
+    return result;
+}
+// Where a machine's code runs, for the module loader's status (LoadStatus.hpp writeStatus; 0, kit_absent's, is a build
+// without the on-chip loader): 1 it has no blob, 2 from L2, 3 from RAM (no track selects it, or its load has not run
+// yet), 4 from RAM because L2 had no room for it (its last miss, or held: what was in its way plays).
+u32 sdk_l2_where(u32 entry, const ll::Blob* blob) {
+    return ll::where(sdk_l2_state, table(), entry, blob);
+}
+const ll::Blob* sdk_l2_owner(u32 pc) { return live_started ? ll::owner(sdk_l2_state, live.table, pc) : nullptr; }

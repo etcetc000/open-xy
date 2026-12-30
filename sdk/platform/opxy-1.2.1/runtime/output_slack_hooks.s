@@ -18,6 +18,6 @@ sdk_slack_block:
     SP += 12;
     R1 = [SP++];
     RETS = [SP++];
-    P1.L = 0x6f8c; P1.H = 0x8c0c;
+    P1.L = stock_8c0c6f8c; P1.H = stock_8c0c6f8c;
     JUMP (P1);
 .size sdk_slack_block, .-sdk_slack_block
