@@ -9,6 +9,7 @@ loading or arbitrary hooks.
 """
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 import re
 import sys
 import base64
@@ -16,6 +17,9 @@ import hashlib
 from .contributors import validate_source_boundary
 from .formats import require
 from .pipeline import PROFILE as FIRMWARE_PROFILE, ROOT, document
+
+if TYPE_CHECKING:
+    from .machines.model import Machine
 
 PROFILE = 'profiles/extensions.json'
 
@@ -246,7 +250,7 @@ class Extension:
     drumline_page: list = None  # the checked parameters (drumline_page_of)
     sample_studio: bool = False  # an editor for stock's library and a player (opxy/sample_studio.hpp)
     capabilities: tuple = ()  # firmware services it turns on (capabilities())
-    linked: bool = True  # False for a settings extension: no code, no runtime
+    linked: bool = True  # Subscribes to the controller runtime
     settings: dict = field(default_factory=dict)  # capability -> chosen value (capability_settings())
     live_input: bool = False
     live_input_controls: bool = False
@@ -256,6 +260,8 @@ class Extension:
     note_edit_claim: str = None
     sdk: tuple = ()
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
+
+    instrument: 'Machine | None' = None  # private registration for the drumsynth extension
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
     kind = 'extension'
@@ -306,10 +312,10 @@ def extension_at(folder):
     linked = (root / 'extension.cpp').is_file()
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
-            keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
+            keys <= set(data) <= keys | {'note', 'drumsynth', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
                                     'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+            'master_processor, drumline_page, drumsynth, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -317,6 +323,10 @@ def extension_at(folder):
     hooks = hook_points.subscriptions(data.get('hooks', []))
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
+    slot = None
+    if 'drumsynth' in data:
+        from .drumsynth import instrument
+        slot = instrument(root, data, version)
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
     require('live_input' not in data or input_spec is True or input_controls,
@@ -424,9 +434,9 @@ def extension_at(folder):
                     '(opxy/device_identity.hpp); only a machine declaring deviceIdentity can')
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
-                     sample_studio, tuple(declared), linked, dict(settings),
+                     sample_studio, tuple(declared), linked and slot is None, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version)
+                     sdk=version, instrument=slot)
 
 
 def drumline_page_of(name, value):

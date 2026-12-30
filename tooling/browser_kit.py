@@ -397,6 +397,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     require(packages_dir is None or loader_base, 'Packaged loadable machines require a --loader-base kit')
     profile, machines, definitions = native.configuration(native.package_collection(package, for_builder=True),
                                                           loader_base=loader_base)
+    require(not any(getattr(m, 'drumsynth', False) for m in machines),
+            'The drumsynth extension needs a native build. Browser kits cannot carry its instrument.')
     refuse_adapter_capabilities(native.extensions_of(machines))
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
@@ -809,6 +811,8 @@ def main(argv=None):
             packaged_ids = {pkg['id'] for pkg in package_index['packages']}
         entries = kit_collection_entries(args, packaged_ids)
         machines = native.configuration(entries, loader_base=loader_base)[1]
+        require(not any(getattr(m, 'drumsynth', False) for m in machines),
+                'The drumsynth extension needs a native build. Browser kits cannot carry its instrument.')
         refuse_adapter_capabilities(native.extensions_of(machines))
         catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)

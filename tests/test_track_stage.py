@@ -185,6 +185,15 @@ class TrackCall(unittest.TestCase):
                 self.assertEqual(hook_symbol(p, {'loadable'}), 'sdk_loader_board')
                 self.assertEqual(hook_symbol(p, everything), 'sdk_loader_board')
                 continue
+            if p['address'] == '0x8d529384':
+                self.assertEqual(p['service'], 'drum_envelope')
+                self.assertEqual(list(p['symbols'].items()),
+                                 [('stock_voices', 'extensions_drumline_envelope_classify'),
+                                  ('track_envelope', 'sdk_track_envelope_drum')])
+                self.assertEqual(hook_symbol(p, {'track_envelope'}), 'sdk_track_envelope_drum')
+                self.assertEqual(hook_symbol(p, {'stock_voices'}), 'extensions_drumline_envelope_classify')
+                self.assertEqual(hook_symbol(p, everything), 'extensions_drumline_envelope_classify')
+                continue
             if p['address'] == '0x8d50f422':
                 # The Aux report hook serves the shared CV page and Multi LFO.
                 self.assertEqual(p['service'], 'aux_lfo_report')
@@ -261,7 +270,7 @@ class TrackCall(unittest.TestCase):
             'sdk_screen_advance', 'sdk_telemetry_tick', 'sdk_project_clear', 'sdk_project_clear_random',
             'sdk_lfo_aux_publish', 'sdk_param_shown_hook', 'sdk_aux_shift_m1_hook', 'sdk_extensions_key_queue',
             'sdk_aux_turn_hook', 'extensions_player_build', 'extensions_player_turn', 'sdk_master_receive',
-            'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step', 'sdk_loader_board',
+            'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step', 'sdk_loader_board', 'sdk_track_envelope_drum',
         ])
 
     def test_the_browser_enters_the_same_handler(self):

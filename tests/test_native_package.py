@@ -19,11 +19,21 @@ from tooling.adapters import aux_preset_files, catalog_entry
 from unittest.mock import patch
 
 from tooling import native
+from tooling.native.artwork import own_artwork
 from tooling.adapters import preset_files
 from tooling.firmware import hook_symbol
 from tooling.formats import elf32, elf_sections, sha
 from tooling.machines import sample_path
 from tooling.pipeline import document, read, save_json
+
+
+def display_names(machines):
+    """Installed assets exclude device artwork and include any custom M2 page."""
+    for m in machines:
+        if own_artwork(m):
+            yield m.native_name
+        if 'envelopeDisplay' in m.definition['resources']:
+            yield m.native_name + '_env'
 
 
 # The build capabilities whose units a machine's own objects reach in a build that selects them: idle only.
@@ -219,8 +229,10 @@ class PackageVerification(unittest.TestCase):
                 if service and name not in services:
                     if owner is None and (service, symbol) in fallbacks:
                         continue
-                    # The startup, generated per selection, starts a service it links.
-                    user = (set(native.service_users(self.machines)) if name == 'sdk/startup.o' else
+                    # Startup and synth controls are compiled for the whole selection.
+                    selection = (name == 'sdk/startup.o' or
+                                 (name == 'sdk/synth_controls.o' and service == 'stock_voices'))
+                    user = (set(native.service_users(self.machines)) if selection else
                             extension_uses[name] if name in extension_uses else uses.get(owner, set()))
                     if owner is not None and kit_reads_tone_offset(service, symbol, user, alone):
                         # Without a pitch provider the same kit must resolve this read to zero.
@@ -244,7 +256,7 @@ class PackageVerification(unittest.TestCase):
             cut = len(original[key])
             self.assertEqual(current[key][:cut], original[key])
             self.assertEqual([e['type'] for e in current[key][cut:]], names)
-        displays = [m.native_name for m in self.linked if m.display != 'stock']
+        displays = list(display_names(self.linked))
         displays += [Path(e.master_filter['artwork']).stem for e in native.extensions_of(self.linked) if e.master_filter]
         presets = {path for m in self.linked for path in preset_files(m)}
         files = {p.relative_to(self.package / 'candidate').as_posix()
@@ -259,7 +271,7 @@ class PackageVerification(unittest.TestCase):
 
     def test_changed_os_elf_module_and_asset_fail_even_with_new_hash(self):
         names = ['candidate/os.ldr', 'analysis/module.elf', 'analysis/module.bin', 'candidate/content/op1_factory.json',
-                 *(f'candidate/content/display/{m.native_name}.svg' for m in self.linked if m.display != 'stock')]
+                 *(f'candidate/content/display/{name}.svg' for name in display_names(self.linked))]
         names += ['candidate/content/display/' + Path(e.master_filter['artwork']).name
                   for e in native.extensions_of(self.linked) if e.master_filter]
         names += [f'candidate/{path}' for m in self.linked for path in preset_files(m)]

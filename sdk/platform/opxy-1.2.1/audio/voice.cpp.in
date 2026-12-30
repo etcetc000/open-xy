@@ -2,8 +2,7 @@
 // adapter shares (VoicePool.hpp), with this machine's initialize/start/destroy/render
 // callbacks inlined. Only the SDK knows the stock pitch buffer, method offsets and
 // symbol names.
-#include "core.h"
-#include "engine.cpp"
+@VOICE_SOURCE@
 #include "Stock.hpp"
 #include "SynthControls.hpp"
 #include "VoiceZero.hpp"
@@ -85,7 +84,7 @@ int @PREFIX@_destroy(void* self) {
 }
 void* @PREFIX@_factory(opxy::u32 index) { return sdk_pool.factory(index, @PREFIX@_vtable); }
 int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
-    sdk_pool.render(static_cast<Handle*>(self), output, parameters);
+@STOCK_CALLER@    sdk_pool.render(static_cast<Handle*>(self), output, parameters);
     return 0;
 }
 @RELEASE_FUNCTION@@STEREO_FUNCTION@@LEVEL_FUNCTION@static int zero() { return 0; }
@@ -95,7 +94,7 @@ const char @PREFIX@_name[] = "@NAME@";
 // The engine screen maps its four positions in sdk_synth_title instead.
 const char* @PREFIX@_parameter_name(opxy::u32 index) {
     static const char* const labels[] = {@LABELS@};
-    return index < sizeof(labels) / sizeof(labels[0]) ? labels[index] : "";
+@PARAMETER_TITLE@    return index < sizeof(labels) / sizeof(labels[0]) ? labels[index] : "";
 }
 const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&@PREFIX@_destroy), reinterpret_cast<const void*>(&@PREFIX@_destroy),

@@ -477,7 +477,7 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
+def collection(entries=None, layout=None, *, allow_empty=False, loadable=(), instruments=()):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection.
     `loadable`: the IDs the build loads from files, whose voices never take the stock heap."""
@@ -487,6 +487,8 @@ def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
     machines = [machine_at(e['path']) for e in entries if 'path' in e]
+    # Extension-owned slots use the same occupied-ID and heap checks.
+    machines.extend(instruments)
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
     machines, _numbers = assign_numbers(machines, layout)

@@ -1,5 +1,11 @@
 # SDK changelog
 
+## Unreleased
+
+- Add a native [drumsynth extension](docs/extensions.md#drumsynth) for
+  chromatic Drumline playback on OS 1.2.1. The platform handles voice rendering,
+  device artwork and the M2 envelope page.
+
 ## 0.9.3 beta
 
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,

@@ -1,6 +1,7 @@
 """Local-only platform extensions. Only C++ compilation sees a patched SDK tree."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -293,7 +294,10 @@ class Stage:
                 return str(self.root / path.relative_to(ROOT))
             return name
 
-        return 'cxx', staged(source), [str(self.root), *map(staged, includes)], defines
+        # Preserve MachineIncludes and its SDK 2 boundary for an adapter that includes extension code.
+        paths = copy(includes) if isinstance(includes, list) else []
+        paths[:] = [str(self.root), *map(staged, includes)]
+        return 'cxx', staged(source), paths, defines
 
 
 @contextmanager

@@ -77,6 +77,8 @@ class StockSymbols(unittest.TestCase):
             ('sdk/startup.o', 'startup', None, {}, symbol, True),
             ('sdk/plain/startup.o', 'startup', None, {}, symbol, True),
             ('m/screen.o', 'screen', 'm', {}, symbol, True),
+            ('m/envelope_screen.o', 'envelope_screen', 'm', {}, symbol, True),
+            ('m/envelope_display.o', 'envelope_display', 'm', {}, symbol, False),
             ('m/native_run.o', 'native:run', 'm', {}, symbol, False),
             ('m/extra.o', 'source:extra.cpp', 'm', {}, symbol, False),
             ('sdk/extension_probe.o', 'extension:probe', None, {'extension': 'probe'}, symbol, False),

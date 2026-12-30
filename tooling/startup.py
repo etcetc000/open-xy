@@ -67,7 +67,7 @@ def calls(table, wrapper, service, linked):
 
 
 def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-           loadable=False, l2=False):
+           loadable=False, l2=False, stock_voices=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (MachineRecord.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -152,6 +152,10 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         declarations.append('const void* sdk_drumline_get() { return sdk_drumline_service(); }')
     else:
         declarations.append('const void* sdk_drumline_get() { return nullptr; }')
+    if stock_voices:
+        declarations += ['void sdk_stock_voice_startup() __asm__("sdk_stock_voice_startup");',
+                         'int sdk_stock_voice_page_owned(u32) __asm__("sdk_stock_voice_page_owned");']
+        screens.append('    sdk_stock_voice_startup();')
     # The runtime's hooks (loadable.cpp.in), each a line before the template's own, or nothing.
     hooks = dict(LOADER_SYNTH='    if (stock_gui_role()) sdk_loader_event(2);\n',
                  LOADER_ENGINES='    sdk_loader_event(1);\n',
@@ -167,6 +171,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
                              ('    sdk_extensions_built_in();\n' if extensions else ''),
                   ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,
                   **{key: text if loadable else '' for key, text in hooks.items()})
+    if stock_voices:
+        values['LOADER_OWNED'] += '    if (const int m2 = sdk_stock_voice_page_owned(page)) return m2 == 1;\n'
     source = (ROOT / TEMPLATE).read_text(encoding='utf-8')
     for key, text in values.items():
         require(source.count('@' + key + '@') == 1, 'Startup template placeholder missing')
@@ -176,8 +182,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
 
 
 def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-             loadable=False, l2=False):
+             loadable=False, l2=False, stock_voices=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, loadable, l2),
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, loadable, l2, stock_voices),
                            encoding='utf-8', newline='\n')
     return destination

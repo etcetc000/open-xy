@@ -41,7 +41,12 @@ PLAIN_ONLY = {
     'if (Machine::selected_pad)',
     'input.note_serial = selected_pad_serial(controls)',
     'else',
-    'input.note_serial = track_note_serial(controls)',
+    'input.note_serial = track_note_serial(controls, Machine::stock_artwork || Machine::envelope)',
+    # A stock-voice synth's M2 page (drumsynth) reads the track's words 8..11; it draws on
+    # its own plain artwork, never an extended display.
+    'if (Machine::envelope) for (u32 i = 0; i < page_controls; ++i)',
+    'input.parameters[i] = sdk_track_word(controls.track, 8 + i)',
+    'input.shown[i] = static_cast<u8>(i)',
 }
 EXTENDED_ONLY = {
     'input.note_serial = controls.track < 8 ? note_serial(controls.track) : 0',

@@ -54,8 +54,8 @@ def service_users(machines):
     'romFloat': a machine of any kind declaring romFloat; 'controlInteraction': a synth whose screen
     reads the last control touched),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
-    'extension' when it links extension code (native builds link all of the collection's;
-    settings extensions link none) or loads one from its file, the capabilities they declare ('master_filter',
+    'drumSynth' for the extension's instrument, 'extension' for controller subscribers
+    or a loaded extension, and the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
     machine or a drumline_page extension for the samples service), the registry
     capabilities its extensions declare, and 'loadable' when it loads a machine from its file; a
@@ -85,6 +85,8 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
+            # The extension's private slot owns the voice object, including in a one-object dependency check.
+            ['drumSynth' for m in machines if getattr(m, 'drumsynth', False)] +
             ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +
@@ -155,7 +157,7 @@ def stock_imports(name, step, symbols, extensions=()):
     imports = {symbol for symbol in symbols if STOCK_SYMBOL.fullmatch(symbol)}
     if imports:
         platform = name.startswith('sdk/') and step in SDK_UNITS
-        adapter = step in ('voice', 'display', 'screen', 'registration', 'control', 'fx_object',
+        adapter = step in ('voice', 'display', 'screen', 'envelope_screen', 'registration', 'control', 'fx_object',
                            'sample_voice', 'player_object')
         # generate_processor_panel compiles the SDK display adapter into the extension's object, a build's or a file's.
         panel = any(e.master_processor is not None and (step, name) in (

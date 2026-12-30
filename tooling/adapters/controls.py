@@ -60,7 +60,7 @@ def lfo_row(m):
     controls = ', '.join(str((i if position is None else position) % 4) for i, position in enumerate(control_positions(m.definition)))
     return Row((f'int {m.prefix}_record_ready() __asm__("{m.prefix}_record_ready");',
                 f'extern const char {m.prefix}_engine_id[] __asm__("{m.prefix}_engine_id");'),
-               f'{{{m.prefix}_engine_id, {m.prefix}_record_ready, {len(m.definition["parameters"])}, {{{controls}}}}}')
+               f'{{{m.prefix}_engine_id, {m.prefix}_record_ready, {sum(not p.get("toggle") for p in m.definition["parameters"])}, {{{controls}}}}}')
 
 
 CONTROL_USINGS = ()
@@ -118,7 +118,7 @@ def synth_control_row(m):
         following = control_cycles(m.definition) or list(range(8))
     continuous = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p['mapping']['kind'] != 'enum' and not p.get('absent'))
     absent = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p.get('absent'))
-    steps = [enum_steps(p) for p in m.definition['parameters']]
+    steps = [0 if p.get("pressStep") else enum_steps(p) for p in m.definition['parameters']]
     steps += [0] * (8 - len(steps))
     declarations.append(f'int {m.prefix}_ready() __asm__("{m.prefix}_ready");')
     # The engine or effect ID is an absolute symbol the linker supplies.
@@ -304,3 +304,30 @@ def generate_track_controls(directory, machines):
     return host_tables(Path(directory) / 'track_control_table.cpp', ('TrackControl.hpp',),
                        [('opxy::platform::ControlMachine', 'sdk_control_machines', 'sdk_control_machine_count',
                          track_control_row)], machines)
+
+
+def generate_stock_controls(folder, machines):
+    """Build the optional GUI table separately from fixed-size loader and machine records."""
+    path = Path(folder) / 'stock_synth_controls.cpp'
+    lines = ['#include "StockVoice.hpp"', 'namespace opxy::platform {']
+    lookup = ['const SynthExtras& synthExtras(const SynthControls& row) {']
+    for m in machines:
+        if not getattr(m, 'drumsynth', False):
+            continue
+        prefix = m.prefix
+        params = m.definition['parameters']
+        steps = [p.get('pressStep', 0) for p in params]
+        counts = [len(p['mapping']['labels']) if step else 0 for p, step in zip(params, steps)]
+        toggles = sum(1 << i for i, p in enumerate(params) if p.get('toggle'))
+        lines.append(f'extern const char {prefix}_engine_id[] __asm__("{prefix}_engine_id");')
+        page = 'nullptr, nullptr'
+        if 'envelopeDisplay' in m.definition['resources']:
+            lines += [f'extern "C" int {prefix}_env_screen_register() __asm__("{prefix}_env_screen_register");',
+                      f'extern "C" u32 {prefix}_env_page() __asm__("{prefix}_env_page");']
+            page = f'{prefix}_env_screen_register, {prefix}_env_page'
+        lines.append(f'static const SynthExtras {prefix}_extras = '
+                     f"{{{toggles}, {{{', '.join(map(str, steps))}}}, {{{', '.join(map(str, counts))}}}, true, {page}}};")
+        lookup.append(f'    if (!row.effect && row.id == {prefix}_engine_id) return {prefix}_extras;')
+    path.write_text('\n'.join([*lines, *lookup, '    static const SynthExtras none = {};',
+                               '    return none;', '}', '}', '']), encoding='utf-8')
+    return path

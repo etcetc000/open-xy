@@ -1,7 +1,13 @@
 /// @file
 
 #include "Lfo.hpp"
+#if OPXY_SYNTH_EXTRAS
+#include "StockSymbol.hpp"
+#endif
 
+#if OPXY_SYNTH_EXTRAS
+extern "C" const char* sdk_synth_envelope_label(opxy::u32, opxy::u32) __asm__("sdk_synth_envelope_label");
+#endif
 namespace {
 using namespace opxy;
 using namespace opxy::platform;
@@ -89,6 +95,13 @@ u32 sdk_lfo_icon_slot(u32 slot, u32 enabled) {
     return m ? m->controls[slot < m->parameters ? slot : m->parameters - 1] : slot;
 }
 
+#if OPXY_SYNTH_EXTRAS
+// Stock's label for a synth's amp envelope sustain: the envelope group names its
+// four words from the block at 0x84039248 (attack, decay, sustain, release) for a
+// synth track, and only that block holds this string.
+OPXY_STOCK_AT(kStockSustain, 840392c0);
+#endif
+
 /// @brief Resolve the modulation target's name for the active page.
 /// @param group Family of related entries.
 /// @param slot Slot within the owning table.
@@ -100,6 +113,15 @@ const char* sdk_lfo_label(u32 group, u32 slot, u32 flag) {
         const u32 count = track < 8 ? extended(lfo::gui_engine(track)) : 0;
         if (count && slot >= count) slot = count - 1;
     }
+#if OPXY_SYNTH_EXTRAS
+    // A stock-voice synth's envelope words play as loop, attack, gate and length:
+    // its own names, asked first, and only for stock's synth envelope group.
+    if (group != 0 && slot < 4) {
+        const u32 track = lfo::selected_track();
+        const char* own = track < 8 ? sdk_synth_envelope_label(lfo::gui_engine(track), slot) : nullptr;
+        if (own && reinterpret_cast<__UINTPTR_TYPE__>(lfo::name(group, 2, flag)) == kStockSustain) return own;
+    }
+#endif
     return lfo::name(group, slot, flag);
 }
 

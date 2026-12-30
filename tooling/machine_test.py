@@ -48,6 +48,9 @@ def host_tests(m, host_cxx, scratch):
         from .native import own_unit_defines
         flags = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
                  *('-I' + str(path) for path in includes)]
+        if getattr(m, 'drumsynth', False):
+            from .platform_files import PLATFORM
+            flags.extend(['-include', str(PLATFORM / 'synth/Drumsynth.hpp')])
         # Drum tests link their extra units. The other kinds include the sources they exercise.
         sources = [test, *machine_modules.sources(m), *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
         if getattr(m, 'kind', None) in ('synth', 'drum', 'sample', 'effect', 'player'):
@@ -230,10 +233,15 @@ def check_extension(root, host_cxx, scratch):
     """An extension's host tests, which it must have; its report."""
     from .extensions import extension_at
     e = extension_at(root)
-    if not e.linked:
+    if e.instrument is not None:
+        from .adapters.display import envelope_view
+        from .native import validate_panel
+        check_sources([e.instrument])
+        validate_panel(envelope_view(e.instrument))
+    elif not e.linked:
         return f'PASS: settings extension {e.id} ({e.root}): capabilities {", ".join(e.capabilities)}; no code to test'
     scratch.mkdir(parents=True)
-    count = host_tests(e, host_cxx, scratch)
+    count = host_tests(e.instrument or e, host_cxx, scratch)
     require(count, f'{e.id}: an extension carries host tests in tests/*.cpp')
     return f'PASS: extension {e.id} ({e.root}); {count} host test{"s" * (count != 1)} passed'
 

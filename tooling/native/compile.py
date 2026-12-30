@@ -311,7 +311,14 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
     stage = local_platform.ACTIVE.get()
     platform = (stage.root if stage and stage.patched else ROOT) / TEMPLATES
 
-    def display_unit():
+    from ..adapters.display import envelope_view
+
+    def display_unit(envelope=False):
+        if envelope:
+            view = envelope_view(m)
+            generate_display(folder, machine=view, namespace=m.definition['id'] + '::envelope', symbol_prefix=view.prefix)
+            boundary.internal_includes(folder / 'envelope_binding.hpp', platform)
+            return folder / 'envelope_binding.cpp'
         generate_display(folder, machine=m)
         if not eligible.in_parts(m):  # a loaded synth's binding is all in its source
             boundary.internal_includes(folder / 'display_binding.hpp', platform)
@@ -319,6 +326,8 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
     source = {'voice': lambda: generate_loaded_voice(folder, m) if eligible.in_parts(m) else
               generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
+            'envelope_display': lambda: display_unit(True),
+            'envelope_screen': lambda: generate_screen(folder, envelope_view(m)),
             'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
                                                     l2_data=l2_loader.DATA_SERVICE in services),
             'registration': lambda: generate_registration(folder, m, memory),
@@ -367,9 +376,13 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(not has_loader(machines) or memory_of(profile, config()) != EXPANDED,
             'Loaded synths need full or standard memory, not expanded')
     directory = Path(directory)
+    from .artwork import own_artwork
+    from ..adapters.display import envelope_view
     for m in machines:
-        if m.display != 'stock':
+        if own_artwork(m):
             validate_panel(m)
+        if view := envelope_view(m):
+            validate_panel(view)
     check_sources(machines)
     check_l2_services(selected_services(profile, machines))
     tools = tool_paths(toolchain)

@@ -143,8 +143,13 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
     directory = Path(directory)
     header = header.replace('namespace binding', 'namespace '+binding_namespace).replace('opxy::binding', 'opxy::'+binding_namespace)
     source = source.replace('opxy::binding', 'opxy::'+binding_namespace)
-    (directory / 'display_binding.hpp').write_text(header, encoding='utf-8', newline='\n')
-    (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
+    base = 'display'
+    if isinstance(machine, EnvelopeView):
+        base = 'envelope'
+        header = header.replace('"display.h"', '"envelope.h"')
+        source = source.replace('"display.cpp"', '"envelope.cpp"').replace('"display_binding.hpp"', '"envelope_binding.hpp"')
+    (directory / (base + '_binding.hpp')).write_text(header, encoding='utf-8', newline='\n')
+    (directory / (base + '_binding.cpp')).write_text(source, encoding='utf-8', newline='\n')
 
 
 def generate_loaded_display(directory, m, namespace, prefix):
@@ -247,6 +252,32 @@ def generate_screen_order(directory, *, input_overlay=False):
     return expand('screen_order.cpp.in', values, Path(directory) / 'screen_order.cpp')
 
 
+class EnvelopeView:
+    """A stock-voice synth's own M2 page (resources.envelopeDisplay) as the display,
+    screen and artwork steps see a machine: prefix <prefix>_env, asset <id>_env.svg,
+    authored envelope.h, envelope.cpp and envelope.svg.fragment, display namespace
+    <id>::envelope. Its page is chosen at startup, not numbered in a layout."""
+    kind = 'synth'
+    display = 'drawing'
+    grayscale = None
+    fragment = 'envelope.svg.fragment'
+
+    def __init__(self, machine):
+        self.sdk = machine.sdk
+        self.machine, self.id, self.root = machine, machine.id, machine.root
+        self.prefix, self.native_name = machine.prefix + '_env', machine.native_name + '_env'
+        resources = machine.definition['resources']
+        self.definition = dict(machine.definition, resources=dict(resources, display=resources['envelopeDisplay']))
+
+    def source(self, relative=''):
+        return self.machine.source(relative)
+
+
+def envelope_view(m):
+    """A machine's own M2 page, or None."""
+    return EnvelopeView(m) if 'envelopeDisplay' in m.definition['resources'] else None
+
+
 def generate_screen(directory, m):
     """The machine's renderer: its display shape and artwork IDs as data for the
     SDK renderer (ScreenDrawing.hpp), and its exported screen symbols. Compiled
@@ -257,8 +288,19 @@ def generate_screen(directory, m):
     if extended_display(m.definition['resources']['display']):
         return generate_extended_screen(Path(directory), m, ids, table)
     drum = getattr(m, 'kind', 'synth') == 'drum'
+    display = m.definition['resources']['display']
+    envelope = isinstance(m, EnvelopeView)
+    borrow = display.get('borrow', [])
+    def origin(b, axis):
+        return round(b.get('origin', (0, 0))[axis] * 1024)
+    borrowed = ''.join(f'    {{{b["node"]}, "{b["from"]}", "{b["id"]}", {origin(b, 0)}, {origin(b, 1)}}},\n'
+                       for b in borrow) or '    {0, "", "", 0, 0},\n'
     source = render('screen',
-        NATIVE_NAME=m.native_name,
+        NATIVE_NAME=display.get('artwork', {}).get('stock', m.native_name),
+        BINDING='envelope' if envelope else 'display',
+        STOCK_ARTWORK='true' if 'artwork' in display else 'false',
+        ENVELOPE='true' if envelope else 'false',
+        BORROW_COUNT=len(borrow), BORROW_SIZE=max(1, len(borrow)), BORROW=borrowed,
         COUNT=len(ids),
         PLAYED_PAD_M='true' if played_pad(m) else 'false',
         DRUM_AND_NOT_PLAYED_PAD_M='true' if drum and (not played_pad(m)) else 'false',
@@ -270,7 +312,7 @@ def generate_screen(directory, m):
         PREFIX=m.prefix,
         PAGE_LIMIT=RELOCATED['PAGE_LIMIT'],
         SCREEN_BYTES=screen_bytes(m)) + '\n'
-    destination = Path(directory) / 'screen.cpp'
+    destination = Path(directory) / ('envelope_screen.cpp' if envelope else 'screen.cpp')
     destination.write_text(source, encoding='utf-8', newline='\n')
     return destination
 

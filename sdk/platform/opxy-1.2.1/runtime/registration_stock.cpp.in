@@ -65,6 +65,37 @@ int sdk_screen_ready(const Record* r, const Screen* screen) { return screen_read
 int sdk_engine_ready(const Record* r, const Screen* screen) { return ready(kEngines, kPages, *r, screen); }
 int sdk_effect_ready(const Record* r, const Screen* screen) { return ready(kEffects, kPages, *r, screen); }
 int sdk_stock_engine_known(const void* name) { return known(kEngines, static_cast<const StockString*>(name)); }
+#if OPXY_SYNTH_EXTRAS
+// The highest page slot no screen holds, above stock's "none" page and below the
+// last, which layouts keep for an SDK overlay; 0 when every one is held. A page a
+// machine draws without a layout number (a stock-voice synth's M2 page) takes it
+// as the last screen startup registers, so no numbered page of this firmware is
+// taken.
+u32 sdk_free_page() __asm__("sdk_free_page");
+u32 sdk_free_page() {
+    char* volatile* slots = opxy::platform::at<char* volatile*()>(kPages.slots)();
+    for (u32 page = kPages.limit - 2; page > @PAGE_SENTINEL@; --page)
+        if (!slots[page]) return page;
+    return 0;
+}
+// A page whose loaded artwork is the asset `stem` (with or without ".svg"), or 0:
+// the screen object, whose word 1 names its asset and word 2 is its loaded
+// document. Read-only; GUI only.
+const void* sdk_screen_with_asset(const char* stem) __asm__("sdk_screen_with_asset");
+const void* sdk_screen_with_asset(const char* stem) {
+    if (!*opxy::platform::at<const volatile unsigned char>(kPages.initialized)) return 0;
+    char* const volatile* table = opxy::platform::at<char* const volatile>(kPages.table);
+    for (u32 page = 1; page < kPages.limit; ++page) {
+        const u32* object = reinterpret_cast<const u32*>(table[page]);
+        if (!object || reinterpret_cast<opxy::platform::Address>(object) & 3 || !object[2] || !object[1]) continue;
+        const char* asset = reinterpret_cast<const char*>(object[1]);
+        u32 n = 0;
+        while (stem[n] && asset[n] == stem[n]) ++n;
+        if (!stem[n] && (!asset[n] || asset[n] == '.')) return object;
+    }
+    return 0;
+}
+#endif
 int sdk_name_matches(const Record* r, const void* string) {
     return name_matches(*r, static_cast<const StockString*>(string));
 }
