@@ -3,8 +3,8 @@
   "kind": "extension",
   "maintainer": "johnnywagner",
   "status": "draft",
-  "repository": "https://github.com/johnnywagner/open-xy-lfo-bank",
-  "tag": "v0.1.1",
-  "commit": "f86f267e0e8723c879f83a2e7e635fba603596de",
+  "repository": "https://github.com/johnnywagner/open-xy-four-lfos-menu",
+  "tag": "v0.1.2",
+  "commit": "287239112570fe23f9b193cc692e1323580da91e",
   "path": "."
 }
