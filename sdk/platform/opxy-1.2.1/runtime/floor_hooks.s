@@ -2,8 +2,9 @@
  * (docs/abi-1.2.1.md "LFO pass check", "Idle tape"): sdk_lfo_pass, the LFO
  * evaluator's pass decision without its two calls, and sdk_tape_play /
  * sdk_tape_tail, the tape track's playback and mixing while the tape is
- * silent. Each produces exactly what stock's own instructions produce: the
- * same registers live after it, the same memory, the same state. */
+ * silent. Each produces exactly what stock's own instructions produce (with
+ * the SDK's AMP module on Value and Random LFOs): the same registers live
+ * after it, the same memory, the same state. */
 .section .text
 .align 2
 
@@ -21,6 +22,9 @@
  *     type 3: flag = (field(p60) == 2); f = field(p68), f == 3 ? field(p6c) + 3 : f.
  *     else (1, 2, 4, 5, 7.., unsigned): x = (p68 >>> 8) * 6;
  *       flag = (bit 23 of x == 0); x >>> 24.
+ *       The SDK adds AMP here (lfo_hooks.s sdk_lfo_group): p68 >> 16 ==
+ *       0x5d80 gives 3 (volume), 4 (pitch) or 5 (pan) for bits 29 and 30 of
+ *       the destination word, 5 for both, flag untouched.
  *     field(w) = EXTRACT(w >>> 8, 0x1509) (X): 9 bits from bit 21, signed.
  *   8d504a50(-, r, dest, [SP+0xc] engine, [SP+0x10] flag, [SP+0x14] track):
  *     r >= 3 (signed): 1.
@@ -60,7 +64,11 @@ sdk_lfo_pass:
     JUMP 4f;
 1:  CC = R0 == 0;
     IF CC JUMP 5b;
-2:  R1 = R2 >>> 8;
+2:  R0 = R2 >> 16;         /* AMP on Value and Random, as sdk_lfo_group */
+    R1 = 0x5d80 (X);
+    CC = R0 == R1;
+    IF CC JUMP 0f;
+    R1 = R2 >>> 8;
     R2 = 6;
     R0 = 0x1701 (X);
     R1 *= R2;
@@ -135,6 +143,12 @@ sdk_lfo_pass:
 9:  R1 = [FP + 0x10];
     P1 = 0x11a0451c;
     JUMP (P1);
+0:  R0 = 0x1d02 (X);        /* bits 29 and 30 of the destination word */
+    R0 = EXTRACT (R7, R0.L) (Z);
+    R1 = 2;
+    R0 = MIN (R0, R1);
+    R0 += 3;
+    JUMP 4b;
 .size sdk_lfo_pass, .-sdk_lfo_pass
 
 /* Idle tape: playback.

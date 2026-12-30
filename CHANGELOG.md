@@ -2,6 +2,8 @@
 
 ## 0.9.3 beta
 
+- Give the Value and Random LFOs Element's AMP module after filter: volume, pitch and pan.
+  Saved projects keep their settings.
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older

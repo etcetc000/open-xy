@@ -85,9 +85,9 @@ DOMAINS = {
         'StockBrowser.hpp', 'StockSample.hpp',
     ),
     'synth': (
-        'KeyboardOctaves.cpp', 'KeyboardOctaves.hpp', 'Lfo.cpp', 'Lfo.hpp', 'lfo_hooks.s', 'LfoStock.cpp',
-        'ShiftRow.hpp', 'SynthControls.cpp', 'SynthControls.hpp', 'SynthPages.cpp', 'SynthShift.hpp',
-        'synth_shift_hooks.s', 'TrackStage.cpp', 'TrackStage.hpp', 'track_stage_voice.cpp.in',
+        'KeyboardOctaves.cpp', 'KeyboardOctaves.hpp', 'Lfo.cpp', 'Lfo.hpp', 'LfoAmp.hpp', 'lfo_hooks.s', 'LfoIcon.cpp',
+        'LfoIcon.hpp', 'LfoStock.cpp', 'ShiftRow.hpp', 'SynthControls.cpp', 'SynthControls.hpp', 'SynthPages.cpp',
+        'SynthShift.hpp', 'synth_shift_hooks.s', 'TrackStage.cpp', 'TrackStage.hpp', 'track_stage_voice.cpp.in',
     ),
     'telemetry': (
         'AudioTelemetry.hpp', 'AudioTransportNative.hpp', 'control_interaction_native.inc',
