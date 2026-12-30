@@ -14,15 +14,15 @@
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
     "commit": "e77c472e3c6d0643e60262ed006c5ebeccb40f1e",
-    "firmware_sha256": "3d01e9d4b60a9d1dd7274d649dbbd63d8affd9f3c13d514f2a3f5ad652403b16",
+    "firmware_sha256": "e63125e57621a1e7a47d5b2232fffaf0140fcca3cb0cec340dd09c99080bf0ec",
     "runs": 1,
     "block_percent": 2.322423,
-    "peak_percent": 2.725261,
-    "midpoint_percent": 2.200351,
-    "combined_percent": 2.18967,
+    "peak_percent": 2.761883,
+    "midpoint_percent": 2.255283,
+    "combined_percent": 2.247654,
     "worst_setting": {
-      "control": 2,
-      "label": "clang",
+      "control": 1,
+      "label": "polish",
       "value": 1342177279
     }
   }

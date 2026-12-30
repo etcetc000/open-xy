@@ -15,12 +15,12 @@
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
     "commit": "be96695c485883bf9744f091fffbf44528f2ce44",
-    "firmware_sha256": "3d01e9d4b60a9d1dd7274d649dbbd63d8affd9f3c13d514f2a3f5ad652403b16",
+    "firmware_sha256": "e63125e57621a1e7a47d5b2232fffaf0140fcca3cb0cec340dd09c99080bf0ec",
     "runs": 1,
-    "block_percent": 2.099641,
-    "peak_percent": 2.56199,
-    "midpoint_percent": 2.059968,
-    "combined_percent": 1.945525,
+    "block_percent": 2.113375,
+    "peak_percent": 2.572671,
+    "midpoint_percent": 2.107271,
+    "combined_percent": 1.951629,
     "worst_setting": {
       "control": 2,
       "label": "texture",
