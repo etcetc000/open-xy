@@ -48,8 +48,8 @@ const Parameter* parameters(u32& count, u32 type) {
 /// @param count Number of valid elements.
 /// @return The current processor's, or the first's while the EQ plays.
 const Parameter* parameters(u32& count) { return parameters(count, menu.type ? menu.type : first_processor()); }
-/// @brief Clear pending during master-bus processing.
-// Extension display units are built separately from platform feature flags.
+/// @brief Choose the controls shown on the current MIX page.
+/// @return The insert menu while M3 is visible, otherwise the M2 menu.
 Menu& visible_menu() {
 #ifdef OPXY_M3_ALT_OWNER
     if(insert_page)return insert_menu;
@@ -73,6 +73,7 @@ void restore_insert(const State& state) {
     for(u32 i=0;i<parameter_slots;++i)insert_menu.values[i]=state.values[i];
 }
 #endif
+/// @brief Discard the saved controls awaiting a project switch.
 void clear_pending() {
     pending_project = 0;
 #ifdef OPXY_M3_ALT_OWNER

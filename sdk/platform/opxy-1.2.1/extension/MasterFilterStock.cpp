@@ -79,7 +79,10 @@ i32 eq_left[block_frames], /**< Fixed storage for eq left in master-bus processi
 /// @param controller Active controller borrowed from stock.
 /// @return Reference into the active master-bus processing state.
 u32 &page(void *controller) { return static_cast<u32 *>(controller)[0x88 / 4]; }
-void publish(bool reset_audio = false, Menu& menu=visible_menu()) {
+/// @brief Send the chosen processor and its controls as one transaction.
+/// @param reset_audio Request an audio reset at the next block boundary.
+/// @param menu Controls to publish, defaulting to the visible page.
+void publish(bool reset_audio = false, Menu& menu = visible_menu()) {
     static u32 sequence = 0;
     sequence = (sequence + 1) & 0x1fffffu;
     u32 count = 0;
