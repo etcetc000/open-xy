@@ -7,6 +7,7 @@
 #include "../extension/MultiLfo.hpp"
 #endif
 #include "../runtime/CodeCache.hpp"
+#include "../runtime/GrownList.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
 #include "LoadExtensions.hpp"

@@ -519,8 +519,6 @@ offers so an older base refuses them instead of missing their content.
   `FileManager::read_file`'s hooks (`sdk_loader_file_size_hook`, `sdk_loader_file_open`,
   `sdk_loader_file_read`) and `sdk_loader_content_read` (for `AuxTracks.cpp`) read
   selected presets directly from the `.xymod`.
-- **Long menus:** the engine, effect and player lists are made once, one a frame, when the first project's machines are in
-  use (`buildNextList`), not when a menu opens ([stock browser](abi-1.2.1.md#stock-browser)).
 
 ## Playback
 

@@ -17,9 +17,9 @@ namespace {
 // player and page with its ID and why it isn't here, and a companion row, so a save lists the
 // machine under its ID with what the project keeps for it. The audio role never hears of it: a
 // number past its slots is silent there (startRecords).
-// It keeps the slot until all of its pool's are taken. Then the one no project has named for longest
-// is another machine's from there on. That is never one that anything still names: without another
-// the machine gets none, and the load says that something was left out.
+// It keeps the slot until all of its pool's are taken. Then the one no project has named for
+// longest is another machine's from there on. That is never one that anything still names: without
+// another the machine gets none, and the load says that something was left out.
 
 // BEGIN missing
 /// The characters of a text.
@@ -79,8 +79,9 @@ u32 oldestMissing(u32 pool)
         }
     };
     if (const u32 project = stockWord(kOpenProject)) {
-        eachPattern(atAddress(project),
-                    [&](u32 track, const u32* block) { eachNamed(track, block, again); });
+        eachPattern(atAddress(project), [&](u32 track, const u32* block) {
+            eachNamed(track, block, again);
+        });
     }
     if (const u32 kind = stockWord(kClipKind); kind == kClipPattern || kind == kClipSound) {
         const u32* const block = reinterpret_cast<const u32*>(atAddress(kClip));

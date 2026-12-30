@@ -865,11 +865,6 @@ void entry_to_kept(u32 track) {
     void* const state = p && p->saved ? player_kept_install(track, e.type) : nullptr;
     if (!state) return;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
-    if (KeptSpill* const s = live_spill(track, e.type)) {  // the file's kept copy of the same player
-        give_words(*s, e.type);
-        give_spill(s->block);
-        s->stage = kNoSpill;
-    }
     if (spilled(e, p)) {  // the player can't take them yet: a record's, the area only says that there are some
         entry_to_spill(e, track);
         if (!e.spill) e.stage = kEmpty;

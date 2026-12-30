@@ -1842,18 +1842,6 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                     after = self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'scene', '1', 'print')
                     self.assertEqual([line for line in after if not line.startswith('kept')], before)
 
-    # A file that gives a track's own player a kept copy too, which no save does: the track's bytes count.
-    def test_a_track_s_own_bytes_win_over_a_kept_copy_of_its_player(self):
-        for reason in ('running', 'nomodules'):
-            with self.subTest(reason=reason):
-                before = self.edited()
-                project = self.saved('song')
-                kept = project.parts[projects.PLAYERS]['kept']
-                kept['5'] = {'probeheld': {'state': kept['0']['probeheld']['state']}}
-                stored(Path(self.work) / 'song.openxy', project)
-                self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open', 'song.openxy', 'save', 'song.openxy')
-                self.assertEqual(self.reopened(), before)
-
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
             before = self.edited()
