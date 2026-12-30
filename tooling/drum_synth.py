@@ -10,7 +10,8 @@ from .formats import require
 from .machines.model import Machine
 from .pipeline import document
 
-FILES = ('extension.cpp', 'definition.json', 'core.h', 'display.h', 'display.cpp',
+FILES = ('extension.cpp', 'definition.json', 'core.h', 'timing.h', 'repeat.h', 'release.h', 'delay.h',
+         'display.h', 'display.cpp',
          'envelope.h', 'envelope.cpp', 'envelope.svg.fragment')
 MODELS = ('kick', 'snare', 'hihat', 'shaker', 'clap', 'congas', 'fm', 'pitch', 'tambourine', 'resonator')
 

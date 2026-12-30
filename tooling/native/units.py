@@ -728,6 +728,15 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', rom_float.SOURCE
         if step == 'startup_label':
             return 'as', startup_label.generate(folder, version)
+        if step == 'stock_drumline':
+            from .compile import MachineIncludes
+            # One translation unit keeps the block callbacks inline. Trace includes from
+            # extension code with the same SDK 2 boundary as its voice and display.
+            slot, = (m for m in built_in(machines) if getattr(m, 'drum_synth', False))
+            path = Path(folder) / 'stock_drumline.cpp'
+            path.write_text('#include "StockDrumline.cpp"\n#include "release.h"\n'
+                            '#include "repeat.h"\n#include "delay.h"\n', encoding='utf-8', newline='\n')
+            return 'cxx', str(path), MachineIncludes(slot, [*includes(), slot.source()]), defines
         if step == 'stock_synth_controls':
             from ..adapters.controls import generate_stock_controls
             return cxx(generate_stock_controls(folder, built_in(machines)))

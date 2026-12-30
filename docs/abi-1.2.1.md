@@ -3940,6 +3940,13 @@ The SDK contains neither the renderer nor its artwork.
   C4 mapped to `0x800` and restores the original buffer. The synth path
   supplies velocity and volume. The caller slot comes from the outer
   renderer frame and is used only after checking its handle at +0x94.
+- The 896-byte slot holds the stock object, ownership fields and 324 bytes of
+  playback state. For synced loops the adapter reads levels at +0x08 and
+  +0x40, shaker readiness at +0x0c and the four per-hit draws at +0x50.
+  It passes values to the extension, which returns a restart offset in Q8
+  samples or -1. The adapter performs any restart and GUI notification.
+  Only this native unit includes the extension's repeat, delay and release
+  helpers. Their include paths are checked against the SDK 2 boundary.
 - The instrument controller at `8c0b1198` selects M2 at `8c0b1266`.
   `stock_drumline_hooks.s` replays the original instructions for other
   engines. Once Drum Synth is ready, its M2 page takes an unoccupied

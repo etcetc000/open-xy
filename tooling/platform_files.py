@@ -86,7 +86,7 @@ DOMAINS = {
     ),
     'synth': (
         'DrumSynth.hpp', 'DrumSynth.json', 'DrumlineTarget.hpp', 'DrumlineVoice.hpp',
-        'StockDrumline.cpp', 'StockDrumlinePage.cpp', 'StockRepeat.hpp', 'StockRelease.hpp',
+        'StockDrumline.cpp', 'StockDrumlinePage.cpp',
         'stock_drumline_hooks.s', 'StockVoice.hpp',
         'KeyboardOctaves.cpp', 'KeyboardOctaves.hpp', 'Lfo.cpp', 'Lfo.hpp', 'lfo_hooks.s', 'LfoStock.cpp',
         'ShiftRow.hpp', 'SynthControls.cpp', 'SynthControls.hpp', 'SynthPages.cpp', 'SynthShift.hpp',

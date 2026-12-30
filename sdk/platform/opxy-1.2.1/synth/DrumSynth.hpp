@@ -26,14 +26,6 @@ struct Voice {
 /// No shared audio data.
 struct Shared {};
 
-/// Scale a phase increment by the Q30 model tuning, saturating at full scale.
-/// @param increment Phase step in units of 2^32 per cycle.
-/// @param factorQ30 Model pitch multiplier with unity at 1 << 30.
-/// @return Scaled increment up to 0x7fffffff.
-inline opxy::u32 tuned(opxy::u32 increment, opxy::i32 factorQ30)
-{
-    return opxy::stock_drumline::tuned(increment, factorQ30);
-}
 /// Read the extension's patch for this block, including its random pitch switch.
 /// @param parameters Borrowed controls for this block.
 /// @return The model settings for the renderer.

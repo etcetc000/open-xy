@@ -583,7 +583,9 @@ The [Drumline page](#drumline-page) remains available to a different extension.
 
 The extension declares `"drum_synth": {}` in its SDK 2 `extension.json` with
 empty `claims` and `actions`. Its entry point is `extension.cpp`. It supplies
-per-model tuning, the patch mapping, controls, animations and host tests. The
+per-model tuning, the patch mapping, controls, animations and host tests.
+The extension owns loop timing, repeat scheduling, fractional delays and
+gate release in `timing.h`, `repeat.h`, `delay.h` and `release.h`. The
 [platform adapter](abi-1.2.1.md#drum-synth) handles the voice lifecycle, device
 graphics and registration. The extension runs through the audio and screen
 callbacks, so it needs no controller subscription. The SDK checks the fixed

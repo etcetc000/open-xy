@@ -1,13 +1,12 @@
-"""Drum Synth registration, extension isolation and audio timing."""
+"""Drum Synth registration, extension isolation and native audio binding."""
 import json
-import os
 from pathlib import Path
-import subprocess
 import tempfile
 import unittest
 
 from machine_fixtures import fixture
-from tooling import boundary, native
+from tooling import boundary, local_platform, native
+from tooling.native.compile import MachineIncludes
 from tooling.adapters.controls import generate_stock_controls
 from tooling.adapters.synth import generate_voice
 from tooling.definition_v2 import upgrade
@@ -17,7 +16,7 @@ from tooling.firmware import active_services, hook_symbol, patch_active
 from tooling.loadable.eligible import disqualified
 from tooling.machines import machine_at
 from tooling.machines.features import machine_features
-from tooling.pipeline import ROOT, NO_WINDOW, config
+from tooling.pipeline import ROOT, config
 
 
 def definition():
@@ -40,7 +39,8 @@ def extension(root):
                     claims=[], actions=[], drum_synth={})
     (root / 'extension.json').write_text(json.dumps(manifest))
     (root / 'definition.json').write_text(json.dumps(definition()))
-    for name in ('extension.cpp', 'core.h', 'display.h', 'display.cpp', 'envelope.h', 'envelope.cpp', 'envelope.svg.fragment'):
+    for name in ('extension.cpp', 'core.h', 'timing.h', 'repeat.h', 'release.h', 'delay.h',
+                 'display.h', 'display.cpp', 'envelope.h', 'envelope.cpp', 'envelope.svg.fragment'):
         (root / name).touch()
     return manifest
 
@@ -81,6 +81,40 @@ class StockDrumline(unittest.TestCase):
                 native.configuration([entry, entry])
             with self.assertRaisesRegex(ValueError, 'Unknown or redirected machine'):
                 machine_at(root)
+
+    def test_playback_is_required_and_compiled_only_for_its_owner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder).resolve()
+            root = out / 'drumsynth'
+            root.mkdir()
+            extension(root)
+            for name in ('timing.h', 'release.h', 'repeat.h', 'delay.h'):
+                path = root / name
+                path.unlink()
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Missing or redirected'):
+                    extension_at(root)
+                path.touch()
+
+            slot = extension_at(root).instrument
+            self.assertNotIn('stock_drumline', [step for _, _, step in native.plan([fixture('probesynth')])])
+            self.assertEqual([step for _, _, step in native.plan([slot])].count('stock_drumline'), 1)
+            source = native.sdk_unit_source([slot], (), (), {'stock_voices'}, 'test')
+            unit = source(out, 'stock_drumline')
+            adapter = Path(unit[1])
+            text = adapter.read_text()
+            for name in ('StockDrumline.cpp', 'release.h', 'repeat.h', 'delay.h'):
+                self.assertIn(f'#include "{name}"', text)
+            # A local platform overlay in a mixed build must not discard compiler tracing.
+            stage = local_platform.Stage(out, [], [], None)
+            stage.patched['example'] = 'test'
+            for paths in (unit[2], stage.compile_input(unit)[2]):
+                self.assertIsInstance(paths, MachineIncludes)
+                self.assertEqual(paths.root, root)
+                self.assertTrue(paths.strict)
+                private = ROOT / 'sdk/platform/opxy-1.2.1/synth/StockVoice.hpp'
+                trace = f'. {root / "repeat.h"}\n.. {private}'
+                with self.assertRaisesRegex(ValueError, 'outside the public machine SDK'):
+                    boundary.check_edges(trace, adapter, paths.root, strict=paths.strict)
 
     def test_machines_cannot_claim_the_extension(self):
         with self.assertRaises(ValueError):
@@ -156,12 +190,3 @@ class StockDrumline(unittest.TestCase):
                 if stock or kit:
                     self.assertEqual(hook_symbol(shared, active), 'extensions_drumline_envelope_classify'
                                      if stock else 'sdk_track_envelope_drum')
-
-    def test_timing_and_release(self):
-        with tempfile.TemporaryDirectory() as folder:
-            exe = Path(folder) / 'timing.exe'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-I', str(ROOT / 'sdk/include'),
-                            '-I', str(ROOT / 'sdk/platform/opxy-1.2.1/synth'),
-                            str(ROOT / 'tests/fixtures/stock_drumline.cpp'), '-o', str(exe)],
-                           creationflags=NO_WINDOW, check=True, timeout=90)
-            subprocess.run([str(exe)], creationflags=NO_WINDOW, check=True, timeout=30)
