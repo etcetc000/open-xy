@@ -132,16 +132,32 @@ extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_
 extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
 /// @brief Identify the saved control words associated with the current pattern (player state).
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
-// LAUNCXY key/scale section (pattern_cc.cpp), or nothing in a build without pattern_cc.
+/// @brief Reset the LAUNCXY key and scale project state, or do nothing without `pattern_cc`.
 extern "C" void sdk_pattern_cc_project_reset() __asm__("sdk_pattern_cc_project_reset");
+/// @brief Read the saved LAUNCXY key, scale, Brain flag and custom mask (pattern_cc.cpp).
+/// @param out Four output words: root, scale, brain and custom mask.
+/// @return Whether a project section is active.
 extern "C" u32 sdk_pattern_cc_project_get(u32* out) __asm__("sdk_pattern_cc_project_get");
+/// @brief Set the active LAUNCXY key, scale, Brain flag and custom mask (pattern_cc.cpp).
+/// @param root Root pitch class (0 to 11).
+/// @param scale Scale choice.
+/// @param brain Brain mode flag.
+/// @param mask Custom scale pitch-class mask.
 extern "C" void sdk_pattern_cc_project_set(u32 root, u32 scale, u32 brain, u32 mask)
     __asm__("sdk_pattern_cc_project_set");
-// LAUNCXY settings and snapshot section data (PatternNotes.cpp), or nothing without pattern_notes.
+/// @brief Size in bytes of the LAUNCXY settings and snapshot blob (PatternNotes.cpp).
+/// @return Byte count, or 0 without data.
 extern "C" u32 sdk_pattern_notes_project_size() __asm__("sdk_pattern_notes_project_size");
+/// @brief Read one byte of the LAUNCXY settings and snapshot blob (PatternNotes.cpp).
+/// @param index Zero-based byte offset.
+/// @return The byte value (0 past the end).
 extern "C" u32 sdk_pattern_notes_project_byte(u32 index) __asm__("sdk_pattern_notes_project_byte");
+/// @brief Start loading the LAUNCXY settings and snapshot blob (PatternNotes.cpp).
 extern "C" void sdk_pattern_notes_project_begin() __asm__("sdk_pattern_notes_project_begin");
+/// @brief Pass one blob byte to the LAUNCXY settings and snapshot loader (PatternNotes.cpp).
+/// @param byte Input byte.
 extern "C" void sdk_pattern_notes_project_byte_in(u32 byte) __asm__("sdk_pattern_notes_project_byte_in");
+/// @brief Apply the loaded LAUNCXY settings and snapshot blob (PatternNotes.cpp).
 extern "C" void sdk_pattern_notes_project_apply() __asm__("sdk_pattern_notes_project_apply");
 /// @brief The machine ID of this build's index-th player that has one, and its type (PlayerMachines.cpp), or null
 ///     past the last: kit_absent, which answers null, in a build without players.
@@ -476,6 +492,7 @@ u32 player_types(PlayerType (&players)[kMostPlayers]) {
 
 /// @brief What the companion's sections besides open-xy.control and open-xy.locks may take: its envelope,
 ///     open-xy.master-filter, each machine open-xy.machines lists and each player open-xy.player-types lists.
+/// @param launch_room Bytes to keep for the open-xy.launchpad section, or 0 when it is absent.
 /// @return Bytes remaining for locks after reserving the other sections.
 u32 locks_budget(u32 launch_room = 0) {
     // A save may come before startup has built the machine tables; this builds them first.
@@ -1691,12 +1708,24 @@ bool master_section(Parser& p, bool& valid) {
     return read;
 }
 
-// open-xy.launchpad (docs/projects.md): the project's LAUNCXY key, scale, settings and snapshots.
-// `ok` says it is a valid object with a positive integer version. Version 1
-// with a valid root, scale, Brain flag and custom mask applies on load; version 2
-// adds the base64 settings and snapshot blob. Other values leave saved defaults.
-bool launch_valid, launch_data;
-u32 launch_root, launch_scale, launch_brain, launch_custom_mask;
+/// @brief Whether the open-xy.launchpad section holds valid LAUNCXY key and scale state.
+bool launch_valid;
+/// @brief Whether the open-xy.launchpad section holds a version 2 settings and snapshot blob.
+bool launch_data;
+/// @brief Saved project root pitch class, when launch_valid is set.
+u32 launch_root;
+/// @brief Saved project scale choice, when launch_valid is set.
+u32 launch_scale;
+/// @brief Saved project Brain flag, when launch_valid is set.
+u32 launch_brain;
+/// @brief Saved project custom scale mask, when launch_valid is set.
+u32 launch_custom_mask;
+/// @brief Parse the open-xy.launchpad companion section.
+/// @param p Parser positioned at the section value.
+/// @param ok Set to whether the section is a valid object with a positive integer version.
+/// @return Whether parsing succeeded. Version 1 applies a valid root, scale, Brain flag and
+///     custom mask on load; version 2 adds the base64 settings and snapshot blob. Other values
+///     leave saved defaults.
 bool launch_section(Parser& p, bool& ok) {
     launch_valid = false;
     launch_data = false;
@@ -1723,7 +1752,7 @@ bool launch_section(Parser& p, bool& ok) {
     });
     ok = version_ok && version >= 1;
     if (ok && (version == 1 || version == 2) && root_ok && scale_ok && brain_ok && mask_ok &&
-        pattern_cc::valid_project_key_scale(root, scale, brain, mask)) {
+        pattern_cc::validProjectKeyScale(root, scale, brain, mask)) {
         launch_root = root;
         launch_scale = scale;
         launch_brain = brain;

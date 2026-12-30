@@ -113,7 +113,7 @@ void reset_all() {
     pattern_length_value = 16;
     std::memset(last_paste, 0, sizeof last_paste);
 }
-void update() { pc::controller_update(0); }
+void update() { pc::controllerUpdate(0); }
 
 u8* cfg_read_file = nullptr;
 u32 cfg_read_pos = 0;
@@ -219,27 +219,27 @@ int main() {
     // and the default long (350 ms) long press time. The real PatternCc loader
     // runs here, before any other call loads settings.
     {
-        u8 config[17] = {'O', 'X', 'L', 'P', 9, 1, pc::kQuant32, 0, pc::kScaleChromatic, 0,
-                         pc::kSceneDescending, pc::kQuant32, 3, pc::kKeyModeExpanded,
+        u8 config[17] = {'O', 'X', 'L', 'P', 9, 1, pc::Quant32, 0, pc::ScaleChromatic, 0,
+                         pc::SceneDescending, pc::Quant32, 3, pc::KeyModeExpanded,
                          0xff, 0x0f, 0};
-        const u32 check = 1u ^ (static_cast<u32>(pc::kQuant32) * 17u) ^
-                          (static_cast<u32>(pc::kQuant32) * 67u) ^ (3u * 71u) ^
-                          (static_cast<u32>(pc::kKeyModeExpanded) * 73u) ^
+        const u32 check = 1u ^ (static_cast<u32>(pc::Quant32) * 17u) ^
+                          (static_cast<u32>(pc::Quant32) * 67u) ^ (3u * 71u) ^
+                          (static_cast<u32>(pc::KeyModeExpanded) * 73u) ^
                           (0xffu * 79u) ^ (0x0fu * 83u) ^ 0x5au;
         config[16] = static_cast<u8>(check);
         cfg_read_file = config;
-        pc::ensure_settings();
-        require(pc::new_pattern_length() == 3);
-        require(pc::default_key_mode() == pc::kKeyModeKeysPage);
-        require(pc::long_press() == pc::kLongPressLong);  // default 350 ms
-        pc::set_scene_order(pc::kSceneAscending);
+        pc::ensureSettings();
+        require(pc::newPatternLength() == 3);
+        require(pc::defaultKeyMode() == pc::KeyModeKeysPage);
+        require(pc::longPress() == pc::LongPressLong);  // default 350 ms
+        pc::setSceneOrder(pc::SceneAscending);
         require(cfg_written_count == 35);
         require(cfg_written[0] == 'O' && cfg_written[1] == 'X' &&
                 cfg_written[2] == 'L' && cfg_written[3] == 'P' && cfg_written[4] == 13);
         require(cfg_written[12] == 3);
-        require(cfg_written[13] == static_cast<u8>(pc::kKeyModeKeysPage));
+        require(cfg_written[13] == static_cast<u8>(pc::KeyModeKeysPage));
         require(cfg_written[16] == 0);
-        require(cfg_written[31] == static_cast<u8>(pc::kLongPressLong));
+        require(cfg_written[31] == static_cast<u8>(pc::LongPressLong));
         require(cfg_written[32] == 0);  // Auto Capture Settings defaults off
         const u32 saved_mask = cfg_written[14] | ((cfg_written[15] & 0x0fu) << 8);
         const u32 saved_check = (cfg_written[5] ^ (cfg_written[6] * 17u) ^
@@ -249,41 +249,41 @@ int main() {
                                 (cfg_written[13] * 73u) ^ ((saved_mask & 0xffu) * 79u) ^
                                 (((saved_mask >> 8) & 0x0fu) * 83u) ^
                                 (cfg_written[32] * 103u) ^ 0x5au ^
-                                (static_cast<u32>(pc::kLongPressLong) * 101u));
+                                (static_cast<u32>(pc::LongPressLong) * 101u));
         require(cfg_written[33] == static_cast<u8>(saved_check));
         require(cfg_written[34] == 0);  // Track 11 starts in Keys mode
         // Saving a custom scale slot writes version 13 slot bits and mask.
-        require(pc::custom_scale_slot(0) == 0 && pc::custom_scale_slot(6) == 0);
-        require(pc::save_custom_scale_slot(0, 0x2ad));
-        require(pc::custom_scale_slot(0) == 0x2ad && pc::custom_scale_slot(1) == 0);
+        require(pc::customScaleSlot(0) == 0 && pc::customScaleSlot(6) == 0);
+        require(pc::saveCustomScaleSlot(0, 0x2ad));
+        require(pc::customScaleSlot(0) == 0x2ad && pc::customScaleSlot(1) == 0);
         require(cfg_written_count == 35 && cfg_written[4] == 13);
         require(cfg_written[16] == 1);
         require(cfg_written[17] == 0xad && cfg_written[18] == 0x02);
         const u32 slot_check = 1u ^ (0xadu * 89u) ^ (2u * 97u);
         require(cfg_written[33] == static_cast<u8>(saved_check ^ slot_check));
         // Toggling Auto Capture Settings writes byte 32 and updates the check.
-        pc::set_auto_capture(true);
-        require(pc::auto_capture() && cfg_written[32] == 1 && cfg_written_count == 35);
+        pc::setAutoCapture(true);
+        require(pc::autoCapture() && cfg_written[32] == 1 && cfg_written_count == 35);
         require(cfg_written[33] == static_cast<u8>(saved_check ^ slot_check ^ 103u));
-        pc::set_auto_capture(false);
-        require(!pc::auto_capture() && cfg_written[32] == 0);
+        pc::setAutoCapture(false);
+        require(!pc::autoCapture() && cfg_written[32] == 0);
         // Deleting a saved slot clears its valid bit and saves the config.
-        require(pc::delete_custom_scale_slot(0));
-        require(pc::custom_scale_slot(0) == 0 && !pc::delete_custom_scale_slot(0));
+        require(pc::deleteCustomScaleSlot(0));
+        require(pc::customScaleSlot(0) == 0 && !pc::deleteCustomScaleSlot(0));
         require(cfg_written_count == 35 && cfg_written[16] == 0);
         // Changing the long press time saves the choice in byte 31.
-        pc::set_long_press(pc::kLongPressShort);
-        require(pc::long_press() == pc::kLongPressShort && cfg_written[31] == 0);
+        pc::setLongPress(pc::LongPressShort);
+        require(pc::longPress() == pc::LongPressShort && cfg_written[31] == 0);
         // Track 11 mode saves in byte 34 and changes the config checksum.
-        pc::set_track11_mode(pc::kTrack11ModeDrums);
-        require(pc::track11_mode() == pc::kTrack11ModeDrums && cfg_written[34] == 1);
-        require(cfg_written[33] == static_cast<u8>(saved_check ^ (static_cast<u32>(pc::kLongPressLong) * 101u) ^ 107u));
-        pc::set_track11_mode(pc::kTrack11ModeKeys);
+        pc::setTrack11Mode(pc::Track11ModeDrums);
+        require(pc::track11Mode() == pc::Track11ModeDrums && cfg_written[34] == 1);
+        require(cfg_written[33] == static_cast<u8>(saved_check ^ (static_cast<u32>(pc::LongPressLong) * 101u) ^ 107u));
+        pc::setTrack11Mode(pc::Track11ModeKeys);
         cfg_read_file = nullptr;
         cfg_written_count = 0;
-        pc::set_new_pattern_length(1);      // restore defaults for later cases
-        pc::set_scene_order(pc::kSceneDescending);
-        pc::set_long_press(pc::kLongPressLong);
+        pc::setNewPatternLength(1);      // restore defaults for later cases
+        pc::setSceneOrder(pc::SceneDescending);
+        pc::setLongPress(pc::LongPressLong);
     }
 
     // Deleting from the middle shifts later records down, clears the freed
@@ -297,8 +297,8 @@ int main() {
     scene_slot(3, 0)[0] = 3;
     scene_slot(4, 0)[0] = 9;  // stale reference past the track's count
     scene_slot(0, 1)[0] = 2;  // another track is untouched
-    pc::queue_delete(0, 1);
-    pc::queue_delete(0, 1);  // duplicate before the controller update: ignored
+    pc::queueDelete(0, 1);
+    pc::queueDelete(0, 1);  // duplicate before the controller update: ignored
     update();
     require(get_count(0) == 3);
     require(marker(0, 0) == 0x100 && marker(0, 1) == 0x102 && marker(0, 2) == 0x103);
@@ -317,7 +317,7 @@ int main() {
     set_count(0, 1);
     init_notes(0, 0, false);
     record(0, 0)[kEditedFlag] = 0x08;
-    pc::queue_delete(0, 0);
+    pc::queueDelete(0, 0);
     update();
     require(get_count(0) == 1);
     require(notes_of(0, 0).count == 0);
@@ -330,7 +330,7 @@ int main() {
     set_count(0, 1);
     init_notes(0, 0, true);
     record(0, 0)[kEditedFlag] = 0x08;
-    pc::queue_delete(0, 0);
+    pc::queueDelete(0, 0);
     update();
     require(get_count(0) == 1);
     require(notes_of(0, 0).count == 1);
@@ -343,10 +343,10 @@ int main() {
     set_count(0, 4);
     for (u32 i = 0; i < 4; ++i) set_marker(0, i, 0x200u + i);
     playing[0] = 1;
-    pc::control_change(108, 3);  // track 1, pattern index 2
+    pc::controlChange(108, 3);  // track 1, pattern index 2
     update();
     require(pc::queued(0) == 3);
-    pc::queue_delete(0, 0);
+    pc::queueDelete(0, 0);
     update();
     require(get_count(0) == 3);
     require(pc::queued(0) == 2);  // index 2 became index 1
@@ -362,10 +362,10 @@ int main() {
     set_count(0, 3);
     for (u32 i = 0; i < 3; ++i) set_marker(0, i, 0x300u + i);
     playing[0] = 1;
-    pc::control_change(108, 3);  // pattern index 2 (last)
+    pc::controlChange(108, 3);  // pattern index 2 (last)
     update();
     require(pc::queued(0) == 3);
-    pc::queue_delete(0, 2);
+    pc::queueDelete(0, 2);
     update();
     require(get_count(0) == 2);
     require(pc::queued(0) == 2);  // clamped to index 1
@@ -379,9 +379,9 @@ int main() {
     set_count(0, 4);
     for (u32 i = 0; i < 4; ++i) set_marker(0, i, 0x400u + i);
     playing[0] = 1;
-    pc::control_change(108, 3);  // index 2
+    pc::controlChange(108, 3);  // index 2
     update();
-    pc::queue_delete(0, 2);
+    pc::queueDelete(0, 2);
     update();
     require(get_count(0) == 3);
     require(pc::queued(0) == 3);  // index stays 2, now old pattern 4
@@ -399,7 +399,7 @@ int main() {
         set_count(0, 1);
         record(0, 0)[0] = 64;  // 4 bars
         record(0, 0)[edited] = 0x08 | 3;  // edited bit + page 4
-        pc::queue_length(0, 0, 2);
+        pc::queueLength(0, 0, 2);
         update();
         require(record(0, 0)[0] == 32);
         require(record(0, 0)[edited] == 1);  // clamped to the last bar, edited cleared
@@ -411,17 +411,17 @@ int main() {
         record(0, 0)[edited] = 0x08 | 3;
         playing[0] = 1;
         position_value = 5 * 7680 + 100;
-        pc::queue_length(0, 0, 2);
+        pc::queueLength(0, 0, 2);
         update();
         require(record(0, 0)[0] == 32);
         require(record(0, 0)[edited] == 1);  // 5 % 2 = 1 (bar 2)
         position_value = 4 * 7680 + 100;
-        pc::queue_length(0, 0, 3);  // 4 % 3 = 1 (bar 2)
+        pc::queueLength(0, 0, 3);  // 4 % 3 = 1 (bar 2)
         update();
         require(record(0, 0)[0] == 48);
         require(record(0, 0)[edited] == 1);
         position_value = 5 * 7680;
-        pc::queue_length(0, 0, 1);  // always page 0
+        pc::queueLength(0, 0, 1);  // always page 0
         update();
         require(record(0, 0)[0] == 16);
         require(record(0, 0)[edited] == 0);
@@ -435,10 +435,10 @@ int main() {
         record(0, 1)[edited] = 0x08 | 3;
         playing[0] = 1;
         position_value = 2 * 7680 + 10;
-        pc::queue_length(0, 0, 2);
+        pc::queueLength(0, 0, 2);
         update();
         require(record(0, 0)[edited] == 1);  // not current: last bar
-        pc::queue_length(0, 1, 2);
+        pc::queueLength(0, 1, 2);
         update();
         require(record(0, 1)[edited] == 0);  // 2 % 2 = 0
         // An in-range page is kept; invalid lengths are refused.
@@ -446,13 +446,13 @@ int main() {
         set_count(0, 1);
         record(0, 0)[0] = 32;
         record(0, 0)[edited] = 0x08 | 1;
-        pc::queue_length(0, 0, 3);
+        pc::queueLength(0, 0, 3);
         update();
         require(record(0, 0)[0] == 48);
         require(record(0, 0)[edited] == 1);
         dirty_calls = refresh_calls = publish_calls = 0;
-        pc::queue_length(0, 0, 9);
-        pc::queue_length(0, 0, 0);
+        pc::queueLength(0, 0, 9);
+        pc::queueLength(0, 0, 0);
         update();
         require(record(0, 0)[0] == 48 && dirty_calls == 0 && refresh_calls == 0);
         // The periodic repair fixes stale pages from any source, following the
@@ -464,12 +464,12 @@ int main() {
         record(0, 0)[edited] = 0x08 | 5;
         record(1, 0)[0] = 16;
         record(1, 0)[edited] = 0x08 | 3;
-        pc::repair_edit_pages();
+        pc::repairEditPages();
         require(record(0, 0)[edited] == (0x08 | 1));
         require(record(1, 0)[edited] == 0x08);
         require(refresh_calls == 2);
         refresh_calls = 0;
-        pc::repair_edit_pages();  // already valid: no refresh
+        pc::repairEditPages();  // already valid: no refresh
         require(refresh_calls == 0);
         // While playing, a current pattern's stale page follows the bar now.
         reset_all();
@@ -478,7 +478,7 @@ int main() {
         record(0, 0)[edited] = 0x08 | 6;
         playing[0] = 1;
         position_value = 4 * 7680 + 5;  // 4 % 3 = 1
-        pc::repair_edit_pages();
+        pc::repairEditPages();
         require(record(0, 0)[edited] == (0x08 | 1));
         require(refresh_calls == 1);
         // Not playing: a stale page on the current pattern clamps to the last
@@ -488,7 +488,7 @@ int main() {
         record(0, 0)[0] = 48;
         record(0, 0)[edited] = 0x08 | 6;
         position_value = 4 * 7680 + 5;
-        pc::repair_edit_pages();
+        pc::repairEditPages();
         require(record(0, 0)[edited] == (0x08 | 2));
 
         // Double clones bars 1..N into bars N+1..2N and replaces any notes
@@ -522,7 +522,7 @@ int main() {
             record(0, 0)[locks_offset + i * lock_step] = static_cast<u8>(0x40 + i);
         for (u32 i = 0; i < 32 * mask_step; ++i)
             record(0, 0)[masks_offset + i] = static_cast<u8>(i * 3 + 1);
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 64);
         require((record(0, 0)[edited] & 0x08) == 0);
@@ -569,7 +569,7 @@ int main() {
         }
         record(0, 0)[masks_offset + 0] = 0x05;
         record(0, 0)[masks_offset + 5 * mask_step + 1] = 0x80;
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 64);
         require((record(0, 0)[edited] & 0x07) == 3);
@@ -607,7 +607,7 @@ int main() {
             c.tail = 1;
             c.count = 4;
         }
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 64);
         {
@@ -632,7 +632,7 @@ int main() {
         set_count(0, 1);
         init_notes(0, 0, false);
         record(0, 0)[0] = 64;
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 128);
         require(notes_of(0, 0).count == 2);
@@ -641,7 +641,7 @@ int main() {
         set_count(0, 1);
         init_notes(0, 0, false);
         record(0, 0)[0] = 128;
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 128 && notes_of(0, 0).count == 1);
         require(dirty_calls == 0 && refresh_calls == 0 && publish_calls == 0);
@@ -652,9 +652,9 @@ int main() {
         record(0, 0)[0] = 80;
         init_notes(0, 1, false);
         record(0, 1)[0] = 20;
-        pc::queue_double(0, 0);
-        pc::queue_double(0, 1);
-        pc::queue_double(0, 2);  // missing pattern
+        pc::queueDouble(0, 0);
+        pc::queueDouble(0, 1);
+        pc::queueDouble(0, 2);  // missing pattern
         update();
         require(record(0, 0)[0] == 80 && record(0, 1)[0] == 20);
         require(dirty_calls == 0);
@@ -675,7 +675,7 @@ int main() {
             c.tail = static_cast<i16>(notes::capacity - 1);
             c.count = static_cast<i16>(notes::capacity);
         }
-        pc::queue_double(0, 0);
+        pc::queueDouble(0, 0);
         update();
         require(record(0, 0)[0] == 16 && notes_of(0, 0).count == 120);
         require(dirty_calls == 0 && automation_reset_calls == 0);
@@ -689,30 +689,30 @@ int main() {
     scene_slot(0, 0)[0] = 0;
     playing[0] = 1;
     position_value = 0;
-    require(pc::pattern_remaining_ticks(0) == 15360);
+    require(pc::patternRemainingTicks(0) == 15360);
     position_value = 1;
-    require(pc::pattern_remaining_ticks(0) == 15359);
+    require(pc::patternRemainingTicks(0) == 15359);
     position_value = 4799;
-    require(pc::pattern_remaining_ticks(0) == 10561);
+    require(pc::patternRemainingTicks(0) == 10561);
     position_value = 15359;
-    require(pc::pattern_remaining_ticks(0) == 1);
+    require(pc::patternRemainingTicks(0) == 1);
     position_value = 15360;  // at the loop boundary: one full loop left
-    require(pc::pattern_remaining_ticks(0) == 15360);
+    require(pc::patternRemainingTicks(0) == 15360);
     position_value = 16000;  // position keeps counting: 16000 % 15360 = 640
-    require(pc::pattern_remaining_ticks(0) == 14720);
+    require(pc::patternRemainingTicks(0) == 14720);
     position_value = -100;   // negative clamps to zero
-    require(pc::pattern_remaining_ticks(0) == 15360);
+    require(pc::patternRemainingTicks(0) == 15360);
     playing[0] = 0;
-    require(pc::pattern_remaining_ticks(0) == 0);
+    require(pc::patternRemainingTicks(0) == 0);
     playing[0] = 1;
-    require(pc::pattern_remaining_ticks(16) == 0);  // invalid track
+    require(pc::patternRemainingTicks(16) == 0);  // invalid track
     scene_slot(0, 0)[0] = 1;  // invalid current pattern
-    require(pc::pattern_remaining_ticks(0) == 0);
+    require(pc::patternRemainingTicks(0) == 0);
     scene_slot(0, 0)[0] = 0;
     record(0, 0)[0] = 0;  // unset length
-    require(pc::pattern_remaining_ticks(0) == 0);
+    require(pc::patternRemainingTicks(0) == 0);
     record(0, 0)[0] = 129;  // over 8 bars
-    require(pc::pattern_remaining_ticks(0) == 0);
+    require(pc::patternRemainingTicks(0) == 0);
 
     // Playing step inside the active bar: (position / 480) % 16, or 0xffffffff
     // when the transport is stopped or the pattern is invalid.
@@ -722,32 +722,32 @@ int main() {
     scene_slot(0, 0)[0] = 0;
     playing[0] = 0;
     playing[1] = 0;
-    require(pc::pattern_playing_step(0) == 0xffffffffu);
+    require(pc::patternPlayingStep(0) == 0xffffffffu);
     playing[0] = 1;
     position_value = 0;
-    require(pc::pattern_playing_step(0) == 0);
+    require(pc::patternPlayingStep(0) == 0);
     position_value = 479;
-    require(pc::pattern_playing_step(0) == 0);
+    require(pc::patternPlayingStep(0) == 0);
     position_value = 480;
-    require(pc::pattern_playing_step(0) == 1);
+    require(pc::patternPlayingStep(0) == 1);
     position_value = 480 * 15 + 7;
-    require(pc::pattern_playing_step(0) == 15);
+    require(pc::patternPlayingStep(0) == 15);
     position_value = 480 * 16;  // bar 2 starts again at step 0
-    require(pc::pattern_playing_step(0) == 0);
+    require(pc::patternPlayingStep(0) == 0);
     position_value = 480 * 22 + 100;
-    require(pc::pattern_playing_step(0) == 6);
+    require(pc::patternPlayingStep(0) == 6);
     position_value = -5;  // negative clamps to step 0
-    require(pc::pattern_playing_step(0) == 0);
+    require(pc::patternPlayingStep(0) == 0);
     playing[0] = 0;
     playing[1] = 1;  // either stock play byte means playing
     position_value = 480 * 3;
-    require(pc::pattern_playing_step(0) == 3);
-    require(pc::pattern_playing_step(16) == 0xffffffffu);
+    require(pc::patternPlayingStep(0) == 3);
+    require(pc::patternPlayingStep(16) == 0xffffffffu);
     scene_slot(0, 0)[0] = 1;  // invalid current pattern
-    require(pc::pattern_playing_step(0) == 0xffffffffu);
+    require(pc::patternPlayingStep(0) == 0xffffffffu);
     scene_slot(0, 0)[0] = 0;
     record(0, 0)[0] = 0;  // unset length
-    require(pc::pattern_playing_step(0) == 0xffffffffu);
+    require(pc::patternPlayingStep(0) == 0xffffffffu);
 
     // Song slot cue follows the scene launch quantization: immediate when
     // stopped or quant is off, a timed grid line while playing, and the end of
@@ -768,11 +768,11 @@ int main() {
     record(0, 0)[0] = 16;
     scene_slot(0, 0)[0] = 0;
     setup_song();
-    pc::set_scene_quantization(pc::kQuantBar);
-    pc::queue_song(2);
-    require(pc::queued_song() == 0);  // not drained yet
+    pc::setSceneQuantization(pc::QuantBar);
+    pc::queueSong(2);
+    require(pc::queuedSong() == 0);  // not drained yet
     update();
-    require(pc::queued_song() == 0 && song_mode_clear_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_mode_clear_calls == 1 &&
             song_play_calls == 1 && song_tick_calls == 0);
     require(song_play_controller == 0 && song_position == 2 &&
             song_position_second == 2 && song_started == 1);
@@ -785,17 +785,17 @@ int main() {
     setup_song();
     playing[0] = 1;
     ticks = 0;
-    pc::set_scene_quantization(pc::kQuant32);
-    pc::queue_song(1);
+    pc::setSceneQuantization(pc::Quant32);
+    pc::queueSong(1);
     update();
-    require(pc::queued_song() == 2 && song_play_calls == 0 &&
+    require(pc::queuedSong() == 2 && song_play_calls == 0 &&
             song_tick_calls == 0 && song_mode_clear_calls == 0);
     ticks = 11;
     update();
-    require(pc::queued_song() == 2 && song_tick_calls == 0);
+    require(pc::queuedSong() == 2 && song_tick_calls == 0);
     ticks = 12;
     update();
-    require(pc::queued_song() == 0 && song_mode_clear_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_mode_clear_calls == 1 &&
             song_play_calls == 0 && song_tick_calls == 1 &&
             song_tick_controller == 0);
     require(song_position == 1 && song_position_second == 1 &&
@@ -809,18 +809,18 @@ int main() {
     setup_song();
     playing[0] = 1;
     ticks = 0;
-    pc::set_scene_quantization(pc::kQuant32);
-    pc::queue_song(0);
+    pc::setSceneQuantization(pc::Quant32);
+    pc::queueSong(0);
     update();
-    require(pc::queued_song() == 1);
+    require(pc::queuedSong() == 1);
     ticks = 4;
-    pc::queue_song(2);  // next grid line is 12, not 24
+    pc::queueSong(2);  // next grid line is 12, not 24
     update();
-    require(pc::queued_song() == 3 && song_tick_calls == 0 &&
+    require(pc::queuedSong() == 3 && song_tick_calls == 0 &&
             song_mode_clear_calls == 0);
     ticks = 12;
     update();
-    require(pc::queued_song() == 0 && song_tick_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_tick_calls == 1 &&
             song_position == 2 && song_position_second == 2);
     // Playing with pattern end: wait for the selected track's pattern wrap.
     reset_all();
@@ -831,17 +831,17 @@ int main() {
     playing[0] = 1;
     position_value = 10;
     ticks = 4;
-    pc::set_scene_quantization(pc::kQuantPatternEnd);
-    pc::queue_song(0);
+    pc::setSceneQuantization(pc::QuantPatternEnd);
+    pc::queueSong(0);
     update();  // arms with position 10
-    require(pc::queued_song() == 1 && song_tick_calls == 0 &&
+    require(pc::queuedSong() == 1 && song_tick_calls == 0 &&
             song_mode_clear_calls == 0);
     position_value = 15;
     update();  // forward: still waiting
-    require(pc::queued_song() == 1 && song_tick_calls == 0);
+    require(pc::queuedSong() == 1 && song_tick_calls == 0);
     position_value = 5;  // pattern wrapped
     update();
-    require(pc::queued_song() == 0 && song_tick_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_tick_calls == 1 &&
             song_mode_clear_calls == 1 && song_position == 0 &&
             song_position_second == 0 && song_started == 1);
     // Pattern end with no pattern length starts at once on the first update.
@@ -852,10 +852,10 @@ int main() {
     setup_song();
     playing[0] = 1;
     pattern_length_value = 0;
-    pc::set_scene_quantization(pc::kQuantPatternEnd);
-    pc::queue_song(1);
+    pc::setSceneQuantization(pc::QuantPatternEnd);
+    pc::queueSong(1);
     update();
-    require(pc::queued_song() == 0 && song_tick_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_tick_calls == 1 &&
             song_position == 1);
     // Quantization off starts immediately even while playing.
     reset_all();
@@ -865,10 +865,10 @@ int main() {
     setup_song();
     playing[0] = 1;
     ticks = 7;
-    pc::set_scene_quantization(pc::kQuantOff);
-    pc::queue_song(1);
+    pc::setSceneQuantization(pc::QuantOff);
+    pc::queueSong(1);
     update();
-    require(pc::queued_song() == 0 && song_tick_calls == 1 &&
+    require(pc::queuedSong() == 0 && song_tick_calls == 1 &&
             song_play_calls == 0 && song_position == 1);
     // A slot past the selected song's length is ignored (the pending cue
     // clears without touching playback), and slots at or above 96 never queue.
@@ -879,13 +879,13 @@ int main() {
     setup_song();
     *reinterpret_cast<u32*>(project_mem + 0x5401bc + 0x60) = 2;
     playing[0] = 1;
-    pc::set_scene_quantization(pc::kQuantOff);
-    pc::queue_song(5);
+    pc::setSceneQuantization(pc::QuantOff);
+    pc::queueSong(5);
     update();
-    require(pc::queued_song() == 0 && song_mode_clear_calls == 0 &&
+    require(pc::queuedSong() == 0 && song_mode_clear_calls == 0 &&
             song_play_calls == 0 && song_tick_calls == 0 &&
             song_position == 0 && song_started == 0);
-    pc::queue_song(96);
+    pc::queueSong(96);
     update();
     require(song_mode_clear_calls == 0 && song_play_calls == 0 &&
             song_tick_calls == 0);

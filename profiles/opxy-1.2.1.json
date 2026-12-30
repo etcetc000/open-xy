@@ -6424,18 +6424,7 @@
     },
     {
       "kind": "hook",
-      "name": "Probe only: log every incoming MIDI message before the note handlers",
-      "address": "0x8d579cfe",
-      "file_offset": "0x1b0f5a",
-      "length": 4,
-      "before": "1832866f",
-      "symbol": "sdk_pattern_notes_midi_in_hook",
-      "call": true,
-      "service": "pattern_notes"
-    },
-    {
-      "kind": "hook",
-      "name": "USB-MIDI bulk IN: log probe packets and drop cable 1 duplicates",
+      "name": "USB-MIDI bulk IN completion: drop cable 1 duplicates before stock parses them",
       "address": "0x8c06a5a0",
       "file_offset": "0xa17dc",
       "length": 8,

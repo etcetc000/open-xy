@@ -229,6 +229,13 @@ class Plan(unittest.TestCase):
         loader_fallbacks = dict.fromkeys((*native.LOADER_CONTENT_CALLS, native.LOADER_PLAYER_ID), 'kit_absent')
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
+                          'pattern_cc': {'sdk_pattern_cc_project_reset': 'kit_absent',
+                                         'sdk_pattern_cc_project_get': 'kit_absent',
+                                         'sdk_pattern_cc_project_set': 'kit_absent'},
+                          'pattern_notes': dict.fromkeys(
+                              ('sdk_pattern_notes_project_size', 'sdk_pattern_notes_project_byte',
+                               'sdk_pattern_notes_project_begin', 'sdk_pattern_notes_project_byte_in',
+                               'sdk_pattern_notes_project_apply'), 'kit_absent'),
                           'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
                           'players': {native.PLAYER_MACHINE: 'kit_absent'},
                           'extensions': {'sdk_extensions_master': 'kit_absent'}})
@@ -236,6 +243,13 @@ class Plan(unittest.TestCase):
         # With both, the fallback is declared for selections that leave the master processor out.
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity', 'master_filter'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
+                          'pattern_cc': {'sdk_pattern_cc_project_reset': 'kit_absent',
+                                         'sdk_pattern_cc_project_get': 'kit_absent',
+                                         'sdk_pattern_cc_project_set': 'kit_absent'},
+                          'pattern_notes': dict.fromkeys(
+                              ('sdk_pattern_notes_project_size', 'sdk_pattern_notes_project_byte',
+                               'sdk_pattern_notes_project_begin', 'sdk_pattern_notes_project_byte_in',
+                               'sdk_pattern_notes_project_apply'), 'kit_absent'),
                           'player_project': native.PLAYER_PROJECT_FALLBACKS, 'loadable': loader_fallbacks,
                           'players': {native.PLAYER_MACHINE: 'kit_absent'},
                           'extensions': {'sdk_extensions_master': 'kit_absent'}})

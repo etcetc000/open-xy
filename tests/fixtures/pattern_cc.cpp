@@ -15,7 +15,7 @@ void require(bool ok, const char* message) {
 
 pc::Request request(u32 number, u32 value, bool expected, const char* message) {
     pc::Request out = {0xffffffff, 0xffffffff};
-    require(pc::request_for(number, value, out) == expected, message);
+    require(pc::requestFor(number, value, out) == expected, message);
     return out;
 }
 }
@@ -53,121 +53,121 @@ int main() {
     require(!pc::holds(0, 0), "a pattern on an empty track was taken");
     // Launch quantization divisions in 96-per-quarter ticks, and the next
     // grid line strictly after a tick.
-    require(pc::kQuantizationChoices == 15, "the quantization choices moved");
-    require(pc::quantum_ticks(pc::kQuantOff) == 0, "off is not immediate");
-    require(pc::quantum_ticks(pc::kQuant32) == 12, "1/32 is not 12 ticks");
-    require(pc::quantum_ticks(pc::kQuant16) == 24, "1/16 is not 24 ticks");
-    require(pc::quantum_ticks(pc::kQuant8) == 48, "1/8 is not 48 ticks");
-    require(pc::quantum_ticks(pc::kQuant4) == 96, "1/4 is not 96 ticks");
-    require(pc::quantum_ticks(pc::kQuant2) == 192, "1/2 is not 192 ticks");
-    require(pc::quantum_ticks(pc::kQuantBar) == 384, "1 bar is not 384 ticks");
-    require(pc::quantum_ticks(pc::kQuant2Bars) == 768, "2 bars is not 768 ticks");
-    require(pc::quantum_ticks(pc::kQuant3Bars) == 1152, "3 bars is not 1152 ticks");
-    require(pc::quantum_ticks(pc::kQuant4Bars) == 1536, "4 bars is not 1536 ticks");
-    require(pc::quantum_ticks(pc::kQuant5Bars) == 1920, "5 bars is not 1920 ticks");
-    require(pc::quantum_ticks(pc::kQuant6Bars) == 2304, "6 bars is not 2304 ticks");
-    require(pc::quantum_ticks(pc::kQuant7Bars) == 2688, "7 bars is not 2688 ticks");
-    require(pc::quantum_ticks(pc::kQuant8Bars) == 3072, "8 bars is not 3072 ticks");
-    require(pc::quantum_ticks(pc::kQuantPatternEnd) == 0, "pattern end is not special");
-    require(pc::valid_quantization(pc::kQuantPatternEnd), "pattern end was refused");
-    require(pc::valid_quantization(pc::kQuant8Bars), "8 bars was refused");
-    require(!pc::valid_quantization(pc::kQuantizationChoices), "a choice above the range was taken");
-    require(pc::valid_quantization(pc::kQuantOff), "off was refused");
+    require(pc::QuantizationChoices == 15, "the quantization choices moved");
+    require(pc::quantumTicks(pc::QuantOff) == 0, "off is not immediate");
+    require(pc::quantumTicks(pc::Quant32) == 12, "1/32 is not 12 ticks");
+    require(pc::quantumTicks(pc::Quant16) == 24, "1/16 is not 24 ticks");
+    require(pc::quantumTicks(pc::Quant8) == 48, "1/8 is not 48 ticks");
+    require(pc::quantumTicks(pc::Quant4) == 96, "1/4 is not 96 ticks");
+    require(pc::quantumTicks(pc::Quant2) == 192, "1/2 is not 192 ticks");
+    require(pc::quantumTicks(pc::QuantBar) == 384, "1 bar is not 384 ticks");
+    require(pc::quantumTicks(pc::Quant2Bars) == 768, "2 bars is not 768 ticks");
+    require(pc::quantumTicks(pc::Quant3Bars) == 1152, "3 bars is not 1152 ticks");
+    require(pc::quantumTicks(pc::Quant4Bars) == 1536, "4 bars is not 1536 ticks");
+    require(pc::quantumTicks(pc::Quant5Bars) == 1920, "5 bars is not 1920 ticks");
+    require(pc::quantumTicks(pc::Quant6Bars) == 2304, "6 bars is not 2304 ticks");
+    require(pc::quantumTicks(pc::Quant7Bars) == 2688, "7 bars is not 2688 ticks");
+    require(pc::quantumTicks(pc::Quant8Bars) == 3072, "8 bars is not 3072 ticks");
+    require(pc::quantumTicks(pc::QuantPatternEnd) == 0, "pattern end is not special");
+    require(pc::validQuantization(pc::QuantPatternEnd), "pattern end was refused");
+    require(pc::validQuantization(pc::Quant8Bars), "8 bars was refused");
+    require(!pc::validQuantization(pc::QuantizationChoices), "a choice above the range was taken");
+    require(pc::validQuantization(pc::QuantOff), "off was refused");
     // Old config files stored pattern end as 7; bars 2 to 8 now use 7 to 13.
-    require(pc::saved_quantization(10, 7) == pc::kQuantPatternEnd &&
-            pc::saved_quantization(11, 7) == pc::kQuant2Bars &&
-            pc::saved_quantization(11, pc::kQuantPatternEnd) == pc::kQuantPatternEnd,
+    require(pc::savedQuantization(10, 7) == pc::QuantPatternEnd &&
+            pc::savedQuantization(11, 7) == pc::Quant2Bars &&
+            pc::savedQuantization(11, pc::QuantPatternEnd) == pc::QuantPatternEnd,
             "quantization version mapping is wrong");
     // Long press times: short 150 ms, medium 250 ms, long 350 ms.
-    require(pc::kLongPressChoices == 3 && pc::valid_long_press(pc::kLongPressShort) &&
-            pc::valid_long_press(pc::kLongPressMedium) &&
-            pc::valid_long_press(pc::kLongPressLong) &&
-            !pc::valid_long_press(pc::kLongPressChoices),
+    require(pc::LongPressChoices == 3 && pc::validLongPress(pc::LongPressShort) &&
+            pc::validLongPress(pc::LongPressMedium) &&
+            pc::validLongPress(pc::LongPressLong) &&
+            !pc::validLongPress(pc::LongPressChoices),
             "long press choices moved");
-    require(pc::long_press_us(pc::kLongPressShort) == 150000u &&
-            pc::long_press_us(pc::kLongPressMedium) == 250000u &&
-            pc::long_press_us(pc::kLongPressLong) == 350000u,
+    require(pc::longPressUs(pc::LongPressShort) == 150000u &&
+            pc::longPressUs(pc::LongPressMedium) == 250000u &&
+            pc::longPressUs(pc::LongPressLong) == 350000u,
             "long press times moved");
-    require(pc::kRootChoices == 12 && pc::valid_root(11) && !pc::valid_root(12),
+    require(pc::RootChoices == 12 && pc::validRoot(11) && !pc::validRoot(12),
             "root choices moved");
-    require(pc::kScaleChoices == 10 && !pc::valid_scale(pc::kScaleBrain) &&
-            pc::valid_scale(pc::kScaleLocrian) &&
-            pc::valid_scale(pc::kScaleCustom), "scale choices moved");
-    require(!pc::valid_scale(pc::kScaleChoices), "a scale above the range was taken");
+    require(pc::ScaleChoices == 10 && !pc::validScale(pc::ScaleBrain) &&
+            pc::validScale(pc::ScaleLocrian) &&
+            pc::validScale(pc::ScaleCustom), "scale choices moved");
+    require(!pc::validScale(pc::ScaleChoices), "a scale above the range was taken");
     // Old saved scale values keep their meanings; the Brain mode names have
     // their seven-note masks and chromatic/brain have no fixed mask.
-    require(pc::kScaleChromatic == 0 && pc::kScaleMajor == 1 &&
-            pc::kScaleMinor == 2 && pc::kScaleBrain == 3, "saved scale values moved");
-    require(pc::scale_mask(pc::kScaleChromatic) == 0 && pc::scale_mask(pc::kScaleBrain) == 0 &&
-            pc::scale_mask(pc::kScaleCustom) == 0,
+    require(pc::ScaleChromatic == 0 && pc::ScaleMajor == 1 &&
+            pc::ScaleMinor == 2 && pc::ScaleBrain == 3, "saved scale values moved");
+    require(pc::scaleMask(pc::ScaleChromatic) == 0 && pc::scaleMask(pc::ScaleBrain) == 0 &&
+            pc::scaleMask(pc::ScaleCustom) == 0,
             "chromatic, brain or custom has a fixed mask");
-    require(pc::scale_mask(pc::kScaleMajor) == 0x0ab5u &&
-            pc::scale_mask(pc::kScaleMinor) == 0x05adu, "major or minor mask moved");
-    require(pc::scale_mask(pc::kScaleDorian) == 0x06adu &&
-            pc::scale_mask(pc::kScalePhrygian) == 0x05abu &&
-            pc::scale_mask(pc::kScaleLydian) == 0x0ad5u &&
-            pc::scale_mask(pc::kScaleMixo) == 0x06b5u &&
-            pc::scale_mask(pc::kScaleLocrian) == 0x056bu, "a Brain mode mask is wrong");
-    require(pc::next_tick(0, 12) == 12, "tick 0 did not wait for the next 1/32");
-    require(pc::next_tick(95, 96) == 96, "tick 95 did not wait for 1/4 at 96");
-    require(pc::next_tick(96, 96) == 192, "tick 96 did not wait for the next 1/4");
-    require(pc::next_tick(383, 384) == 384, "tick 383 did not wait for the next bar");
-    require(pc::next_tick(100, 0) == 0, "pattern end made a tick target");
+    require(pc::scaleMask(pc::ScaleMajor) == 0x0ab5u &&
+            pc::scaleMask(pc::ScaleMinor) == 0x05adu, "major or minor mask moved");
+    require(pc::scaleMask(pc::ScaleDorian) == 0x06adu &&
+            pc::scaleMask(pc::ScalePhrygian) == 0x05abu &&
+            pc::scaleMask(pc::ScaleLydian) == 0x0ad5u &&
+            pc::scaleMask(pc::ScaleMixo) == 0x06b5u &&
+            pc::scaleMask(pc::ScaleLocrian) == 0x056bu, "a Brain mode mask is wrong");
+    require(pc::nextTick(0, 12) == 12, "tick 0 did not wait for the next 1/32");
+    require(pc::nextTick(95, 96) == 96, "tick 95 did not wait for 1/4 at 96");
+    require(pc::nextTick(96, 96) == 192, "tick 96 did not wait for the next 1/4");
+    require(pc::nextTick(383, 384) == 384, "tick 383 did not wait for the next bar");
+    require(pc::nextTick(100, 0) == 0, "pattern end made a tick target");
     // Pattern length: 1 to 8 bars, 16 steps per bar.
-    require(pc::kPatternBars == 8 && pc::valid_pattern_bars(1) &&
-            pc::valid_pattern_bars(4) && pc::valid_pattern_bars(8) &&
-            !pc::valid_pattern_bars(0) && !pc::valid_pattern_bars(9),
+    require(pc::kPatternBars == 8 && pc::validPatternBars(1) &&
+            pc::validPatternBars(4) && pc::validPatternBars(8) &&
+            !pc::validPatternBars(0) && !pc::validPatternBars(9),
             "pattern bar range is wrong");
-    require(pc::pattern_length_steps(1) == 16 && pc::pattern_length_steps(4) == 64 &&
-            pc::pattern_length_steps(8) == 128,
+    require(pc::patternLengthSteps(1) == 16 && pc::patternLengthSteps(4) == 64 &&
+            pc::patternLengthSteps(8) == 128,
             "pattern length steps are wrong");
     // Legacy Keys layout values: expanded view (0) and keys page (1) stay
     // valid for compatibility, but every config loads on the keys page.
-    require(pc::kKeyModeExpanded == 0 && pc::kKeyModeKeysPage == 1 &&
-            pc::valid_key_mode(pc::kKeyModeExpanded) &&
-            pc::valid_key_mode(pc::kKeyModeKeysPage) &&
-            !pc::valid_key_mode(pc::kKeyModeChoices),
+    require(pc::KeyModeExpanded == 0 && pc::KeyModeKeysPage == 1 &&
+            pc::validKeyMode(pc::KeyModeExpanded) &&
+            pc::validKeyMode(pc::KeyModeKeysPage) &&
+            !pc::validKeyMode(pc::KeyModeChoices),
             "legacy Keys layout range is wrong");
-    require(pc::saved_key_mode(8, pc::kKeyModeExpanded) == pc::kKeyModeKeysPage,
+    require(pc::savedKeyMode(8, pc::KeyModeExpanded) == pc::KeyModeKeysPage,
             "a version 8 config did not default to the keys page");
-    require(pc::saved_key_mode(8, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
+    require(pc::savedKeyMode(8, pc::KeyModeKeysPage) == pc::KeyModeKeysPage,
             "a version 8 config lost the keys page");
-    require(pc::saved_key_mode(9, pc::kKeyModeExpanded) == pc::kKeyModeKeysPage,
+    require(pc::savedKeyMode(9, pc::KeyModeExpanded) == pc::KeyModeKeysPage,
             "a version 9 config selected expanded view as the default");
-    require(pc::saved_key_mode(9, pc::kKeyModeKeysPage) == pc::kKeyModeKeysPage,
+    require(pc::savedKeyMode(9, pc::KeyModeKeysPage) == pc::KeyModeKeysPage,
             "a version 9 config lost the keys page");
     require(pc::kCustomScaleSlots == 7, "custom scale slot count moved");
     // A project companion's key and scale must be in range.
-    require(pc::valid_project_key_scale(11, pc::kScaleMajor, 0, 0x0fff),
+    require(pc::validProjectKeyScale(11, pc::ScaleMajor, 0, 0x0fff),
             "a valid project key/scale was refused");
-    require(pc::valid_project_key_scale(0, pc::kScaleCustom, 1, 0x0ab5),
+    require(pc::validProjectKeyScale(0, pc::ScaleCustom, 1, 0x0ab5),
             "a valid custom/Brain project key/scale was refused");
-    require(!pc::valid_project_key_scale(12, pc::kScaleMajor, 0, 0x0fff),
+    require(!pc::validProjectKeyScale(12, pc::ScaleMajor, 0, 0x0fff),
             "a project root above 11 was taken");
-    require(!pc::valid_project_key_scale(0, pc::kScaleBrain, 0, 0x0fff),
+    require(!pc::validProjectKeyScale(0, pc::ScaleBrain, 0, 0x0fff),
             "the old Brain scale value was taken as a project scale");
-    require(!pc::valid_project_key_scale(0, pc::kScaleMajor, 2, 0x0fff),
+    require(!pc::validProjectKeyScale(0, pc::ScaleMajor, 2, 0x0fff),
             "a project Brain flag above 1 was taken");
-    require(!pc::valid_project_key_scale(0, pc::kScaleMajor, 0, 0x0ffe) &&
-            !pc::valid_project_key_scale(0, pc::kScaleMajor, 0, 0x1000),
+    require(!pc::validProjectKeyScale(0, pc::ScaleMajor, 0, 0x0ffe) &&
+            !pc::validProjectKeyScale(0, pc::ScaleMajor, 0, 0x1000),
             "a project custom mask without the root bit or above 12 bits was taken");
     // Scene order setting: descending (default) and ascending only.
-    require(pc::valid_scene_order(pc::kSceneDescending) &&
-            pc::valid_scene_order(pc::kSceneAscending) &&
-            !pc::valid_scene_order(pc::kSceneOrderChoices),
+    require(pc::validSceneOrder(pc::SceneDescending) &&
+            pc::validSceneOrder(pc::SceneAscending) &&
+            !pc::validSceneOrder(pc::SceneOrderChoices),
             "scene order range is wrong");
-    require(pc::kSceneDescending == 0 && pc::kSceneAscending == 1,
+    require(pc::SceneDescending == 0 && pc::SceneAscending == 1,
             "scene order values moved");
     // Pattern deletion remaps scene references: references before the deleted
     // slot stay, later ones shift down, the deleted slot follows the next
     // pattern (or the last remaining one), and a single remaining pattern is
     // kept.
-    require(pc::pattern_after_delete(0, 1, 3) == 0, "earlier scene ref moved");
-    require(pc::pattern_after_delete(1, 1, 3) == 1, "deleted scene ref did not follow next");
-    require(pc::pattern_after_delete(2, 1, 3) == 1, "later scene ref did not shift");
-    require(pc::pattern_after_delete(4, 1, 3) == 1, "out-of-range scene ref did not follow last");
-    require(pc::pattern_after_delete(2, 2, 3) == 1, "last deleted scene ref did not follow previous");
-    require(pc::pattern_after_delete(0, 0, 1) == 0, "single remaining pattern moved");
+    require(pc::patternAfterDelete(0, 1, 3) == 0, "earlier scene ref moved");
+    require(pc::patternAfterDelete(1, 1, 3) == 1, "deleted scene ref did not follow next");
+    require(pc::patternAfterDelete(2, 1, 3) == 1, "later scene ref did not shift");
+    require(pc::patternAfterDelete(4, 1, 3) == 1, "out-of-range scene ref did not follow last");
+    require(pc::patternAfterDelete(2, 2, 3) == 1, "last deleted scene ref did not follow previous");
+    require(pc::patternAfterDelete(0, 0, 1) == 0, "single remaining pattern moved");
     std::printf("ok\n");
     return 0;
 }

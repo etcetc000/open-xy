@@ -1253,6 +1253,32 @@ The record's +0xd stays the source pitch, so every stock lookup by pitch (a key'
 other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
 path, where stock runs its remap.
 
+## Patterns on MIDI CC
+
+The `pattern_cc` capability ([extensions](extensions.md#patterns-on-midi-cc)) turns a MIDI control change into a pattern launch. Its two hooks replace a stock instruction and redo it before and after the C++ call:
+
+| Site | Stock function | SDK |
+| --- | --- | --- |
+| `8d58e712` | control-change handler, `8d58e708` | `sdk_pattern_cc_control_change`: restores the status, CC number and value loads; CC 108 to 123 with value 1 to 16 queues pattern 1 to 16 on track 1 to 16 in a bounded ring; all other CCs pass through |
+| `8d5986c0` | controller update, `8d5986b8` | `sdk_pattern_cc_controller_update`: takes the controller in R0; drains the ring and pastes one 33-byte scene record through stock's paste `8d585b90` at the selected launch quantization boundary or the current pattern's end; keeps the track's mute flag |
+
+The control-change hook runs on the MIDI task and only queues the request. The controller update applies it and holds the Launchpad settings loaded from `user/launchpad.cfg` (`open-xy.launchpad` project key and scale). Both stubs return every other register and the stock frame unchanged. The project state helpers `sdk_pattern_cc_project_reset`, `sdk_pattern_cc_project_get` and `sdk_pattern_cc_project_set` have kit-absent fallbacks in every build.
+
+## Patterns from pad notes
+
+The `pattern_notes` capability ([extensions](extensions.md#patterns-from-pad-notes)) adds the Launchpad Mini MK3 and Pro MK3 pad surface. It hooks six stock sites:
+
+| Site | Stock function | SDK |
+| --- | --- | --- |
+| `8d58e4b6` | note-on handler, `8d58e4a4` | `sdk_pattern_notes_note_on_hook`: restores the record flag loads; a Launchpad grid note in Pattern view has its velocity zeroed so stock takes the release path, a Keys-mode note is rewritten for the selected track, and every other message passes unchanged |
+| `8d58e452` | note-release handler's channel call, `8d58e2fa` call | `sdk_pattern_notes_note_off_hook`: maps the pad note back to the MIDI note it started and returns the track or channel in R0, then stock's release handler continues |
+| `8d58ec90` | dispatcher call of the control-change handler, `8d58e708` | `sdk_pattern_notes_control_change_hook`: consumes Launchpad mode buttons, arrows and right-column CCs; other CCs, including `pattern_cc`'s CC 108 to 123, pass through |
+| `8c06a5a0` | USB-MIDI bulk IN completion callback | `sdk_pattern_notes_usb_midi_hook`: redoes the entry frame, drops cable 1 duplicates before stock parses them, and continues at `8c06a5a8` |
+| `8d595c26` | note-start Brain map call, `8d595738` | `sdk_pattern_notes_brain_start_hook`: keeps drum-track sample notes chromatic while Launch XY is on; otherwise calls stock's map `8d58c250(track, pitch, flags)` |
+| `8d58c4fc` | per-tick held-note Brain remap call, `8d58c474` | `sdk_pattern_notes_brain_remap_hook`: the same drum-track exception for held-note remaps |
+
+Each stub restores the stock frame and every register except the documented result. A build that selects `pattern_notes` also selects the `pattern_cc` service for its pattern queue. The service also provides project blob helpers (`sdk_pattern_notes_project_size`, `sdk_pattern_notes_project_byte`, `sdk_pattern_notes_project_begin`, `sdk_pattern_notes_project_byte_in`, `sdk_pattern_notes_project_apply`) with kit-absent fallbacks in every build.
+
 ## Developer tools
 
 The `dev_tools` capability ([messages](dev-tools.md#messages)) is `DevTools.cpp`, linked with its one hook.

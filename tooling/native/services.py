@@ -58,7 +58,7 @@ def service_users(machines):
     settings extensions link none) or loads one from its file, the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
     machine or a drumline_page extension for the samples service), the registry
-    capabilities its extensions declare, and 'loadable' when it loads a machine from its file; a
+    capabilities its extensions declare (pattern_notes also selects pattern_cc for its queue), and 'loadable' when it loads a machine from its file; a
     loader base has every user a loaded machine can add (LOADER_BASE_USERS), so its services do
     not depend on which are named."""
     users = ([m.kind for m in machines] +
@@ -104,6 +104,8 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            (['pattern_cc'] if any('pattern_notes' in extensions.active_capabilities(e)
+                                   for e in extensions_of(machines)) else []) +
             [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 

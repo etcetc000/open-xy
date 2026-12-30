@@ -23,49 +23,41 @@
 // or 9..16). The whole column turns dim blue while an alternative mode is open,
 // and Right arrow returns the column to its primary function. A Keys track
 // selected from the track selector stays until another track is selected there
-// or the XY actively selects another track, which snaps Keys mode back to it. In Pattern view the View pad turns the bottom row into bars 1 to 8 of
-// the active pattern (white inside its length, the playing bar pulsing green,
-// dark past the length; tapping a bar sets the length) and the Mute pad turns
-// the bottom row into track mute pads (dim red 7 unmuted, red 5 muted; the Mute
-// pad is dim red 7 when no track is muted and pulsing red when any track is
-// muted). Both views are temporary while held and latch on a tap. In Keys mode
-// the View pad turns the whole of column 8 into a pattern launch overlay for
-// the active track. The eight rows show patterns 1 to 8 when the track's
-// active pattern is in 1 to 8, and patterns 9 to 16 when it is in 9 to 16;
-// while Shift is held and the track has at least 8 patterns, the overlay shows
-// the page with the next create slot (patterns 9 to 16). Shift gates creating
-// the next pattern; hold is temporary and tap toggles. Opening a Keys fader
-// view closes a latched or held overlay. In Pattern view
-// pressing a send or mixer button shows a fader page on every track column:
-// releasing it without a change latches the page with persistent values, while
-// changing a value while held previews live and restores the previous live
-// values on release. In Keys mode tapping Send 1, Send 2 or Mixer switches
-// column 8 to that fader view for the active track, tapping the same button
-// again closes it, and another switches it; holding one previews live values
-// in column 8 only and restores them and the previous view on release. In
-// Expanded view column 8 has no fader view, so Send 1, Send 2 and Mixer do
+// or the XY actively selects another track, which snaps Keys mode back to it. In Pattern view the
+// View pad turns the bottom row into bars 1 to 8 of the active pattern (white inside its length,
+// the playing bar pulsing green, dark past the length; tapping a bar sets the length) and the Mute
+// pad turns the bottom row into track mute pads (dim red 7 unmuted, red 5 muted; the Mute pad is
+// dim red 7 when no track is muted and pulsing red when any track is muted). Both views are
+// temporary while held and latch on a tap. In Keys mode the View pad turns the whole of column 8
+// into a pattern launch overlay for the active track. The eight rows show patterns 1 to 8 when the
+// track's active pattern is in 1 to 8, and patterns 9 to 16 when it is in 9 to 16; while Shift is
+// held and the track has at least 8 patterns, the overlay shows the page with the next create slot
+// (patterns 9 to 16). Shift gates creating the next pattern; hold is temporary and tap toggles.
+// Opening a Keys fader view closes a latched or held overlay. In Pattern view pressing a send or
+// mixer button shows a fader page on every track column: releasing it without a change latches the
+// page with persistent values, while changing a value while held previews live and restores the
+// previous live values on release. In Keys mode tapping Send 1, Send 2 or Mixer switches column 8
+// to that fader view for the active track, tapping the same button again closes it, and another
+// switches it; holding one previews live values in column 8 only and restores them and the previous
+// view on release. In Expanded view column 8 has no fader view, so Send 1, Send 2 and Mixer do
 // nothing there; the Shift pad still works. Empty
 // existing patterns are dim white; with the Shift pad held, only the next
-// pattern pad is green and tapping it creates and launches the next pattern. Shift + long press on an existing pattern pad
-// makes it pulse red; a second press deletes it and any other pad cancels; a
-// short Shift tap launches the pattern on release. Scene/Song mode shows the
-// top four rows (4x8 = 32 slots) as the stock song, with a pulsing white
-// playhead on the playing slot, and the bottom four rows as 32 scenes per page;
-// Left/Right step the scene page (0..3, clamped) through stock's 99 scenes. A
-// tap on a used scene plays and loops it; a tap on a used song slot cues and
-// starts playback from that slot. Holding a scene pad and pressing a song slot
-// appends it. The top four right-column buttons are held modifiers: Play (CC
-// 89) loops a scene or cues a song slot, Insert (CC 79) inserts the selected
-// scene at the tapped slot (shifting later slots forward), Replace (CC 69)
-// replaces only the tapped slot with the selected scene, and Label (CC 59)
-// blocks play and edits: a tap cycles the scene colour and all its song
-// instances, a hold pulses all its song instances. Holding Scene and tapping
-// an empty scene saves the active scene there; holding Scene and tapping
-// Session saves it to the next empty scene. Releasing Scene after a save
-// returns to Pattern view. Shift + long press on a used scene or song slot pad
-// makes it flash red; a second press deletes that scene (removing its song
-// entries) or that song entry, and any other pad cancels. The Shift pad stays
-// lit in Scene and User settings mode. In Keys mode on an instrument
+// pattern pad is green and tapping it creates and launches the next pattern. Shift + long press on
+// an existing pattern pad makes it pulse red; a second press deletes it and any other pad cancels;
+// a short Shift tap launches the pattern on release. Scene/Song mode shows the top four rows (4x8 =
+// 32 slots) as the stock song, with a pulsing white playhead on the playing slot, and the bottom
+// four rows as 32 scenes per page; Left/Right step the scene page (0..3, clamped) through stock's
+// 99 scenes. A tap on a used scene plays and loops it; a tap on a used song slot cues and starts
+// playback from that slot. Holding a scene pad and pressing a song slot appends it. The top four
+// right-column buttons are held modifiers: Play (CC 89) loops a scene or cues a song slot, Insert
+// (CC 79) inserts the selected scene at the tapped slot (shifting later slots forward), Replace (CC
+// 69) replaces only the tapped slot with the selected scene, and Label (CC 59) blocks play and
+// edits: a tap cycles the scene colour and all its song instances, a hold pulses all its song
+// instances. Holding Scene and tapping an empty scene saves the active scene there; holding Scene
+// and tapping Session saves it to the next empty scene. Releasing Scene after a save returns to
+// Pattern view. Shift + long press on a used scene or song slot pad makes it flash red; a second
+// press deletes that scene (removing its song entries) or that song entry, and any other pad
+// cancels. The Shift pad stays lit in Scene and User settings mode. In Keys mode on an instrument
 // track, Keys mode always starts on the keys page and pressing Keys again
 // toggles to expanded view, which shows only the 8x8 isomorphic grid. The
 // keys page is a 6x6 isomorphic grid, two green pitch bend pads in column 6
@@ -174,12 +166,12 @@
 // view on release. Performance mode shows the 24 punch-in effects in the
 // bottom three rows: 12
 // percussion effects bottom-left (red, with the role bit
-// kLedPerformancePercussion) and 12 melodic effects bottom-right (amber). The next three rows play the 24
-// tape-track keys (track 14, zero-based 13) in blue 37, and the top two rows
-// hold sends for tracks 1 to 8 at maximum: pink (82) top row sets Send 1 max,
-// purple (49) row below sets Send 2 max, and releasing restores the previous
-// send levels.
-namespace opxy { namespace pattern_notes {
+// kLedPerformancePercussion) and 12 melodic effects bottom-right (amber). The next three rows play
+// the 24 tape-track keys (track 14, zero-based 13) in blue 37, and the top two rows hold sends for
+// tracks 1 to 8 at maximum: pink (82) top row sets Send 1 max, purple (49) row below sets Send 2
+// max, and releasing restores the previous send levels.
+namespace opxy {
+namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
 const u32 kModePatterns = 0, kModeKeys = 1, kModeScenes = 2, kModeSettings = 3,
@@ -199,10 +191,8 @@ const u32 kLedOutOfScale = 32768;
 // held on a track with 8 to 15 patterns it shows patterns 9-16 so the next
 // create slot is visible. keys_column8() returns one of these values, or
 // kKeysColumn8None outside drum/keys page Keys mode (including expanded view).
-const u32 kKeysColumn8Blank = 0,
-          kKeysColumn8Velocity = 2, kKeysColumn8Volume = 3,
-          kKeysColumn8Send1 = 4, kKeysColumn8Send2 = 5,
-          kKeysColumn8None = 0xffffffff;
+const u32 kKeysColumn8Blank = 0, kKeysColumn8Velocity = 2, kKeysColumn8Volume = 3,
+          kKeysColumn8Send1 = 4, kKeysColumn8Send2 = 5, kKeysColumn8None = 0xffffffff;
 // Keys view top-corner pages in drum and keys page layout: BAR (default), ARP
 // and SNAPSHOT. keys_corner() returns one of these, or kKeysCornerNone in
 // expanded view or another mode. On the BAR page the 2x4 block shows bars 1 to
@@ -225,9 +215,7 @@ const u32 kRightModePrimary = 0, kRightModeRows = 1, kRightModeTracks = 2;
 // delete-armed, and the pad colour depends on that role.
 const u32 kLedSnapshotPad = 16384;
 const u32 kSnapshotRoleShift = 1, kSnapshotRoleMask = 0x1e;
-const u32 kSnapshotRoleStored = 12,
-          kSnapshotRoleEmpty = 13,
-          kSnapshotRoleArmed = 14,
+const u32 kSnapshotRoleStored = 12, kSnapshotRoleEmpty = 13, kSnapshotRoleArmed = 14,
           kSnapshotRoleDelete = 15;
 // User settings pad role bits and Scene mode state bits in key_state().
 // kLedCustomEdit (bits 5 and 6 together) marks a custom-scale edit keyboard
@@ -241,17 +229,13 @@ const u32 kSnapshotRoleStored = 12,
 // with kLedSceneUsed, which is Scene mode only) marks the long press time pad
 // in row 6 column 3; bits 1 and 2 hold the choice (0 short 150 ms, 1 medium
 // 250 ms, 2 long 350 ms).
-const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048,
-          kLedQuant = 4096, kLedBrain = 8192,
-          kLedKeyMode = 128, kLedDouble = 128, kLedCustomEdit = 96,
-          kLedCustomOff = 8,
-          kLedCustomSlot = 65536, kLedLongPress = 131072;
-const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072,
-          kLedSceneOrder = 262144, kLedSceneQuant = 4194304,
-          kLedSceneDelete = 8388608;
+const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048, kLedQuant = 4096,
+          kLedBrain = 8192, kLedKeyMode = 128, kLedDouble = 128, kLedCustomEdit = 96,
+          kLedCustomOff = 8, kLedCustomSlot = 65536, kLedLongPress = 131072;
+const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072, kLedSceneOrder = 262144,
+          kLedSceneQuant = 4194304, kLedSceneDelete = 8388608;
 // Performance mode pad role bits in key_state().
-const u32 kLedPerformanceTape = 524288,
-          kLedPerformanceSendLow = 1048576,
+const u32 kLedPerformanceTape = 524288, kLedPerformanceSendLow = 1048576,
           kLedPerformanceSendHigh = 2097152;
 // Column 7 green pads in key_state(). On the keys page rows 7 and 8 (row_up 1
 // and 0) are the two normal pitch bend pads: row_up 1 bends up and row_up 0
@@ -260,8 +244,7 @@ const u32 kLedPerformanceTape = 524288,
 // 96, 64, 32 and 1 from top to bottom; a tap selects a level and the selected
 // pad pulses (bit 4). Velocity pads use the kLedPitchBendUp role bit and the
 // selected pad also has bit 4 set.
-const u32 kLedPitchBendUp = 16777216,
-          kLedPitchBendDown = 33554432;
+const u32 kLedPitchBendUp = 16777216, kLedPitchBendDown = 33554432;
 // Tracks 9..16 custom Keys pages (see the platform Geometry helpers). State
 // bit 5 (kLedBrainTrack, shared with kLedSnapshotParameter, kLedSeqLength and
 // the kLedCustomEdit pair in other modes) marks the track 9 Brain track mask
@@ -271,8 +254,7 @@ const u32 kLedPitchBendUp = 16777216,
 // level marker (light blue), bit 1 = lit range below it (dim white), neither =
 // off. The extension distinguishes these shared-bit roles by matching the
 // exact role-bit set, not by testing one bit alone.
-const u32 kLedBrainTrack = 32, kLedTapeMix = 32768,
-          kLedSnapshotParameter = 32;
+const u32 kLedBrainTrack = 32, kLedTapeMix = 32768, kLedSnapshotParameter = 32;
 // Bit 23 (kLedUndo) marks the red Undo pad (column 7 row 3, row_up 5) on the
 // keys and drum pages: bit 2 is set when stock's single-track undo is
 // available (bright red; dim red when clear) and bit 4 while the long press
@@ -303,28 +285,22 @@ const u32 kLedBrainTrack = 32, kLedTapeMix = 32768,
 const u32 kLedSeqStep = 4194304;
 const u32 kLedSeqPlaying = 8;
 const u32 kLedSeqLength = 32;
-const u32 kLedPatternBar = 67108864,
-          kLedSceneQueued = 134217728,
-          kLedPerformancePercussion = 268435456,
-          kLedNewPatternLength = 536870912,
-          kLedArpToggle = 1073741824,
-          kLedArpOption = 2147483648u,
-          kLedUndo = 8388608,  // same bit as kLedSceneDelete; Keys mode only
-          kLedDrumMute = 64,
-          kLedClear = 64;
+const u32 kLedPatternBar = 67108864, kLedSceneQueued = 134217728,
+          kLedPerformancePercussion = 268435456, kLedNewPatternLength = 536870912,
+          kLedArpToggle = 1073741824, kLedArpOption = 2147483648u,
+          kLedUndo = 8388608, // same bit as kLedSceneDelete; Keys mode only
+    kLedDrumMute = 64, kLedClear = 64;
 // Scene mode shows song slots on the top four rows and 32 scenes on the
 // bottom four rows. The scene page steps through 32-scene blocks with the
 // Left/Right arrows. Stock holds 99 scenes (indices 0 to 98) and 14 songs.
-const u32 kScenePageSize = 32, kSceneUiPages = 4,
-          kSceneUiScenes = 99, kSceneSongSlots = 32;
+const u32 kScenePageSize = 32, kSceneUiPages = 4, kSceneUiScenes = 99, kSceneSongSlots = 32;
 // Scene mode top-row song slot bits: bit 0 and kLedSongSlot mark a song slot,
 // kLedSongPlayhead marks the current playhead slot (pulsing white), and
 // kLedSongNext marks the next append slot while a scene pad is held.
 const u32 kLedSongSlot = 512, kLedSongPlayhead = 1024, kLedSongNext = 2048;
 // Scene mode colour label bits (bits 18..20, User settings scene order and
 // launch quantization are other modes) and pulse bit 4.
-const u32 kLedSceneColourShift = 18, kLedSceneColourMask = 7,
-          kLedScenePulse = 4;
+const u32 kLedSceneColourShift = 18, kLedSceneColourMask = 7, kLedScenePulse = 4;
 // Scene/Song modifier: the third right-column button (CC 69) is the held
 // Label modifier. It colour-labels or pulses a scene and all its song
 // instances. scene_modifiers() returns the held modifier bits.
@@ -334,8 +310,8 @@ const u32 kSceneModifierLabel = 8;
 // 0..7 (the basic active synth engine parameters on the M1 screen). In each
 // group slots 0..3 are row_up 7 columns 0..3 (or 4..7) and slots 4..6 are
 // row_up 6 columns 0..2 (or 4..6); the eighth pad is the modulator.
-const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7,
-          kSnapshotFilterTracks = 8, kSnapshotSynthParams = 8;
+const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7, kSnapshotFilterTracks = 8,
+          kSnapshotSynthParams = 8;
 const u32 kSnapshotFilterBank = 0, kSnapshotParameterBank = 1;
 // Holding a modulator pad and pressing one stored snapshot in its group
 // transitions the filter or parameter parameters from the current live values
@@ -374,26 +350,26 @@ const u32 kLedSnapshotMorphA = 67108864, kLedSnapshotMorphB = 134217728;
 u32 enabled() __asm__("sdk_pattern_notes_enabled");
 
 u32 page() __asm__("sdk_pattern_notes_page");
-void set_page(u32 value) __asm__("sdk_pattern_notes_set_page");
+void setPage(u32 value) __asm__("sdk_pattern_notes_set_page");
 
 // Pattern view track bank: 0 is tracks 1 to 8, 1 is tracks 9 to 16. Left and
 // Right arrows select them; connect and turning Launch XY off reset to 0.
-u32 track_bank() __asm__("sdk_pattern_notes_track_bank");
-void set_track_bank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
+u32 trackBank() __asm__("sdk_pattern_notes_track_bank");
+void setTrackBank(u32 value) __asm__("sdk_pattern_notes_set_track_bank");
 
 // 0 is Pattern view (Session), 1 is Keys mode (Keys), 2 is Scene mode (Drums
 // button, green scene button), 3 is the User pad settings mode (User) and 4
 // is Performance mode (right-column Performance pad, CC 89).
 u32 mode() __asm__("sdk_pattern_notes_mode");
-void set_mode(u32 value) __asm__("sdk_pattern_notes_set_mode");
+void setMode(u32 value) __asm__("sdk_pattern_notes_set_mode");
 // Set the connected Launchpad layout: 0 for Mini MK3 (default, fixed-velocity
 // Keys pads), 1 for Pro MK3 (Pro button translation and live pad velocity).
-void set_launchpad_pro(u32 enabled) __asm__("sdk_pattern_notes_set_launchpad_pro");
+void setLaunchpadPro(u32 enabled) __asm__("sdk_pattern_notes_set_launchpad_pro");
 
 // The XY's selected track as shown by stock (0..15 while valid, else the active
 // Keys track). Pattern view highlights this track's column and falls back to
 // its current pattern; Keys mode follows it.
-u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
+u32 selectedTrack() __asm__("sdk_pattern_notes_selected_track");
 
 // The Keys track 0..15 (track 1..16). Keys mode follows the XY selected track
 // until a track is selected from the Keys track selector (Shift + Left, then
@@ -403,106 +379,106 @@ u32 selected_track() __asm__("sdk_pattern_notes_selected_track");
 // mode back to the XY active track. Keys notes route to this track, and the
 // arpeggiator, pitch bend, Clear pads, Double, column 8 fader views, bar page
 // length pads and 64-step page act on it and its current pattern.
-u32 keys_track() __asm__("sdk_pattern_notes_keys_track");
+u32 keysTrack() __asm__("sdk_pattern_notes_keys_track");
 
 // Nonzero while stock is recording live notes (Record held, or recording
 // latched on with Record+Play). Actively playing instrument notes in Keys mode
 // are green normally and red while this is set.
-u32 keys_recording() __asm__("sdk_pattern_notes_keys_recording");
+u32 keysRecording() __asm__("sdk_pattern_notes_keys_recording");
 
 // Pattern delete hold: the pattern pad armed for deletion by Shift + long
 // press as track * 16 + pattern + 1, or 0 when none is armed. The pad pulses
 // red in the normal Pattern view until a second press deletes the pattern or
 // another pad, a mode change or a project change cancels it. pattern_delete_view
 // always returns 0 (kept for compatibility); there is no separate delete view.
-u32 pattern_delete_hold() __asm__("sdk_pattern_notes_pattern_delete_hold");
-u32 pattern_delete_view() __asm__("sdk_pattern_notes_pattern_delete_view");
+u32 patternDeleteHold() __asm__("sdk_pattern_notes_pattern_delete_hold");
+u32 patternDeleteView() __asm__("sdk_pattern_notes_pattern_delete_view");
 
 // Pattern view LED data. The active pattern as track * 16 + pattern + 1, or 0
 // when unavailable: the last pattern triggered from the pad, or else the
 // current pattern of stock's selected track. A pattern's length in bars
 // (1..8), or 0 for an invalid track or pattern. The active bar (1..8) of the
 // track's current pattern while playing, or 0 while stopped or unavailable.
-u32 active_pattern() __asm__("sdk_pattern_notes_active_pattern");
+u32 activePattern() __asm__("sdk_pattern_notes_active_pattern");
 // Compatibility alias for active_pattern().
-u32 held_pattern() __asm__("sdk_pattern_notes_held_pattern");
-u32 pattern_bars(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_bars");
-u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_bar");
+u32 heldPattern() __asm__("sdk_pattern_notes_held_pattern");
+u32 patternBars(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_bars");
+u32 patternPlayingBar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_bar");
 // Grid state queries for the Launchpad extension LEDs (the extension API no
 // longer carries a grid context): the track's current pattern index (0..15, or
 // 0xffffffff when unavailable), its mute state, its pattern count, whether a
 // pattern holds notes, and the pattern queued on the track (index + 1, or 0
 // when none waits). Play state comes from extensions::Context.
-u32 current_pattern(u32 track) __asm__("sdk_pattern_notes_current_pattern");
-u32 track_muted(u32 track) __asm__("sdk_pattern_notes_track_muted");
-u32 pattern_count(u32 track) __asm__("sdk_pattern_notes_pattern_count");
-u32 pattern_has_notes(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_has_notes");
-u32 pattern_queued(u32 track) __asm__("sdk_pattern_notes_pattern_queued");
+u32 currentPattern(u32 track) __asm__("sdk_pattern_notes_current_pattern");
+u32 trackMuted(u32 track) __asm__("sdk_pattern_notes_track_muted");
+u32 patternCount(u32 track) __asm__("sdk_pattern_notes_pattern_count");
+u32 patternHasNotes(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_has_notes");
+u32 patternQueued(u32 track) __asm__("sdk_pattern_notes_pattern_queued");
 
 // Current column 8 view in drum or keys page instrument Keys mode, or
 // kKeysColumn8None in expanded view or another mode. Column 8 view
 // changes with the right-column Send 1/Send 2/Mixer buttons and Shift+Right
 // (forward cycle); Left/Right switch the top-corner page.
-u32 keys_column8() __asm__("sdk_pattern_notes_keys_column8");
+u32 keysColumn8() __asm__("sdk_pattern_notes_keys_column8");
 // Current Keys top-corner page (kKeysCornerBars, kKeysCornerArp or
 // kKeysCornerSnapshot) in drum or keys page Keys mode, or kKeysCornerNone in
 // expanded view or another mode. Left/Right arrows cycle BAR -> ARP ->
 // SNAPSHOT -> BAR and wrap.
-u32 keys_corner() __asm__("sdk_pattern_notes_keys_corner");
+u32 keysCorner() __asm__("sdk_pattern_notes_keys_corner");
 // Nonzero while the 64-step sequencer page (right-column pad CC 69 in Pattern
 // view or Keys mode) is open; held or latched. Up/Down arrows switch the page
 // between bars 1..4 (seq_page_view 0) and bars 5..8 (1).
-u32 seq_page() __asm__("sdk_pattern_notes_seq_page");
-u32 seq_page_view() __asm__("sdk_pattern_notes_seq_page_view");
+u32 seqPage() __asm__("sdk_pattern_notes_seq_page");
+u32 seqPageView() __asm__("sdk_pattern_notes_seq_page_view");
 // Right-column alternative mode: kRightModePrimary, kRightModeRows (Session
 // row launcher) or kRightModeTracks (Keys track selector). right_track_page
 // selects tracks 1..8 (0) or 9..16 (1) in the Keys track selector.
-u32 right_mode() __asm__("sdk_pattern_notes_right_mode");
-u32 right_track_page() __asm__("sdk_pattern_notes_right_track_page");
+u32 rightMode() __asm__("sdk_pattern_notes_right_mode");
+u32 rightTrackPage() __asm__("sdk_pattern_notes_right_track_page");
 // Nonzero while the Keys right-column Mute modifier is active (held or
 // tap-latched) on the drum page; always 0 on the instrument isomorphic grid,
 // expanded view and other modes.
-u32 keys_mute() __asm__("sdk_pattern_notes_keys_mute");
+u32 keysMute() __asm__("sdk_pattern_notes_keys_mute");
 // Nonzero while the Keys drum page is shown (Keys mode, Keys page layout and
 // a drum track); the Mute modifier is available there even when no drum sample
 // is loaded. Always 0 on the instrument grid, expanded view and other modes.
-u32 keys_mute_available() __asm__("sdk_pattern_notes_keys_mute_available");
+u32 keysMuteAvailable() __asm__("sdk_pattern_notes_keys_mute_available");
 // Nonzero while the Pattern view right-column View pad (CC 79) shows the
 // bottom-row pattern bar length view (held or latched).
-u32 pattern_bar_view() __asm__("sdk_pattern_notes_pattern_bar_view");
+u32 patternBarView() __asm__("sdk_pattern_notes_pattern_bar_view");
 // Nonzero while the right-column Mute pad (CC 59) shows the bottom-row track
 // mute pads in Pattern view (held or latched).
-u32 pattern_mute_view() __asm__("sdk_pattern_notes_pattern_mute_view");
+u32 patternMuteView() __asm__("sdk_pattern_notes_pattern_mute_view");
 // Nonzero while the Keys mode right-column View pad (CC 79) shows the
 // column 8 pattern launch overlay (held or latched).
-u32 keys_pattern_launch() __asm__("sdk_pattern_notes_keys_pattern_launch");
+u32 keysPatternLaunch() __asm__("sdk_pattern_notes_keys_pattern_launch");
 // Pattern page shown by the Keys launch overlay: 0 for patterns 1 to 8, 1 for
 // patterns 9 to 16. The page follows the active pattern on the track; with
 // Shift held and 8 to 15 patterns it shows patterns 9 to 16 so the next
 // create slot is visible. Returns 0 when the overlay is not open.
-u32 keys_pattern_launch_page() __asm__("sdk_pattern_notes_keys_pattern_launch_page");
+u32 keysPatternLaunchPage() __asm__("sdk_pattern_notes_keys_pattern_launch_page");
 // Ticks left until a track's current playing pattern loops (480 per step), or
 // 0 while stopped or unavailable. Shared timing source for automated
 // transitions.
-u32 pattern_remaining_ticks(u32 track) __asm__("sdk_pattern_notes_pattern_remaining_ticks");
+u32 patternRemainingTicks(u32 track) __asm__("sdk_pattern_notes_pattern_remaining_ticks");
 // Microseconds left until a track's current playing pattern loops, from
 // pattern_remaining_ticks() and the project tempo, or 0 while stopped or
 // unavailable. Snapshot A-to-B transitions and other automated transitions
 // use this so they finish with the playing pattern.
-u32 pattern_remaining_us(u32 track) __asm__("sdk_pattern_notes_pattern_remaining_us");
+u32 patternRemainingUs(u32 track) __asm__("sdk_pattern_notes_pattern_remaining_us");
 // Current Scene mode scene page (0..3). Left/Right arrows step the 32-scene
 // block shown on the bottom four rows and clamp at the ends.
-u32 scene_page() __asm__("sdk_pattern_notes_scene_page");
+u32 scenePage() __asm__("sdk_pattern_notes_scene_page");
 // Scene/Song mode held modifiers on the top four right-column buttons:
 // bit 0 Play (CC 89), bit 1 Insert (CC 79), bit 2 Replace (CC 69) and bit 3
 // Label (CC 59).
-u32 scene_modifiers() __asm__("sdk_pattern_notes_scene_modifiers");
+u32 sceneModifiers() __asm__("sdk_pattern_notes_scene_modifiers");
 // Nonzero when pattern create pads are active: the Shift pad is held in
 // Pattern view or in a Keys column 8 patterns view. Pattern LEDs use it: empty
 // existing patterns are dim white, and with this set only the next pattern pad
 // (the track's pattern count) is green; without it the next pattern pad stays
 // dark and inert.
-u32 pattern_create_shift() __asm__("sdk_pattern_notes_pattern_create_shift");
+u32 patternCreateShift() __asm__("sdk_pattern_notes_pattern_create_shift");
 // Current fader row (0..7) for the velocity, volume or send fader column 8
 // views, or 0xffffffff when no fader view is active. While a Send or Mixer
 // button is held in Keys mode it returns the live preview row for the active
@@ -510,7 +486,7 @@ u32 pattern_create_shift() __asm__("sdk_pattern_notes_pattern_create_shift");
 // default to row 7 (127); drum tracks have their own velocity row, defaulting
 // to row 5 (96) so the velocity modifier pads can raise and lower it. Volume
 // uses all eight rows 0..7: row 7 is maximum, row 0 is 0 gain (off).
-u32 keys_column8_fader() __asm__("sdk_pattern_notes_keys_column8_fader");
+u32 keysColumn8Fader() __asm__("sdk_pattern_notes_keys_column8_fader");
 // Pattern view fader state. send_mode is kSendModeOff, kSendModeFx1,
 // kSendModeFx2 or kSendModeVolume; a latched (tapped) page stays until closed
 // and its values persist, while a held fader button turns every track column
@@ -519,8 +495,8 @@ u32 keys_column8_fader() __asm__("sdk_pattern_notes_keys_column8_fader");
 // when unavailable. Send and volume faders use all eight rows 0 (bottom, off)
 // to 7 (top, 100%). Volume row 0 is 0 gain (off); stock's default volume is on
 // row 5 (third row from the top).
-u32 send_mode() __asm__("sdk_pattern_notes_send_mode");
-u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
+u32 sendMode() __asm__("sdk_pattern_notes_send_mode");
+u32 sendFader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 
 // Pad LED state for a pad at column 0..7 and row_up 0..7 (0 bottom). Keys
 // mode: bit 0 = note in range, bit 1 = root pitch class, bit 2 = held,
@@ -560,11 +536,10 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // kLedPerformanceTape (bit 8 sounding, blue 37), and the top two send rows set
 // kLedPerformanceSendHigh (row_up 7, pink 82, Send 1 max while held) or
 // kLedPerformanceSendLow (row_up 6, purple 49, Send 2 max while held); release
-// restores the previous level. User settings mode: bit 9 = white piano key, bit 10 = black piano key,
-// bit 11 = scale pad, bit 12 = quantization pad, bit 13 = Brain pad;
-// bit 7 is kLedDouble (also the compatibility alias kLedKeyMode);
-// kLedCustomEdit (bits 5 and 6) with bit 3 (kLedCustomOff) marks custom-scale
-// edit keyboard notes; kLedCustomSlot marks the seven custom scale save slots;
+// restores the previous level. User settings mode: bit 9 = white piano key, bit 10 = black piano
+// key, bit 11 = scale pad, bit 12 = quantization pad, bit 13 = Brain pad; bit 7 is kLedDouble (also
+// the compatibility alias kLedKeyMode); kLedCustomEdit (bits 5 and 6) with bit 3 (kLedCustomOff)
+// marks custom-scale edit keyboard notes; kLedCustomSlot marks the seven custom scale save slots;
 // bit 1 marks the selected or active pad; bit 18 = scene order pad (bit 1
 // marks ascending); bit 22 = scene launch quantization button (bit 1 marks a
 // non-off choice). The new pattern length pad (bit 29) stores bars - 1 in bits
@@ -580,35 +555,27 @@ u32 send_fader(u32 track) __asm__("sdk_pattern_notes_send_fader");
 // slot while a scene pad is held. Keys snapshot pads add kLedSnapshotMorphA/B
 // for the active slot and the running modulation target.
 // Other pads are dark.
-u32 key_state(u32 column, u32 row_up) __asm__("sdk_pattern_notes_key_state");
+u32 keyState(u32 column, u32 rowUp) __asm__("sdk_pattern_notes_key_state");
 // Fills all 64 pad states in one pass (index row_up * 8 + column). Use this
 // instead of 64 key_state calls when redrawing a frame.
-void key_states(u32* states) __asm__("sdk_pattern_notes_key_states");
+void keyStates(u32* states) __asm__("sdk_pattern_notes_key_states");
 
 // Call once per update (for example from motion with the low 32 bits of
 // motion time in microseconds): applies a queued User pad setting change,
 // saves it, shows the stock popup, advances the button and pattern-delete
 // hold timers, advances the per-bank snapshot transitions and shows the
 // page-name popup.
-void settings_poll(u32 now_us = 0) __asm__("sdk_pattern_notes_settings_poll");
-
-// Pattern delete view: always 0 (kept for compatibility; there is no separate
-// delete view).
-u32 pattern_delete_view() __asm__("sdk_pattern_notes_pattern_delete_view");
-// Pattern delete hold: the armed pattern as track * 16 + pattern + 1 while
-// Shift + long press has passed the configured long press threshold, else 0.
-// The extension pulses that pad red until a second press deletes it or another
-// pad cancels it.
-u32 pattern_delete_hold() __asm__("sdk_pattern_notes_pattern_delete_hold");
+void settingsPoll(u32 nowUs = 0) __asm__("sdk_pattern_notes_settings_poll");
 
 // Retained for compatibility: pattern length is no longer armed as a hold, so
 // this always returns 0. Set lengths from the Pattern view View pad (CC 79)
 // bottom-row bar view or the Keys top-corner bar page (kKeysCornerBars).
-u32 pattern_length_hold() __asm__("sdk_pattern_notes_pattern_length_hold");
+u32 patternLengthHold() __asm__("sdk_pattern_notes_pattern_length_hold");
 
 // Reset page, bank, held notes and faders (restoring a held temporary fader
 // and performance send preview when the same project and generation are still
 // loaded). Call on disconnect or before reinitialising the pad.
 void reset() __asm__("sdk_pattern_notes_reset");
 
-}}
+} // namespace pattern_notes
+} // namespace opxy

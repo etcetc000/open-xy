@@ -357,6 +357,8 @@ value (one without a value chooses the default); a capability without a setting,
 | `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_cc` | | MIDI CC 108 to 123 launch patterns 1 to 16 on tracks 1 to 16, with launch quantization, and keep the Launchpad project and settings state ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `pattern_notes` | | The Launchpad Mini MK3 and Pro MK3 pad surface: pattern launch, Keys and Drum pages, scenes, snapshots, faders, user settings and pad LED state ([Patterns from pad notes](#patterns-from-pad-notes)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `dev_tools` | | A computer reads the screen and state, presses keys and selects patterns over USB MIDI ([developer tools](dev-tools.md)). A build capability for developers: `sdk.py build` or a personal kit, never a published one or `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
@@ -503,6 +505,52 @@ It also loads [from a file](loadable.md#extensions), as `long_samples` does.
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
 are linked only in a build with the startup loader. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
+
+## Patterns on MIDI CC
+
+The `pattern_cc` build capability adds a sequencer control surface for a
+Launchpad or any controller that sends MIDI control changes. CC 108 to 123
+address tracks 1 to 16, and their values 1 to 16 select the pattern on that
+track. An extension selects it with `"pattern_cc"` in its `capabilities`. The
+MIDI-task hook only queues a request in a bounded ring; the controller update
+pastes it at the chosen launch quantization, including pattern end, so a
+controller can change patterns without using the stock screen. CC values above
+a track's pattern count are ignored. The hook runs on the MIDI task and the
+paste on the controller path. The pure request and setting helpers are in
+`PatternCc.hpp`; the extension-facing queries and pad controls are declared in
+`<opxy/extension/PatternNotes.hpp>`. The same capability stores the project's
+Keys settings and the Launchpad extension's saved settings and snapshots in the
+`open-xy.launchpad` project companion section ([format](projects.md#open-xylaunchpad));
+user settings also persist in `user/launchpad.cfg`. OS 1.2.1 only.
+
+## Patterns from pad notes
+
+The `pattern_notes` build capability drives a Launchpad Mini MK3 or Pro MK3 in
+Programmer mode. It maps pad notes (notes 11 to 88) to an 8x8 grid: Pattern view
+launches the selected bank and page of patterns, Keys mode plays an isomorphic
+grid or the drum sample box, Scene/Song mode launches scenes and song slots,
+User settings edits keys, scales, quantization and Track 11 mode, and
+Performance shows the punch-in FX grid. Top-row and right-column control
+changes page, bank and mode; the column 8 fader and pattern views show sends,
+volume, bars, mute and the 64-step page. The extension calls `keyState` or
+`keyStates` for the pad LED state and `settingsPoll` once per update (for
+example from `motion`) to apply queued setting changes, popups and hold timers.
+A build that selects `pattern_notes` also turns on `pattern_cc` for its pattern
+queue, so the Launchpad extension can declare both:
+
+```json
+{"id": "launchpad", "name": "LAUNCXY",
+ "description": "Launchpad Mini/Pro MK3 patterns, scenes, Keys, arp, snapshots, faders, settings and project storage.",
+ "claims": [], "actions": [], "capabilities": ["pattern_cc", "pattern_notes"], "motion": true}
+```
+
+Pad input is consumed before stock sees it, so the Launchpad does not play the
+selected track's instrument directly; Keys mode plays the mapped notes on the
+Keys track. Pad LEDs are computed by the firmware from stock project and
+sequencer state; no LED feedback from a physical Launchpad is required. It
+uses six OS 1.2.1 hook sites (note on/off, control changes, USB MIDI duplicate
+filtering and Brain mapping) and links `pattern_cc` for the pattern queue. OS
+1.2.1 only.
 
 ## Master processor
 

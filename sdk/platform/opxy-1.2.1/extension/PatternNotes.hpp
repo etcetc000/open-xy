@@ -1,6 +1,8 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/extension/PatternNotes.hpp>
+
+#include "../runtime/StockSymbol.hpp"
 #include "PatternCc.hpp"
 // The pattern_notes capability (docs/extensions.md#patterns-from-pad-notes).
 // A pad note names one track and pattern: column c is track c + 1 in the
@@ -66,10 +68,10 @@
 // (row_up 4 down to 0): levels 127, 96 (default), 64, 32 and 1 from top to
 // bottom. A tap selects a level and the selected pad pulses. Tracks 1-8 on
 // the Keys page have two green pitch bend pads at column 7 rows 7 and 8
-// (row_up 1 up and row_up 0 down; no centre pad or mod-wheel mode). The right-column Keys Mute modifier (CC 59) replaces
-// Shift + drum pad on the drum page: tap latches and hold is temporary, then
-// drum pads toggle mute; it is inert on the instrument grid and in expanded
-// view. The top corner cycles with Left/Right through BAR -> ARP -> SNAPSHOT
+// (row_up 1 up and row_up 0 down; no centre pad or mod-wheel mode). The right-column Keys Mute
+// modifier (CC 59) replaces Shift + drum pad on the drum page: tap latches and hold is temporary,
+// then drum pads toggle mute; it is inert on the instrument grid and in expanded view. The top
+// corner cycles with Left/Right through BAR -> ARP -> SNAPSHOT
 // -> BAR. BAR is the default: row_up 7 columns 0..3 are bars 1..4 and row_up 6
 // columns 0..3 are bars 5..8 (long press sets the active track's current
 // pattern length). ARP controls occupy columns 0..3. SNAPSHOT spans both rows
@@ -117,33 +119,32 @@
 // changes; it dims every pad that would be lit, keeping any pulse. With Launch
 // XY off, controls pass to stock except User can still open settings to enable
 // Launch XY.
-namespace opxy { namespace platform { namespace pattern_notes {
+namespace opxy {
+namespace platform {
+namespace pattern_notes {
 
 const u32 kPages = 2, kRowsPerPage = 8;
 const u32 kPads = 64;
 
 // The Launchpad Mini MK3 top buttons in Programmer mode.
-const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94,
-          kSession = 95, kScene = 96, kKeys = 97, kUser = 98;
+const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94, kSession = 95,
+          kScene = 96, kKeys = 97, kUser = 98;
 // The Launchpad Pro MK3 Programmer mode buttons. The Pro has a different
 // physical layout; launchpad_pro translates these to the Mini CC numbers so
 // the same page and mode logic drives both pads.
-const u32 kProShiftCc = 90, kProLeftCc = 91, kProRightCc = 92,
-          kProSessionCc = 93, kProKeysCc = 94, kProChordCc = 95,
-          kProCustomCc = 96, kProSequencerCc = 97, kProProjectsCc = 98,
+const u32 kProShiftCc = 90, kProLeftCc = 91, kProRightCc = 92, kProSessionCc = 93, kProKeysCc = 94,
+          kProChordCc = 95, kProCustomCc = 96, kProSequencerCc = 97, kProProjectsCc = 98,
           kProLogo = 99, kProUpCc = 80, kProDownCc = 70;
 const u32 kProRecordCc = 10, kProPlayCc = 20;
-const u32 kProPatternCc = 89, kProStepsCc = 79, kProViewCc = 69,
-          kProVelocityCc = 59, kProSend1Cc = 49, kProSend2Cc = 39,
-          kProMixerCc = 29, kProPrintCc = 19;
-const u32 kProSetupCc = 1, kProMuteCc = 2, kProVolumeCc = 4,
-          kProSendsCc = 6, kProDeviceCc = 7;
+const u32 kProPatternCc = 89, kProStepsCc = 79, kProViewCc = 69, kProVelocityCc = 59,
+          kProSend1Cc = 49, kProSend2Cc = 39, kProMixerCc = 29, kProPrintCc = 19;
+const u32 kProSetupCc = 1, kProMuteCc = 2, kProVolumeCc = 4, kProSendsCc = 6, kProDeviceCc = 7;
 const u32 kProTrackSelectFirstCc = 101, kProTrackSelectLastCc = 108;
 // Logical controls that exist only on the Pro: the column 8 velocity view
 // button and the eight track select buttons. They use values above any MIDI
 // CC so they cannot clash with a real controller.
-const u32 kProVelocityViewLogical = 0x100,
-          kProTrackSelectLogicalBase = 0x110, kProCcInert = 0xffffffffu;
+const u32 kProVelocityViewLogical = 0x100, kProTrackSelectLogicalBase = 0x110,
+          kProCcInert = 0xffffffffu;
 // The right column CCs: 89 (top) to 19 (bottom), step 10.
 const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10;
 // Keys mode follows the XY's selected track across all 16 tracks.
@@ -157,18 +158,20 @@ const u32 kKeysTracks = pattern_cc::kTracks;
 // pad. The bar view and mute
 // pads work in Session and Scene mode. In Keys mode Send 1/Send 2/Mixer turn
 // column 8 into the active track's fader instead of showing all track columns.
-const u32 kPatternPerformanceCc = 89, kPatternViewCc = 79, kPatternSeqCc = 69,
-          kPatternMuteCc = 59, kPatternShiftPadCc = 19, kPatternMixerCc = 29,
-          kPatternSend1Cc = 49, kPatternSend2Cc = 39, kPatternLengthBars = 4;
+const u32 kPatternPerformanceCc = 89, kPatternViewCc = 79, kPatternSeqCc = 69, kPatternMuteCc = 59,
+          kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49, kPatternSend2Cc = 39,
+          kPatternLengthBars = 4;
 // Scene/Song mode: the third right-column button is the held Label modifier.
 const u32 kSceneLabelCc = 69;
-inline u32 scene_modifier_bit(u32 number) {
-    if (number == kSceneLabelCc) return opxy::pattern_notes::kSceneModifierLabel;
+inline u32 sceneModifierBit(u32 number)
+{
+    if (number == kSceneLabelCc) {
+        return opxy::pattern_notes::kSceneModifierLabel;
+    }
     return 0;
 }
-const u32 kPatternSend1Param = 22, kPatternSend2Param = 23,
-          kPatternSendModeOff = 0, kPatternSendModeFx1 = 1,
-          kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
+const u32 kPatternSend1Param = 22, kPatternSend2Param = 23, kPatternSendModeOff = 0,
+          kPatternSendModeFx1 = 1, kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
           kPatternSendLevels = 8;
 // The mixer and send faders use all eight pads of a column: rows 0 (bottom,
 // off) to 7 (top, maximum) are eight equal linear Q31 steps. Stock's default
@@ -177,291 +180,421 @@ const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
 const u32 kPatternVolumeLevels = 8;
 // Every long press uses the saved long press time: short 150 ms, medium
 // 250 ms or long 350 ms (default).
-inline u32 button_hold_us() {
-    return pattern_cc::long_press_us(pattern_cc::long_press());
+inline u32 buttonHoldUs()
+{
+    return pattern_cc::longPressUs(pattern_cc::longPress());
 }
-inline u32 fader_mode_for_cc(u32 number) {
-    if (number == kPatternMixerCc) return kPatternSendModeVolume;
-    if (number == kPatternSend1Cc) return kPatternSendModeFx1;
-    if (number == kPatternSend2Cc) return kPatternSendModeFx2;
+inline u32 faderModeForCc(u32 number)
+{
+    if (number == kPatternMixerCc) {
+        return kPatternSendModeVolume;
+    }
+    if (number == kPatternSend1Cc) {
+        return kPatternSendModeFx1;
+    }
+    if (number == kPatternSend2Cc) {
+        return kPatternSendModeFx2;
+    }
     return kPatternSendModeOff;
 }
 // Session always selects Pattern view on release. Performance moved to the
 // right-column Performance pad (CC 89); a second Session press no longer opens
 // or closes Performance.
-inline u32 session_release_mode(u32) {
+inline u32 sessionReleaseMode(u32)
+{
     return opxy::pattern_notes::kModePatterns;
 }
 // A tap on a fader button toggles its latched page: the same button closes it,
 // and another button switches to its own page.
-inline u32 fader_toggle_after(u32 current, u32 number) {
-    const u32 mode = fader_mode_for_cc(number);
-    if (!mode) return current;
+inline u32 faderToggleAfter(u32 current, u32 number)
+{
+    const u32 mode = faderModeForCc(number);
+    if (!mode) {
+        return current;
+    }
     return current == mode ? kPatternSendModeOff : mode;
 }
-inline bool fader_restore_allowed(u32 current_project, u32 current_generation,
-                                   u32 saved_project, u32 saved_generation) {
-    return current_project && current_project == saved_project &&
-           current_generation == saved_generation;
+inline bool faderRestoreAllowed(u32 currentProject, u32 currentGeneration, u32 savedProject,
+                                u32 savedGeneration)
+{
+    return currentProject && currentProject == savedProject && currentGeneration == savedGeneration;
 }
 // The eight fader rows from bottom (0, off) to top (7, 100%) in stock's Q31
 // track-parameter units.
-inline i32 pattern_send_level_word(u32 level) {
-    static const i32 words[kPatternSendLevels] = {
-        0x00000000, 0x12492492, 0x24924924, 0x36db6db6,
-        0x49249249, 0x5b6db6db, 0x6db6db6d, 0x7fffffff
-    };
+inline i32 patternSendLevelWord(u32 level)
+{
+    static const i32 words[kPatternSendLevels] = {0x00000000, 0x12492492, 0x24924924, 0x36db6db6,
+                                                  0x49249249, 0x5b6db6db, 0x6db6db6d, 0x7fffffff};
     return words[level < kPatternSendLevels ? level : kPatternSendLevels - 1];
 }
-inline u32 pattern_send_fader_row(u32 value) {
-    if (value > 0x7fffffffu) value = 0x7fffffffu;
-    u32 best = 0, best_delta = 0xffffffffu;
+inline u32 patternSendFaderRow(u32 value)
+{
+    if (value > 0x7fffffffu) {
+        value = 0x7fffffffu;
+    }
+    u32 best = 0;
+    u32 bestDelta = 0xffffffffu;
     for (u32 level = 0; level < kPatternSendLevels; ++level) {
-        const u32 word = static_cast<u32>(pattern_send_level_word(level));
+        const u32 word = static_cast<u32>(patternSendLevelWord(level));
         const u32 delta = word > value ? word - value : value - word;
-        if (delta < best_delta) { best = level; best_delta = delta; }
+        if (delta < bestDelta) {
+            best = level;
+            bestDelta = delta;
+        }
     }
     return best;
 }
 // Stock's track volume is a linear Q31 gain: its CC 7 handler maps 0..127 to
 // 0..0x7fffffff linearly (16909320 * value + (value >> 4)). Use the same
 // linear steps from the bottom row (0, off) to the top maximum (0x7fffffff).
-inline i32 pattern_volume_level_word(u32 row_up) {
-    if (!row_up) return 0;
-    if (row_up >= kPatternVolumeLevels - 1u) return 0x7fffffff;
+inline i32 patternVolumeLevelWord(u32 rowUp)
+{
+    if (!rowUp) {
+        return 0;
+    }
+    if (rowUp >= kPatternVolumeLevels - 1u) {
+        return 0x7fffffff;
+    }
     // floor(row_up * 0x7fffffff / 7) with 32-bit arithmetic only: the macOS
     // toolchain has no 64-bit division runtime. 0x7fffffff = 7 * 306783378 + 1
     // and row_up is 1..6, so the fractional part never carries.
-    return static_cast<i32>(row_up * 306783378u);
+    return static_cast<i32>(rowUp * 306783378u);
 }
-inline u32 pattern_volume_fader_row(u32 value) {
-    if (value > 0x7fffffffu) value = 0x7fffffffu;
-    u32 best = 0, best_delta = 0xffffffffu;
-    for (u32 row_up = 0; row_up < kPatternVolumeLevels; ++row_up) {
-        const u32 word = static_cast<u32>(pattern_volume_level_word(row_up));
+inline u32 patternVolumeFaderRow(u32 value)
+{
+    if (value > 0x7fffffffu) {
+        value = 0x7fffffffu;
+    }
+    u32 best = 0;
+    u32 bestDelta = 0xffffffffu;
+    for (u32 rowUp = 0; rowUp < kPatternVolumeLevels; ++rowUp) {
+        const u32 word = static_cast<u32>(patternVolumeLevelWord(rowUp));
         const u32 delta = word > value ? word - value : value - word;
-        if (delta < best_delta) { best = row_up; best_delta = delta; }
+        if (delta < bestDelta) {
+            best = rowUp;
+            bestDelta = delta;
+        }
     }
     return best;
 }
-inline bool pattern_length_bar(u32 number, u32& bars) {
-    if (number > kTrackTopCc || (kTrackTopCc - number) % kTrackStep) return false;
+inline bool patternLengthBar(u32 number, u32& bars)
+{
+    if (number > kTrackTopCc || (kTrackTopCc - number) % kTrackStep) {
+        return false;
+    }
     const u32 index = (kTrackTopCc - number) / kTrackStep;
-    if (index >= kPatternLengthBars) return false;
+    if (index >= kPatternLengthBars) {
+        return false;
+    }
     bars = index + 1;
     return true;
 }
 const u32 kTrackBanks = 2, kTracksPerBank = 8;
 
-using opxy::pattern_notes::kKeysCornerBars;
+using opxy::pattern_notes::kKeysColumn8Blank;
+using opxy::pattern_notes::kKeysColumn8None;
+using opxy::pattern_notes::kKeysColumn8Send1;
+using opxy::pattern_notes::kKeysColumn8Send2;
+using opxy::pattern_notes::kKeysColumn8Velocity;
+using opxy::pattern_notes::kKeysColumn8Volume;
 using opxy::pattern_notes::kKeysCornerArp;
-using opxy::pattern_notes::kKeysCornerSnapshot;
+using opxy::pattern_notes::kKeysCornerBars;
 using opxy::pattern_notes::kKeysCornerNone;
-using opxy::pattern_notes::kRightModePrimary;
-using opxy::pattern_notes::kRightModeRows;
-using opxy::pattern_notes::kRightModeTracks;
-using opxy::pattern_notes::kModePatterns;
-using opxy::pattern_notes::kModeKeys;
-using opxy::pattern_notes::kModeScenes;
-using opxy::pattern_notes::kModeSettings;
-using opxy::pattern_notes::kModePerformance;
-using opxy::pattern_notes::kLedWhiteKey;
+using opxy::pattern_notes::kKeysCornerSnapshot;
+using opxy::pattern_notes::kLedArpOption;
+using opxy::pattern_notes::kLedArpToggle;
 using opxy::pattern_notes::kLedBlackKey;
+using opxy::pattern_notes::kLedBrain;
+using opxy::pattern_notes::kLedBrainTrack;
+using opxy::pattern_notes::kLedClear;
 using opxy::pattern_notes::kLedCustomEdit;
 using opxy::pattern_notes::kLedCustomOff;
 using opxy::pattern_notes::kLedCustomSlot;
-using opxy::pattern_notes::kLedLongPress;
-using opxy::pattern_notes::kLedScale;
-using opxy::pattern_notes::kLedQuant;
-using opxy::pattern_notes::kLedBrain;
-using opxy::pattern_notes::kLedOutOfScale;
-using opxy::pattern_notes::kLedKeyMode;
-using opxy::pattern_notes::kLedSceneCurrent;
-using opxy::pattern_notes::kLedSceneUsed;
-using opxy::pattern_notes::kLedSceneOrder;
-using opxy::pattern_notes::kLedSceneQuant;
-using opxy::pattern_notes::kLedSceneDelete;
-using opxy::pattern_notes::kLedSceneQueued;
-using opxy::pattern_notes::kLedSceneColourShift;
-using opxy::pattern_notes::kLedSceneColourMask;
-using opxy::pattern_notes::kLedScenePulse;
-using opxy::pattern_notes::kSceneModifierLabel;
-using opxy::pattern_notes::kLedPitchBendUp;
-using opxy::pattern_notes::kLedPitchBendDown;
-using opxy::pattern_notes::kLedBrainTrack;
-using opxy::pattern_notes::kLedTapeMix;
-using opxy::pattern_notes::kLedSnapshotParameter;
-using opxy::pattern_notes::kLedPatternBar;
-using opxy::pattern_notes::kLedSeqStep;
-using opxy::pattern_notes::kLedSeqPlaying;
-using opxy::pattern_notes::kLedSnapshotTransition;
-using opxy::pattern_notes::kLedDrumMute;
-using opxy::pattern_notes::kLedClear;
 using opxy::pattern_notes::kLedDouble;
-using opxy::pattern_notes::kLedUndo;
-using opxy::pattern_notes::kLedPerformancePercussion;
+using opxy::pattern_notes::kLedDrumMute;
+using opxy::pattern_notes::kLedKeyMode;
+using opxy::pattern_notes::kLedLongPress;
 using opxy::pattern_notes::kLedNewPatternLength;
-using opxy::pattern_notes::kLedArpToggle;
-using opxy::pattern_notes::kLedArpOption;
+using opxy::pattern_notes::kLedOutOfScale;
+using opxy::pattern_notes::kLedPatternBar;
+using opxy::pattern_notes::kLedPerformancePercussion;
+using opxy::pattern_notes::kLedPitchBendDown;
+using opxy::pattern_notes::kLedPitchBendUp;
+using opxy::pattern_notes::kLedQuant;
+using opxy::pattern_notes::kLedScale;
+using opxy::pattern_notes::kLedSceneColourMask;
+using opxy::pattern_notes::kLedSceneColourShift;
+using opxy::pattern_notes::kLedSceneCurrent;
+using opxy::pattern_notes::kLedSceneDelete;
+using opxy::pattern_notes::kLedSceneOrder;
+using opxy::pattern_notes::kLedScenePulse;
+using opxy::pattern_notes::kLedSceneQuant;
+using opxy::pattern_notes::kLedSceneQueued;
+using opxy::pattern_notes::kLedSceneUsed;
+using opxy::pattern_notes::kLedSeqPlaying;
+using opxy::pattern_notes::kLedSeqStep;
 using opxy::pattern_notes::kLedSnapshotMorphA;
 using opxy::pattern_notes::kLedSnapshotMorphB;
-using opxy::pattern_notes::kLedSongSlot;
-using opxy::pattern_notes::kLedSongPlayhead;
-using opxy::pattern_notes::kLedSongNext;
-using opxy::pattern_notes::kKeysColumn8Blank;
-using opxy::pattern_notes::kKeysColumn8Velocity;
-using opxy::pattern_notes::kKeysColumn8Volume;
-using opxy::pattern_notes::kKeysColumn8Send1;
-using opxy::pattern_notes::kKeysColumn8Send2;
-using opxy::pattern_notes::kKeysColumn8None;
 using opxy::pattern_notes::kLedSnapshotPad;
-using opxy::pattern_notes::kSnapshotRoleShift;
-using opxy::pattern_notes::kSnapshotRoleMask;
-using opxy::pattern_notes::kSnapshotRoleStored;
-using opxy::pattern_notes::kSnapshotRoleEmpty;
+using opxy::pattern_notes::kLedSnapshotParameter;
+using opxy::pattern_notes::kLedSnapshotTransition;
+using opxy::pattern_notes::kLedSongNext;
+using opxy::pattern_notes::kLedSongPlayhead;
+using opxy::pattern_notes::kLedSongSlot;
+using opxy::pattern_notes::kLedTapeMix;
+using opxy::pattern_notes::kLedUndo;
+using opxy::pattern_notes::kLedWhiteKey;
+using opxy::pattern_notes::kModeKeys;
+using opxy::pattern_notes::kModePatterns;
+using opxy::pattern_notes::kModePerformance;
+using opxy::pattern_notes::kModeScenes;
+using opxy::pattern_notes::kModeSettings;
+using opxy::pattern_notes::kRightModePrimary;
+using opxy::pattern_notes::kRightModeRows;
+using opxy::pattern_notes::kRightModeTracks;
+using opxy::pattern_notes::kSceneModifierLabel;
+using opxy::pattern_notes::kScenePageSize;
+using opxy::pattern_notes::kSceneSongSlots;
+using opxy::pattern_notes::kSceneUiPages;
+using opxy::pattern_notes::kSceneUiScenes;
 using opxy::pattern_notes::kSnapshotRoleArmed;
 using opxy::pattern_notes::kSnapshotRoleDelete;
-using opxy::pattern_notes::kSceneUiScenes;
-using opxy::pattern_notes::kScenePageSize;
-using opxy::pattern_notes::kSceneUiPages;
-using opxy::pattern_notes::kSceneSongSlots;
+using opxy::pattern_notes::kSnapshotRoleEmpty;
+using opxy::pattern_notes::kSnapshotRoleMask;
+using opxy::pattern_notes::kSnapshotRoleShift;
+using opxy::pattern_notes::kSnapshotRoleStored;
 const u32 kModes = 5;
 
 // Scene mode bottom four rows (row_up 0..3) show page * 32 + scene. Order 0
 // (descending, default) starts the page at the top of the bottom block
 // (row_up 3) and runs down; order 1 (ascending) starts at row_up 0 and runs up.
-inline bool scene_for_pad(u32 column, u32 row_up, u32 order, u32 page, u32& scene) {
-    if (column >= 8 || row_up >= 4 || order > 1 || page >= kSceneUiPages) return false;
-    const u32 row = order ? row_up : 3u - row_up;
+inline bool sceneForPad(u32 column, u32 rowUp, u32 order, u32 page, u32& scene)
+{
+    if (column >= 8 || rowUp >= 4 || order > 1 || page >= kSceneUiPages) {
+        return false;
+    }
+    const u32 row = order ? rowUp : 3u - rowUp;
     scene = page * kScenePageSize + row * 8u + column;
     return scene < kSceneUiScenes;
 }
-inline u32 scene_page_step(u32 current, i32 direction) {
-    if (direction > 0) return current + 1u < kSceneUiPages ? current + 1u : current;
-    if (direction < 0) return current ? current - 1u : current;
+inline u32 scenePageStep(u32 current, i32 direction)
+{
+    if (direction > 0) {
+        return current + 1u < kSceneUiPages ? current + 1u : current;
+    }
+    if (direction < 0) {
+        return current ? current - 1u : current;
+    }
     return current;
 }
 // Scene mode top four rows (row_up 4..7) show the 32 song slots: row_up 7 is
 // slots 0..7 and row_up 4 is slots 24..31.
 const u32 kSongOffset = 0x5401bc, kSongBytes = 0x68, kSongLengthOffset = 0x60,
-          kSongLoopOffset = 0x64, kSongCount = 14, kSongEntries = 96,
-          kSongPosition = 0x860c6adc + 0x3064, kSongRedraw = 0x8d55adf0;
-inline bool song_slot_cell(u32 column, u32 row_up, u32& slot) {
-    if (column >= 8 || row_up < 4) return false;
-    slot = (7u - row_up) * 8u + column;
+          kSongLoopOffset = 0x64, kSongCount = 14, kSongEntries = 96;
+/// @brief Stock song position word, when a song is cued.
+OPXY_STOCK_AT(kSongPosition, 860c9b40);
+/// @brief Redraw the stock song page after a song edit.
+OPXY_STOCK_AT(kSongRedraw, 8d55adf0);
+inline bool songSlotCell(u32 column, u32 rowUp, u32& slot)
+{
+    if (column >= 8 || rowUp < 4) {
+        return false;
+    }
+    slot = (7u - rowUp) * 8u + column;
     return true;
 }
 // Pad state for a scene slot: 0 when unused, so an empty scene stays dark;
 // otherwise bit 0 is set, with bit 16 for the current and bit 17 for used.
-inline u32 scene_led_state(bool current, bool used) {
-    if (!used) return 0;
+inline u32 sceneLedState(bool current, bool used)
+{
+    if (!used) {
+        return 0;
+    }
     return 1u | kLedSceneUsed | (current ? kLedSceneCurrent : 0u);
 }
 // Keys mode has one octave per track. Track 3 (index 2) starts one octave down,
 // where stock usually puts a bass track; every other track starts at 0.
 const i32 kOctaveMin = -4, kOctaveMax = 6;
 const u32 kDefaultOctaveTrack = 2;
-inline i32 default_key_octave(u32 track) {
+inline i32 defaultKeyOctave(u32 track)
+{
     return track == kDefaultOctaveTrack ? -1 : 0;
 }
 
-inline bool grid_cell(u32 note, u32& column, u32& row_up) {
-    const u32 tens = note / 10, units = note % 10;
-    if (tens < 1 || tens > 8 || units < 1 || units > 8) return false;
-    row_up = tens - 1;
+inline bool gridCell(u32 note, u32& column, u32& rowUp)
+{
+    const u32 tens = note / 10;
+    const u32 units = note % 10;
+    if (tens < 1 || tens > 8 || units < 1 || units > 8) {
+        return false;
+    }
+    rowUp = tens - 1;
     column = units - 1;
     return true;
 }
-inline bool request_for_bank(u32 note, u32 page, u32 bank, u32& track, u32& pattern) {
-    u32 column, row_up;
-    if (!grid_cell(note, column, row_up) || page >= kPages || bank >= kTrackBanks) return false;
+inline bool requestForBank(u32 note, u32 page, u32 bank, u32& track, u32& pattern)
+{
+    u32 column;
+    u32 rowUp;
+    if (!gridCell(note, column, rowUp) || page >= kPages || bank >= kTrackBanks) {
+        return false;
+    }
     track = bank * kTracksPerBank + column;
-    pattern = page * kRowsPerPage + (7 - row_up);
+    pattern = page * kRowsPerPage + (7 - rowUp);
     return true;
 }
-inline bool request_for(u32 note, u32 page, u32& track, u32& pattern) {
-    return request_for_bank(note, page, 0, track, pattern);
+inline bool requestFor(u32 note, u32 page, u32& track, u32& pattern)
+{
+    return requestForBank(note, page, 0, track, pattern);
 }
-inline u32 page_after(u32 number, u32 value, u32 current) {
-    if (!value) return current;
-    if (number == kArrowUp) return 0;
-    if (number == kArrowDown) return 1;
+inline u32 pageAfter(u32 number, u32 value, u32 current)
+{
+    if (!value) {
+        return current;
+    }
+    if (number == kArrowUp) {
+        return 0;
+    }
+    if (number == kArrowDown) {
+        return 1;
+    }
     return current;
 }
-inline u32 bank_after(u32 number, u32 value, u32 current) {
-    if (!value) return current;
-    if (number == kArrowLeft) return 0;
-    if (number == kArrowRight) return 1;
+inline u32 bankAfter(u32 number, u32 value, u32 current)
+{
+    if (!value) {
+        return current;
+    }
+    if (number == kArrowLeft) {
+        return 0;
+    }
+    if (number == kArrowRight) {
+        return 1;
+    }
     return current;
 }
-inline u32 mode_after(u32 number, u32 value, u32 current) {
-    if (!value) return current;
-    if (number == kScene) return kModeScenes;
-    if (number == kKeys) return kModeKeys;
-    if (number == kUser) return kModeSettings;
+inline u32 modeAfter(u32 number, u32 value, u32 current)
+{
+    if (!value) {
+        return current;
+    }
+    if (number == kScene) {
+        return kModeScenes;
+    }
+    if (number == kKeys) {
+        return kModeKeys;
+    }
+    if (number == kUser) {
+        return kModeSettings;
+    }
     return current;
 }
-inline bool right_column_cc(u32 number) {
+inline bool rightColumnCc(u32 number)
+{
     return number >= kTrackBottomCc && number <= kTrackTopCc &&
            (number - kTrackBottomCc) % kTrackStep == 0;
 }
-inline bool launchpad_cc(u32 number) {
-    return right_column_cc(number) || (number >= kArrowUp && number <= kUser);
+inline bool launchpadCc(u32 number)
+{
+    return rightColumnCc(number) || (number >= kArrowUp && number <= kUser);
 }
 // Every physical button on the Launchpad Pro MK3 in Programmer mode: the top
 // row (CC 90..99), left column (CC 80..10), right column (CC 89..19) and the
 // two bottom rows (CC 101..108 track select, CC 1..8 track controls).
-inline bool pro_button_cc(u32 number) {
-    if (number >= 1 && number <= 8) return true;
-    if (number >= 10 && number <= 99 && number % 10 == 0) return true;
-    if (number >= 91 && number <= 99) return true;
-    if (right_column_cc(number)) return true;
+inline bool proButtonCc(u32 number)
+{
+    if (number >= 1 && number <= 8) {
+        return true;
+    }
+    if (number >= 10 && number <= 99 && number % 10 == 0) {
+        return true;
+    }
+    if (number >= 91 && number <= 99) {
+        return true;
+    }
+    if (rightColumnCc(number)) {
+        return true;
+    }
     return number >= kProTrackSelectFirstCc && number <= kProTrackSelectLastCc;
 }
 // Translate one Pro button press into its logical function. alt_mode keeps the
 // right column raw so the existing right-column row launcher and Keys track
 // selector index arithmetic works on the physical pads.
-inline u32 pro_logical_cc(u32 number, u32 mode, bool alt_mode) {
-    if (alt_mode && right_column_cc(number)) return number;
+inline u32 proLogicalCc(u32 number, u32 mode, bool altMode)
+{
+    if (altMode && rightColumnCc(number)) {
+        return number;
+    }
     switch (number) {
-        case kProShiftCc: return kPatternShiftPadCc;
-        case kProUpCc: return kArrowUp;
-        case kProDownCc: return kArrowDown;
-        case kProLeftCc: return kArrowLeft;
-        case kProRightCc: return kArrowRight;
-        case kProSessionCc: return kSession;
-        case kProKeysCc: return kKeys;
-        case kProChordCc: return kProCcInert;
-        case kProCustomCc: return kPatternPerformanceCc;
-        case kProSetupCc: return kUser;
-        case kProProjectsCc: return kScene;
+        case kProShiftCc:
+            return kPatternShiftPadCc;
+        case kProUpCc:
+            return kArrowUp;
+        case kProDownCc:
+            return kArrowDown;
+        case kProLeftCc:
+            return kArrowLeft;
+        case kProRightCc:
+            return kArrowRight;
+        case kProSessionCc:
+            return kSession;
+        case kProKeysCc:
+            return kKeys;
+        case kProChordCc:
+            return kProCcInert;
+        case kProCustomCc:
+            return kPatternPerformanceCc;
+        case kProSetupCc:
+            return kUser;
+        case kProProjectsCc:
+            return kScene;
         case kProSequencerCc:
         case kProStepsCc:
-            return (mode == kModePatterns || mode == kModeKeys)
-                ? kPatternSeqCc : kProCcInert;
-        case kProPatternCc: return kPatternPerformanceCc;
-        case kProViewCc: return kPatternViewCc;
+            return (mode == kModePatterns || mode == kModeKeys) ? kPatternSeqCc : kProCcInert;
+        case kProPatternCc:
+            return kPatternPerformanceCc;
+        case kProViewCc:
+            return kPatternViewCc;
         case kProVelocityCc:
-            if (mode == kModeScenes) return kSceneLabelCc;
-            if (mode == kModeKeys) return kProVelocityViewLogical;
+            if (mode == kModeScenes) {
+                return kSceneLabelCc;
+            }
+            if (mode == kModeKeys) {
+                return kProVelocityViewLogical;
+            }
             return kProCcInert;
-        case kProMuteCc: return kPatternMuteCc;
-        case kProVolumeCc: return kPatternMixerCc;
-        case kProSendsCc: return kPatternSend1Cc;
-        case kProDeviceCc: return kPatternSend2Cc;
-        case kProTrackSelectFirstCc: case kProTrackSelectFirstCc + 1u:
-        case kProTrackSelectFirstCc + 2u: case kProTrackSelectFirstCc + 3u:
-        case kProTrackSelectFirstCc + 4u: case kProTrackSelectFirstCc + 5u:
-        case kProTrackSelectFirstCc + 6u: case kProTrackSelectFirstCc + 7u:
-            return kProTrackSelectLogicalBase +
-                   (number - kProTrackSelectFirstCc);
-        default: return kProCcInert;
+        case kProMuteCc:
+            return kPatternMuteCc;
+        case kProVolumeCc:
+            return kPatternMixerCc;
+        case kProSendsCc:
+            return kPatternSend1Cc;
+        case kProDeviceCc:
+            return kPatternSend2Cc;
+        case kProTrackSelectFirstCc:
+        case kProTrackSelectFirstCc + 1u:
+        case kProTrackSelectFirstCc + 2u:
+        case kProTrackSelectFirstCc + 3u:
+        case kProTrackSelectFirstCc + 4u:
+        case kProTrackSelectFirstCc + 5u:
+        case kProTrackSelectFirstCc + 6u:
+        case kProTrackSelectFirstCc + 7u:
+            return kProTrackSelectLogicalBase + (number - kProTrackSelectFirstCc);
+        default:
+            return kProCcInert;
     }
 }
-inline i32 octave_after(u32 number, u32 value, i32 current) {
-    if (!value) return current;
-    if (number == kArrowUp) return current < kOctaveMax ? current + 1 : current;
-    if (number == kArrowDown) return current > kOctaveMin ? current - 1 : current;
+inline i32 octaveAfter(u32 number, u32 value, i32 current)
+{
+    if (!value) {
+        return current;
+    }
+    if (number == kArrowUp) {
+        return current < kOctaveMax ? current + 1 : current;
+    }
+    if (number == kArrowDown) {
+        return current > kOctaveMin ? current - 1 : current;
+    }
     return current;
 }
 
@@ -488,28 +621,38 @@ const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
 const u32 kSettingsAutoCaptureColumn = 5, kSettingsAutoCaptureRow = 2;
 // Track 11 mode: row 6 column 7 (row_up 2 column 6): Keys or Drums.
 const u32 kSettingsTrack11Column = 6, kSettingsTrack11Row = 2;
-inline bool settings_track11_cell(u32 column, u32 row_up) {
-    return column == kSettingsTrack11Column && row_up == kSettingsTrack11Row;
+inline bool settingsTrack11Cell(u32 column, u32 rowUp)
+{
+    return column == kSettingsTrack11Column && rowUp == kSettingsTrack11Row;
 }
-inline bool settings_root_cell(u32 column, u32 row_up, u32& pitch) {
-    if (row_up == 6 && column < 7) {
+inline bool settingsRootCell(u32 column, u32 rowUp, u32& pitch)
+{
+    if (rowUp == 6 && column < 7) {
         static const u8 white[7] = {0, 2, 4, 5, 7, 9, 11};
         pitch = white[column];
         return true;
     }
-    if (row_up == 7) {
-        if (column == 0) pitch = 1;
-        else if (column == 1) pitch = 3;
-        else if (column == 3) pitch = 6;
-        else if (column == 4) pitch = 8;
-        else if (column == 5) pitch = 10;
-        else return false;
+    if (rowUp == 7) {
+        if (column == 0) {
+            pitch = 1;
+        } else if (column == 1) {
+            pitch = 3;
+        } else if (column == 3) {
+            pitch = 6;
+        } else if (column == 4) {
+            pitch = 8;
+        } else if (column == 5) {
+            pitch = 10;
+        } else {
+            return false;
+        }
         return true;
     }
     return false;
 }
-inline bool settings_brain_cell(u32 column, u32 row_up) {
-    return column == kSettingsBrainColumn && row_up == kSettingsBrainRow;
+inline bool settingsBrainCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsBrainColumn && rowUp == kSettingsBrainRow;
 }
 // Custom scale pad below chromatic: column 0, row_up 4 (row 4, column 1).
 // The seven pads to its right in the same row are the custom scale save slots.
@@ -518,81 +661,112 @@ inline bool settings_brain_cell(u32 column, u32 row_up) {
 // pad to cancel. Hold a saved slot with Shift for the long press time to start
 // it flashing red; a second press deletes it. A short tap on a saved slot
 // recalls that custom scale.
-const u32 kSettingsCustomColumn = 0, kSettingsCustomRow = 4,
-          kSettingsCustomSlots = 7, kSettingsCustomSlotFirstColumn = 1;
-inline bool settings_custom_cell(u32 column, u32 row_up) {
-    return column == kSettingsCustomColumn && row_up == kSettingsCustomRow;
+const u32 kSettingsCustomColumn = 0, kSettingsCustomRow = 4, kSettingsCustomSlots = 7,
+          kSettingsCustomSlotFirstColumn = 1;
+inline bool settingsCustomCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsCustomColumn && rowUp == kSettingsCustomRow;
 }
-inline bool settings_custom_slot_cell(u32 column, u32 row_up, u32& slot) {
-    if (row_up != kSettingsCustomRow ||
-        column < kSettingsCustomSlotFirstColumn ||
-        column >= kSettingsCustomSlotFirstColumn + kSettingsCustomSlots)
+inline bool settingsCustomSlotCell(u32 column, u32 rowUp, u32& slot)
+{
+    if (rowUp != kSettingsCustomRow || column < kSettingsCustomSlotFirstColumn ||
+        column >= kSettingsCustomSlotFirstColumn + kSettingsCustomSlots) {
         return false;
+    }
     slot = column - kSettingsCustomSlotFirstColumn;
     return true;
 }
-inline bool settings_scale_cell(u32 column, u32 row_up, u32& scale) {
-    if (row_up != 5 || column >= 8) return false;
-    static const u8 modes[8] = {
-        pattern_cc::kScaleChromatic, pattern_cc::kScaleMajor, pattern_cc::kScaleDorian,
-        pattern_cc::kScalePhrygian, pattern_cc::kScaleLydian, pattern_cc::kScaleMixo,
-        pattern_cc::kScaleMinor, pattern_cc::kScaleLocrian
-    };
+inline bool settingsScaleCell(u32 column, u32 rowUp, u32& scale)
+{
+    if (rowUp != 5 || column >= 8) {
+        return false;
+    }
+    static const u8 modes[8] = {pattern_cc::ScaleChromatic, pattern_cc::ScaleMajor,
+                                pattern_cc::ScaleDorian,    pattern_cc::ScalePhrygian,
+                                pattern_cc::ScaleLydian,    pattern_cc::ScaleMixo,
+                                pattern_cc::ScaleMinor,     pattern_cc::ScaleLocrian};
     scale = modes[column];
     return true;
 }
-inline bool settings_quant_cell(u32 column, u32 row_up) {
-    return column == kSettingsLaunchQuantColumn && row_up == kSettingsLaunchQuantRow;
+inline bool settingsQuantCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsLaunchQuantColumn && rowUp == kSettingsLaunchQuantRow;
 }
-inline bool settings_new_pattern_length_cell(u32 column, u32 row_up) {
-    return column == kSettingsNewPatternLengthColumn &&
-           row_up == kSettingsNewPatternLengthRow;
+inline bool settingsNewPatternLengthCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsNewPatternLengthColumn && rowUp == kSettingsNewPatternLengthRow;
 }
-inline bool settings_long_press_cell(u32 column, u32 row_up) {
-    return column == kSettingsLongPressColumn && row_up == kSettingsLongPressRow;
+inline bool settingsLongPressCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsLongPressColumn && rowUp == kSettingsLongPressRow;
 }
-inline bool settings_scene_quant_cell(u32 column, u32 row_up) {
-    return column == kSettingsSceneQuantColumn && row_up == kSettingsSceneQuantRow;
+inline bool settingsSceneQuantCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsSceneQuantColumn && rowUp == kSettingsSceneQuantRow;
 }
-inline bool settings_scene_order_cell(u32 column, u32 row_up) {
-    return column == kSettingsSceneOrderColumn && row_up == kSettingsSceneOrderRow;
+inline bool settingsSceneOrderCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsSceneOrderColumn && rowUp == kSettingsSceneOrderRow;
 }
-inline bool settings_auto_capture_cell(u32 column, u32 row_up) {
-    return column == kSettingsAutoCaptureColumn && row_up == kSettingsAutoCaptureRow;
+inline bool settingsAutoCaptureCell(u32 column, u32 rowUp)
+{
+    return column == kSettingsAutoCaptureColumn && rowUp == kSettingsAutoCaptureRow;
 }
-inline bool brain_mode(u32 parent_root, u32 key, u32 family, u32& root, u32& mask, u32& mode) {
-    if (parent_root >= 12 || key >= 12 || family >= 2) return false;
-    static const u8 major_intervals[7] = {0, 2, 4, 5, 7, 9, 11};
-    static const u8 minor_intervals[7] = {0, 2, 4, 5, 8, 9, 11};
-    const u8* intervals = family ? minor_intervals : major_intervals;
-    const u32 delta = (key + 12u - parent_root) % 12u;
+inline bool brainMode(u32 parentRoot, u32 key, u32 family, u32& root, u32& mask, u32& mode)
+{
+    if (parentRoot >= 12 || key >= 12 || family >= 2) {
+        return false;
+    }
+    static const u8 majorIntervals[7] = {0, 2, 4, 5, 7, 9, 11};
+    static const u8 minorIntervals[7] = {0, 2, 4, 5, 8, 9, 11};
+    const u8* intervals = family ? minorIntervals : majorIntervals;
+    const u32 delta = (key + 12u - parentRoot) % 12u;
     mode = 7;
-    for (u32 i = 0; i < 7; ++i)
-        if (intervals[i] == delta) { mode = i; break; }
-    if (mode >= 7) return false;
+    for (u32 i = 0; i < 7; ++i) {
+        if (intervals[i] == delta) {
+            mode = i;
+            break;
+        }
+    }
+    if (mode >= 7) {
+        return false;
+    }
     const u32 parent = family ? kBrainMinorMask : kBrainMajorMask;
     mask = delta ? ((parent >> delta) | (parent << (12u - delta))) & 0x0fffu : parent;
     root = key;
     return true;
 }
-inline bool pitch_in_mask(u32 note, u32 root, u32 mask) {
-    if (root >= 12) return false;
+inline bool pitchInMask(u32 note, u32 root, u32 mask)
+{
+    if (root >= 12) {
+        return false;
+    }
     return ((mask >> ((note + 12u - root) % 12u)) & 1u) != 0;
 }
-inline u32 key_note_mask(u32 column, u32 row_up, u32 root, u32 mask, i32 octave = 0) {
-    if (column >= 8 || row_up >= 8 || root >= 12) return 0xffffffffu;
-    if (octave < kOctaveMin || octave > kOctaveMax) return 0xffffffffu;
+inline u32 keyNoteMask(u32 column, u32 rowUp, u32 root, u32 mask, i32 octave = 0)
+{
+    if (column >= 8 || rowUp >= 8 || root >= 12) {
+        return 0xffffffffu;
+    }
+    if (octave < kOctaveMin || octave > kOctaveMax) {
+        return 0xffffffffu;
+    }
     u32 offset;
     if (!mask) {
-        offset = column + 5u * row_up;
+        offset = column + 5u * rowUp;
     } else {
         // Any custom mask has 1 to 12 notes, always including root bit 0.
         u8 steps[12];
         u32 count = 0;
-        for (u32 i = 0; i < 12; ++i)
-            if (mask & (1u << i)) steps[count++] = static_cast<u8>(i);
-        if (!count || steps[0] != 0) return 0xffffffffu;
-        const u32 degree = column + 3u * row_up;
+        for (u32 i = 0; i < 12; ++i) {
+            if (mask & (1u << i)) {
+                steps[count++] = static_cast<u8>(i);
+            }
+        }
+        if (!count || steps[0] != 0) {
+            return 0xffffffffu;
+        }
+        const u32 degree = column + 3u * rowUp;
         offset = (degree / count) * 12u + steps[degree % count];
     }
     const i32 note = 48 + static_cast<i32>(root) + static_cast<i32>(offset) + 12 * octave;
@@ -602,9 +776,12 @@ inline u32 key_note_mask(u32 column, u32 row_up, u32 root, u32 mask, i32 octave 
 // The 24 drum sample notes are MIDI 53 to 76. On a drum track they sit in a
 // 6-column by 4-row box at the bottom-left of the grid.
 const u32 kDrumFirstNote = 53, kDrumNotes = 24, kDrumColumns = 6, kDrumRows = 4;
-inline bool drum_cell(u32 column, u32 row_up, u32& note) {
-    if (column >= kDrumColumns || row_up >= kDrumRows) return false;
-    note = kDrumFirstNote + row_up * kDrumColumns + column;
+inline bool drumCell(u32 column, u32 rowUp, u32& note)
+{
+    if (column >= kDrumColumns || rowUp >= kDrumRows) {
+        return false;
+    }
+    note = kDrumFirstNote + rowUp * kDrumColumns + column;
     return true;
 }
 
@@ -621,57 +798,88 @@ const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
 // row_up 7 and 5..8 on row_up 6 (with Double at row_up 6 column 4, Clear notes
 // at row_up 6 column 5 and Clear parameters at row_up 6 column 6).
 const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
-inline bool hybrid_grid_cell(u32 column, u32 row_up) {
-    return column < kHybridGridColumns && row_up < kHybridGridRows;
+inline bool hybridGridCell(u32 column, u32 rowUp)
+{
+    return column < kHybridGridColumns && rowUp < kHybridGridRows;
 }
 // Two green pitch-bend pads in column 7: row_up 2 (up) and row_up 0 (down).
 // The middle cell (row_up 1) is dark and inert. On the drum page the column
 // holds five velocity level pads instead (row_up 0..4).
-const u32 kHybridBendColumn = 6, kHybridBendUpRow = 2,
-          kHybridBendDownRow = 0;
-inline bool hybrid_bend_cell(u32 column, u32 row_up, bool& up) {
-    if (column != kHybridBendColumn) return false;
-    if (row_up == kHybridBendUpRow) { up = true; return true; }
-    if (row_up == kHybridBendDownRow) { up = false; return true; }
+const u32 kHybridBendColumn = 6, kHybridBendUpRow = 2, kHybridBendDownRow = 0;
+inline bool hybridBendCell(u32 column, u32 rowUp, bool& up)
+{
+    if (column != kHybridBendColumn) {
+        return false;
+    }
+    if (rowUp == kHybridBendUpRow) {
+        up = true;
+        return true;
+    }
+    if (rowUp == kHybridBendDownRow) {
+        up = false;
+        return true;
+    }
     return false;
 }
 // Keys top-corner pages: pattern bar length (BAR, default), ARP and SNAPSHOT.
 // Left/Right cycle them and wrap.
-inline u32 keys_corner_step(u32 current, i32 direction) {
-    if (!direction) return current;
+inline u32 keysCornerStep(u32 current, i32 direction)
+{
+    if (!direction) {
+        return current;
+    }
     if (direction > 0) {
-        if (current == kKeysCornerBars) return kKeysCornerArp;
-        if (current == kKeysCornerArp) return kKeysCornerSnapshot;
+        if (current == kKeysCornerBars) {
+            return kKeysCornerArp;
+        }
+        if (current == kKeysCornerArp) {
+            return kKeysCornerSnapshot;
+        }
         return kKeysCornerBars;
     }
-    if (current == kKeysCornerBars) return kKeysCornerSnapshot;
-    if (current == kKeysCornerSnapshot) return kKeysCornerArp;
+    if (current == kKeysCornerBars) {
+        return kKeysCornerSnapshot;
+    }
+    if (current == kKeysCornerSnapshot) {
+        return kKeysCornerArp;
+    }
     return kKeysCornerBars;
 }
 // Arp page controls inside the 2x7 block: column 0 is on/off (row 7) and hold
 // (row 6); columns 1 to 3 are up (row 7) and down (row 6) pairs for rate, type
 // and range. Columns 4..6 are dark.
 const u32 kHybridArpToggleColumn = 0, kHybridArpToggleRow = 7;
-inline bool hybrid_arp_toggle_cell(u32 column, u32 row_up) {
-    return column == kHybridArpToggleColumn && row_up == kHybridArpToggleRow;
+inline bool hybridArpToggleCell(u32 column, u32 rowUp)
+{
+    return column == kHybridArpToggleColumn && rowUp == kHybridArpToggleRow;
 }
 const u32 kHybridArpHoldColumn = 0, kHybridArpHoldRow = 6;
-inline bool hybrid_arp_hold_cell(u32 column, u32 row_up) {
-    return column == kHybridArpHoldColumn && row_up == kHybridArpHoldRow;
+inline bool hybridArpHoldCell(u32 column, u32 rowUp)
+{
+    return column == kHybridArpHoldColumn && rowUp == kHybridArpHoldRow;
 }
 enum ArpControl {
-    kArpRateDown = 0, kArpRateUp, kArpTypeUp, kArpTypeDown,
-    kArpOctaveUp, kArpOctaveDown, kArpControlCount
+    ArpRateDown = 0,
+    ArpRateUp,
+    ArpTypeUp,
+    ArpTypeDown,
+    ArpOctaveUp,
+    ArpOctaveDown,
+    ArpControlCount,
 };
-inline bool hybrid_arp_control_cell(u32 column, u32 row_up, ArpControl& control) {
-    if (column == 1 && (row_up == 7 || row_up == 6)) {
-        control = row_up == 7 ? kArpRateUp : kArpRateDown; return true;
+inline bool hybridArpControlCell(u32 column, u32 rowUp, ArpControl& control)
+{
+    if (column == 1 && (rowUp == 7 || rowUp == 6)) {
+        control = rowUp == 7 ? ArpRateUp : ArpRateDown;
+        return true;
     }
-    if (column == 2 && (row_up == 7 || row_up == 6)) {
-        control = row_up == 7 ? kArpTypeUp : kArpTypeDown; return true;
+    if (column == 2 && (rowUp == 7 || rowUp == 6)) {
+        control = rowUp == 7 ? ArpTypeUp : ArpTypeDown;
+        return true;
     }
-    if (column == 3 && (row_up == 7 || row_up == 6)) {
-        control = row_up == 7 ? kArpOctaveUp : kArpOctaveDown; return true;
+    if (column == 3 && (rowUp == 7 || rowUp == 6)) {
+        control = rowUp == 7 ? ArpOctaveUp : ArpOctaveDown;
+        return true;
     }
     return false;
 }
@@ -692,62 +900,94 @@ inline bool hybrid_arp_control_cell(u32 column, u32 row_up, ArpControl& control)
 // Shift + long press then press deletes. Hold a modulator pad and press a
 // stored snapshot in its group to modulate from the live settings to it over
 // the playing pattern's remaining time.
-const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7,
-          kSnapshotFilterTracks = 8, kSnapshotSynthParams = 8;
+const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7, kSnapshotFilterTracks = 8,
+          kSnapshotSynthParams = 8;
 const u32 kSnapshotFilterBank = 0, kSnapshotParameterBank = 1;
 // Level snapshot banks: 2 tape mix, 3 FX I send, 4 FX II send; 7 slots each.
-const u32 kSnapshotTapeBank = 2, kSnapshotSend1Bank = 3, kSnapshotSend2Bank = 4,
-          kSnapshotBanks = 5, kSnapshotLevels = 16;
-inline bool snapshot_level_bank_ok(u32 bank) {
+const u32 kSnapshotTapeBank = 2, kSnapshotSend1Bank = 3, kSnapshotSend2Bank = 4, kSnapshotBanks = 5,
+          kSnapshotLevels = 16;
+inline bool snapshotLevelBankOk(u32 bank)
+{
     return bank >= kSnapshotTapeBank && bank <= kSnapshotSend2Bank;
 }
-inline u32 snapshot_level_bank(u32 track) {
-    if (track == 13) return kSnapshotTapeBank;
-    if (track == 14) return kSnapshotSend1Bank;
-    if (track == 15) return kSnapshotSend2Bank;
+inline u32 snapshotLevelBank(u32 track)
+{
+    if (track == 13) {
+        return kSnapshotTapeBank;
+    }
+    if (track == 14) {
+        return kSnapshotSend1Bank;
+    }
+    if (track == 15) {
+        return kSnapshotSend2Bank;
+    }
     return 0xffffffffu;
 }
-inline u32 snapshot_level_count(u32 bank) {
+inline u32 snapshotLevelCount(u32 bank)
+{
     return bank == kSnapshotTapeBank ? kSnapshotFilterTracks : kSnapshotLevels;
 }
-inline u32 snapshot_cell_bank(u32 base_bank, u32 track) {
-    if (base_bank == kSnapshotFilterBank) {
-        const u32 level = snapshot_level_bank(track);
-        if (level != 0xffffffffu) return level;
+inline u32 snapshotCellBank(u32 baseBank, u32 track)
+{
+    if (baseBank == kSnapshotFilterBank) {
+        const u32 level = snapshotLevelBank(track);
+        if (level != 0xffffffffu) {
+            return level;
+        }
     }
-    return base_bank;
+    return baseBank;
 }
 // Tracks 14..16 top-corner pages cycle BAR <-> SNAPSHOT.
-inline u32 custom_corner_step(u32 current, i32 direction) {
-    if (!direction) return current;
+inline u32 customCornerStep(u32 current, i32 direction)
+{
+    if (!direction) {
+        return current;
+    }
     return current == kKeysCornerSnapshot ? kKeysCornerBars : kKeysCornerSnapshot;
 }
-inline bool hybrid_snapshot_cell(u32 column, u32 row_up, u32& bank, u32& slot) {
-    if (column >= 8 || row_up < 6 || row_up > 7) return false;
+inline bool hybridSnapshotCell(u32 column, u32 rowUp, u32& bank, u32& slot)
+{
+    if (column >= 8 || rowUp < 6 || rowUp > 7) {
+        return false;
+    }
     const bool filter = column >= 4;
     const u32 local = filter ? column - 4u : column;
-    if (row_up == 6 && local == 3) return false;  // modulator pad
+    if (rowUp == 6 && local == 3) {
+        return false; // modulator pad
+    }
     bank = filter ? kSnapshotFilterBank : kSnapshotParameterBank;
-    slot = (row_up == 7 ? 0u : 4u) + local;
+    slot = (rowUp == 7 ? 0u : 4u) + local;
     return slot < kSnapshotSlots;
 }
-inline bool hybrid_snapshot_modulator_cell(u32 column, u32 row_up, u32& bank) {
-    if (row_up != 6) return false;
-    if (column == 3) { bank = kSnapshotParameterBank; return true; }
-    if (column == 7) { bank = kSnapshotFilterBank; return true; }
+inline bool hybridSnapshotModulatorCell(u32 column, u32 rowUp, u32& bank)
+{
+    if (rowUp != 6) {
+        return false;
+    }
+    if (column == 3) {
+        bank = kSnapshotParameterBank;
+        return true;
+    }
+    if (column == 7) {
+        bank = kSnapshotFilterBank;
+        return true;
+    }
     return false;
 }
-const u32 kFilterCutoffParam = 16, kFilterResonanceParam = 17,
-          kFilterEnvelopeParam = 18, kFilterKeyParam = 19;
+const u32 kFilterCutoffParam = 16, kFilterResonanceParam = 17, kFilterEnvelopeParam = 18,
+          kFilterKeyParam = 19;
 const u32 kFilterFirstParam = kFilterCutoffParam, kFilterParamCount = 4;
 // Snapshot transition tick: one parameter step every 20 ms.
 const u32 kMorphTickUs = 20000;
 // The pattern bar-length page (the default top-corner page) uses a 2x4 block:
 // row_up 7 columns 0..3 are bars 1 to 4 and row_up 6 columns 0..3 are bars 5
 // to 8.
-inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& bar) {
-    if (column >= 4 || (row_up != 6 && row_up != 7)) return false;
-    bar = (row_up == 7 ? 0u : 4u) + column + 1u;
+inline bool hybridBarCell(u32 column, u32 rowUp, u32& bar)
+{
+    if (column >= 4 || (rowUp != 6 && rowUp != 7)) {
+        return false;
+    }
+    bar = (rowUp == 7 ? 0u : 4u) + column + 1u;
     return true;
 }
 // 64-step sequencer page (right-column pad CC 69 in Pattern view and Keys
@@ -755,11 +995,13 @@ inline bool hybrid_bar_cell(u32 column, u32 row_up, u32& bar) {
 // the view's first bar (steps 1..8 on row_up 7, steps 9..16 on row_up 6), then
 // row_up 5/4, 3/2 and 1/0. The view is bars 1..4 (seq_page_view 0) or bars
 // 5..8 (seq_page_view 1).
-inline u32 seq_page_bar(u32 view, u32 row_up) {
-    return (view & 1u) * 4u + (7u - row_up) / 2u + 1u;
+inline u32 seqPageBar(u32 view, u32 rowUp)
+{
+    return (view & 1u) * 4u + (7u - rowUp) / 2u + 1u;
 }
-inline u32 seq_page_step(u32 column, u32 row_up) {
-    return column + ((row_up & 1u) ? 0u : 8u);
+inline u32 seqPageStep(u32 column, u32 rowUp)
+{
+    return column + ((rowUp & 1u) ? 0u : 8u);
 }
 // The 2x3 top-right block (columns 4..6, row_up 6) holds Clear notes, Clear
 // parameters and Double only while the pattern bar-length page is open. Clear
@@ -767,24 +1009,28 @@ inline u32 seq_page_step(u32 column, u32 row_up) {
 // column 7 (row_up 6, column 6) and Double is row_up 6 column 4. The red
 // Undo pad stays at column 7 row 3 (column 6, row_up 5), above the three green
 // pads, and is active on every Keys subpage.
-const u32 kHybridClearNotesColumn = 5, kHybridClearParamsColumn = 6,
-          kHybridClearRow = 6, kHybridUndoColumn = 6, kHybridUndoRow = 5,
-          kHybridDoubleColumn = 4, kHybridDoubleRow = 6;
-inline bool hybrid_undo_cell(u32 column, u32 row_up) {
-    return column == kHybridUndoColumn && row_up == kHybridUndoRow;
+const u32 kHybridClearNotesColumn = 5, kHybridClearParamsColumn = 6, kHybridClearRow = 6,
+          kHybridUndoColumn = 6, kHybridUndoRow = 5, kHybridDoubleColumn = 4, kHybridDoubleRow = 6;
+inline bool hybridUndoCell(u32 column, u32 rowUp)
+{
+    return column == kHybridUndoColumn && rowUp == kHybridUndoRow;
 }
-inline bool hybrid_clear_notes_cell(u32 column, u32 row_up) {
-    return column == kHybridClearNotesColumn && row_up == kHybridClearRow;
+inline bool hybridClearNotesCell(u32 column, u32 rowUp)
+{
+    return column == kHybridClearNotesColumn && rowUp == kHybridClearRow;
 }
-inline bool hybrid_clear_params_cell(u32 column, u32 row_up) {
-    return column == kHybridClearParamsColumn && row_up == kHybridClearRow;
+inline bool hybridClearParamsCell(u32 column, u32 rowUp)
+{
+    return column == kHybridClearParamsColumn && rowUp == kHybridClearRow;
 }
-inline bool hybrid_double_cell(u32 column, u32 row_up) {
-    return column == kHybridDoubleColumn && row_up == kHybridDoubleRow;
+inline bool hybridDoubleCell(u32 column, u32 rowUp)
+{
+    return column == kHybridDoubleColumn && rowUp == kHybridDoubleRow;
 }
 // Column 8 view cycle in order: blank, velocity, volume, send 1, send 2.
 // Shift + Right steps forward through the views and wraps.
-inline u32 keys_column8_step(u32 current, i32 direction) {
+inline u32 keysColumn8Step(u32 current, i32 direction)
+{
     u32 views[5];
     u32 count = 0;
     views[count++] = kKeysColumn8Blank;
@@ -793,11 +1039,21 @@ inline u32 keys_column8_step(u32 current, i32 direction) {
     views[count++] = kKeysColumn8Send1;
     views[count++] = kKeysColumn8Send2;
     u32 index = count;
-    for (u32 i = 0; i < count; ++i)
-        if (views[i] == current) { index = i; break; }
-    if (index >= count) index = 0;
-    if (direction > 0) return views[(index + 1u) % count];
-    if (direction < 0) return views[index ? index - 1u : count - 1u];
+    for (u32 i = 0; i < count; ++i) {
+        if (views[i] == current) {
+            index = i;
+            break;
+        }
+    }
+    if (index >= count) {
+        index = 0;
+    }
+    if (direction > 0) {
+        return views[(index + 1u) % count];
+    }
+    if (direction < 0) {
+        return views[index ? index - 1u : count - 1u];
+    }
     return views[index];
 }
 // Velocity column 8 view rows 0 (bottom) to 7 (top): eight levels from quiet
@@ -819,45 +1075,61 @@ const u32 kKeysVelocityLevels = 8, kKeysVelocityDefaultRow = 7;
 const u32 kCustomKeysFirstTrack = 8;
 // Tracks 11 (zero-based 10) and 13 (zero-based 12) use the regular Keys page.
 const u32 kRegularKeysPageTrack = 12, kRegularKeysTrack11 = 10;
-inline bool custom_keys_track(u32 track) {
+inline bool customKeysTrack(u32 track)
+{
     return track >= kCustomKeysFirstTrack && track < pattern_cc::kTracks &&
            track != kRegularKeysPageTrack && track != kRegularKeysTrack11;
 }
 // Tracks 14..16 (zero-based 13..15) have the 2x8 BAR/SNAPSHOT top menu.
-inline bool custom_menu_track(u32 track) { return track >= 13 && track <= 15; }
+inline bool customMenuTrack(u32 track)
+{
+    return track >= 13 && track <= 15;
+}
 // Track 9 keyboard: bottom four rows (row_up 0..3). Rows 8 and 6 (row_up 0
 // and 2) are all white keys F G A B C D E F; rows 7 and 5 (row_up 1 and 3)
 // are purple pads at columns 2, 3, 4 (0-based 1, 2, 3) and columns 6 and 7
 // (0-based 5 and 6), mapped to F#, G#, A#, C#, D#. Starting note is F3 (53)
 // plus the track octave (up/down arrows), like the XY keyboard.
-inline bool brain_keys_cell(u32 column, u32 row_up, i32 octave, u32& note,
-                            bool& black) {
-    if (column >= 8 || row_up > 3) return false;
-    const i32 octave_shift = row_up >= 2 ? 12 : 0;
+inline bool brainKeysCell(u32 column, u32 rowUp, i32 octave, u32& note, bool& black)
+{
+    if (column >= 8 || rowUp > 3) {
+        return false;
+    }
+    const i32 octaveShift = rowUp >= 2 ? 12 : 0;
     u32 offset = 0;
     black = false;
-    if (row_up == 0 || row_up == 2) {
+    if (rowUp == 0 || rowUp == 2) {
         static const u8 white[8] = {0, 2, 4, 5, 7, 9, 11, 12};
         offset = white[column];
     } else {
         black = true;
-        if (column == 1) offset = 1;       // F#
-        else if (column == 2) offset = 3;  // G#
-        else if (column == 3) offset = 5;  // A#
-        else if (column == 5) offset = 8;  // C#
-        else if (column == 6) offset = 10; // D#
-        else return false;
+        if (column == 1) {
+            offset = 1; // F#
+        } else if (column == 2) {
+            offset = 3; // G#
+        } else if (column == 3) {
+            offset = 5; // A#
+        } else if (column == 5) {
+            offset = 8; // C#
+        } else if (column == 6) {
+            offset = 10; // D#
+        } else {
+            return false;
+        }
     }
-    const i32 value = 53 + 12 * octave + octave_shift + static_cast<i32>(offset);
-    if (value < 0 || value > 127) return false;
+    const i32 value = 53 + 12 * octave + octaveShift + static_cast<i32>(offset);
+    if (value < 0 || value > 127) {
+        return false;
+    }
     note = static_cast<u32>(value);
     return true;
 }
 // Track 9 row 4 (row_up 4): columns 0..7 toggle which tracks 1..8 Brain
 // controls. Active tracks are bright green; inactive tracks are dim red.
 const u32 kBrainTrackRow = 4;
-inline bool brain_track_cell(u32 column, u32 row_up) {
-    return column < 8 && row_up == kBrainTrackRow;
+inline bool brainTrackCell(u32 column, u32 rowUp)
+{
+    return column < 8 && rowUp == kBrainTrackRow;
 }
 // Track 14 rows 3..5: three-step mix fader for tape track 1..8 using track
 // parameter word 21 (tape input gain): row_up 3 = 0%, 4 = 50%, 5 = 100%.
@@ -866,88 +1138,132 @@ const u32 kTapeMixParam = 21, kTapeMixFirstRow = 3, kTapeMixLevels = 3;
 // (track 15, parameter 22) or FX II (track 16, parameter 23) on the eight
 // tracks of the selected bank.
 const u32 kFxSendFirstTrack = 14, kFxSendLevels = 6, kFxFaderBanks = 2;
-inline bool fx_send_cell(u32 column, u32 row_up, u32& step) {
-    if (column >= 8 || row_up >= kFxSendLevels) return false;
-    step = row_up;
+inline bool fxSendCell(u32 column, u32 rowUp, u32& step)
+{
+    if (column >= 8 || rowUp >= kFxSendLevels) {
+        return false;
+    }
+    step = rowUp;
     return true;
 }
-inline u32 fx_send_param(u32 track) {
+inline u32 fxSendParam(u32 track)
+{
     return track == kFxSendFirstTrack ? kPatternSend1Param : kPatternSend2Param;
 }
-inline i32 fx_send_level_word(u32 step) {
-    static const i32 words[kFxSendLevels] = {
-        0x00000000, 0x19999999, 0x33333333, 0x4ccccccc, 0x66666666, 0x7fffffff
-    };
-    if (step >= kFxSendLevels) step = kFxSendLevels - 1u;
+inline i32 fxSendLevelWord(u32 step)
+{
+    static const i32 words[kFxSendLevels] = {0x00000000, 0x19999999, 0x33333333,
+                                             0x4ccccccc, 0x66666666, 0x7fffffff};
+    if (step >= kFxSendLevels) {
+        step = kFxSendLevels - 1u;
+    }
     return words[step];
 }
-inline u32 fx_send_fader_row(u32 value) {
-    if (value > 0x7fffffffu) value = 0x7fffffffu;
-    u32 best = 0, best_delta = 0xffffffffu;
+inline u32 fxSendFaderRow(u32 value)
+{
+    if (value > 0x7fffffffu) {
+        value = 0x7fffffffu;
+    }
+    u32 best = 0;
+    u32 bestDelta = 0xffffffffu;
     for (u32 step = 0; step < kFxSendLevels; ++step) {
-        const u32 word = static_cast<u32>(fx_send_level_word(step));
+        const u32 word = static_cast<u32>(fxSendLevelWord(step));
         const u32 delta = word > value ? word - value : value - word;
-        if (delta < best_delta) { best = step; best_delta = delta; }
+        if (delta < bestDelta) {
+            best = step;
+            bestDelta = delta;
+        }
     }
     return best;
 }
 // Track 14 bottom three rows (row_up 0..2): the 24 tape keys, bottom row
 // lowest (MIDI 53..76), same notes as the Performance mode tape keys.
-inline bool custom_tape_key_cell(u32 column, u32 row_up, u32& note) {
-    if (column >= 8 || row_up >= 3u) return false;
-    note = 53u + row_up * 8u + column;
+inline bool customTapeKeyCell(u32 column, u32 rowUp, u32& note)
+{
+    if (column >= 8 || rowUp >= 3u) {
+        return false;
+    }
+    note = 53u + rowUp * 8u + column;
     return true;
 }
-inline bool tape_mix_cell(u32 column, u32 row_up, u32& step) {
-    if (column >= 8 || row_up < kTapeMixFirstRow ||
-        row_up >= kTapeMixFirstRow + kTapeMixLevels) return false;
-    step = row_up - kTapeMixFirstRow;
+inline bool tapeMixCell(u32 column, u32 rowUp, u32& step)
+{
+    if (column >= 8 || rowUp < kTapeMixFirstRow || rowUp >= kTapeMixFirstRow + kTapeMixLevels) {
+        return false;
+    }
+    step = rowUp - kTapeMixFirstRow;
     return true;
 }
-inline i32 tape_mix_level_word(u32 step) {
+inline i32 tapeMixLevelWord(u32 step)
+{
     static const i32 words[kTapeMixLevels] = {0x00000000, 0x40000000, 0x7fffffff};
-    if (step >= kTapeMixLevels) step = kTapeMixLevels - 1u;
+    if (step >= kTapeMixLevels) {
+        step = kTapeMixLevels - 1u;
+    }
     return words[step];
 }
-inline u32 tape_mix_fader_row(u32 value) {
-    if (value > 0x7fffffffu) value = 0x7fffffffu;
-    u32 best = 0, best_delta = 0xffffffffu;
+inline u32 tapeMixFaderRow(u32 value)
+{
+    if (value > 0x7fffffffu) {
+        value = 0x7fffffffu;
+    }
+    u32 best = 0;
+    u32 bestDelta = 0xffffffffu;
     for (u32 step = 0; step < kTapeMixLevels; ++step) {
-        const u32 word = static_cast<u32>(tape_mix_level_word(step));
+        const u32 word = static_cast<u32>(tapeMixLevelWord(step));
         const u32 delta = word > value ? word - value : value - word;
-        if (delta < best_delta) { best = step; best_delta = delta; }
+        if (delta < bestDelta) {
+            best = step;
+            bestDelta = delta;
+        }
     }
     return best;
 }
 
-inline u8 keys_velocity_value(u32 row_up) {
-    static const u8 levels[kKeysVelocityLevels] = {
-        16, 32, 48, 64, 80, 96, 112, 127
-    };
-    if (row_up >= kKeysVelocityLevels) row_up = kKeysVelocityLevels - 1u;
-    return levels[row_up];
+inline u8 keysVelocityValue(u32 rowUp)
+{
+    static const u8 levels[kKeysVelocityLevels] = {16, 32, 48, 64, 80, 96, 112, 127};
+    if (rowUp >= kKeysVelocityLevels) {
+        rowUp = kKeysVelocityLevels - 1u;
+    }
+    return levels[rowUp];
 }
 // Arpeggio options: slot 0 speed (9 choices), slot 1 pattern (6 choices), slot
 // 2 range (4 octaves). The stock readers bucket the Q31 words with the same
 // formula as stock's discrete encoder turn.
 const u32 kArpSpeedChoices = 9, kArpPatternChoices = 6, kArpRangeChoices = 4;
-inline u32 arp_option_index(i32 value, u32 choices) {
-    if (choices < 2) return 0;
+inline u32 arpOptionIndex(i32 value, u32 choices)
+{
+    if (choices < 2) {
+        return 0;
+    }
     const u32 v = value < 0 ? 0u : static_cast<u32>(value);
     const u32 bucket = ((v >> 16) * choices) >> 15;
     return bucket < choices ? bucket : choices - 1;
 }
-inline i32 arp_option_word(u32 index, u32 choices) {
-    if (choices < 2) return 0;
-    if (index >= choices) index = choices - 1;
+inline i32 arpOptionWord(u32 index, u32 choices)
+{
+    if (choices < 2) {
+        return 0;
+    }
+    if (index >= choices) {
+        index = choices - 1;
+    }
     const u32 width = 0x7fffffffu / choices;
     return static_cast<i32>(index * width + width / 2);
 }
 // Next or previous arpeggiator choice, wrapping at both ends.
-inline u32 arp_step_index(u32 current, u32 choices, bool up) {
-    if (choices < 2) return 0;
-    if (current >= choices) current = choices - 1;
-    if (up) return (current + 1u) % choices;
+inline u32 arpStepIndex(u32 current, u32 choices, bool up)
+{
+    if (choices < 2) {
+        return 0;
+    }
+    if (current >= choices) {
+        current = choices - 1;
+    }
+    if (up) {
+        return (current + 1u) % choices;
+    }
     return current ? current - 1u : choices - 1u;
 }
 const i32 kArpHoldOn = 0x7fffffff;
@@ -960,43 +1276,52 @@ const i32 kArpHoldOn = 0x7fffffff;
 // The top two rows (row_up 6 and 7) are send holds for tracks 1 to 8: the top
 // row (pink 82) holds Send 1 at maximum and the row below (purple 49) holds
 // Send 2 at maximum; releasing restores the previous level.
-const u32 kPerformanceRows = 3, kPerformanceColumns = 4,
-          kPerformanceEffects = 12, kInstrumentFirstNote = 65;
-const u32 kTapeTrack = 13, kTapeFirstNote = 53, kTapeRows = 3,
-          kTapeNotes = 24;
+const u32 kPerformanceRows = 3, kPerformanceColumns = 4, kPerformanceEffects = 12,
+          kInstrumentFirstNote = 65;
+const u32 kTapeTrack = 13, kTapeFirstNote = 53, kTapeRows = 3, kTapeNotes = 24;
 const u32 kPerformanceSendLowRow = 6, kPerformanceSendHighRow = 7;
 // Performance send rows: row_up 7 (top, pink) sets Send 1 to maximum, row_up
 // 6 (second row, purple) sets Send 2 to maximum. Each row restores only its
 // own send when released.
-inline bool performance_send_cell_track(u32 column, u32 row_up, i32& word) {
-    if (column >= 8 ||
-        (row_up != kPerformanceSendLowRow && row_up != kPerformanceSendHighRow))
+inline bool performanceSendCellTrack(u32 column, u32 rowUp, i32& word)
+{
+    if (column >= 8 || (rowUp != kPerformanceSendLowRow && rowUp != kPerformanceSendHighRow)) {
         return false;
+    }
     word = 0x7fffffff;
     return true;
 }
-inline bool performance_tape_cell(u32 column, u32 row_up, u32& note) {
-    if (column >= 8 || row_up < kPerformanceRows ||
-        row_up >= kPerformanceRows + kTapeRows) return false;
-    const u32 row_in_group = row_up - kPerformanceRows;
-    note = kTapeFirstNote + row_in_group * 8u + column;
+inline bool performanceTapeCell(u32 column, u32 rowUp, u32& note)
+{
+    if (column >= 8 || rowUp < kPerformanceRows || rowUp >= kPerformanceRows + kTapeRows) {
+        return false;
+    }
+    const u32 rowInGroup = rowUp - kPerformanceRows;
+    note = kTapeFirstNote + rowInGroup * 8u + column;
     return true;
 }
-inline bool performance_send_cell(u32 column, u32 row_up, i32& word) {
-    return performance_send_cell_track(column, row_up, word);
+inline bool performanceSendCell(u32 column, u32 rowUp, i32& word)
+{
+    return performanceSendCellTrack(column, rowUp, word);
 }
-inline bool performance_cell(u32 column, u32 row_up, u32& note) {
-    if (column >= 8 || row_up >= kPerformanceRows) return false;
-    const u32 row_from_top = kPerformanceRows - 1u - row_up;
+inline bool performanceCell(u32 column, u32 rowUp, u32& note)
+{
+    if (column >= 8 || rowUp >= kPerformanceRows) {
+        return false;
+    }
+    const u32 rowFromTop = kPerformanceRows - 1u - rowUp;
     const bool instrument = column >= kPerformanceColumns;
-    const u32 column_in_group = instrument ? column - kPerformanceColumns : column;
-    const u32 index = row_from_top * kPerformanceColumns + column_in_group;
+    const u32 columnInGroup = instrument ? column - kPerformanceColumns : column;
+    const u32 index = rowFromTop * kPerformanceColumns + columnInGroup;
     note = (instrument ? kInstrumentFirstNote : kPunchFirstNote) + index;
     return true;
 }
-inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
+inline bool performancePadGroup(u32 column, u32 rowUp, bool& instrument)
+{
     u32 note = 0;
-    if (!performance_cell(column, row_up, note)) return false;
+    if (!performanceCell(column, rowUp, note)) {
+        return false;
+    }
     instrument = column >= kPerformanceColumns;
     return true;
 }
@@ -1009,74 +1334,99 @@ inline bool performance_pad_group(u32 column, u32 row_up, bool& instrument) {
 // drum Keys page: tapping a drum pad while it is active turns that pad's level
 // down to muted or restores its saved level. On the isomorphic instrument grid
 // the Mute pad does nothing.
-const u32 kDrumVelocityColumn = 6, kDrumVelocityFirstRow = 0,
-          kDrumVelocityPads = 5, kDrumVelocityDefaultLevel = 3;
+const u32 kDrumVelocityColumn = 6, kDrumVelocityFirstRow = 0, kDrumVelocityPads = 5,
+          kDrumVelocityDefaultLevel = 3;
 const i32 kVolumeMutedDb = -30;
-inline bool drum_velocity_cell(u32 column, u32 row_up, u32& level) {
-    if (column != kDrumVelocityColumn || row_up >= kDrumVelocityPads) return false;
-    level = row_up;
+inline bool drumVelocityCell(u32 column, u32 rowUp, u32& level)
+{
+    if (column != kDrumVelocityColumn || rowUp >= kDrumVelocityPads) {
+        return false;
+    }
+    level = rowUp;
     return true;
 }
-inline u8 drum_velocity_value(u32 level) {
+inline u8 drumVelocityValue(u32 level)
+{
     static const u8 levels[kDrumVelocityPads] = {1, 32, 64, 96, 127};
-    if (level >= kDrumVelocityPads) level = kDrumVelocityPads - 1u;
+    if (level >= kDrumVelocityPads) {
+        level = kDrumVelocityPads - 1u;
+    }
     return levels[level];
 }
-inline u32 drum_velocity_fader_row(u32 level) {
+inline u32 drumVelocityFaderRow(u32 level)
+{
     // Column 8 velocity view rows nearest each of the five pads.
     static const u8 rows[kDrumVelocityPads] = {0, 1, 4, 5, 7};
-    if (level >= kDrumVelocityPads) level = kDrumVelocityPads - 1u;
+    if (level >= kDrumVelocityPads) {
+        level = kDrumVelocityPads - 1u;
+    }
     return rows[level];
 }
-inline u32 drum_velocity_level_for_row(u32 row) {
-    u32 best = kDrumVelocityDefaultLevel, best_delta = 0xffffffffu;
+inline u32 drumVelocityLevelForRow(u32 row)
+{
+    u32 best = kDrumVelocityDefaultLevel;
+    u32 bestDelta = 0xffffffffu;
     for (u32 level = 0; level < kDrumVelocityPads; ++level) {
-        const u32 marker = drum_velocity_fader_row(level);
+        const u32 marker = drumVelocityFaderRow(level);
         const u32 delta = row > marker ? row - marker : marker - row;
-        if (delta < best_delta) { best = level; best_delta = delta; }
+        if (delta < bestDelta) {
+            best = level;
+            bestDelta = delta;
+        }
     }
     return best;
 }
-inline bool volume_muted(i32 db) { return db <= kVolumeMutedDb; }
+inline bool volumeMuted(i32 db)
+{
+    return db <= kVolumeMutedDb;
+}
 
 // Stock's scene flag byte marks a muted track with this bit; stock's own mute
 // setter writes exactly 2 when muted and 0 when unmuted.
 const u32 kMuteFlag = 0x02;
-inline bool is_muted(u32 flags) { return (flags & kMuteFlag) != 0; }
-inline u32 mute_after(u32 flags) { return is_muted(flags) ? 0 : kMuteFlag; }
+inline bool isMuted(u32 flags)
+{
+    return (flags & kMuteFlag) != 0;
+}
+inline u32 muteAfter(u32 flags)
+{
+    return isMuted(flags) ? 0 : kMuteFlag;
+}
 
-u32 note_on(u8* record);
-u32 note_off(u8* record);
+u32 noteOn(u8* record);
+u32 noteOff(u8* record);
 
 u32 page();
-void set_page(u32 value);
-u32 track_bank();
-void set_track_bank(u32 value);
+void setPage(u32 value);
+u32 trackBank();
+void setTrackBank(u32 value);
 u32 mode();
-void set_mode(u32 value);
-u32 scene_modifiers();
-u32 keys_corner();
-u32 keys_column8();
-u32 keys_column8_fader();
-u32 keys_mute();
-u32 keys_pattern_launch();
-u32 keys_pattern_launch_page();
-u32 pattern_remaining_ticks(u32 track);
-u32 pattern_remaining_us(u32 track);
-u32 pattern_create_shift();
-u32 pattern_delete_hold();
-u32 selected_track();
-u32 keys_track();
-u32 keys_recording();
-u32 pattern_length_hold();
-u32 key_state(u32 column, u32 row_up);
-void key_states(u32* states);
-u32 key_octave();
-bool drum_track();
+void setMode(u32 value);
+u32 sceneModifiers();
+u32 keysCorner();
+u32 keysColumn8();
+u32 keysColumn8Fader();
+u32 keysMute();
+u32 keysPatternLaunch();
+u32 keysPatternLaunchPage();
+u32 patternRemainingTicks(u32 track);
+u32 patternRemainingUs(u32 track);
+u32 patternCreateShift();
+u32 patternDeleteHold();
+u32 selectedTrack();
+u32 keysTrack();
+u32 keysRecording();
+u32 patternLengthHold();
+u32 keyState(u32 column, u32 rowUp);
+void keyStates(u32* states);
+u32 keyOctave();
+bool drumTrack();
 bool enabled();
-u32 brain_note(u32 track, u32 note, const void* flags);
-void settings_poll(u32 now_us = 0);
-void compact_usb_midi_packets(u8* data, u32 length);
-void filter_usb_midi_packets(u8* request);
+u32 brainNote(u32 track, u32 note, const void* flags);
+void settingsPoll(u32 nowUs = 0);
+void compactUsbMidiPackets(u8* data, u32 length);
+void filterUsbMidiPackets(u8* request);
 
-}}}
+} // namespace pattern_notes
+} // namespace platform
+} // namespace opxy

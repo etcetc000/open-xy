@@ -25,16 +25,13 @@ SITE = ('0x8d58e4b6', 'sdk_pattern_notes_note_on_hook', '81e411000ac63902',
 OFF_SITE = ('0x8d58e452', 'sdk_pattern_notes_note_off_hook', 'ffe354ff',
             ['HOOK_SAVE;', 'R0 = P0;', 'CALL sdk_pattern_notes_note_off;', 'HOOK_RESULT R0;',
              'HOOK_RESTORE;', 'P1 = P0;', 'R1 = B [P0 + 0x11] (Z);', 'R1 = R1 << 0x1f;',
-             'CC = R1 == 0x0;', 'IF CC JUMP .Lnote_off_p1;', 'P1 = 0x840a0534;',
-             '.Lnote_off_p1:', 'RTS;'])
+             'CC = R1 == 0x0;', 'IF CC JUMP .Lnote_off_p1;', 'P1.L = stock_840a0534;',
+             'P1.H = stock_840a0534;', '.Lnote_off_p1:', 'RTS;'])
 CC_SITE = ('0x8d58ec90', 'sdk_pattern_notes_control_change_hook', 'ffe33cfd')
-MIDI_SITE = ('0x8d579cfe', 'sdk_pattern_notes_midi_in_hook', '1832866f',
-             ['HOOK_SAVE;', 'CALL sdk_pattern_notes_midi_in;', 'HOOK_RESTORE;',
-              'P3 = R0;', 'SP += -0x10;', 'RTS;'])
 USB_SITE = ('0x8c06a5a0', 'sdk_pattern_notes_usb_midi_hook', '00e80000c3041832',
             ['LINK 0;', '[--SP] = (P5:3);', 'P3 = R0;', 'HOOK_SAVE;', 'R0 = P3;',
-             'CALL sdk_pattern_notes_usb_midi;', 'HOOK_RESTORE;', 'P0.H = 0x8c06;',
-             'P0.L = 0xa5a8;', 'JUMP (P0);'])
+             'CALL sdk_pattern_notes_usb_midi;', 'HOOK_RESTORE;', 'P0.H = stock_8c06a5a8;',
+             'P0.L = stock_8c06a5a8;', 'JUMP (P0);'])
 BRAIN_SITES = (
     ('0x8d595c26', 'sdk_pattern_notes_brain_start_hook', 'ffe315b3'),
     ('0x8d58c4fc', 'sdk_pattern_notes_brain_remap_hook', 'ffe3aafe'),
@@ -84,9 +81,9 @@ class Profile(unittest.TestCase):
     def test_the_sites_are_stock_instructions_the_hooks_redo(self):
         profile = config()
         found = {p['address']: p for p in edits(profile, 'pattern_notes')}
-        self.assertEqual(len(found), 7)
+        self.assertEqual(len(found), 6)
         hooks = (PLATFORM / platform_files.relative('pattern_notes_hooks.s')).read_text(encoding='utf-8')
-        for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4), (MIDI_SITE, 4), (USB_SITE, 8)):
+        for (address, symbol, before, lines_expected), size in ((SITE, 8), (OFF_SITE, 4), (USB_SITE, 8)):
             patch = found[address]
             self.assertEqual((patch['address'], patch['kind'], patch['length'], patch['call'],
                               patch['symbol']), (address, 'hook', size, address != USB_SITE[0], symbol))
@@ -95,8 +92,8 @@ class Profile(unittest.TestCase):
             lines = body(hooks, symbol)
             self.assertIsNotNone(lines, symbol)
             self.assertEqual(lines, lines_expected)
-        self.assertIn('void sdk_pattern_notes_midi_in(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
-        self.assertIn('void sdk_pattern_notes_usb_midi(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
+        source = (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8')
+        self.assertIn('void sdkPatternNotesUsbMidi(', source)
         self.assertEqual(found[USB_SITE[0]]['file_offset'], '0xa17dc')
         for address, symbol, before in ((CC_SITE[0], CC_SITE[1], CC_SITE[2]),) + BRAIN_SITES:
             patch = found[address]
@@ -106,7 +103,9 @@ class Profile(unittest.TestCase):
                              (address, 'hook', length, True, symbol, before))
             self.assertNotIn('symbols', patch)
             function = symbol[:-5] if address != CC_SITE[0] and symbol.endswith('_hook') else symbol
-            self.assertIn(function + '(', (PLATFORM / platform_files.relative('PatternNotes.cpp')).read_text(encoding='utf-8'))
+            name = ''.join(part if i == 0 else part[:1].upper() + part[1:]
+                           for i, part in enumerate(function.split('_')))
+            self.assertIn(name + '(', source)
         # The 8d sites are in the app segment, the same address-to-file delta as the pattern_cc sites.
         cc = edits(profile, 'pattern_cc')
         self.assertEqual(sorted(p['address'] for p in cc), sorted(CC_SITES))
@@ -126,6 +125,18 @@ class OffUnlessAsked(unittest.TestCase):
                 self.assertFalse([p for p in edits(profile, 'pattern_notes') if patch_active(p, services, profiling)])
             self.assertFalse({'pattern_notes', 'pattern_notes_hooks'} & {step for _n, _m, step in native.plan(selection)})
 
+    def test_pattern_notes_alone_also_links_its_pattern_cc_queue(self):
+        profile = config()
+        selection = Machines(settings_extension(self, ['pattern_notes']))
+        services = active_services(profile, native.service_users(selection))
+        self.assertEqual(services, {'pattern_cc', 'pattern_notes'})
+        steps = [step for _n, _m, step in native.plan(selection)]
+        self.assertEqual([s for s in steps if s in UNITS], list(UNITS))
+        active = sorted(p['address'] for p in profile['patches']
+                        if p.get('service') in ('pattern_cc', 'pattern_notes') and patch_active(p, services))
+        self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0], USB_SITE[0])
+                                        + tuple(site[0] for site in BRAIN_SITES)))
+
     def test_an_extension_naming_both_turns_on_both_services_and_units(self):
         profile = config()
         selection = Machines(settings_extension(self, ['pattern_cc', 'pattern_notes']))
@@ -134,7 +145,7 @@ class OffUnlessAsked(unittest.TestCase):
         for profiling in (False, True):
             active = sorted(p['address'] for p in profile['patches']
                             if p.get('service') in ('pattern_cc', 'pattern_notes') and patch_active(p, services, profiling))
-            self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0], MIDI_SITE[0], USB_SITE[0])
+            self.assertEqual(active, sorted(CC_SITES + (SITE[0], OFF_SITE[0], CC_SITE[0], USB_SITE[0])
                                             + tuple(site[0] for site in BRAIN_SITES)))
         steps = [step for _n, _m, step in native.plan(selection)]
         self.assertEqual([s for s in steps if s in UNITS], list(UNITS))
