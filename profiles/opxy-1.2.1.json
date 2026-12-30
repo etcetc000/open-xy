@@ -1888,7 +1888,7 @@
       "file_offset": "0x177d56",
       "length": 4,
       "before": "fce317b2",
-      "symbol": "sdk_lfo_range",
+      "symbol": "sdk_lfo_random_page",
       "call": true
     },
     {
@@ -1898,7 +1898,7 @@
       "file_offset": "0x17a4dc",
       "length": 4,
       "before": "fce3549e",
-      "symbol": "sdk_lfo_range",
+      "symbol": "sdk_lfo_value_page",
       "call": true
     },
     {
@@ -1929,6 +1929,16 @@
       "length": 8,
       "before": "00de518dc48e0000",
       "symbol": "sdk_lfo_audio",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "LFO pitch destination: complete a Value LFO's block",
+      "address": "0x11a0439a",
+      "file_offset": "0x7a2a",
+      "length": 8,
+      "before": "31ca782028900000",
+      "symbol": "sdk_lfo_pitch",
       "call": true
     },
     {
@@ -2010,6 +2020,16 @@
       "before": "fce385b7",
       "symbol": "sdk_lfo_label",
       "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "LFO module decode: AMP on Value and Random",
+      "address": "0x8d504b22",
+      "file_offset": "0x13bd7e",
+      "length": 4,
+      "before": "82c6c203",
+      "symbol": "sdk_lfo_group",
+      "call": false
     },
     {
       "kind": "hook",
@@ -2315,6 +2335,26 @@
       "length": 4,
       "before": "fce30ca3",
       "symbol": "sdk_lfo_label",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "LFO Value page: draw the AMP icon",
+      "address": "0x8d543982",
+      "file_offset": "0x17abde",
+      "length": 4,
+      "before": "fee34de2",
+      "symbol": "sdk_lfo_value_draw",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "LFO Random page: draw the AMP icon",
+      "address": "0x8d541324",
+      "file_offset": "0x178580",
+      "length": 4,
+      "before": "fee37cf5",
+      "symbol": "sdk_lfo_random_draw",
       "call": true
     },
     {

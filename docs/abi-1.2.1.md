@@ -65,7 +65,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
 | Sample screen controls | 5 | Routes the sampler page's encoder turns on its engine page (the instrument page word 0) to a page-2 sample engine's own controls through stock's parameter editor, or, for each encoder its `stockShift` names, the Shift turn to one of stock's own eight turns (or a window of two) by replaying it through the page's handler (`8c0b12e4`) as stock's encoder, with the handler's Shift test (`8c0b13e6`) answered for that row, leaving its envelope, filter and LFO pages' turns to stock, saves those edits as a synth's, and keeps them where stock sets a sampler's eight words to neutral: at project load and when a stored track is copied back |
 | Synth and effect controls | 8 | Lets an encoder press on an owned synth's or send effect's page select an alternate parameter, which its turns, titles and values then follow; scales fine turns on owned synth and send-effect pages; steps owned enums one choice per detent; names owned enums' choices, and an owned effect's division values on the send page; extends the track menu's scramble to an owned synth's alternates; turns, names and captions a synth's [Shift row](#a-synths-shift-row) while Shift is held |
-| LFO destinations | 15 | Selects and modulates all declared engine parameters on owned instrument machines with five to eight parameters, using their assigned encoder icons |
+| LFO destinations | 19 | Selects and modulates all declared engine parameters on owned instrument machines with five to eight parameters, using their assigned encoder icons; adds [AMP to the Value and Random LFOs](#amp-on-value-and-random) |
 | Display note releases | 2 | Observes both stock note-off map updates while preserving their original calls |
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`DspBlock.cpp`), which arms the output slack (`OutputSlack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
@@ -965,7 +965,8 @@ record-ownership probe, without requiring its screen to be loaded. Only an
 owned machine with five to eight parameters uses the extended routing.
 
 Four calls to the stock range helper (`8d53f828`, `8d53fb18`, `8d540afa`,
-`8d543280`) retain the selector's eight positions instead of folding them
+`8d543280`, the last two through [AMP's page hooks](#amp-on-value-and-random))
+retain the selector's eight positions instead of folding them
 into four. The live and parameter-lock quantizer calls (`8d5ad59e`,
 `8d5ad4ba`) step among the declared slots and store their Q31 midpoints.
 The instrument controller's click-publication call (`8c0b2d54`) cycles the
@@ -994,6 +995,59 @@ clamp retained selectors beyond the declared count to the last slot, just
 as audio does. Changing from a larger machine therefore keeps a valid name
 and icon until the user edits the destination.
 The [API guide](parameters.md#alternate-controls) describes saved-selector compatibility.
+
+### AMP on Value and Random
+
+Word 26 selects the module an LFO modulates. Value and Random have three
+(engine, envelope and filter, each per track and per note). Element has a
+fourth, AMP, for volume, pitch and pan. Only the decode differs: `8d504ad4`
+gives Value and Random groups 0 to 2, while the routine that applies the result
+(`11a041b8`, table `84047998`) serves groups 3 (volume), 4 (pitch) and 5 (pan)
+for every type. The SDK adds AMP to both, stored as
+[`LfoAmp.hpp`](../sdk/platform/opxy-1.2.1/synth/LfoAmp.hpp) defines. The
+module, volume, pan and the icon have run on a device. Pitch has only been
+tested on the host.
+
+| Word | AMP stores | Read as |
+| --- | --- | --- |
+| 26, module | `0x5d800000` | AMP when the upper half is `0x5d80` (`lfo_amp::kModule`) |
+| 27 on Value, 31 on Random | `0x10000000`, `0x30000000` or `0x50000000`, Element's slots 0 to 2 | Volume, pitch and pan by quarter of the range. The fourth, empty on Element, is pan |
+
+Stock stores only the centres of 6 (clicks) or 12 (turns) buckets in word 26,
+and step locks keep their upper halves. None is `0x5d80`, so saved projects keep
+their modules. Stock reads the word as filter per note, as its note-start reset
+(`8d5047fe`) still does: an AMP LFO restarts its phase with each note.
+
+- **Audio.** `sdk_lfo_group` at `8d504b22` returns group 3, 4 or 5 for an AMP
+  word and otherwise continues in stock's decode. With `block_trims`,
+  `sdk_lfo_pass` decodes instead ([LFO pass check](#lfo-pass-check)). Groups
+  from 3 up run in pass 1, once per voice. Four LFOs' `possiblePasses` decides
+  the same for its copies.
+- **Pitch.** Volume and pan read the first of the block's 64 samples
+  (`11902b00`). Pitch (`11a04398`) reads all of them. Random and Value's sine
+  write the whole block, Value's square and saws (`8d5049c0`, `8d5049f0`,
+  `8d504a18`) only the first sample. `sdk_lfo_pitch` at `11a0439a` completes a
+  Value LFO's block first (`sdk_lfo_fill`): a square holds its level, a saw
+  continues to the phase the LFO has reached.
+- **Editing.** On a turn, AMP is one detent past the last of stock's twelve
+  positions. On a click it follows the sixth entry and wraps to the first. Its
+  destination steps through volume, pitch and pan, and a click wraps from pan to
+  volume. A turn goes by the module the page shows (`8d5ac93c`, a held step's
+  lock included), a click by the live word.
+- **Pages.** Both pages set the module position (`[FP-0x24]` on Value,
+  `[FP-0x1c]` on Random) and group (`[FP-0x38]`, `[FP-0x28]`) in frame locals
+  just before their range call. `sdk_lfo_value_page` and `sdk_lfo_random_page`
+  take that call and set position 6 and group 3 for AMP, so stock names the
+  destination "volume", "pitch" or "pan".
+- **Icon.** Neither page has artwork for a seventh position, so
+  [`LfoIcon.cpp`](../sdk/platform/opxy-1.2.1/synth/LfoIcon.cpp) draws Element's
+  "amp" tile, which stock loads with every page at startup (page object
+  `84eb4d04`, `targets` group at `+0x2c`, AMP first). `sdk_lfo_value_draw` at
+  `8d543982` and `sdk_lfo_random_draw` at `8d541324` take the pages' draw calls
+  (`8d51fe1c`) and draw the page, the tile, then the page's `dots` again. On
+  Value the tile follows the animated strip (`+0x20` of the page), so it also
+  shows below the last filter tile. The tile's shape cache is cleared before and
+  after, so Element's page draws as before.
 
 ### Hidden pages
 
@@ -1913,6 +1967,10 @@ before it is read on every path from there). Functional-Sim, stock's relocated
 (3,000 random cases over every type, field value
 and engine, no mismatch): 58 cycles a call against 45. It runs only while
 LFOs are on, up to 72 calls a block.
+
+The hook also decodes [AMP on Value and Random](#amp-on-value-and-random): four
+more instructions in the branch for those types, added after the measurement
+above.
 
 ## Idle tape
 

@@ -45,6 +45,12 @@ void show(u32 widget) { *reinterpret_cast<volatile u8*>(widget + 0x5c) = 0; }
 u32 group_value(u32 track) {
     return stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5ac910))(OPXY_STOCK(86bd027c), track, 26);
 }
+/// @brief Module word the page shows: a held step's lock, or the live word.
+/// @param track Zero-based stock track index.
+/// @return Q31 control word 26.
+i32 shown_module(u32 track) {
+    return stock<i32(u32, u32, u32)>(OPXY_STOCK(8d5ac93c))(OPXY_STOCK(86bd027c), track, 26);
+}
 /// @brief Advance the shared modulation page for one service pass.
 /// @param track Zero-based stock track index.
 /// @param index Zero-based position in the selected table.

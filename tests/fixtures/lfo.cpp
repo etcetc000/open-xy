@@ -27,11 +27,13 @@ static bool audio;
 static i32 stored, published;
 static u32 value_reads, publications;
 static u32 telemetry_slot, telemetry_writes;
+static i32 shown;
 namespace opxy { namespace platform { namespace lfo {
 u32 gui_engine(u32 track) { require(!audio && track == expected_track); ++gui_reads; return engine; }
 u32 audio_engine(u32 track) { require(audio && track == expected_track); return engine; }
 u32 type(u32 track) { require(!audio && track == expected_track); return kind; }
 u32 group_value(u32 track) { require(!audio && track == expected_track); return group; }
+i32 shown_module(u32 track) { require(!audio && track == expected_track); return shown; }
 u32 selected_track() { require(!audio); return expected_track; }
 u32 animate(u32 controller, u32 position, i32 target, u32 duration) {
     require(!audio && controller == 101 && position == 102 && duration == 153);
@@ -46,7 +48,8 @@ const char* name(u32 group, u32 slot, u32 flag) {
 void show(u32 widget) { require(!audio); shown_widget = widget; }
 i32 step(u32, u32, i32 value, const i32*) { ++delegated; return value; }
 i32 value(u32 project, u32 track, u32 index) {
-    require(!audio && project == 123 && track == expected_track && index == (kind == 2 ? 31u : 27u));
+    require(!audio && project == 123 && track == expected_track &&
+            (index == 26 || index == (kind == 2 ? 31u : 27u)));
     ++value_reads;
     return stored;
 }
@@ -83,7 +86,159 @@ static void route(u32 track, i32 value, u32 expected) {
         require((slot == (packed >> 16)) == (slot == expected));
     audio = false;
 }
+// AMP on Value and Random: one entry after the module's six, with volume, pitch and pan.
+static void check_amp() {
+    constexpr i32 amp = 0x5d800000, volume = 0x10000000, pitch = 0x30000000, pan = 0x50000000;
+    const i32 up[] = {0, 1, 0}, down[] = {0, -1, 0}, still[] = {0, 0, 0}, fast_down[] = {0, -1, 1};
+    const i32 fast_up[] = {0, 1, 1}, huge[] = {0, 0x7fffffff, 1}, negative[] = {0, (-2147483647 - 1), 1};
+    const auto centre = [](i32 at, i32 count) { return 0x7fffffff / count * at + 0x7fffffff / count / 2; };
+    ownership = 1;
+    for (u32 track = 0; track < 8; ++track) for (u32 id : {2u, 44u}) for (u32 lfo_type : {1u, 2u}) {
+        expected_track = track; engine = id; kind = lfo_type;
+        const u32 target = kind == 2 ? 31 : 27;
+        // Turns: stock keeps all its twelve positions. AMP is one detent past the last.
+        shown = 0; group = 0;
+        for (i32 at = 0; at < 12; ++at) for (const i32* event : {up, down, still, fast_up, fast_down}) {
+            const i32 value = centre(at, 12);
+            const bool past = at + event[1] * (event[2] ? 2 : 1) >= 12;
+            const u32 calls = delegated;
+            require(sdk_lfo_step(track, 26, value, event) == (past ? amp : value));
+            require(delegated == calls + (past ? 0 : 1));
+        }
+        const u32 calls = delegated;
+        require(sdk_lfo_step(track, 26, 0, huge) == amp);
+        require(sdk_lfo_step(track, 26, amp, up) == amp && sdk_lfo_step(track, 26, amp, still) == amp);
+        require(sdk_lfo_step(track, 26, amp | 0xffff, down) == centre(11, 12));
+        require(sdk_lfo_step(track, 26, amp, fast_down) == centre(10, 12));
+        require(sdk_lfo_step(track, 26, amp, negative) == centre(0, 12));
+        require(delegated == calls);
+        sdk_lfo_step(track, 26, amp, nullptr);
+        require(delegated == calls + 1);
+        // Clicks: the caller has already chosen stock's next entry.
+        for (i32 at = 0; at < 6; ++at) {
+            const i32 next = centre((at + 1) % 6, 6);
+            stored = centre(at, 6);
+            require(sdk_lfo_cycle(123, track, 26, next) == 456 && published == (at == 5 ? amp : next));
+        }
+        stored = amp;
+        sdk_lfo_cycle(123, track, 26, centre(5, 6));
+        require(published == centre(0, 6));
+        // Destination: volume, pitch and pan only, also from a slot another module left.
+        // A turn follows the module shown, so a held step's lock counts; a click the live one.
+        shown = amp;
+        for (i32 value : {0, volume, 0x30000000, 0x3fffffff, 0x40000000, pan, 0x70000000, 0x7fffffff}) {
+            const int at = value < 0x20000000 ? 0 : value < 0x40000000 ? 1 : 2;
+            const i32 words[] = {volume, pitch, pan};
+            const u32 before = delegated;
+            require(sdk_lfo_step(track, target, value, up) == words[at < 2 ? at + 1 : 2]);
+            require(sdk_lfo_step(track, target, value, huge) == pan);
+            require(sdk_lfo_step(track, target, value, fast_up) == pan);
+            require(sdk_lfo_step(track, target, value, down) == words[at > 0 ? at - 1 : 0]);
+            require(sdk_lfo_step(track, target, value, fast_down) == volume);
+            require(sdk_lfo_step(track, target, value, negative) == volume);
+            require(sdk_lfo_step(track, target, value, still) == words[at]);
+            require(delegated == before);
+            stored = value; group = amp;
+            sdk_lfo_cycle(123, track, target, 123);
+            require(published == words[(at + 1) % 3]);
+            group = centre(2, 6);
+            sdk_lfo_cycle(123, track, target, 123);
+            require(published == 123);
+        }
+        // Only the LFO's own destination word, and only while AMP is on.
+        const u32 before = delegated;
+        sdk_lfo_step(track, target == 27 ? 31 : 27, volume, up);
+        sdk_lfo_step(track, 28, volume, up);
+        shown = centre(4, 12);
+        sdk_lfo_step(track, target, volume, up);
+        require(delegated == before + 3);
+        // Pages: stock decodes AMP as filter. The page's locals say AMP, past the six icons.
+        u32 page_group = 2, position = 4;
+        require(sdk_lfo_module(track, 2, 1, amp, &page_group, &position) == 0);
+        require(page_group == 3 && position == 6);
+        for (i32 at = 0; at < 6; ++at) {
+            page_group = static_cast<u32>(at) / 2; position = static_cast<u32>(at);
+            const u32 result = sdk_lfo_module(track, page_group, 1, centre(at, 6), &page_group, &position);
+            require(result == sdk_lfo_range(track, static_cast<u32>(at) / 2, 1));
+            require(page_group == static_cast<u32>(at) / 2 && position == static_cast<u32>(at));
+        }
+        for (u32 slot = 0; slot < 4; ++slot) {
+            sdk_lfo_label(3, slot, 1);
+            require(named_group == 3 && named_slot == (slot < 3 ? slot : 2) && named_flag == 1);
+            sdk_lfo_icon_slide(101, 102, -1000 * static_cast<i32>(slot), 153, 3, slot);
+            require(icon_target == (slot < 3 ? -1000 * static_cast<i32>(slot) : -2000));
+        }
+    }
+    // Element keeps its own AMP module, pitch included, and every other type stock's turns.
+    for (u32 other : {0u, 3u, 4u, 5u, 6u, 7u}) {
+        kind = other; shown = amp; group = amp; stored = centre(5, 6);
+        const u32 before = delegated;
+        sdk_lfo_step(expected_track, 26, centre(11, 12), up);
+        sdk_lfo_step(expected_track, 27, volume, up);
+        sdk_lfo_step(expected_track, 31, volume, up);
+        require(delegated == before + 3);
+        sdk_lfo_cycle(123, expected_track, 26, 123);
+        require(published == 123);
+        for (u32 slot = 0; slot < 4; ++slot) {
+            sdk_lfo_element_label(3, slot, 1, 104);
+            require(named_group == 3 && named_slot == slot);
+            sdk_lfo_icon_slide(101, 102, -1000 * static_cast<i32>(slot), 153, 3, slot);
+            require(icon_target == -1000 * static_cast<i32>(slot));
+        }
+    }
+    for (u32 track : {8u, 14u, 15u, 0xffffffffu}) {
+        expected_track = track; kind = 1; shown = amp; group = amp;
+        const u32 before = delegated;
+        sdk_lfo_step(track, 26, centre(11, 12), up);
+        sdk_lfo_step(track, 27, volume, up);
+        require(delegated == before + 2);
+        sdk_lfo_cycle(123, track, 26, 123);
+        require(published == 123);
+        u32 page_group = 2, position = 4;
+        sdk_lfo_module(track, 2, 1, amp, &page_group, &position);
+        require(page_group == 2 && position == 4);
+    }
+    shown = 0; group = 0; stored = 0;
+}
+// Stock's first sample of a Value LFO's square and saws, for the phase a block begins with.
+static i32 first_sample(u32 shape, u32 phase) {
+    const u32 top = phase >> 16;
+    const u32 level = shape == 1 ? (top & 0x8000 ? 0x8000 : 0x7fff)
+                                 : shape == 2 ? (0xffff - top) >> 1 : 0x7fff - ((0xffff - top) >> 1);
+    return static_cast<i32>(level << 16);
+}
+// Pitch reads a whole block. What stock leaves out has to continue its first sample.
+static void check_fill() {
+    const i32 stale = 0x5a5a5a5a;
+    u32 seed = 1;
+    for (u32 shape = 0; shape < 8; ++shape) for (int n = 0; n < 20000; ++n) {
+        seed = seed * 1664525u + 1013904223u;
+        const u32 phase = n < 4 ? static_cast<u32>(n) * 0x7fffffffu : seed;
+        // Stock advances the phase 64 steps a block and saturates the product.
+        u32 rate = (seed ^ (seed >> 13)) >> (1 + n % 24);
+        const u32 moved = rate >= 0x2000000u ? 0x7fffffffu : rate << 6;
+        rate = moved >> 6;
+        i32 block[66];
+        for (i32& sample : block) sample = stale;
+        if (shape >= 1 && shape <= 3) block[1] = first_sample(shape, phase);
+        const i32 first = block[1];
+        sdk_lfo_fill(block + 1, phase + moved, static_cast<i32>(shape << 29 | (seed & 0x1fffffff)));
+        require(block[0] == stale && block[65] == stale && block[1] == first);
+        for (u32 i = 1; i < 64; ++i) {
+            const i32 sample = block[1 + i];
+            if (shape == 0 || shape > 3) { require(sample == stale); continue; }
+            if (shape == 1) { require(sample == first); continue; }
+            // The saw at that sample's own phase, to within the 15 bits stock's sample keeps.
+            const u32 at = phase + rate * i;
+            const u32 exact = (shape == 2 ? ~at : at) >> 1;
+            const u32 off = (static_cast<u32>(sample) - exact) & 0x7fffffffu;
+            require(sample >= 0 && (off <= 0x10040u || off >= 0x7fffffffu - 0x10040u));
+        }
+    }
+}
 int main() {
+    check_amp();
+    check_fill();
     const i32 up[] = {0, 1, 0}, down[] = {0, -1, 0};
     for (u32 track = 0; track < 8; ++track) {
         expected_track = track;

@@ -29,6 +29,7 @@
 // and the slot's are exchanged in every voice and track state of the track,
 // so both LFOs keep their phase.
 #pragma once
+#include "../synth/LfoAmp.hpp"
 #include "MultiLfo.hpp"
 #include "Stock.hpp"
 
@@ -78,6 +79,9 @@ inline u32 possiblePasses(u32 type, const i32* controls)
             range = (controls[3] >> 29) + 3;
         }
     } else {
+        if (lfo_amp::selected(controls[2])) {
+            return any | 0x10u;
+        }
         const i32 x = (controls[2] >> 8) * 6;
         voice = !(x & 0x800000);
         range = x >> 24;

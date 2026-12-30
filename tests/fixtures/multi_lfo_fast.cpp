@@ -46,8 +46,9 @@ static int check_routes() {
             s.words[2] = static_cast<i32>((w << 8) | 0xffu);
             const u32 x = (w ^ 0x800000u) * 6u - 0x3000000u;
             const i32 r = static_cast<i32>((x >> 24) ^ 128u) - 128;
-            const u32 base = r >= 3 ? 0x10 : (x & 0x800000) ? 0x100 : 1;
-            const u32 expected = 0x1000 | base | (r == 2 ? 0x10000 : 0);
+            const bool amp = (w >> 8) == 0x5d80; // volume, pitch or pan, after each voice
+            const u32 base = amp || r >= 3 ? 0x10 : (x & 0x800000) ? 0x100 : 1;
+            const u32 expected = 0x1000 | base | (r == 2 && !amp ? 0x10000 : 0);
             s.words[3] = s.words[7] = 0;
             CHECK(ml::possiblePasses(s.type, s.words) == expected);
             s.words[type == 2 ? 7 : 3] = 0x60000000;

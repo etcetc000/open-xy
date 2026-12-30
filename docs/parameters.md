@@ -226,6 +226,10 @@ projects saved with older firmware, reselect LFO engine destinations on
 machines with more than four parameters: their saved selector values now
 address eight slots instead of four.
 
+The Value and Random LFOs also have Element's AMP module, after filter:
+volume, pitch and pan, applied per note on any instrument track. Firmware
+without it reads such an LFO as filter.
+
 On custom synth engine pages, Shift + turn edits the same visible parameter
 at one tenth of the normal rate, unless the synth has a [Shift row](machines/synth.md#a-synths-shift-row). Enum choices keep their one-choice stepping.
 Synth amounts and bounded positive anchor-ratio captions show one decimal
