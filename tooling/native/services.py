@@ -240,6 +240,11 @@ def service_fallbacks(services, shared=False):
         fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
         fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}
         fallbacks['device_identity'] = {'sdk_identity_receive': 'kit_absent'}
+    if 'fx_chain' in services:
+        # The send page, the send hook and the controller's tick can outlive the selection.
+        fallbacks['fx_chain'] = dict.fromkeys(
+            ('sdk_fx_chain_' + name for name in ('hold', 'second', 'engine', 'value', 'row', 'edit', 'edit_row', 'click', 'tick', 'key')),
+            'kit_absent')
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
     if 'aux' in services:

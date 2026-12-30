@@ -1,0 +1,69 @@
+/// @file
+// The FX page's picture of its send, at the top left, beside the header: I, one square a position,
+// O, joined by dotted lines. It is drawn into the frame the display task has just finished.
+#pragma once
+#include <opxy/types.hpp>
+
+namespace opxy {
+namespace platform {
+namespace fx_chain {
+namespace marks {
+/// RGB565 pixels in columns stored right to left, each 256 pixels from the top; 480 x 220 are the
+/// page.
+using Pixel = unsigned short;
+const opxy::u32 width = 480, height = 220, column = 256;
+const opxy::u32 square = 14, letter = 10, wire = 18; ///< Widths; the row is as high as a square.
+const opxy::u32 left = 10, top = 33,
+                border = 3; ///< Level with the header's FX box, which starts at x = 180.
+const Pixel black = 0, grey = 0x7bef, white = 0xffff;
+
+inline void box(Pixel* frame, opxy::u32 x, opxy::u32 y, opxy::u32 w, opxy::u32 h, Pixel color)
+{
+    for (opxy::u32 i = x; i < x + w; ++i) {
+        Pixel* p = frame + static_cast<__SIZE_TYPE__>(width - 1 - i) * column + y;
+        for (opxy::u32 j = 0; j < h; ++j) {
+            p[j] = color;
+        }
+    }
+}
+/// Three dots, evenly spaced between two neighbours.
+inline void dots(Pixel* frame, opxy::u32 x)
+{
+    for (opxy::u32 i = 1; i <= 3; ++i) {
+        box(frame, x + 4 * i, top + 6, 2, 2, grey);
+    }
+}
+inline opxy::u32 rowWidth(opxy::u32 count)
+{
+    return 2 * letter + count * square + (count + 1) * wire;
+}
+
+/// @param shown The position the page shows, from 0: its square is white, the others grey.
+/// @param used Bit n is set when position n holds an effect: its square is filled, otherwise
+/// hollow.
+/// @param count Positions on the send, 1 to 4.
+inline void draw(Pixel* frame, opxy::u32 shown, opxy::u32 used, opxy::u32 count)
+{
+    opxy::u32 x = left;
+    box(frame, x - border, top - border, rowWidth(count) + 2 * border, square + 2 * border, black);
+    box(frame, x + 4, top, 2, square, grey); // I
+    box(frame, x + 1, top, 8, 2, grey);
+    box(frame, x + 1, top + square - 2, 8, 2, grey);
+    x += letter;
+    dots(frame, x);
+    x += wire;
+    for (opxy::u32 i = 0; i < count; ++i, x += square + wire) {
+        box(frame, x, top, square, square, i == shown ? white : grey);
+        if (!(used >> i & 1)) {
+            box(frame, x + 2, top + 2, square - 4, square - 4, black);
+        }
+        dots(frame, x + square);
+    }
+    box(frame, x + 2, top, letter - 4, square, grey); // O, with cut corners
+    box(frame, x, top + 2, letter, square - 4, grey);
+    box(frame, x + 2, top + 2, letter - 4, square - 4, black);
+}
+} // namespace marks
+} // namespace fx_chain
+} // namespace platform
+} // namespace opxy

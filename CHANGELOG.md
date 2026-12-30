@@ -2,6 +2,9 @@
 
 ## 0.9.3 beta
 
+- Add FX chain (`fx_chain`), an opt-in, experimental extension capability: two effects in series on each FX send, kept with
+  each pattern. Hold key 7 or 8 to select, empty or swap them. The second effect stays the same machine when a project opens
+  in a build with different machine numbers.
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
@@ -32,8 +35,6 @@
 
 ## 0.9.2 beta
 
-- Keep the same second send effect in a pattern when a project opens in a build with different machine numbers. This is
-  experimental, for an extension that runs a second effect.
 - Show a machine in grayscale on the device where its grayscale design has its own display code
   (`graphics.grayscale.include`). Such a machine is packaged with a second file for that design, which the builder shows
   and installs in grayscale. Before, a machine that came as a file stayed in colour.
