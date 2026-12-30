@@ -246,8 +246,8 @@ struct Overlay {
     /// Input::keys instead. A key pressed before keeps its release with stock.
     u32 own_keys;
     /// 0 on entry. 1 + an instrument track (0..7): while the machine's page is shown, the keyboard plays
-    /// that track's instrument instead of the machine's track, as a preview plays: never recorded into any
-    /// pattern. Ignored while own_keys takes the keyboard. Its presses and releases also arrive in Input::keys
+    /// that track's instrument instead of the machine's track, through that track's player when it is on, and
+    /// never recorded into any pattern. Ignored while own_keys takes the keyboard. Its presses and releases also arrive in Input::keys
     /// (as own_keys's do), so the page can act on a key it lets play. On an aux track the player key then opens that
     /// track's player and selects it.
     u32 play_keys_on;

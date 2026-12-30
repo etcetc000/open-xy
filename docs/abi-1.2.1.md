@@ -3451,7 +3451,9 @@ bit, read from stock:
 | A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
 
 Previews, stock machines' own notes and the SDK's track-control notes pass flags
-without bit 1 and never reach a player. Note start never writes its source
+without bit 1 and never reach a player. A key an aux page plays on another track
+(`play_keys_on`) gets the bits stock's key path sets for that track, less bit 0: bit 1
+while its player is on (`8d57f29c`) and bit 3 for a player with its own routing (`8d57f260`). Note start never writes its source
 (`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
 passes both through. So the service's stub, entered by the hooked call in note
 start's frame, writes `sdk_player_note_source` (one byte): source 0 is

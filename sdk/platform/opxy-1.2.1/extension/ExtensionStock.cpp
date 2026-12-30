@@ -241,6 +241,13 @@ void sdk_extensions_stop(u32 controller) {
 /// @param route sdk_control_key_offer's answer.
 /// @param note The key.
 /// @return The route's own pitch, or the key's.
+// The flags stock's own keyboard gives a note for a track (8d594278, its release 8d5941ac), less bit 0, which
+// records it: bit 1 hands it to the track's player while that is on (8d57f29c), bit 3 is a player's own routing
+// (8d57f260), which a release doesn't carry.
+static u32 redirected_flags(u32 track, bool pressed) {
+    const u32 player = stock<u32(u32)>(OPXY_STOCK(8d57f29c))(track) ? 2 : 0;
+    return pressed && stock<u32(u32)>(OPXY_STOCK(8d57f260))(track) ? player | 8 : player;
+}
 static u32 preview_note(u32 route, u32 note) {
     const u32 pitch = route >> 16;
     return pitch ? pitch - 1 : note;
@@ -262,10 +269,11 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
     const u32 route = sdk_control_key_offer(track, note, 1, event);
     if (route == 1) return;
     if (route & 0x100) {
-        // Played on that track as a preview plays (flags 0, no event: track_control.cpp's note_on), so neither
+        // Played on that track through its player, without the recording flag and with no event, so neither
         // stock nor the extensions record it into any pattern.
         stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
-            (controller, route & 0xff, preview_note(route, note), a3, a4, velocity, a6, a7, low, high, 0, nullptr);
+            (controller, route & 0xff, preview_note(route, note), a3, a4, velocity, a6, a7, low, high,
+             redirected_flags(route & 0xff, true), nullptr);
         return;
     }
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
@@ -299,7 +307,8 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
     const u32 route = sdk_control_key_offer(track, note, 0, event);
     if (route == 1) return;
     if (route & 0x100) {
-        stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller, route & 0xff, preview_note(route, note), a3, 0, nullptr);
+        stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller, route & 0xff, preview_note(route, note), a3,
+                                                                                 redirected_flags(route & 0xff, false), nullptr);
         return;
     }
     if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
