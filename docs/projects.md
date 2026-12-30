@@ -29,8 +29,8 @@ the rest stays where it is.
 After that, or a power cut between two moves, some of the files have moved and the others
 haven't. After one in the middle of a move, that file is in both places, and both are
 the same data on the card: deleting one damages the other. The firmware deletes
-neither. If the song itself had moved, the next save goes on with `song.openxy`.
-Otherwise it makes "song 1", as for any `.xy` whose name is taken.
+neither. When the new path wasn't stored yet, the next save makes "song 1", as for any
+`.xy` whose name is taken.
 
 A folder can have `song.xy` and `song.openxy`, for example after stock has saved the
 song it had open once more. The list then shows "song" twice.

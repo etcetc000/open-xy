@@ -443,6 +443,14 @@ class OldProjects(Card):
         self.assertEqual(self.path(SONG).read_bytes(), song)
         self.assertEqual(sorted(name for name in self.files() if name.startswith(BACKUPS)), [BACKUPS + 'song 1.xy', BACKUPS + 'song.xy'])
 
+    def test_a_power_cut_before_the_new_path_is_stored_replaces_no_other_song(self):
+        song = self.saved_song('first')
+        self.path(OLD).write_bytes(b'\x29\0\0\0copied.')
+        self.run_card('save-open', 'other', OPEN=OLD)
+        self.assertNotIn(OLD, self.files())
+        self.run_card('save-open', 'next', OPEN=OLD)
+        self.assertEqual(self.path(SONG).read_bytes(), song)
+
     def test_what_is_opened_from_backups_or_an_autosave_becomes_a_new_song(self):
         new = '/fat32/projects/user/song.openxy'
         for source in (BACKUPS + 'song.xy', BACKUPS + 'song.openxy', '/fat32/projects/Backups/song.xy', '/fat32/autosave/song.xy'):

@@ -151,8 +151,8 @@ void setOpenPath(const Path& path)
 /// Give the open project the name it will be saved under. One from "backups" becomes a new one of
 /// the user's, as stock does it for an autosave. An old one gets our ending. Not inline, so that
 /// its paths are off the file thread's stack when the save comes.
-/// When the power went after the move to "backups", its old path can still be the open one: then it
-/// goes on as the new file.
+/// When the power went after the move to "backups", its old path can still be the open one. Nothing
+/// says then whether a file with the new one is its own, so none is replaced.
 /// @param path Its path.
 [[gnu::noinline]] void nameOpenProject(const char* path)
 {
@@ -167,7 +167,7 @@ void setOpenPath(const Path& path)
     } else if (isOld(path)) {
         Path to(path);
         to.dropEnding(kStockEnding);
-        if (isThere(path) && isThere(to, kEnding)) {
+        if (isThere(to, kEnding)) {
             to = freeName(to, taken);
         }
         to.put(kEnding);
