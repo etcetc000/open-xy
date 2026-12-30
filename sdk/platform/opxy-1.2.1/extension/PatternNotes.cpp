@@ -84,6 +84,17 @@ opxy::u32 sdk_pattern_notes_pattern_bars(opxy::u32 track, opxy::u32 pattern)
     __asm__("sdk_pattern_notes_pattern_bars");
 opxy::u32 sdk_pattern_notes_pattern_playing_bar(opxy::u32 track)
     __asm__("sdk_pattern_notes_pattern_playing_bar");
+opxy::u32 sdk_pattern_notes_playing() __asm__("sdk_pattern_notes_playing");
+opxy::u32 sdk_pattern_notes_current_pattern(opxy::u32 track)
+    __asm__("sdk_pattern_notes_current_pattern");
+opxy::u32 sdk_pattern_notes_track_muted(opxy::u32 track)
+    __asm__("sdk_pattern_notes_track_muted");
+opxy::u32 sdk_pattern_notes_pattern_count(opxy::u32 track)
+    __asm__("sdk_pattern_notes_pattern_count");
+opxy::u32 sdk_pattern_notes_pattern_has_notes(opxy::u32 track, opxy::u32 pattern)
+    __asm__("sdk_pattern_notes_pattern_has_notes");
+opxy::u32 sdk_pattern_notes_pattern_queued(opxy::u32 track)
+    __asm__("sdk_pattern_notes_pattern_queued");
 opxy::u32 sdk_pattern_notes_key_state(opxy::u32 column, opxy::u32 row_up)
     __asm__("sdk_pattern_notes_key_state");
 void sdk_pattern_notes_key_states(opxy::u32* states) __asm__("sdk_pattern_notes_key_states");
