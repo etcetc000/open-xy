@@ -75,7 +75,7 @@ void sdk_player_project_id(const char* id, opxy::u32 length) __asm__("sdk_player
 void sdk_player_project_state() __asm__("sdk_player_project_state");
 void sdk_player_project_byte(opxy::u32 byte) __asm__("sdk_player_project_byte");
 opxy::u32 sdk_player_project_end(opxy::u32 ok) __asm__("sdk_player_project_end");
-void sdk_player_project_loaded(void* project, opxy::u32 valid) __asm__("sdk_player_project_loaded");
+opxy::u32 sdk_player_project_loaded(void* project, opxy::u32 valid) __asm__("sdk_player_project_loaded");
 void sdk_player_project_publish(opxy::u32 project) __asm__("sdk_player_project_publish");
 void sdk_player_project_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_player_project_restore");
 void sdk_player_project_kept(opxy::u32 track, const char* id, opxy::u32 length) __asm__("sdk_player_project_kept");
@@ -1220,19 +1220,22 @@ u32 sdk_player_project_end(u32 ok) {
 /// @brief Commit the validated payload after stock finishes loading (player state).
 /// @param project Current project binding, invalidated on project change.
 /// @param valid Success indicator propagated to the caller.
-void sdk_player_project_loaded(void* project, u32 valid) {
+/// @return Whether there is room for all of it.
+u32 sdk_player_project_loaded(void* project, u32 valid) {
     if (valid) {
+        bool room = true;
         pp::staged_project = static_cast<u32>(reinterpret_cast<Address>(project));
         pp::staged_buffer = project;
         pp::staged_hash = pp::pattern_hash(project);
         pp::kept_staged = true;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
         for (u32 track = 0; track < kTracks; ++track)  // one more for its own player's (entry_to_kept)
-            opxy::platform::player_kept_reserve(track, pp::kept_given[track] + 1);
+            room = opxy::platform::player_kept_reserve(track, pp::kept_given[track] + 1) && room;
 #endif
-        return;
+        return room;
     }
     sdk_player_project_begin();
+    return 0;
 }
 
 // As the published project's players are about to be removed: what was loaded for it waits

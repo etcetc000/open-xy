@@ -58,7 +58,7 @@ void sdk_player_project_id(const char*, u32) { kit_absent(); }
 void sdk_player_project_state() { kit_absent(); }
 void sdk_player_project_byte(u32) { kit_absent(); }
 u32 sdk_player_project_end(u32) { return static_cast<u32>(kit_absent()); }
-void sdk_player_project_loaded(void*, u32) { kit_absent(); }
+u32 sdk_player_project_loaded(void*, u32) { return static_cast<u32>(kit_absent()); }
 void sdk_player_project_publish(u32) { kit_absent(); }
 void sdk_player_project_restore(u32, u32, void*) { kit_absent(); }
 void sdk_player_project_kept(u32, const char*, u32) { kit_absent(); }

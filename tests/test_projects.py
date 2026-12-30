@@ -502,6 +502,10 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
         self.assertEqual(lines, ['0:none', 'kept4:none', 'kept5:none', 'refused:6 spills:0 blocks:0'])
         self.assertEqual(self.players(self.path('again.openxy')), ((None, None), {'4': None, '5': None}))
 
+    def test_copies_without_memory_to_install_them_are_left_out(self):
+        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'noareas')
+        self.assertEqual(lines[-1], 'left out:1')
+
     def test_a_room_given_back_while_it_is_read_drops_what_was_in_it(self):
         lines = self.run_fixture(self.loaded, 'big', 'forget', str(self.song), 'room')
         self.assertEqual(lines[:3], ['0:none', 'kept4:none', 'kept5:none'])

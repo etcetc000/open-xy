@@ -38,7 +38,7 @@ PLAYER_CALLS = (('void', 'write', ('void*',), ''),
                 ('void', 'state', (), ''),
                 ('void', 'byte', ('u32',), ''),
                 ('u32', 'end', ('u32',), 'return 0;'),
-                ('void', 'loaded', ('void*', 'u32'), ''),
+                ('u32', 'loaded', ('void*', 'u32'), 'return 0;'),
                 ('void', 'publish', ('u32',), ''),
                 ('void', 'restore', ('u32', 'u32', 'void*'), ''),
                 # The tracks' kept copies of other players (kept, words, install).

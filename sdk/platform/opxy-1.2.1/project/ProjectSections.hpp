@@ -44,7 +44,9 @@ opxy::u32 sdkProjectPlayersEnd(opxy::u32 ok) __asm__("sdk_project_players_end");
 /// A project is loaded: its players' data is what was staged, if valid.
 /// @param project Its buffer.
 /// @param valid Whether it was read whole.
-void sdkProjectPlayersLoaded(void* project, opxy::u32 valid) __asm__("sdk_project_players_loaded");
+/// @return Whether all of it is taken.
+opxy::u32 sdkProjectPlayersLoaded(void* project,
+                                  opxy::u32 valid) __asm__("sdk_project_players_loaded");
 /// Stage a copy a track keeps of a player it was switched away from.
 /// @param track The track.
 /// @param id The player's ID.
@@ -429,7 +431,9 @@ inline void publishSections(void* project)
         master_processor::loaded_state(
             static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(project)), masterSaved);
     }
-    sdkProjectPlayersLoaded(project, sections.players);
+    if (!sdkProjectPlayersLoaded(project, sections.players) && sections.players) {
+        sections.leftOut = true;
+    }
     if (!sdkProjectLocksLoaded(project, sections.locks) && sections.locks) {
         sections.leftOut = true;
     }

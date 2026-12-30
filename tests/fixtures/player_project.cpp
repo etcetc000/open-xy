@@ -36,7 +36,8 @@
 //   its State holds>:<last word>" (or "kept<t>:none"). Compiled
 //   with OPXY_PLAYER_PROJECT_LOADED (alpha loaded from its file, its room the stub loader's below), <case> is what the
 //   loader has: `room` (its file states 3000 and the heap has room), `nomem` (it states 3000, the heap refuses the
-//   room), `unknown` (its file states nothing), `nospill` (no room and no spill either); the project is then saved
+//   room), `unknown` (its file states nothing), `nospill` (no room and no spill either), `noareas` (no memory for
+//   the kept copies: "left out:<n>" is printed too); the project is then saved
 //   again to <again.openxy>, and "refused:<n> spills:<n> blocks:<spilled blocks not given back>" printed.
 // player_project big switch <song.openxy> <other.openxy> <again.openxy>: compiled with OPXY_PLAYER_PROJECT_LOADED, alpha's file
 //   missing: loads song.openxy for a project stock then refuses, then for the one it opens, then other.openxy, printing
@@ -276,7 +277,8 @@ bool player_kept_at(u32 track, u32 area, u32& type) {
     type = area < 26 && (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
     return area < 26;
 }
-bool player_kept_reserve(u32, u32) { return true; }
+bool stub_areas = true;
+bool player_kept_reserve(u32, u32) { return stub_areas; }
 u32 player_kept_track(const void*) { return kTracks; }
 void* player_kept_install(u32 track, u32 type) {
     std::memset(kept_area(track, type), 0, opxy::player::state_bytes);
@@ -573,6 +575,7 @@ int big(int argc, char** argv, u8* project) {
     stub_stated = std::strcmp(how, "unknown") ? 3000 : 0;
     stub_heap = !std::strcmp(how, "room");
     stub_spill = std::strcmp(how, "nospill") != 0;
+    opxy::platform::stub_areas = std::strcmp(how, "noareas") != 0;
     if (!std::strcmp(argv[2], "forget")) {
         stub_stated = 3000;
         sdk_player_project_begin();
@@ -621,6 +624,7 @@ int big(int argc, char** argv, u8* project) {
 #ifdef OPXY_PLAYER_PROJECT_LOADED
     if (argc > 5 && !project_stock::save_open(project, argv[5])) return 1;
     std::printf("refused:%u spills:%u blocks:%u\n", stub_refused, stub_spills, stub_blocks);
+    if (!opxy::platform::stub_areas) std::printf("left out:%d\n", opxy::platform::project_file::sections.leftOut);
 #endif
     return 0;
 }
