@@ -846,7 +846,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.doesNotMatch(html, /extension-setting/);
   savedBrowserState.delete('open-xy-selection');
   const cpuKit = {...currentFixture.kit, extensions:[{
-    id:'cpu', name:'CPU (experimental)', description:'Every speed-up on.', origin:'official',
+    id:'cpu', name:'CPU', description:'Every speed-up on.', origin:'official',
     claims:[], actions:[], linked:false, capabilities:['fast_helpers', 'hot_code', 'l2_loader', 'l2_wide'],
   }]};
   await builder.loadCollection(cpuKit);

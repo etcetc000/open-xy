@@ -2,7 +2,7 @@
 
 ## 0.9.3 beta
 
-- Offer Four LFOs (experimental) as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
+- Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
   ignore whole, its machine numbers included: back up both files before going back.
