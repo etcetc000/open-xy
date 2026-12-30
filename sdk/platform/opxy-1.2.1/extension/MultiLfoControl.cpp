@@ -57,6 +57,7 @@ struct MenuFeedback {
     u32 active;        ///< Slots with pending feedback, one bit per encoder.
     u32 browsing;      ///< Set for a bypassed turn and clear for a rejected empty-slot gesture.
     u32 pattern;       ///< Pattern owning the pending gestures.
+    bool shifted;      ///< Shift mode that owns these timers.
     u32 started[lfos]; ///< Most recent gesture times in wrapping stock microseconds.
 
     /// @return Active mask for temporary feedback on this pattern.
@@ -66,24 +67,26 @@ struct MenuFeedback {
     /// @param steps Zero-initialized return steps per slot, from 0 to 5.
     u32 update(u32 t, const LfoBank& bank, const LfoInput* input, u8 (&steps)[lfos])
     {
-        if (!bank.menu || pattern != view.current[t] || (input && input->position == lfos)) {
+        if (!bank.menu || pattern != view.current[t] || shifted != bank.shift ||
+            (input && input->position == lfos)) {
             active = browsing = 0;
             pattern = view.current[t];
+            shifted = bank.shift;
         }
         if (!bank.menu) {
             return 0;
         }
         // Never convert a type reveal into an empty-slot warning or vice versa.
         const u32 bypassed = bank.assigned & ~bank.enabled;
-        const bool shift = bank.shift || (input && input->shift);
-        active &= (~bank.assigned & ~browsing) | (shift ? 0u : bypassed & browsing);
+        active &= (~bank.assigned & ~browsing) | (bypassed & browsing);
         u32 restart = 0;
-        if (input && input->position < lfos) {
+        if (input && input->position < lfos && input->shift == bank.shift) {
             const u32 bit = 1u << input->position;
-            if (input->steps && !shift && (bypassed & bit)) {
+            if (input->steps && !bank.shift && (bypassed & bit)) {
                 restart = bit;
                 browsing |= bit;
-            } else if (!(bank.assigned & bit)) {
+            } else if (!(bank.assigned & bit) && (!input->steps || bank.shift)) {
+                // Clicks and power gestures are blocked. Plain turns just reach the list boundary.
                 restart = bit;
                 browsing &= ~bit;
             }
@@ -344,6 +347,11 @@ bool handle(u32 t, const u32* top, const LfoInput& input)
             }
         }
         if (!bank.visible) {
+            // Stock can initialize the front slot on tab entry. Prefer LFO 1 only
+            // for an empty menu. If lock exchange fails, keep the existing front.
+            if (edit.action == LfoAction::Menu && !bank.assigned && bank.selected) {
+                show(t, 0);
+            }
             if (bank.aux) {
                 stock<void(const u32*, u32)>(OPXY_STOCK(8c08f74c))(top, 3);
             } else {

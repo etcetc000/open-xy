@@ -497,7 +497,9 @@ background assignment. Choosing an instrument type initializes its
 stock controls. New slots start enabled. Replacing an assigned type keeps
 its current power state. Aux uses type 0 and takes its controls from the front.
 Clearing returns the slot to the existing unused state (off, type zero,
-all words zero). It leaves step locks intact. A refused swap stays put.
+all words zero). It leaves step locks intact. When opening an empty menu
+from another tab, the controller selects LFO 1 before stock enters M4.
+Even one bypassed assignment prevents this fallback. A refused swap stays put.
 Page, track and project changes dismiss the menu. A controller that owns
 its own M4 keeps priority.
 
@@ -516,10 +518,12 @@ leaves the original canvas layout and the low feedback bits unchanged.
 While the menu is open, `LfoBank::shift` follows the key on GUI
 ticks even when no knob moves. Use `LfoInput::shift` for the event itself.
 The low four bits of `feedback` mark active gestures, one bit per slot.
-Use `lfoFeedbackLevel(bank, slot)` for the strength in percent. A press
-or blocked turn on an empty slot stays at 100 for 440 ms. Clearing a
-slot does not trigger this warning. A bypassed turn stays at 100 for 200 ms
-and drops to zero in six steps over 300 ms. Each new turn restarts only that slot.
+Use `lfoFeedbackLevel(bank, slot)` for the strength in percent. On an empty
+slot, clicking with or without Shift sets the level to 100 for 440 ms.
+Turning with Shift gives the same warning. Changing Shift mode ends it.
+Clearing a slot or turning past the dash without Shift never starts or
+restarts a warning. A bypassed turn stays at 100 for 200 ms and drops to zero
+in six steps over 300 ms. Each new turn restarts only that slot.
 Holding Shift ends all bypassed turns immediately so power states are visible.
 The frame is already painted by stock. Returning without drawing
 keeps that frame. Both callbacks borrow their arguments only for the call.
