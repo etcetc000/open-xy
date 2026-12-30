@@ -29,6 +29,7 @@ struct Kept {
     u32 size;            ///< Bytes of data in use.
     u32 version;         ///< The format they are in.
     unsigned char data[save_bytes]; ///< The section as it was read.
+    Pool pool; ///< Keep assignment metadata while the file is disabled.
 };
 /// The last load's.
 Kept* kept;
@@ -59,6 +60,8 @@ Settings slots_gui[tracks][copies];
 // The LFO stock's storage holds, and the LFO each slot holds.
 /// Logical LFO number occupying the stock page on each track.
 unsigned char visible[tracks];
+/// Slots explicitly present even if every stock control and the on flag are zero.
+unsigned char assignedZero[tracks];
 /// Logical LFO numbers currently held in the background.
 unsigned char holders[tracks][copies] = {
     {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3},
@@ -330,6 +333,7 @@ void resetTrack(u32 t)
         holders[t][c] = kHolders[c];
     }
     visible[t] = 0;
+    assignedZero[t] = 0;
 }
 // A version-2 track: the LFO shown and the three slots' LFOs, each once.
 /// @param p Start of one track in the companion.
@@ -358,7 +362,7 @@ bool used(u32 t)
             return true;
         }
     }
-    return visible[t] != 0;
+    return visible[t] != 0 || assignedZero[t] != 0;
 }
 
 /// @param t Track index.
@@ -385,6 +389,7 @@ void remember(u32 t)
     PatternRow& row = room->rows[t][view.current[t]];
     if (used(t)) {
         encodeRow(t, row.data);
+        row.zero = assignedZero[t];
     } else {
         row = PatternRow{};
     }
@@ -392,7 +397,8 @@ void remember(u32 t)
 
 /// @param t Track index.
 /// @param p Incoming row. Stock already selected the visible oscillator.
-void restore(u32 t, const unsigned char* p)
+/// @param zero Explicit assignments for otherwise empty settings.
+void restore(u32 t, const unsigned char* p, u32 zero)
 {
     const bool valid = validOrder(p);
     if (locked & (1u << t)) {
@@ -400,6 +406,7 @@ void restore(u32 t, const unsigned char* p)
         boundaries |= 1u << t;
     }
     visible[t] = valid ? *p : 0;
+    assignedZero[t] = valid ? static_cast<unsigned char>(zero & 15) : 0;
     ++p;
     for (u32 c = 0; c < copies; ++c) {
         Settings s = {};
@@ -425,6 +432,7 @@ void adopt(const PatternView& next)
             for (u32 i = 0; i < patterns; ++i) {
                 if (loaded_bytes[2 * t + i / 8] & (1u << (i % 8))) {
                     if (i < view.count[t]) {
+                        room->rows[t][i].zero = static_cast<unsigned char>(room->pools[completed].get(rowId(t, i)));
                         for (unsigned char& b : room->rows[t][i].data) {
                             b = *p++;
                         }
@@ -433,7 +441,8 @@ void adopt(const PatternView& next)
                     }
                 }
             }
-            restore(t, room->rows[t][view.current[t]].data);
+            const PatternRow& row = room->rows[t][view.current[t]];
+            restore(t, row.data, row.zero);
         }
         while (p < loaded_bytes + completed_count) {
             const u32 id = *p++, n = half(p);
@@ -517,7 +526,8 @@ bool synchronize()
         }
         if (old != next.current[t] || next.count[t] < count) {
             forgetDisplay();
-            restore(t, room->rows[t][next.current[t]].data);
+            const PatternRow& row = room->rows[t][next.current[t]];
+            restore(t, row.data, row.zero);
             switched |= boundaries & (1u << t);
         }
     }
@@ -593,7 +603,7 @@ bool show(u32 track, u32 lfo)
         return false;
     }
     Settings target = slots_gui[track][slot];
-    if (pristine(target)) {
+    if (pristine(target) && !(assignedZero[track] & (1u << lfo))) {
         target = leaving;
         target.on = 0;
     }
@@ -645,7 +655,7 @@ bool patternClipboard(u32 track, u32 pattern, bool paste)
         row = clipboard;
         if (pattern == view.current[track]) {
             forgetDisplay();
-            restore(track, row.data);
+            restore(track, row.data, row.zero);
         }
     } else {
         remember(track);
@@ -789,7 +799,8 @@ static u32 wholeVersion(const unsigned char* data, u32 version)
 /// @param version Format number, or zero for a missing section.
 /// @param loaded Whether stock completed the project load.
 /// @param project Buffer that stock will publish after deserialization.
-void loadEnd(u32 version, bool loaded, const void* project)
+/// @param pool Optional assignments staged with this project's copies.
+void loadEnd(u32 version, bool loaded, const void* project, const Pool* pool)
 {
     const Turn turn(Turn::Always); // the main loop may be adopting the load before this one, or clearing
 #ifndef OPXY_MULTI_LFO_ROOM
@@ -810,6 +821,7 @@ void loadEnd(u32 version, bool loaded, const void* project)
                 reading->project = project;
                 reading->size = loaded_count;
                 reading->version = whole;
+                reading->pool = whole >= 4 && pool ? *pool : Pool{};
                 kept = reading;
                 reading = nullptr;
             }
@@ -827,6 +839,7 @@ void loadEnd(u32 version, bool loaded, const void* project)
     }
     loaded_project = project;
     loaded_version = wholeVersion(room->sections[1 - completed], version);
+    room->pools[1 - completed] = loaded_version >= 4 && pool ? *pool : Pool{};
     completed_count = loaded_count;
     completed = 1 - completed;
     ++loads;
@@ -967,15 +980,18 @@ Snapshot* checkpoint(u32 index)
 /// @param[out] out saveBuffer, save_bytes bytes.
 /// @return Encoded length, or zero when no pattern needs extra settings. While off, what the
 ///     project was loaded with.
-u32 save(unsigned char* out)
+/// @param[out] pool Optional masks, captured under the same turn as the settings.
+u32 save(unsigned char* out, Pool* pool)
 {
 #ifndef OPXY_MULTI_LFO_ROOM
     if (!room) {
-        return writing && out == kept->data ? kept->size : 0;
+        if (!writing || out != kept->data) return 0;
+        if (pool) *pool = kept->pool;
+        return kept->size;
     }
 #endif
     const Turn turn(Turn::Always);
-    return encodeBank(out);
+    return encodeBank(out, pool);
 }
 
 /// @param data What `save` wrote.
@@ -994,8 +1010,10 @@ u32 sectionVersion(const unsigned char* data, u32 size)
 /// save, for a caller that has the state.
 /// @param[out] out save_bytes bytes.
 /// @return Encoded length, or zero when no pattern needs extra settings.
-u32 encodeBank(unsigned char* out)
+/// @param[out] pool Explicit assignments for the same pattern rows.
+u32 encodeBank(unsigned char* out, Pool* pool)
 {
+    if (pool) *pool = Pool{};
     synchronize();
     for (u32 i = 0; i < mask_bytes; ++i) {
         out[i] = 0;
@@ -1006,6 +1024,7 @@ u32 encodeBank(unsigned char* out)
         for (u32 i = 0; i < patterns; ++i) {
             const PatternRow& row = room->rows[t][i];
             if (validOrder(row.data)) {
+                if (pool) pool->set(rowId(t, i), row.zero);
                 out[2 * t + i / 8] |= 1u << (i % 8);
                 for (unsigned char b : row.data) {
                     out[size++] = b;

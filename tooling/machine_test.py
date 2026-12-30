@@ -272,7 +272,7 @@ def write_report(path, results, firmware=None, error=None, memory=None):
     Path(path).write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8')
 
 
-def main(argv=None, *, fetch_failures=()):
+def main(argv=None, *, fetch_failures=(), catalog=False):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
@@ -309,7 +309,7 @@ def main(argv=None, *, fetch_failures=()):
             stage = stack.enter_context(local_platform.session(entries, True, args.stock_os))
             stage.profile(memory_profile(config(), args.memory or STANDARD))
             args.jobs = 1  # Keep the local staging context in this process.
-        from .extensions import check_collection, extension_at
+        from .extensions import catalog_groups, check_collection, extension_at
         machines, extensions = [], []
         for kind, folders in (('machine', args.machine), ('extension', args.extension)):
             for folder in folders:
@@ -322,7 +322,9 @@ def main(argv=None, *, fetch_failures=()):
                         machines.append(m)
                     else:
                         extension = extension_at(folder)
-                        check_collection([*extensions, extension])
+                        selection = [*extensions, extension]
+                        for group in catalog_groups(selection) if catalog else [selection]:
+                            check_collection(group)
                         extensions.append(extension)
                 except ERRORS as error:
                     results.append({'kind': kind, 'id': folder.name, 'root': str(folder),

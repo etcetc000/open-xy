@@ -163,6 +163,7 @@ int main(int argc, char** argv) {
         multi_lfo::set(0, 0, stale);
         multi_lfo::tick();
         for (opxy::u32 t = 0; t < multi_lfo::tracks; ++t) {
+            if (multi_lfo::assignedZero[t]) std::printf("pool:%u,%u\n", t, multi_lfo::assignedZero[t]);
             if (multi_lfo::shown(t)) std::printf("show:%u,%u\n", t, multi_lfo::shown(t));
             for (opxy::u32 c = 0; c < multi_lfo::copies; ++c) {
                 const multi_lfo::Settings& s = multi_lfo::get(t, c);

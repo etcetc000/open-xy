@@ -169,6 +169,27 @@ class MultiLfo(unittest.TestCase):
             self.assertEqual(loaded.stdout.split(), ['show:2,1', 'lfo:2,0,0,1,1,11,12,13,14,15,16,17,18',
                                                      'lfo:2,1,2,1,6,100,-200,300,0,5,6,7,-8'])
             self.assertEqual(list(document['sections']), sorted(document['sections']))
+            # A zero-valued, off fourth slot survives without changing any legacy bytes.
+            self.assertNotIn('assigned', section)
+            zero = folder / 'zero.xy'
+            subprocess.run([str(writer), str(zero), '1'], check=True, capture_output=True, timeout=30,
+                           env=dict(os.environ, LFO='1', LFO_ZERO='1'))
+            zero_file = zero.with_suffix('.oxy')
+            zero_doc = json.loads(zero_file.read_bytes())
+            extra = zero_doc['sections']['open-xy.lfo-copies']
+            self.assertEqual(extra['copies'], section['copies'])
+            self.assertEqual(base64.b64decode(extra['assigned']), bytes(16) + bytes([8]) + bytes(111))
+            def read_zero():
+                return subprocess.run([str(reader), str(zero), '1', 'lfo'], check=True, capture_output=True,
+                                      text=True, timeout=30).stdout.split()
+            self.assertEqual(read_zero(), ['pool:2,8'] + loaded.stdout.split())
+            # Read an optional field before copies too. Ignore truncated or oversized masks.
+            zero_file.write_text(json.dumps(zero_doc, sort_keys=True))
+            self.assertEqual(read_zero(), ['pool:2,8'] + loaded.stdout.split())
+            for length in (127, 129):
+                extra['assigned'] = base64.b64encode(bytes([255]) * length).decode()
+                zero_file.write_text(json.dumps(zero_doc))
+                self.assertEqual(read_zero(), loaded.stdout.split())
             # All 256 rows and 60 KiB of other sections fit together. This
             # also checks the parser consumes inactive rows in track order.
             dense = json.loads(companion.read_bytes())

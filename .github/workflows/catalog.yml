@@ -137,7 +137,7 @@ jobs:
           key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
         continue-on-error: true  # the same catalog already saved by another run
       - name: Firmware compile with every bundled and published machine
-        run: python sdk.py compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module
+        run: python -m tooling.catalog_compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module
       - name: Build loadable .xymod packages for every published machine that can be one
         run: python sdk.py catalog package --cache local/catalog --out ${{ runner.temp }}/xymod
       - name: Verify every catalog .xymod package and index

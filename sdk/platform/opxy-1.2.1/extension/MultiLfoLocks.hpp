@@ -73,6 +73,7 @@ struct Automation {
 struct PatternRow {
     /// The same representation is used in memory and on disk.
     unsigned char data[track_bytes];
+    unsigned char zero; ///< Explicit type-zero assignments outside the legacy bytes.
 };
 /// The project's patterns and locks on the GUI processor, in memory of the extension that turns
 /// Four LFOs on (ExtensionRecord::lfos), so a base without one keeps none.
@@ -88,6 +89,7 @@ struct Room {
     /// Buffer for the incoming section and the previous successful load. An
     /// unsuccessful second load must leave a pending first load intact.
     unsigned char sections[2][save_bytes];
+    Pool pools[2]; ///< Assignment metadata paired with each incoming section.
     /// The section a save writes (project/ProjectCompanion.cpp).
     unsigned char saved[save_bytes];
     /// The checkpoint service's two snapshots and the one it stages (project/Checkpoint.cpp).

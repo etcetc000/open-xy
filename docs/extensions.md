@@ -470,8 +470,61 @@ See the [hardware test collection](multi-lfo-hardware.json) and the test
 instructions in the core machines repository under `extensions/multi_lfo`.
 The builder lists it on the Extensions page, off by default. In a native build
 or a [personal kit](builder.md#export-a-kit) with at least one machine, use
-`--extension ../open-xy-core-machines/extensions/multi_lfo`. It cannot load from
-a file: its stock hooks and project storage are part of the firmware.
+`--extension ../open-xy-core-machines/extensions/multi_lfo`. The hooks and project storage live
+in the base. A file can enable them on a compatible loader.
+
+### Alternate M4 editor
+
+One extension can own the bank per build. To replace the default selection
+gesture and dots, declare `"sdk": "^2.0"`, `"capabilities": ["multi_lfo"]`
+and `"lfoPage": true` in a linked extension. Include
+[`LfoPage.hpp`](../sdk/include/opxy/extension/LfoPage.hpp) and export
+`extern constexpr LfoPage lfoPage{control, draw}` beside the ordinary hooks.
+Use an empty Hooks table when the page is the only subscription.
+
+The controller supplies logical slots and separate enabled and assigned masks.
+Bypassing a slot preserves its assignment, even when every control is zero.
+Only a clear removes the assignment. A pre-existing all-zero, bypassed
+Tremolo or Aux slot with no assignment metadata is treated as empty.
+Position 4 is M4, positions 0–3 are encoder presses or signed turns in the
+menu. Return `LfoAction::Stock` for ordinary M4, `Menu` to open the selector,
+`Close` to leave it or `Show` with a populated slot to edit. Outside the
+menu the M4 editor also receives shifted clicks and turns on encoder 1
+(position 0). It can return `Toggle` for the displayed assignment or
+`Stay` to consume a redundant gesture. Other results leave the input
+to stock. Only a menu can `Choose` or `Clear` a slot or toggle a
+background assignment. Choosing an instrument type initializes its
+stock controls. New slots start enabled. Replacing an assigned type keeps
+its current power state. Aux uses type 0 and takes its controls from the front.
+Clearing returns the slot to the existing unused state (off, type zero,
+all words zero). It leaves step locks intact. A refused swap stays put.
+Page, track and project changes dismiss the menu. A controller that owns
+its own M4 keeps priority.
+
+Draw from the supplied snapshot using the clipped grayscale rectangle
+callback. An editor can also call `lfoParameterCaption(bank, canvas, x, baseline, "lfo")`
+with the original arguments. This requests one fixed stock parameter label
+of one to eight lowercase ASCII letters. Use the same text and pixel
+coordinates each frame and omit the call to hide it. The label stays gray
+on entry and when leaving the menu. Cycling to another assigned slot with
+M4 in the open editor lights the label for one second, then it fades to
+the stock resting gray over half a second. Each cycle restarts the
+highlight. The GUI prepares the label once after the first request.
+Hosts without the editor caption flag omit the label. The helper
+leaves the original canvas layout and the low feedback bits unchanged.
+
+While the menu is open, `LfoBank::shift` follows the key on GUI
+ticks even when no knob moves. Use `LfoInput::shift` for the event itself.
+The low four bits of `feedback` mark active gestures, one bit per slot.
+Use `lfoFeedbackLevel(bank, slot)` for the strength in percent. A press
+or blocked turn on an empty slot stays at 100 for 440 ms. Clearing a
+slot does not trigger this warning. A bypassed turn stays at 100 for 200 ms
+and drops to zero in six steps over 300 ms. Each new turn restarts only that slot.
+Holding Shift ends all bypassed turns immediately so power states are visible.
+The frame is already painted by stock. Returning without drawing
+keeps that frame. Both callbacks borrow their arguments only for the call.
+The display task may interrupt the controller. Keep them bounded, independent
+and free of I/O or allocation. No callback runs on the audio processor.
 
 ## Aux Brain
 

@@ -149,7 +149,9 @@ the machine catalog. Include hardware timing evidence in the pull request
 for an extension that runs on the audio path. Extension IDs are unique among
 extensions. Submit an entry with a pull request that changes only this file.
 `sdk.py catalog check`, `fetch` and `test` cover both catalogs, and `fetch` writes
-both into the collection.
+both into the collection. When more than one extension supplies `multi_lfo`,
+catalog checks build a separate selection for each provider. Every selection
+includes the other extensions. Choose one LFO provider for a device build.
 
 The builder's machine details panel links to the catalog's maintainer profile,
 repository and source at the pinned release commit. Community machines also

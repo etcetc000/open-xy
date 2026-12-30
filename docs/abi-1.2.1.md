@@ -1289,6 +1289,68 @@ flag. The other three use their GUI enable flags. The display task caches
 four shapes for the on/off and selected/unselected combinations. Knob
 animation continues to use the modulation reports independently.
 
+Bar can keep drawing after the controller returns to M4. Stock registers
+Bar in slot 73 (8d547048) and tests its release countdown at 8d546dd4.
+After each stock paint the display task reads the screen table through
+8d52077c and checks the visibility byte at Bar +0x14 set by 8d5214be.
+While that byte is set the entire stock frame is preserved. The LFO
+overlay resumes on the first frame without Bar.
+
+For an editor that requests a parameter caption, feedback bit 31 tags
+an extended canvas on editor frames only. The original canvas remains
+the prefix. The display task copies the first bounded request.
+The next eligible GUI tick prepares a private transparent SVG
+with the stock parser (8d5f2160) and letter spacing pass (8d521028).
+The display task paints that retained document with the stock base
+painter (8d51fe1c) on subsequent requests. No stock page or file is
+modified. All six pages share one 10 px Univers Next Pro Light caption.
+Stock replaces the SVG label fills at draw time. The resting color is
+grey3 (#4B4B4B) from the palette loaded at 8d529cf0. The Value label
+loop at 8d5435ee blends it toward grey8 as a control moves. An OP-XY
+screen capture of Tremolo confirmed the resting shade against the
+original grey1 caption.
+
+Stock initializes the parameter highlight to 3 in Q10 (8d51f49e),
+subtracts twice the elapsed seconds (8d51f2f0) and clamps the blend
+at 1 (8d51f286). The M4 heading mirrors this timing on its own clock.
+Cycling between assigned slots in the open editor gives one second at
+grey8 (#CDCDCD) and a half-second linear return to grey3. Entering M4
+or leaving the menu keeps grey3. The GUI binds the private heading by ID (8d520308)
+and checks its text vtable (840c5158). The display task updates only
+its three RGB bytes at +0x68, the same fields as 8d54365c. Without
+a matching text node the original grey3 fill remains. Encoder activity
+continues to light only the corresponding stock parameter.
+
+An optional M4 editor uses the same validated frame. The key queue offers
+M4 (9) and menu encoder clicks (10–13) after track ownership checks.
+On the shared M4 editor the key and turn hooks also offer shifted clicks
+and turns on encoder 1 (key 10, turn index 0 or 4) to control power on
+the displayed assignment. Other editor encoder gestures stay with stock.
+Held keyboard notes (26–49) do not block M4 on this path. The ordinary
+router still checks the entire held-key list for competing controls.
+The controller takes both edges of accepted presses, including repeats,
+and passes other events to the ordinary router. The instrument setter
+`8c0b19c4(3)` and Aux setter `8c08f74c(controller, 3)` open the tab after
+the top controller and Aux ownership checks. The existing page turn hooks
+supply the menu's detents. The GUI publishes the track, front, menu, Shift,
+enable and assignment masks and four type IDs in one aligned word.
+The display task reads it once and clips all fills before converting to
+reversed RGB565 columns. With selector bit 6 set, bit 7 reports Shift on
+every GUI tick. Otherwise bit 7 marks a valid editor. Bits 8–31 hold four
+six-bit slots. Each carries the stock type in its low three bits (7 for
+empty) and a state in its upper three. States 0 and 1 mean on and off,
+or idle and pressed for an empty slot. States 2–7 give the six levels
+of temporary feedback while browsing a bypassed slot.
+Zero means no page. Only the controller reads the stock microsecond clock
+at `8d5be3a0` for these timers. No feedback is saved with the project.
+
+For version 4 and 5 `open-xy.lfo-copies` sections the optional `assigned`
+field encodes 128 bytes in base64. Each pattern has four bits in logical
+slot order, even patterns in the low nibble, tracks in the same order as
+the pattern bitmap. They preserve explicit type-zero assignments when
+all controls and the on flag are zero. Missing or malformed masks keep
+the legacy empty-slot interpretation. The `copies` payload is unchanged.
+
 Four LFOs reads the sound link mask at +0xc and source pattern indices
 at +0xe before consulting the scene. Its two full-pattern clipboard hooks
 replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
@@ -1297,7 +1359,14 @@ Partial paste across track groups leaves the destination LFOs in place.
 Sound copy and paste at 8d581d7c and 8d581f02 retain destination automation.
 Synth presets carry the optional open-xy.lfo-v1 hex row through the stock
 writer and apply calls at 8d4e5918 and 8d4e35bc. The selected oscillator
-remains in the ordinary preset. The step handlers at 8d5939b0 and 8d593b2c
+remains in the ordinary preset. The optional sibling `open-xy.lfo-assigned-v1`
+is one lowercase hex digit. Its four bits mark explicit type-zero assignments
+from LFO 1 (low bit) to LFO 4. This preserves an off Tremolo with all controls
+at zero without changing the 106-byte row. Older readers ignore the extra key.
+An absent or malformed digit leaves the legacy interpretation intact. A digit
+without a valid row and slot order has no effect.
+
+The step handlers at 8d5939b0 and 8d593b2c
 follow both native lock paths. The pattern refresh at 8d597682 sends the
 settings for all four oscillators in one processor-link message (type 0xe1). The dispatcher
 at 8d5b18c4 validates a complete row before publishing it to the renderer.

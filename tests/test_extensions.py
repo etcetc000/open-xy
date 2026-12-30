@@ -46,6 +46,64 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_lfo_editor_needs_one_bank_and_a_new_enough_file(self):
+        from tooling.loadable import eligible, interface
+        with Folder() as folder:
+            with self.assertRaisesRegex(ValueError, 'lfoPage'):
+                extensions.extension_at(folder.declare(sdk='^2.0', lfoPage=True))
+            with self.assertRaisesRegex(ValueError, 'lfoPage'):
+                extensions.extension_at(folder.declare(capabilities=['multi_lfo'], lfoPage=1))
+            editor = extensions.extension_at(folder.declare(lfoPage=True))
+            self.assertEqual(eligible.unseen_services(editor), ['multi_lfo', 'lfoPage'])
+            self.assertEqual(interface.lowest_minor({'uses': eligible.unseen_services(editor)}, []), 9)
+            plain = replace(editor, id='original', claims=(), actions=(), lfo_page=False)
+            self.assertEqual(eligible.unseen_services(plain), ['multi_lfo'])
+            with self.assertRaisesRegex(ValueError, 'Four LFOs has multiple owners'):
+                extensions.check_collection([plain, editor])
+            source = extensions.generate_extension(folder.root.parent, editor).read_text(encoding='utf-8')
+            self.assertIn('1, opxy::extensions::probe::lfoPage}', source)
+
+    def test_catalog_checks_each_lfo_owner_without_relaxing_device_selection(self):
+        plain = extensions.extension_at(PROBE)
+        common = replace(plain, id='common', capabilities=(), actions=(), claims=())
+        first = replace(common, id='first', capabilities=('multi_lfo',))
+        other = replace(first, id='other', lfo_page=True)
+        self.assertEqual(extensions.catalog_groups([]), [[]])
+        self.assertEqual(extensions.catalog_groups([common, first]), [[common, first]])
+        all_items = [first, common, other]
+        self.assertEqual(extensions.catalog_groups(all_items), [[first, common], [common, other]])
+        for group in extensions.catalog_groups(all_items):
+            extensions.check_collection(group)
+        with self.assertRaisesRegex(ValueError, 'multiple owners'):
+            extensions.check_collection(all_items)
+
+    def test_catalog_compile_keeps_machines_plan_and_common_extensions_in_each_link(self):
+        from tooling import catalog_compile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            item = extensions.extension_at(PROBE)
+            choices = {str(root / name): replace(item, id=name, root=root / name, capabilities=caps)
+                       for name, caps in [('a', ('multi_lfo',)), ('b', ('multi_lfo',)), ('other', ())]}
+            source = catalog.write_collection(root, [root / 'synth'], [e.root for e in choices.values()])
+            original = source.read_bytes()
+            links = []
+
+            def compile_one(command, check):
+                self.assertTrue(check)
+                links.append((read_collection(Path(command[command.index('--collection') + 1])),
+                              command[command.index('--out') + 1]))
+
+            with mock.patch.object(catalog_compile, 'extension_at', side_effect=choices.__getitem__), \
+                    mock.patch.object(catalog_compile.subprocess, 'run', side_effect=compile_one):
+                catalog_compile.compile_catalog(source, root / 'module')
+            self.assertEqual(len(links), 2)
+            self.assertNotEqual(links[0][1], links[1][1])
+            for (entries, _), owner in zip(links, ['a', 'b']):
+                self.assertEqual(entries, [{'path': str(root / 'synth')}, {'extension': str(root / owner)},
+                                           {'extension': str(root / 'other')},
+                                           {'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}])
+            self.assertEqual(source.read_bytes(), original)
+
     def test_extension_only_link_has_an_empty_machine_record_table(self):
         _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
         selected = native.subset(machines, [])

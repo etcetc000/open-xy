@@ -45,6 +45,7 @@ constexpr u32 kPending = 16;
 static_assert(kEditLimit + copies <= kPending && 2 * copies <= kPending, "row reserve");
 extern Settings slots_gui[tracks][copies];
 extern unsigned char visible[tracks];
+extern unsigned char assignedZero[tracks];
 extern unsigned char holders[tracks][copies];
 extern u32 boundaries;
 extern u32 switched;
@@ -61,16 +62,18 @@ extern Settings queued[tracks][copies];
 extern Change pending[tracks][kPending];
 
 void forgetDisplay();
+/// Whether the settings match an unused slot.
+bool pristine(const Settings& s);
 bool validSettings(u32 track, const Settings& s);
 const unsigned char* readSettings(const unsigned char* p, Settings& s);
 u32 flags(const Settings& s);
 bool validOrder(const unsigned char* p);
 void encodeRow(u32 t, unsigned char* out);
 void remember(u32 t);
-void restore(u32 t, const unsigned char* p);
+void restore(u32 t, const unsigned char* p, u32 zero = 0);
 bool synchronize();
 void wipe();
-u32 encodeBank(unsigned char* out);
+u32 encodeBank(unsigned char* out, Pool* pool = nullptr);
 void stepNow(u32 t, u32 position);
 void refreshNow(u32 t);
 extern bool on;

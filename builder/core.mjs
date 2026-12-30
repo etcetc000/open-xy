@@ -733,7 +733,7 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
 // What an extension holds exclusively: its claims, stock Drumline's second page when
 // it supplies it, and each capability setting it chooses (both would write one site;
 // tooling.extensions.check_collection allows one of each).
-const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
+const exclusiveUses = e => [...(e.claims ?? []), ...(e.capabilities?.includes('multi_lfo') ? ['multi_lfo'] : []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
   ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
@@ -751,7 +751,7 @@ export function sharedClaim(extensions) {
 // The registry's label for a claim, as the kit carries it with each extension.
 export const claimLabel = (extensions, claim) =>
   extensions.map(e => claim.startsWith('setting:') ? e.settings?.[claim.slice(8)]?.label : e.claim_labels?.[claim])
-    .find(Boolean) ?? ({drumline_page: 'Drumline page 2', sample_studio: 'Sample Studio'}[claim] ??
+    .find(Boolean) ?? ({drumline_page: 'Drumline page 2', sample_studio: 'Sample Studio', multi_lfo: 'Four LFOs'}[claim] ??
       claim.replace(/^setting:/, '').replaceAll('_', ' '));
 
 // Every extension choice a build can make, in collection order: each subset
@@ -2450,6 +2450,7 @@ export function packageMachine(pkg) {
     kind: pkg.kind,
     ...(pkg.features ? {features: [...pkg.features]} : {}),  // an aux track machine's role (browseKind)
     description: pkg.description ?? '',
+    ...(pkg.kind === 'extension' && pkg.capabilities ? {capabilities: pkg.capabilities} : {}),
     origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
     ...Object.fromEntries(['updated', 'cpu', 'keywords'].filter(key => pkg[key] !== undefined).map(key => [key, pkg[key]])),
@@ -2582,6 +2583,10 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
     check(room === null, `${id}: requires ${room}, which this base does not offer.`);
     resolved.push(pkg);
   }
+  const selected = [...(kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id)),
+    ...resolved.filter(pkg => pkg.kind === 'extension')];
+  const shared = sharedClaim(selected);
+  check(!shared, shared && `These extensions both use ${claimLabel(selected, shared)}. Choose only one.`);
   return {interface: kit.loader.interface, format: kit.loader.format, packages: resolved};
 }
 

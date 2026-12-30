@@ -234,6 +234,7 @@ def service_fallbacks(services, shared=False):
         # Shared companion, controller and CPU units can outlive the selection.
         fallbacks['multi_lfo'] = dict.fromkeys(
             ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
+                                                    'page_key', 'page_tick',
                                                     'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount',
                                                     'save_buffer', 'save_done', 'section_version', 'checkpoint')),
             'kit_absent')
@@ -248,6 +249,8 @@ def service_fallbacks(services, shared=False):
             # Four LFOs calls it only while off (MultiLfoAudioStock.cpp). A loader base has the aux service, and any
             # other build with Four LFOs has it built in, so always on.
             fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
+    if 'multi_lfo' in services:
+        fallbacks.setdefault('aux', {})['sdk_aux_owns_m4'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
     if 'extensions' in services or 'aux_menu' in services:

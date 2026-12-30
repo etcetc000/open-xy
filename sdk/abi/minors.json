@@ -196,5 +196,35 @@
   {
     "exports": 288,
     "detectable": true
+  },
+  {
+    "exports": 288,
+    "detectable": true,
+    "package": [
+      "uses lfoPage"
+    ],
+    "shown": {
+      "sdk/platform/common/extension/ExtensionRecord.hpp ExtensionRecord, longer": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp LfoBank": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp LfoCanvas": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp LfoEdit": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp LfoInput": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp LfoPage": [
+        "uses lfoPage"
+      ],
+      "sdk/include/opxy/extension/LfoPage.hpp enum LfoAction": [
+        "uses lfoPage"
+      ]
+    }
   }
 ]

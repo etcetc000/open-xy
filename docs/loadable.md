@@ -719,6 +719,11 @@ in, `lfo_room_bytes`, from the slot's heap budget. The audio processor needs no 
 The base chooses [fast memory](cpu-capabilities.md#l2_data) automatically. A second such file conflicts with the first
 (29). Only firmware without the startup loader can have the capability built in.
 
+A [custom M4 editor](extensions.md#alternate-m4-editor) also declares
+`lfoPage` in `uses`, requiring interface 1.9. The two optional callbacks
+follow the 60-byte interface 1.7 record. A shorter record gets the original
+gesture and dots. Ordinary Four LFOs files still require only 1.7.
+
 While it is off, the GUI processor keeps a project's `open-xy.lfo-copies` section as it was read, and a save writes it back.
 
 Several tasks of the GUI processor change the feature's state, so each takes it in turn (`multi_lfo::Turn`). The sequencer

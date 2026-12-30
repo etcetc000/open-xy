@@ -255,6 +255,7 @@ class Extension:
     prototype: Path = None
     note_edit_claim: str = None
     sdk: tuple = ()
+    lfo_page: bool = False  # supplies the controller and display for multi_lfo
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -307,9 +308,9 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim', 'lfoPage'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim, lfoPage and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -384,6 +385,9 @@ def extension_at(folder):
     require(isinstance(declared, list) and len(set(declared)) == len(declared) and
             all(isinstance(c, str) and c in known for c in declared) and ('capabilities' not in data or declared),
             f'{name}: unknown or repeated capability; the SDK declares them in {PROFILE}')
+    lfo_page = data.get('lfoPage') is True
+    require('lfoPage' not in data or lfo_page and linked and version[0] == 2 and 'multi_lfo' in declared,
+            f'{name}: lfoPage must be true and requires SDK 2, extension.cpp and multi_lfo')
     settings, specs = data.get('settings', {}), capability_settings()
     require(isinstance(settings, dict) and ('settings' not in data or settings),
             f'{name}: settings choose a value within range for a capability it declares that has a setting')
@@ -426,7 +430,7 @@ def extension_at(folder):
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version)
+                     sdk=version, lfo_page=lfo_page)
 
 
 def drumline_page_of(name, value):
@@ -496,6 +500,15 @@ def generate_drumline_page(extension):
     return '\n'.join(lines)
 
 
+def catalog_groups(extensions):
+    """Keep each LFO page owner with all the other extensions, in catalog order.
+    Only catalog checks use this. A real selection must still pass check_collection as a whole."""
+    owners = [e for e in extensions if 'multi_lfo' in e.capabilities]
+    if len(owners) < 2:
+        return [extensions]
+    return [[e for e in extensions if 'multi_lfo' not in e.capabilities or e is owner] for owner in owners]
+
+
 def check_collection(extensions):
     """A build's extensions: distinct, within the limit, no claim held twice and no
     capability with a setting declared twice (both would write one site)."""
@@ -519,6 +532,8 @@ def check_collection(extensions):
             if actions[action].get('exclusive'):
                 require(action not in action_owners, f'{action} has multiple owners: {action_owners.get(action)}, {e.id}')
                 action_owners[action] = e.id
+    lfos = [e.id for e in extensions if 'multi_lfo' in e.capabilities]
+    require(len(lfos) <= 1, 'Four LFOs has multiple owners: ' + ', '.join(lfos))
     require(sum(e.live_input for e in extensions) <= 1, 'Only one live input processor can be included')
     checkpoint_owners = [e.id for e in extensions if 'checkpoint' in e.actions]
     require(len(checkpoint_owners) <= 1, 'Checkpoint has multiple owners: ' + ', '.join(checkpoint_owners))
@@ -660,7 +675,8 @@ def generate_extension(folder, extension):
                         'OPXY_MASTER_ASSET' if master else f'"{SAMPLE_STUDIO_ARTWORK}"' if extension.sample_studio else 'nullptr',
                         '&sdk_drumline_page_table' if page else 'nullptr',
                         *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
-                        *(('1',) if 'multi_lfo' in extension.capabilities else ())])
+                        *(('1',) if 'multi_lfo' in extension.capabilities else ()),
+                        *((f'{namespace}::lfoPage',) if extension.lfo_page else ())])
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'

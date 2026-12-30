@@ -72,15 +72,16 @@ LiveNoteOn live_note_on;
 /// Stock copies the first eleven payload bytes.
 using PatternNote = notes::Note;
 
-// No other key and no Shift held. Press dispatch precedes insertion into
-// stock's held-key list, so a chord keeps stock behavior.
-/// @brief No other key and no Shift held.
+/// @brief Check for other held keys before stock inserts the current press.
 /// @param key Key associated with the event.
-/// @return False if `shift_held()` or a subsequent check fails.
-bool unmodified(u32 key) {
+/// @param allowNotes Ignore the 24 immediate keyboard keys only for the M4 editor.
+/// @return False for Shift or a competing control.
+bool unmodified(u32 key, bool allowNotes = false) {
     if (shift_held()) return false;
-    for (u32 other = 0; other < 56; ++other)
+    for (u32 other = 0; other < 56; ++other) {
+        if (allowNotes && other >= 26 && other <= 49) continue;
         if (other != key && stock<u32(u32)>(OPXY_STOCK(8d5b7d7c))(other)) return false;
+    }
     return true;
 }
 }
@@ -213,6 +214,7 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
 #ifdef OPXY_MULTI_LFO
     multi_lfo::tick();
+    multi_lfo::pageTick();
 #endif
     stock<void(u32, u32)>(OPXY_STOCK(8d5986b8))(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
@@ -348,6 +350,10 @@ void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
+#ifdef OPXY_MULTI_LFO
+    if (sdk_extension_parts.lfoPage && multi_lfo::pageKey(event, byte(kInputEnabled) &&
+        (event[0] != u32(hardware::Key::M4) || shift_held() || unmodified(event[0], true)))) return;
+#endif
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }

@@ -98,4 +98,4 @@ jobs:
       - name: Fetch the pinned machines
         run: python sdk.py catalog fetch --prune
       - name: Firmware compile with every bundled and published machine
-        run: python sdk.py compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module
+        run: python -m tooling.catalog_compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module
