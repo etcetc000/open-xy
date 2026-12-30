@@ -4,25 +4,25 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-additive",
-  "tag": "v1.2.4",
-  "commit": "b6ce254c31571d7fe311d78549d3ab0bf50fc874",
+  "tag": "v1.2.5",
+  "commit": "f2335044f76257108644e10db72a0df76c7b8c9e",
   "path": ".",
   "keywords": [
     "additive"
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "b6ce254c31571d7fe311d78549d3ab0bf50fc874",
-    "firmware_sha256": "14035984be16e1d6d28c7afed09acbba6adf7794d2be1470ee2559c3c3dd7fc0",
+    "commit": "f2335044f76257108644e10db72a0df76c7b8c9e",
+    "firmware_sha256": "83d5e7037eef21cd563bd920a44f8ded3c97333621dadb18a4acd5268b9aeab7",
     "runs": 1,
-    "block_percent": 1.495384,
-    "peak_percent": 3.421073,
-    "midpoint_percent": 1.225299,
-    "combined_percent": 1.152056,
+    "block_percent": 1.571679,
+    "peak_percent": 3.472953,
+    "midpoint_percent": 1.222248,
+    "combined_percent": 1.292439,
     "worst_setting": {
       "control": 2,
       "label": "twin",
-      "value": 1879048191
+      "value": 2147483647
     }
   }
 }

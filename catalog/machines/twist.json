@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-twist",
-  "tag": "v1.1.2",
-  "commit": "56109e6a11134e7f66dba0cf79b47cffe61da18c",
+  "tag": "v1.1.3",
+  "commit": "292cef979d63b158a6e0a38d09f3e317c5b24991",
   "path": ".",
   "keywords": [
     "analog",
@@ -14,17 +14,17 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "56109e6a11134e7f66dba0cf79b47cffe61da18c",
-    "firmware_sha256": "14035984be16e1d6d28c7afed09acbba6adf7794d2be1470ee2559c3c3dd7fc0",
+    "commit": "292cef979d63b158a6e0a38d09f3e317c5b24991",
+    "firmware_sha256": "83d5e7037eef21cd563bd920a44f8ded3c97333621dadb18a4acd5268b9aeab7",
     "runs": 1,
-    "block_percent": 2.177462,
-    "peak_percent": 2.459754,
-    "midpoint_percent": 2.174411,
-    "combined_percent": 2.009613,
+    "block_percent": 2.246128,
+    "peak_percent": 2.536049,
+    "midpoint_percent": 2.188144,
+    "combined_percent": 2.069123,
     "worst_setting": {
       "control": 2,
       "label": "res",
-      "value": 268435455
+      "value": 2147483647
     }
   }
 }
