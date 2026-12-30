@@ -374,23 +374,33 @@ namespace {
 using registry::StockString;
 using namespace extensions;
 
-constexpr u32 light_gray_click = 12, white_click = 13;
+constexpr u32 light_gray_click = 12; ///< Toggle the date.
+constexpr u32 white_click = 13; ///< Suggest another name.
+/// Address of the local device calendar.
 constexpr u32 rtc_time = 0x08010e88;  // Stock local struct tm used for log filenames.
 
+/// Working text to recognize on the next field update.
 const char* rolled_text;
+/// Last active field for which the hint was shown.
 const void* hinted_name_field;
 
+/// @brief Resolve a stock string's inline or heap storage.
+/// @param text The editor's working string.
+/// @return Borrowed writable characters.
 char* string_data(StockString& text) {
     return text.capacity < 16 ? text.text : *reinterpret_cast<char* const*>(text.text);
 }
 
+/// Borrowed stock text update.
 struct NameFieldUpdate {
-    u8 active;
-    u8 unchanged;
-    u32 cursor;
-    const char* text;
+    u8 active; ///< Editing is active.
+    u8 unchanged; ///< Stock change indicator.
+    u32 cursor; ///< Current byte position.
+    const char* text; ///< Text being drawn.
 };
 
+/// @brief Read the stock calendar.
+/// @return Local date, or zeros if unavailable.
 NameDate name_date() {
     const auto* time = at<const volatile i32>(rtc_time);
     const i32 day = time[3], month = time[4], year = time[5];
@@ -398,6 +408,10 @@ NameDate name_date() {
     return {u32(year + 1900), u32(month + 1), u32(day)};
 }
 
+/// @brief Check characters, termination and length before copying.
+/// @param draft Proposed name.
+/// @param limit Active editor's byte limit.
+/// @return Whether the draft fits the editor and alphabet.
 bool valid_draft(const NameDraft& draft, u32 limit) {
     if (!draft.length || draft.length > limit || draft.length > name_capacity ||
         draft.text[draft.length]) return false;
@@ -410,6 +424,11 @@ bool valid_draft(const NameDraft& draft, u32 limit) {
     return true;
 }
 
+/// @brief Apply an optional draft without touching the cancel snapshot.
+/// @param editor Borrowed editing state.
+/// @param key Stock key index.
+/// @param target Kind of file being named.
+/// @return True when the click should be consumed.
 bool suggest_name(char* editor, u32 key, NameTarget target) {
     if (key != white_click && key != light_gray_click) return false;
     if (!*reinterpret_cast<const u8*>(editor + 0x40) || !unmodified(key)) return false;
@@ -442,16 +461,28 @@ bool suggest_name(char* editor, u32 key, NameTarget target) {
 }
 }}
 
+/// @brief Offer an unmodified encoder click to the active editor.
+/// @param editor Stock name editor, borrowed for this call.
+/// @param key Stock controller key.
+/// @param sample Nonzero for a user sample.
+/// @return The stock result or one for a consumed date toggle.
 extern "C" opxy::u32 sdk_name_editor_key(void* editor, opxy::u32 key, opxy::u32 sample) {
     using namespace opxy::platform;
     if (suggest_name(static_cast<char*>(editor), key, sample ? NameTarget::sample : NameTarget::project)) return 1;
     return stock<opxy::u32(void*, opxy::u32)>(OPXY_STOCK(8c095568))(editor, key);
 }
 
+/// @brief Forward a project editor key.
+/// @param editor Active editor.
+/// @param key Stock controller key.
+/// @return Editor key result.
 extern "C" opxy::u32 sdk_project_name_editor_key(void* editor, opxy::u32 key) {
     return sdk_name_editor_key(editor, key, 0);
 }
 
+/// @brief Draw stock text and keep the beginning of a new draft visible.
+/// @param field Active stock text field.
+/// @param update Borrowed field update.
 extern "C" void sdk_name_editor_render(void* field, const void* update) {
     using namespace opxy::platform;
     stock<void(void*, const void*)>(OPXY_STOCK(8d56cfa0))(field, update);

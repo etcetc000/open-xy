@@ -1,5 +1,9 @@
 # SDK changelog
 
+## Unreleased
+
+- Interface 1.9 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+
 ## 0.9.3 beta
 
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,

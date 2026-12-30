@@ -98,6 +98,7 @@ ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
 # The enumerations that may get enumerators at their end. A mod writes these and the base reads them, so an older mod
 # never writes the new ones:
 WRITTEN_ENUMS = {
+    PUBLIC + 'extension/Extension.hpp enum NameFeedback',
     PUBLIC + 'parameters/ParameterDescriptor.hpp enum Caption', PUBLIC + 'parameters/ParameterDescriptor.hpp enum Mapping',
     PUBLIC + 'ui/Frame.hpp enum Paint', PUBLIC + 'ui/ExtendedFrame.hpp enum PathVerb',
     PLATFORM + 'synth/SynthControls.hpp enum LegacyStyle', PLATFORM + 'telemetry/Protocol.hpp enum Mode',
@@ -106,6 +107,7 @@ WRITTEN_ENUMS = {
 # The base hands these to a mod, which an older mod meets values it doesn't know of: each may grow only while its
 # declaration says, just before it, what a mod reads an unknown value as (UNKNOWN_NOTE, docs/loadable-standard.md).
 HANDED_ENUMS = {
+    PUBLIC + 'extension/Extension.hpp enum NameTarget', PUBLIC + 'extension/Extension.hpp enum NameCommand',
     PUBLIC + 'player/Player.hpp enum NoteSource', PUBLIC + 'player/Player.hpp enum InstrumentKind',
     PUBLIC + 'extension/Extension.hpp enum CheckpointResult',
 }

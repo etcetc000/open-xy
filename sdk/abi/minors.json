@@ -196,5 +196,38 @@
   {
     "exports": 288,
     "detectable": true
+  },
+  {
+    "exports": 288,
+    "detectable": true,
+    "package": [
+      "uses name_editor"
+    ],
+    "shown": {
+      "sdk/include/opxy/extension/Extension.hpp NameDate": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp NameDraft": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp NameRequest": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp const name_capacity": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp enum NameCommand": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp enum NameFeedback": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp enum NameTarget": [
+        "uses name_editor"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp using OnNameEditorCommand": [
+        "uses name_editor"
+      ]
+    }
   }
 ]

@@ -69,10 +69,21 @@ class LowestVersion(unittest.TestCase):
 
     def test_a_file_with_nothing_new_loads_on_every_older_base(self):
         with next_version():
-            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind not in ('synth', 'sample'))]
+            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind not in ('synth', 'sample', 'extension'))]
         for data in files:
             self.assertEqual(minor_of(data), 0)
             self.assertEqual([refusal(data, minor) for minor in range(NEXT + 1)], [0] * (NEXT + 1))
+
+    def test_extension_hooks_keep_the_original_eight_words(self):
+        new = whole('extension')
+        self.assertEqual(minor_of(new), 9)
+        self.assertEqual([refusal(new, m) for m in range(10)], [7] * 9 + [0])
+        previous = TABLES.replace('{0, 32}, {9, sizeof(opxy::extensions::Hooks)}',
+                                  '{0, sizeof(opxy::extensions::Hooks)}')
+        with base(8, interface.MINORS[:9], previous):
+            old = whole('extension')
+        self.assertEqual(minor_of(old), 0)
+        self.assertEqual([refusal(old, m) for m in range(NEXT + 1)], [0] * (NEXT + 1))
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
@@ -100,9 +111,10 @@ class LowestVersion(unittest.TestCase):
         part = synthetic_part(imports=[ordinal], fixups=[])
         for kind in ('synth', 'extension'):
             data = whole(kind, part)
-            self.assertEqual(minor_of(data), first)
-            self.assertEqual(refusal(data, first - 1), 7)
-            self.assertEqual(refusal(data, first), 0)
+            required = max(first, 9) if kind == 'extension' else first
+            self.assertEqual(minor_of(data), required)
+            self.assertEqual(refusal(data, required - 1), 7)
+            self.assertEqual(refusal(data, required), 0)
 
     def test_a_new_export_needs_the_version_that_added_it_in_every_part(self):
         new = synthetic_part(imports=[0, NEW_EXPORT], fixups=[])
@@ -141,7 +153,7 @@ class LowestVersion(unittest.TestCase):
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
                     self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
-                                     (5 if kind == 'sample' else 0, 0), kind)
+                                     ({'sample': 5, 'extension': 9}.get(kind, 0), 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
@@ -217,7 +229,7 @@ class Lists(unittest.TestCase):
     def test_every_table_with_sizes_is_a_whole_files(self):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
         self.assertEqual(sorted([*machine, *extension]), sorted(loadable_abi.SIZES.values()))
-        self.assertEqual({interface.tables_minor(kind) for kind in ('drum', 'extension')}, {0})
+        self.assertEqual((interface.tables_minor('drum'), interface.tables_minor('extension')), (0, 9))
 
 
 class Check(unittest.TestCase):

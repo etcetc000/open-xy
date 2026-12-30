@@ -130,6 +130,7 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
         const ExtensionRecord* const other = rows[i].record;
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
+                      (other->hooks->name_editor_command && record.hooks->name_editor_command) ||
                       (other->live && record.live) || (other->page && record.page) ||
                       (other->editor && record.editor) ||
                       (rows[i].master && record.master && same_text(rows[i].master->id, record.master->id)) ||
@@ -164,17 +165,14 @@ bool ready() {
              known.claim_chords[c] >> 56 || (known.claim_chords[c] & (((1ull << 24) - 1) << 26)) ||
              (known.claim_chords[c] & (1ull << known.claim_keys[c]))))) return false;
     registry = &known;
-    bool editor = false;
     for (row_count = 0; row_count < count; ++row_count) {
         const ExtensionRecord* const record = list[row_count];
-        if (!record || !valid(*record) || conflict(*record) ||
-            (editor && record->hooks->name_editor_command)) {
+        if (!record || !valid(*record) || conflict(*record)) {
             registry = nullptr;
             row_count = active_count = 0;
             sdk_extension_parts = {};
             return false;
         }
-        editor |= record->hooks->name_editor_command != nullptr;
         rows[row_count] = {record, true, usable_master(*record)};
         supply(*record);
     }
@@ -451,26 +449,34 @@ void extensions_recording_tick(u32 delta) {
     running = nullptr;
     dispatching = false;
 }
-/// @brief Handle extensions queued control during permission-checked extension events.
-/// @param control Read-only control borrowed for this call.
-// Only built-in records have the extra callback. A file can have the older, shorter Hooks.
-static extensions::OnNameEditorCommand name_provider() {
+/// @brief Find the active editor subscriber outside nested dispatch.
+/// @return Active record, or null for stock editing.
+static const ExtensionRecord* name_provider() {
     if (!listening()) return nullptr;
-    for (u32 i = 0; i < built_in; ++i)
-        if (rows[i].active && rows[i].record->hooks->name_editor_command)
-            return rows[i].record->hooks->name_editor_command;
+    for (u32 i = 0; i < row_count; ++i)
+        if (const auto* e = active(i))
+            if (e->hooks->name_editor_command) return e;
     return nullptr;
 }
+/// @brief Check whether the editor can offer suggestions.
+/// @return True only while a provider is active.
 bool extensions_name_editor_enabled() { return name_provider() != nullptr; }
+/// @brief Ask the single active provider for editable text.
+/// @param request Borrowed editor context.
+/// @return An empty draft when no extension handles the command.
 extensions::NameDraft extensions_name_editor_command(const extensions::NameRequest& request) {
-    const auto command = name_provider();
-    if (!command) return {};
+    const auto* provider = name_provider();
+    if (!provider) return {};
     dispatching = true;
-    const auto draft = command(request);
+    running = provider;
+    const auto draft = provider->hooks->name_editor_command(request);
+    running = nullptr;
     dispatching = false;
     return draft;
 }
 
+/// @brief Handle extensions queued control during permission-checked extension events.
+/// @param control Read-only control borrowed for this call.
 void extensions_queued_control(const extensions::Control& control) {
     if (!listening()) return;
     extensions_sync();

@@ -121,7 +121,7 @@ Passing `nullptr` clears both input-activity callbacks.
 
 ## Name editor
 
-An extension registers `Hooks().with_name_editor_command(callback)` to propose
+An extension registers `Hooks().with_name_editor_command(callback)` as the last subscription to propose
 replacement drafts in Project Rename, Save As, and user Sample Rename. A
 collection can include one such callback. It receives the target, command,
 current draft, project date if available and a clock value for entropy. The
@@ -132,7 +132,8 @@ must be NUL-terminated, fit the editor limit and contain at most 15 ASCII
 letters, digits, spaces, hyphens or sharps. The SDK replaces the working string
 and refreshes the text field. The stock editor still handles manual editing,
 confirm and cancel. A date toggle can also return `NameFeedback` for a short stock popup.
-The callback has no storage or file actions.
+The callback has no storage or file actions. A loaded provider needs interface 1.9.
+The loader zero-fills the new callback for older extensions.
 
 ## USB host drivers
 

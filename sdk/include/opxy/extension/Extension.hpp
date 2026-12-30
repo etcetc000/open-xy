@@ -180,6 +180,48 @@ using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&)
 /// Synchronous usb host ready callback. Borrow arguments only until return.
 using OnUsbHostReady = usb::OnUsbHostReady;
 
+/// A mod reads a value it doesn't know as an unsupported target and returns an empty draft.
+enum class NameTarget {
+    project, ///< Project Rename or Save As.
+    sample ///< Rename a user sample.
+};
+/// A mod reads a value it doesn't know as an unsupported command and returns an empty draft.
+enum class NameCommand {
+    suggest, ///< Request another draft.
+    toggle_date ///< Toggle the date suffix.
+};
+/// Local calendar date, with a zero year when unavailable.
+struct NameDate {
+    u32 year; ///< Four-digit year.
+    u32 month; ///< Month from 1 to 12.
+    u32 day; ///< Day of month.
+};
+/// A request from a stock editor on the controller task.
+struct NameRequest {
+    NameTarget target; ///< Kind of name being edited.
+    NameCommand command; ///< Requested operation.
+    const char* draft; ///< NUL-terminated text borrowed for this call.
+    NameDate date; ///< Device date.
+    u32 entropy; ///< Clock value for varying suggestions.
+};
+/// Maximum proposed length excluding the terminator.
+constexpr u32 name_capacity = 15;
+/// Optional feedback for a date toggle.
+enum class NameFeedback {
+    none, ///< No popup.
+    date_on, ///< Dates enabled.
+    date_off, ///< Dates disabled.
+    date_unavailable ///< No usable device date.
+};
+/// A bounded replacement for the editor's working text.
+struct NameDraft {
+    char text[name_capacity + 1]; ///< NUL-terminated ASCII draft.
+    u32 length; ///< Byte count, zero to keep the current text.
+    NameFeedback feedback; ///< Status to show in a stock popup.
+};
+/// Return a draft synchronously without storage access.
+using OnNameEditorCommand = NameDraft (*)(const NameRequest&);
+
 // One callback per event, named for what it delivers. Each event lists its
 // firmware sites in the profile ("events"); docs/extensions.md says how to
 // widen one or propose another. An extension names the events it takes:
@@ -191,23 +233,6 @@ using OnUsbHostReady = usb::OnUsbHostReady;
 // Arguments are borrowed for the callback. No allocation, blocking or I/O.
 // Observers cannot transform live input or consume stock controls.
 /// Start with the supplied subscriptions and no implicit observers.
-// A command inside the stock project or user-sample name editor. A single
-// extension may return a replacement draft. A zero length leaves stock in charge.
-enum class NameTarget { project, sample };
-enum class NameCommand { suggest, toggle_date };
-struct NameDate { u32 year, month, day; };  // Zero year when unavailable.
-struct NameRequest {
-    NameTarget target;
-    NameCommand command;
-    const char* draft;
-    NameDate date;
-    u32 entropy;
-};
-constexpr u32 name_capacity = 15;
-enum class NameFeedback { none, date_on, date_off, date_unavailable };
-struct NameDraft { char text[name_capacity + 1]; u32 length; NameFeedback feedback; };
-using OnNameEditorCommand = NameDraft (*)(const NameRequest&);
-
 struct Hooks {
     // Selected-track recording context and play state; before every other event.
     /// Notify the observer of a change of editing context.
@@ -240,8 +265,6 @@ struct Hooks {
     // drivers' probe and remove run on the host stack's task.
     /// Register class drivers before enumeration begins.
     OnUsbHostReady usb_host_ready;
-    /// Optional draft provider for an active editor, linked extensions only.
-    OnNameEditorCommand name_editor_command;
 
     /// @brief Start with the supplied subscriptions and no implicit observers.
     constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)
@@ -259,10 +282,9 @@ struct Hooks {
     /// @param h Observer to bind for input activity details.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
                     OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
-                    OnInputActivityDetails h = nullptr, OnNameEditorCommand editor = nullptr)
+                    OnInputActivityDetails h = nullptr)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g),
-          name_editor_command(editor)
+          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g)
     {
     }
 
@@ -272,7 +294,7 @@ struct Hooks {
     constexpr Hooks with_context(OnContext f) const
     {
         return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, input_activity_details, name_editor_command);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the recordable note on event.
     /// @param f Observer to bind for recordable note on.
@@ -280,7 +302,7 @@ struct Hooks {
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const
     {
         return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details, name_editor_command);
+                     usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the selected note off event.
     /// @param f Observer to bind for selected note off.
@@ -288,7 +310,7 @@ struct Hooks {
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const
     {
         return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details, name_editor_command);
+                     usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the recording tick event.
     /// @param f Observer to bind for recording tick.
@@ -296,7 +318,7 @@ struct Hooks {
     constexpr Hooks with_recording_tick(OnRecordingTick f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, f, input_activity,
-                     queued_control, usb_host_ready, input_activity_details, name_editor_command);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity.
@@ -304,7 +326,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivity f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f,
-                     queued_control, usb_host_ready, input_activity_details, name_editor_command);
+                     queued_control, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity details.
@@ -312,7 +334,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, f, name_editor_command);
+                     queued_control, usb_host_ready, f);
     }
     // Preserve clearing this event without choosing a callback signature.
     /// @brief Return a copy subscribed to the input activity event.
@@ -320,7 +342,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(decltype(nullptr)) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr,
-                     queued_control, usb_host_ready, nullptr, name_editor_command);
+                     queued_control, usb_host_ready, nullptr);
     }
     /// @brief Return a copy subscribed to the queued control event.
     /// @param f Observer to bind for queued control.
@@ -328,7 +350,7 @@ struct Hooks {
     constexpr Hooks with_queued_control(OnQueuedControl f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     f, usb_host_ready, input_activity_details, name_editor_command);
+                     f, usb_host_ready, input_activity_details);
     }
     /// @brief Return a copy subscribed to the usb host ready event.
     /// @param f Observer to bind for usb host ready.
@@ -336,15 +358,19 @@ struct Hooks {
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, f, input_activity_details, name_editor_command);
+                     queued_control, f, input_activity_details);
     }
-    /// Subscribe to name suggestions without handling file operations.
+    /// @brief Subscribe after all other callbacks. Earlier builders reset this field.
+    /// @param f Draft provider, or null to leave stock editing unchanged.
+    /// @return Updated subscription table.
     constexpr Hooks with_name_editor_command(OnNameEditorCommand f) const
     {
         Hooks next = *this;
         next.name_editor_command = f;
         return next;
     }
+    /// Optional draft provider. Extensions built before interface 1.9 have no such field.
+    OnNameEditorCommand name_editor_command = nullptr;
 };
 
 // A motion subscription is independent of the controller and USB callback table.

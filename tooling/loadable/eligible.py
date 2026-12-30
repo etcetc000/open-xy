@@ -72,8 +72,6 @@ def disqualified_extension(e):
     """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
     a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES, ROOMS)."""
     from ..extensions import ROOMS, SITES
-    if e.linked and 'with_name_editor_command' in (e.root / 'extension.cpp').read_text(encoding='utf-8'):
-        return 'name editor callback (linked into the base)'
     built_in = [c for c in e.capabilities if c not in SITES and c not in ROOMS]
     if built_in:
         return f'the {built_in[0]} capability (capabilities), which is part of the base'
@@ -110,7 +108,10 @@ def unseen_services(m):
     from ..adapters import player_buttons, player_pattern_loop
     from ..extensions import ROOMS
     if m.kind == 'extension':
-        return [name for name in ROOMS if name in m.capabilities]
+        uses = [name for name in ROOMS if name in m.capabilities]
+        if m.linked and 'with_name_editor_command' in (m.root / 'extension.cpp').read_text(encoding='utf-8'):
+            uses.append('name_editor')
+        return uses
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
 
 
