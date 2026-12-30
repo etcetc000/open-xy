@@ -58,7 +58,7 @@ Factory* sdkFxChainFactory(u32 effect)
 u32 sdkFxChainSend(const void* object)
 {
     for (u32 send = 0; send < kSends; ++send) {
-        if (reinterpret_cast<u32>(object) ==
+        if (static_cast<u32>(reinterpret_cast<platform::Address>(object)) ==
             *at<const volatile u32>(kObjects + (kFirstSend + send) * 4)) {
             return send;
         }
@@ -161,7 +161,7 @@ void patternChanged(u32 pattern)
 }
 u32 patternOf(const i32* words)
 {
-    return reinterpret_cast<u32>(words) - kPatternWords;
+    return static_cast<u32>(reinterpret_cast<platform::Address>(words)) - kPatternWords;
 }
 } // namespace
 
