@@ -1944,16 +1944,6 @@
     },
     {
       "kind": "hook",
-      "name": "The project list tells song.xy from song.openxy",
-      "address": "0x8d570804",
-      "file_offset": "0x1a7a60",
-      "length": 8,
-      "before": "00de048c2e160000",
-      "symbol": "sdk_project_row",
-      "call": true
-    },
-    {
-      "kind": "hook",
       "address": "0x8d572f70",
       "file_offset": "0x1aa1cc",
       "length": 4,

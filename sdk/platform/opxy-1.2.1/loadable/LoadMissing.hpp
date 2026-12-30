@@ -92,7 +92,7 @@ u32 addMissing(u32 pool, const char* id, const char* name)
 
 // The project reader's questions (documented in ProjectCompanion.hpp).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, const char* version)
+opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name)
 {
     if (audio_role) {
         return 0;
@@ -104,8 +104,6 @@ opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, cons
     if (k == slot_count) {
         return 0;
     }
-    opxy::platform::copyName(slots[k].savedName, name);
-    opxy::platform::copyName(slots[k].savedVersion, version);
     return slots[k].number;
 }
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -117,12 +115,12 @@ opxy::u32 sdkLoaderUnlisted(opxy::u32 pool, opxy::u32 number)
     for (u32 i = 0; i < saved_count; ++i) {
         const contract::Held& h = saved_numbers[i];
         if (h.pool == pool && h.number == number) {
-            return sdkLoaderNumber(pool, h.id, nullptr, nullptr);
+            return sdkLoaderNumber(pool, h.id, nullptr);
         }
     }
     for (const contract::Fixed& f : kFixedNumbers) {
         if (f.pool == pool && f.number == number) {
-            return sdkLoaderNumber(pool, f.id, nullptr, nullptr);
+            return sdkLoaderNumber(pool, f.id, nullptr);
         }
     }
     return 0;

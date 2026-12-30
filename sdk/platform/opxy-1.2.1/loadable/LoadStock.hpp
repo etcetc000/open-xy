@@ -150,8 +150,7 @@ const unsigned char* sdkLoaderDirNext(void* folder) __asm__("sdk_loader_dir_next
 /// @param id The mod's ID.
 /// @param name Set to its name.
 /// @param version Set to its version, or null.
-/// @return 1 when it is running, 2 when it has stopped since the project was loaded: both are its own. 3 when they are
-/// those that the last project with it had. Else 0.
+/// @return 1 when it is running, 2 when it has stopped since the project was loaded: both are its own. Else 0.
 u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version) __asm__("sdk_loader_mod");
 /// Closes a listing.
 /// @param folder The listing.

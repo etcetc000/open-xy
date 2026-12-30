@@ -66,7 +66,7 @@ struct ProjectMod {
 /// What numbers are in this firmware, or 0 for a mod that isn't here.
 struct NumbersHere {
     /// A mod's (numberHere).
-    u32 (*of)(ModKind kind, const char* id, const char* name, const char* version);
+    u32 (*of)(ModKind kind, const char* id, const char* name);
     /// That of a number the project doesn't list. Null when it lists all it uses.
     u32 (*unlisted)(ModKind kind, u32 number);
 };
@@ -222,7 +222,6 @@ extern ModMemory modMemory;
 /// @param kind What the number stands for.
 /// @param id The mod's ID.
 /// @param name What the project calls it, or null.
-/// @param version The version the project has for it, or null.
 /// @return It, or 0 when it isn't here and there is no loader or no room.
-u32 numberHere(ModKind kind, const char* id, const char* name, const char* version);
+u32 numberHere(ModKind kind, const char* id, const char* name);
 } // namespace opxy::platform::project_file

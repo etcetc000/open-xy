@@ -360,8 +360,6 @@ void stopGui(u32 k)
     Slot& s = slots[k];
     const bool ownScreen = s.made && s.made->register_screen;
     s.ran = true; // before its data can be saved without it
-    opxy::platform::copyName(s.savedName, s.name);
-    opxy::platform::copyName(s.savedVersion, s.version);
     stopMachine(s);
     if (ownScreen) {
         leavePage(k);

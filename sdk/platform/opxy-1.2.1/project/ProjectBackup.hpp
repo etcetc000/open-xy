@@ -22,19 +22,8 @@ inline Path historyOf(const char* project)
     folder.put(name);
     return folder;
 }
-/// Whether `song@players.oxy` is that project's. A project called "song@players" can have a
-/// companion with the same name.
-/// @param song The project's path without its ending.
-/// @return False when there is such a project.
-inline bool hasPlayersFile(const Path& song)
-{
-    return !isThere(song, "@players.xy");
-}
-
 /// How many things a project with stock's ending can have on the card.
 constexpr u32 kPieces = 4;
-/// Which of them is the file with the players.
-constexpr u32 kPlayers = 1;
 /// One of them. The project itself comes last: while it is in its place, so is the entry in the
 /// list.
 /// @param song The project's path without its ending.
@@ -63,7 +52,6 @@ inline Path pieceOf(const Path& song, u32 index)
         }
         return isThere(there, kEnding);
     });
-    const bool players = hasPlayersFile(song);
     makeFolder("/fat32/projects/backups");
     if (isThere(pieceOf(song, 0).text())) {
         makeFolder("/fat32/projects/backups/backups");
@@ -71,7 +59,7 @@ inline Path pieceOf(const Path& song, u32 index)
     for (u32 i = 0; i < kPieces; ++i) {
         const Path from = pieceOf(song, i);
         const Path there = pieceOf(to, i);
-        if ((i == kPlayers && !players) || !isThere(from.text())) {
+        if (!isThere(from.text())) {
             continue;
         }
         if (!from.whole() || !there.whole() || !renameFile(from.text(), there.text())) {

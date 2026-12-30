@@ -126,7 +126,7 @@ constexpr ExtensionMod kLfoMod = {"multi_lfo", nullptr, nullptr};
 u32 knownNames(const ProjectMod& mod, const char*& name, const char*& version)
 {
     const u32 loaded = sdkLoaderMod(mod.number, mod.id, &name, &version);
-    if (loaded == 1 || loaded == 2) {
+    if (loaded) {
         return loaded;
     }
     const auto is = [&](const ExtensionMod& extension) {
@@ -147,17 +147,17 @@ u32 knownNames(const ProjectMod& mod, const char*& name, const char*& version)
     }
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
         const NamedRecord& record = *sdk_machine_records[i];
-        if (mod.number < kFirstModNumber && record.companion && same(record.companion->id, mod.id)) {
+        if (mod.number < kFirstModNumber && record.companion &&
+            same(record.companion->id, mod.id)) {
             name = record.name;
             version = record.version;
             return 1;
         }
     }
-    return loaded;
+    return 0;
 }
 /// Name the mods. The name and version go with the data: a mod that wrote it gives both, also when
-/// it has stopped since, and for any other they stay as the project's file had them. Data that came
-/// from another project, or back with an undo, has those the loader kept.
+/// it has stopped since, and for any other they stay as the project's file had them.
 /// @param mods The mods.
 /// @param before What the project's file said.
 void nameMods(ProjectMods& mods, const ProjectMods& before)
@@ -170,8 +170,6 @@ void nameMods(ProjectMods& mods, const ProjectMods& before)
             mods.call(mod, name, version);
         } else if (const ProjectMod* const last = before.find(mod.kind, mod.id)) {
             mods.call(mod, last->name, last->version);
-        } else if (known == 3) {
-            mods.call(mod, name, version);
         }
     }
 }

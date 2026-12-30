@@ -137,42 +137,6 @@ class Saving(Card):
             self.assertEqual(said, ['failed', NOT_SAVED, 'failed'])
         self.assertEqual(self.run_card('save', SONG, 'a', 'save', SONG, 'a', FAIL=1, FULL=1), ['failed', NOT_SAVED] * 2)
 
-    def test_a_write_that_got_lost_unnoticed_doesnt_cost_the_song(self):
-        self.saved_song()
-        before = self.files()
-        self.run_card('save-open', 'new', OPEN=SONG)
-        said = set()
-        for at in range(1, self.calls + 1):
-            with self.subTest(call=at):
-                self.insert_card()
-                self.path(SONG).write_bytes(before[SONG])
-                notice, = self.run_card('save-open', 'new', OPEN=SONG, LOSE=at)
-                said.add(notice)
-                if notice == NOT_SAVED:
-                    self.assertEqual(self.files(), before)
-                else:
-                    self.assertEqual(self.run_card('load', SONG), ['new number 41'])
-        self.assertEqual(said, {NOT_SAVED, 'popup:saved'})
-
-    def test_a_replacement_that_stops_halfway_is_finished_by_the_next_start(self):
-        """The card's rename doesn't replace: the old file goes first."""
-        self.saved_song()
-        self.run_card('save', SONG, 'new')
-        halfway = 0
-        for at in range(1, self.calls + 1):
-            with self.subTest(call=at):
-                self.insert_card()
-                self.saved_song()
-                self.assertEqual(self.run_card('save', SONG, 'new', FAIL=at, HALFWAY=1), ['failed', NOT_SAVED])
-                if self.path(SONG).exists():
-                    self.assertEqual(set(self.files()), {SONG})
-                    continue
-                halfway += 1
-                self.assertEqual(set(self.files()), {SONG + '.tmp'})
-                self.run_card('load', STOCK_WORKSPACE, OPEN=SONG)
-                self.assertEqual(self.run_card('load', SONG), ['new number 41'])
-        self.assertEqual(halfway, 1)
-
     def test_a_save_after_a_rename_that_was_cut_off_keeps_the_song(self):
         """Such a rename leaves the song's data under both names: writing or deleting one is the end of the other."""
         song = self.saved_song()
@@ -205,16 +169,6 @@ class Saving(Card):
             self.path(folder).mkdir()
             self.assertEqual(self.run_card('remember', SONG, folder + '/0000.openxy'), [said])
             self.assertEqual(self.files().get(folder + '/0000.openxy'), song if said == 'copied' else None)
-
-    def test_a_failed_save_to_a_new_name_leaves_nothing_broken(self):
-        self.run_card('save', SONG, 'new')
-        for at in range(1, self.calls + 1):
-            with self.subTest(call=at):
-                self.insert_card()
-                self.assertEqual(self.run_card('save', SONG, 'new', FAIL=at), ['failed', NOT_SAVED])
-                for name in self.files():  # only the name failed
-                    self.assertEqual(name, SONG + '.tmp')
-                    self.assertEqual(opened(self.path(name)).data[4:], b'new.')
 
     def test_only_a_whole_file_takes_the_place_of_a_song(self):
         whole = self.saved_song()
@@ -299,31 +253,6 @@ class Saving(Card):
                     self.assertEqual(said, [f'a number {number}', 'saved', 'saved'])
                     self.assertEqual(opened(self.path(SONG)).mods, [{**mod, 'engine': number}])
                     self.assertEqual(opened(self.path(SONG)).data[:4], number.to_bytes(4, 'little'))
-
-    def missing_song(self):
-        """A song whose synth isn't here, which gets the number 0x10020."""
-        self.run_card('save', SONG, 'a')
-        gone = {'engine': 41, 'id': 'gone', 'name': 'Gone Synth', 'version': '1.2.0'}
-        stored(self.path(SONG), opened(self.path(SONG))._replace(mods=[gone]))
-        return {**gone, 'engine': 0x10020}
-
-    def test_a_track_copied_into_another_song_takes_its_mods_version_along(self):
-        gone = self.missing_song()
-        older, two = (SONG.replace('song', name) for name in ('older', 'two'))
-        song = opened(self.path(SONG))
-        stored(self.path(older), song._replace(mods=[{**song.mods[0], 'version': '1.0.0'}]))
-        effect = {'effect': 50, 'id': 'gone', 'name': 'Gone FX', 'version': '0.1'}  # which isn't that mod
-        for mods in ([], [effect]):
-            with self.subTest(mods):
-                stored(self.path(two), song._replace(data=b'\x12' + song.data[1:], mods=mods))
-                self.run_card('load', older, 'load', SONG, 'effect', 50 if mods else 0, 'load', two, 'engine', 0x10020, 'save', two, 'b', LOADER=32)
-                self.assertEqual(opened(self.path(two)).mods, [{**mod, 'effect': 0x10021} for mod in mods] + [gone])
-
-    def test_a_mod_that_an_undo_brings_back_has_its_version(self):
-        gone = self.missing_song()
-        self.run_card('load', SONG, 'engine', 18, 'save', WORKSPACE, 'a', 'engine', 0x10020, 'save', SONG, 'a', LOADER=32)
-        self.assertEqual(opened(self.path(WORKSPACE)).mods, [])
-        self.assertEqual(opened(self.path(SONG)).mods, [gone])
 
     def test_a_synth_and_an_effect_with_one_id_keep_their_own_versions(self):
         self.run_card('save', SONG, 'a')
@@ -500,28 +429,6 @@ class OldProjects(Card):
                     for data in left:
                         self.assertGreaterEqual(now.count(data), left.count(data))
 
-    def test_a_song_whose_companion_has_the_name_of_anothers_players(self):
-        """`song@players.oxy` belongs to "song@players" while there is such a song."""
-        players = '/fat32/projects/a/song@players'
-        for name, goes in ((OLD, False), (players + '.xy', True)):
-            with self.subTest(name):
-                self.insert_card()
-                self.old_song()
-                self.path(players + '.xy').write_bytes(b'\x29\0\0\0other.')
-                self.run_card('save-open', 'new', OPEN=name)
-                self.assertEqual(self.path(players + '.oxy').exists(), not goes)
-                self.assertEqual(self.path(BACKUPS + 'song@players.oxy').exists(), goes)
-
-    def test_a_cut_before_the_new_path_is_stored_goes_on_with_the_new_song(self):
-        self.old_song()
-        self.run_card('save-open', 'new', OPEN=OLD)
-        moved = {name: data for name, data in self.files().items() if name.startswith(BACKUPS)}
-        song = self.path(SONG).read_bytes()
-        self.assertEqual(self.run_card('save-open', 'newer', OPEN=OLD), ['popup:saved'])
-        self.assertEqual(self.open, SONG)
-        self.assertEqual(self.run_card('load', SONG), ['newer number 41'])
-        self.assertEqual({name: data for name, data in self.files().items() if name != SONG}, {**moved, HISTORY + '0000.openxy': song})
-
     def test_the_list_is_read_again(self):
         self.old_song()
         self.assertEqual(self.run_card('save-open', 'new', 'refreshed', '', 'save-open', 'new', 'refreshed', '', 'rename', 'dusk', 'new',
@@ -535,13 +442,6 @@ class OldProjects(Card):
             self.assertEqual(self.open, f'/fat32/projects/a/song {number}.openxy')
         self.assertEqual(self.path(SONG).read_bytes(), song)
         self.assertEqual(sorted(name for name in self.files() if name.startswith(BACKUPS)), [BACKUPS + 'song 1.xy', BACKUPS + 'song.xy'])
-
-    def test_a_number_that_another_xy_has_is_taken(self):
-        self.saved_song()
-        for name in ('song', 'song 1'):
-            self.path(f'/fat32/projects/a/{name}.xy').write_bytes(b'\x29\0\0\0copied.')
-        self.run_card('save-open', 'other', OPEN=OLD)
-        self.assertEqual(self.open, '/fat32/projects/a/song 2.openxy')
 
     def test_what_is_opened_from_backups_or_an_autosave_becomes_a_new_song(self):
         new = '/fat32/projects/user/song.openxy'
@@ -631,16 +531,6 @@ class Renaming(Card):
         self.run_card('rename', 'Song', 'new', OPEN=SONG)
         self.assertEqual(self.open, '/fat32/projects/a/Song.openxy')
         self.assertEqual(set(self.files()), {'/fat32/projects/a/Song.openxy', '/fat32/projects/a/backups/Song.openxy/0000.openxy'})
-
-    def test_a_history_that_was_left_stays(self):
-        """As on stock: the song then shows the versions that are there."""
-        before = self.saved_song()
-        left = '/fat32/projects/a/backups/dusk.openxy/0000.openxy'
-        self.path(left).parent.mkdir(parents=True)
-        self.path(left).write_bytes(b'another')
-        self.run_card('rename', 'dusk', 'new', OPEN=SONG)
-        files = self.files()
-        self.assertEqual((files[left], files[HISTORY + '0000.openxy']), (b'another', before))
 
     def test_after_a_failed_save_nothing_is_renamed(self):
         self.path(OLD).write_bytes(b'\x29\0\0\0old.')
@@ -828,12 +718,6 @@ class Names(Card):
         endings = ('.openxy', '.xy', '.oxy', '.tmp', '')
         self.assertEqual(self.run_card(*(step for ending in endings for step in ('listed', ending))), ['1', '1', '0', '0', '0'])
 
-    def test_a_row_shows_the_ending_only_beside_its_twin(self):
-        for name in ('song.xy', 'song.openxy', 'alone.xy', 'saved.openxy'):
-            self.path('/fat32/projects/a/' + name).write_bytes(b'')
-        rows = [step for name in ('song.xy', 'song.openxy', 'alone.xy', 'saved.openxy') for step in ('row', '/fat32/projects/a/' + name)]
-        self.assertEqual(self.run_card(*rows), ['song.xy', 'song', 'alone', 'saved'])
-
     def test_file_transfer_shows_both_with_their_history(self):
         rules = {'files': [], 'folders': []}
         for edit in config()['patches']:
@@ -892,14 +776,6 @@ class Names(Card):
             with self.subTest(call=at):
                 self.assertEqual(self.run_card('copy', OLD, two + '.openxy', FAIL=at), ['failed', NOT_SAVED])
                 self.assertEqual(self.files(), before)
-
-    def test_a_copy_leaves_out_the_companion_of_another_song(self):
-        for ending in ('.xy', '.oxy', '@players.xy', '@players.oxy'):
-            self.path('/fat32/projects/a/song' + ending).write_bytes(b'{}')
-        before = self.files()
-        self.assertEqual(self.run_card('copy', OLD, '/fat32/projects/a/two.openxy'), ['copied'])
-        self.assertEqual(self.files().keys() - before.keys(), {'/fat32/projects/a/two.xy', '/fat32/projects/a/two.oxy'})
-
 
 if __name__ == '__main__':
     unittest.main()

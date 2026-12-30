@@ -35,10 +35,10 @@ class PresetHoldTests(unittest.TestCase):
         source = """#include <cstdio>
 #include <cstring>
 typedef unsigned u32;
-struct Slot { char id[20], name[16], version[24]; bool active, away, ran; char savedName[20], savedVersion[8]; u32 number; };
+struct Slot { char id[20], name[16], version[24]; bool active, away, ran; u32 number; };
 Slot slots[6] = {{"karplus", "Karplus", "1.2.0", true, false}, {"keeper", "Keeper", "", true, false},
                  {"off", "Off", "1.0.0", true, true}, {"past", "Past", "3.0.0", false, false, true},
-                 {"twin", "twin", "", false, false, false, "Twin Synth", "0.1", 7}, {"twin", "twin", "", false, false, false, "Twin FX", "0.2", 8}};
+                 {"twin", "Twin Synth", "0.1", true, false, false, 7}, {"twin", "Twin FX", "0.2", true, false, false, 8}};
 const u32 slot_count = 6;
 bool sameText(const char* a, const char* b) { return !std::strcmp(a, b); }
 """ + loadable_source.piece('mod name') + """
@@ -63,7 +63,7 @@ int main() {
             subprocess.run([HOST_CXX, PORTABLE_STD, '-o', str(program), str(root / 'mod_name.cpp')], check=True, timeout=60)
             said = subprocess.run([str(program)], capture_output=True, text=True, timeout=10, check=True).stdout
         self.assertEqual(said.split(), ['1:Karplus:1.2.0', '0::', '1:Keeper:none', '0::', '0::', '2:Past:3.0.0', '0::', '0::',
-                                       '0::', '3:TwinSynth:0.1', '3:TwinFX:0.2'])
+                                       '0::', '1:TwinSynth:0.1', '1:TwinFX:0.2'])
 
 
 if __name__ == '__main__':

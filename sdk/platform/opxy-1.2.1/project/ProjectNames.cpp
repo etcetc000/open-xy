@@ -323,14 +323,6 @@ unsigned char* sdkProjectNext(void* folder) __asm__("sdk_project_next");
 /// @param text `.xy`.
 /// @return 1 when the file is a project.
 u32 sdkProjectListed(const StockString* ending, const char* text) __asm__("sdk_project_listed");
-/// Stock takes the ending off a file's name (8c04162e), for its row in the project list.
-/// @param out The row's text.
-/// @param name The file's name. In stock's caller the next string is its path.
-/// @param from 0.
-/// @param count The characters without the ending.
-/// @return What stock's returns.
-void* sdkProjectRow(StockString* out, const StockString* name, u32 from,
-                    u32 count) __asm__("sdk_project_row");
 /// Stock deletes the oldest version in a history (8c0409c4), by a name it makes of the number.
 /// @param path It.
 /// @return 0.
@@ -416,16 +408,6 @@ u32 sdkProjectListed(const StockString* ending, const char* /*text*/)
     return file::same(its, file::kEnding) || file::same(its, file::kStockEnding) ? 1 : 0;
 }
 
-void* sdkProjectRow(StockString* out, const StockString* name, u32 from, u32 count)
-{
-    file::Path path(name[1].chars());
-    if (path.dropEnding(file::kStockEnding) && file::isThere(path, file::kEnding)) {
-        count = name->length;
-    }
-    return stock<void*(StockString*, const StockString*, u32, u32)>(OPXY_STOCK(8c04162e))(
-        out, name, from, count);
-}
-
 i32 sdkProjectForget(const char* path)
 {
     file::removeFile(path);
@@ -460,11 +442,10 @@ u32 sdkProjectDuplicate(const char* from, const char* to, u32 stay)
                                              file::kStockEnding};
     file::Path song(from);
     song.dropEnding(file::kStockEnding);
-    const bool players = file::hasPlayersFile(song);
     for (const char* const ending : kFiles) {
         const file::Path source(song.text(), ending);
         const file::Path copy = file::withEnding(to, file::kEnding, ending);
-        if (!file::isThere(source.text()) || (ending == file::kPlayersEnding && !players)) {
+        if (!file::isThere(source.text())) {
             continue;
         }
         if (!file::copyFile(source.text(), copy.text(), stay) ||

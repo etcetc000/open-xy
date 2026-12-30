@@ -179,12 +179,6 @@ struct Slot {
     /// GUI: it has run since the open project was loaded, and stopped (stopGui): what it kept for the
     /// project is its own.
     bool ran;
-    /// @var Slot::savedName
-    /// GUI: the name that goes with the data the last project had of it, or empty. A save uses it where the project
-    /// that is open has none, as after pasting a track from another.
-    /// @var Slot::savedVersion
-    /// GUI: the version, or empty.
-    char savedName[opxy::platform::kNameBytes + 1], savedVersion[opxy::platform::kNameBytes + 1];
     /// GUI: a pattern named it, or a track held it, at the last scan (followUse).
     bool used; // GUI: something used it since the last scan that found nothing
     /// @var Slot::usedAt

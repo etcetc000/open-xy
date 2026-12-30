@@ -1607,8 +1607,7 @@ using opxy::u32;
 namespace contract = opxy::platform::contract;
 namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
-struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect;
-              char savedName[65], savedVersion[65]; };
+struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect; };
 Slot slots[10];
 u32 slot_count = 3, slot_room = 10, rows, left_count = 1, left_reason[2] = {19};
 char left_out[2][contract::kIdBytes] = {"late"};
@@ -1630,8 +1629,8 @@ const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
 const u32 kTakenNumbers[4][8] = {{1u << 18}};
 #include "section.cpp"
 void ask(const char* what, u32 number) { std::printf("%s %#x\n", what, number); }
-u32 named(u32 pool, const char* id, const char* name = nullptr, const char* version = nullptr) {
-    return sdkLoaderNumber(pool, id, name, version);
+u32 named(u32 pool, const char* id, const char* name = nullptr) {
+    return sdkLoaderNumber(pool, id, name);
 }
 void unlisted(const char* what, u32 number) {
     const u32 here = sdkLoaderUnlisted(contract::Engines, number);
@@ -1661,12 +1660,6 @@ int main() {
         std::printf("%u %s, %s, %s\n", slots[k].off, slots[k].id, slots[k].name, mod_records[k].name);
     std::printf("left out %u\n", left_count);
     std::printf("rows %u\n", rows + 3);
-    // What the last project said of one goes with its slot.
-    named(contract::Engines, "gone", "Long Gone, its whole name", "1.2.0");
-    named(contract::Effects, "gone", "Gone FX", "0.1");
-    for (u32 k = 3; k < 5; ++k) std::printf("saved %s, %s\n", slots[k].savedName, slots[k].savedVersion);
-    named(contract::Engines, "gone");
-    std::printf("saved %s, %s\n", slots[3].savedName, slots[3].savedVersion);
     audio_role = true;
     ask("audio", named(contract::Engines, "first"));
 }
@@ -1791,8 +1784,7 @@ class RuntimeMachines(unittest.TestCase):
             '1 gone, Long Gone, gone', '1 gone, gone, gone', '1 karplus, karplus, karplus', '1 oldkit, oldkit, oldkit',
             '22 here, here, here', '19 late, late, late', f'1 a-long.mod_id-{"x" * 48}1, a-long.mod_id-x, ',
             'left out 0', 'rows 10',
-            # The name and version of the last project that had it, by kind; nothing when it said nothing.
-            'saved Long Gone, its whole name, 1.2.0', 'saved Gone FX, 0.1', 'saved , ', 'audio 0'])
+            'audio 0'])
 
     def test_the_page_of_a_machine_that_is_not_here_is_painted_under_stocks_popups(self):
         # A part's page, a sampler's part on stock's page, one that is only off, one that isn't here; not a player's, a

@@ -1552,8 +1552,7 @@ name of "save as" and a new project (`0x8d572c26`, `0x8d573bf6`), whether a name
 `0x8d573cc2`), the number it gets then (`0x8d573caa`), history files and autosaves
 (`0x8d5752be`, `0x8d5731b6`, `0x8d574bc8`), the oldest version that goes
 (`0x8d574048`), "duplicate" of a project that isn't open (`0x8d56e4a6`) and the
-list (`0x8d57017a`, `0x8d57077e`), where a project's row gets its text at
-`0x8d570804`. The patterns of paths that file transfer shows,
+list (`0x8d57017a`, `0x8d57077e`). The patterns of paths that file transfer shows,
 and the name of `op1.json`'s entry for the open project, are texts that the build
 replaces.
 

@@ -38,7 +38,6 @@ struct Slot {
     u32 number, page, pool, off, reason;
     const contract::Kind* kind;
     bool effect;
-    char savedName[65], savedVersion[65];
 };
 const u32 kSlots = 256;
 Slot storage[kSlots];
@@ -88,7 +87,7 @@ int main(int argc, char** argv) {
     audio_role = argc > 3;
     const bool read = readContract();
     std::printf("%d slots=%u room=%u", read, slot_count, slot_room);
-    const u32 named = sdkLoaderNumber(contract::Engines, "gone", "Gone", nullptr);
+    const u32 named = sdkLoaderNumber(contract::Engines, "gone", "Gone");
     const u32 old = audio_role ? 0 : sdkLoaderUnlisted(contract::Engines, 200);
     std::printf(" gone=%#x old=%#x %s\n", named, old, old ? slots[old - 0x10000].id : "");
 }

@@ -1020,7 +1020,6 @@ class Glue(unittest.TestCase):
         # A mod that ran with the open project is known to have, before a save can miss it running.
         stops = body('void stopGui(u32 k) {')
         self.assertLess(stops.index('s.ran = true;'), stops.index('stopMachine(s);'))
-        self.assertIn('copyName(s.savedVersion, s.version);', stops)  # its data may still be copied into another project
         self.assertIn('slots[k].ran = false;', body('void sdkLoaderProject(void* project) {'))
         show = body('void rebuildPage(u32 k) {')
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.

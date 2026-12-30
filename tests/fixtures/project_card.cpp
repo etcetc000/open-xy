@@ -1,7 +1,7 @@
 // Projects on a card: the real units for saving, opening, names and history (project_stock.hpp, ProjectNames.cpp), with
 // stock's own part of "save", its history and its copy as small doubles. tests/test_project_card.py runs it.
 //
-// project_card <card> <steps...>: a path under /fat32/ is in <card>/fat32. Environment: FAIL=n, FULL=1, LOSE=n and
+// project_card <card> <steps...>: a path under /fat32/ is in <card>/fat32. Environment: FAIL=n, FULL=1,
 // CUT=n, HALFWAY=1 as host_storage.hpp's; OPEN and STOCK_OPEN, which project op1.json says is open (ours, stock's). Steps:
 //   mod <version>          the loader runs karplus from here on: or "off"
 //   full <count>           so many mods more in the open project's data
@@ -17,7 +17,6 @@
 //   number <name>          a taken name's next one
 //   ending <text>          a history file's name or an autosave's
 //   taken <path>, listed <ending>
-//   row <path>             the file's text in the project list
 //   refreshed <any>        whether the list reads the card again since the last time asked
 //   next <name>            a folder's entry as a typed name is compared with it
 // At the end: what the popup showed, "open:<path>", and "calls:<n>", the calls that changed the card.
@@ -74,11 +73,7 @@ u32 read_project(void*, std::FILE* file) {
 const char* loaded;  // the version of karplus
 bool stopped;        // it has run with this project
 u32 running(u32 number, const char* id, const char** name, const char** version) {
-    if (first_missing() && number >= first_missing()) {
-        *name = missing[number - first_missing()].name;
-        *version = missing[number - first_missing()].version;
-        return 3;
-    }
+    if (first_missing() && number >= first_missing()) return 0;
     *name = "Karplus";
     *version = loaded;
     return !loaded || std::strcmp(id, "karplus") ? 0 : stopped ? 2 : 1;
@@ -225,7 +220,6 @@ int main(int argc, char** argv) {
     host_storage::root = argc > 1 ? argv[1] : "";
     host_storage::fail_at = std::atoi(setting("FAIL").c_str());
     host_storage::full = !setting("FULL").empty();
-    host_storage::lose_at = std::atoi(setting("LOSE").c_str());
     host_storage::cut_at = std::atoi(setting("CUT").c_str());
     host_storage::halfway = !setting("HALFWAY").empty();
     project_stock::open_path = setting("OPEN");
@@ -293,12 +287,6 @@ int main(int argc, char** argv) {
         } else if (step == "listed") {
             const StockString ending = string(first);
             std::printf("%u\n", sdkProjectListed(&ending, ".xy"));
-        } else if (step == "row") {
-            const std::string path = first, name = path.substr(path.rfind('/') + 1);
-            const StockString strings[] = {string(name.c_str()), string(first)};
-            StockString out = string("");
-            sdkProjectRow(&out, strings, 0, static_cast<u32>(name.rfind('.')));
-            std::printf("%s\n", out.chars());
         } else if (step == "refreshed") {
             std::printf("%d\n", refreshed);
             refreshed = false;

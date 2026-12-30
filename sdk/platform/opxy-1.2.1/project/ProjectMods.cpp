@@ -309,7 +309,7 @@ bool ProjectMods::translate(ModKind kind, u32& number, const NumbersHere& number
         return known != 0;
     }
     if (certain && !mod->here) {
-        mod->here = numbers.of(kind, mod->id, mod->name, mod->version);
+        mod->here = numbers.of(kind, mod->id, mod->name);
     }
     const bool here = certain && mod->here;
     number = here ? mod->here : standIn(kind);

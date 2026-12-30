@@ -319,7 +319,6 @@ void sdkLoaderProject(void* project)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version)
 {
-    u32 found = 0;
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
         const bool runs = s.active && !s.away;
@@ -331,13 +330,8 @@ u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** ver
             *version = s.version[0] ? s.version : nullptr;
             return runs ? 1 : 2;
         }
-        if (!found && (s.savedName[0] || s.savedVersion[0])) {
-            *name = s.savedName;
-            *version = s.savedVersion;
-            found = 3;
-        }
     }
-    return found;
+    return 0;
 }
 // END mod name
 

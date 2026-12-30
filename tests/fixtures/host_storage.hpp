@@ -1,8 +1,8 @@
 // The card's own folder for host tests: a path under /fat32/ is in `fat32` beside the first project a fixture
 // opens, or in host_storage::root when the fixture sets it. Of the calls that change the card, counted from 1, one can
-// fail (host_storage::fail_at), lose half of its data and say that all is well (host_storage::lose_at), or be where the power goes (host_storage::cut_at: the run ends with exit code 9, a write
+// fail (host_storage::fail_at) or be where the power goes (host_storage::cut_at: the run ends with exit code 9, a write
 // half done, a rename before or, with host_storage::halfway, in its middle: the file it replaces is gone, or, when
-// there is none, what it renames has both names. A rename that fails also loses the file it replaces then).
+// there is none, what it renames has both names).
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -24,7 +24,7 @@
 namespace host_storage {
 inline std::string root;
 inline int left_open;  // files
-inline int calls, fail_at, lose_at;
+inline int calls, fail_at;
 inline bool full;  // from the failure on, nothing can be written
 inline int cut_at;
 inline bool halfway;
@@ -82,11 +82,6 @@ inline int close(void* stream) {
     const bool written = file == written_file;
     const bool failed = written && fails();
     if (written) written_file = nullptr;
-    if (written && calls == lose_at) {
-        std::fflush(file);
-        const long end = std::ftell(file);
-        if (end > 0 && ::ftruncate(fileno(file), end - end / 4 - 1)) std::abort();
-    }
     return std::fclose(file) || failed ? -1 : 0;
 }
 inline std::uint32_t write(const void* data, std::uint32_t size, std::uint32_t count, void* file) {
@@ -95,7 +90,6 @@ inline std::uint32_t write(const void* data, std::uint32_t size, std::uint32_t c
         std::fflush(static_cast<std::FILE*>(file));
     }
     if (fails()) return static_cast<std::uint32_t>(std::fwrite(data, 1, size * count / 2, static_cast<std::FILE*>(file))) / size;
-    if (calls == lose_at) return std::fwrite(data, 1, size * count / 2, static_cast<std::FILE*>(file)), count;
     return static_cast<std::uint32_t>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
 inline int make_folder(const char* path, unsigned) {
@@ -112,7 +106,7 @@ inline int remove(const std::string& path) {
 // Stock's rename replaces the target.
 inline int rename(const char* from, const char* to) {
     const bool cut = halfway && cuts();
-    if ((cut || (halfway && calls + 1 == fail_at)) && remove(real(to)) && cut)
+    if (cut && remove(real(to)))
         std::filesystem::copy(real(from), real(to), std::filesystem::copy_options::recursive | std::filesystem::copy_options::create_hard_links);
     if (fails()) return -1;
     if (exists(from) && exists(to) && strcasecmp(from, to)) remove(real(to));

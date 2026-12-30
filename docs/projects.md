@@ -21,9 +21,8 @@ Projects with stock's ending, `.xy`, are in the list too, and only a save change
 that. It writes the `.openxy` file, with a number behind its name if that one is
 taken. Once that file is whole and in place, it moves everything of the old project
 to `/projects/backups/`: `song.xy`, its [companion](#companions) `song.oxy`,
-`song@players.oxy` (unless there is a project "song@players", whose companion that
-is) and its history `backups/song.xy/`. "backups" is a group in the project list of
-every version, stock's too, so the song can be opened there as it was. If something
+`song@players.oxy` and its history `backups/song.xy/`. "backups" is a group in the
+project list of every version, stock's too, so the song can be opened there as it was. If something
 there has the name, all of its files get " 1", " 2" and so on. When a move fails,
 the rest stays where it is.
 
@@ -34,7 +33,7 @@ neither. If the song itself had moved, the next save goes on with `song.openxy`.
 Otherwise it makes "song 1", as for any `.xy` whose name is taken.
 
 A folder can have `song.xy` and `song.openxy`, for example after stock has saved the
-song it had open once more. The list then shows the first as "song.xy".
+song it had open once more. The list then shows "song" twice.
 
 What is opened from "backups" and then saved becomes a new project in
 `/projects/user/`, as stock does it for autosaves and factory projects. Its file in

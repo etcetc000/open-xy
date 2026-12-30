@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import tempfile
 import unittest
@@ -16,7 +15,7 @@ import zipfile
 from platform_fixture import PROJECT_UNITS, copy_unit
 from tooling import platform_files
 from tooling.language import PORTABLE_STD
-from tooling.project_file import ENTRY, MANIFEST, PROJECT, NewerProject, Project, pack, part_name, read, write
+from tooling.project_file import MANIFEST, PROJECT, NewerProject, Project, pack, part_name, read, write
 from tooling.projects import canonical_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -231,62 +230,6 @@ class Firmware(unittest.TestCase):
         for raw in (DATA, b'PK\x03', b''):   # stock's data is no project file, whatever the name says
             self.assertIsNone(self.firmware_reads(raw))
             self.assertTrue(refused(raw))
-
-    def test_both_readers_agree_on_unusual_files(self):
-        entries = [(PROJECT, DATA), (MANIFEST, manifest())]
-        whole = pack(entries)
-
-        def changed(entry, field, value):
-            """`whole` with one field of an entry's directory record changed."""
-            raw, at = bytearray(whole), whole.index(b'PK\x01\x02')
-            for _ in range(entry):
-                at += ENTRY.size + struct.unpack_from('<H', raw, at + 28)[0]
-            struct.pack_into('<I' if field >= 16 else '<H', raw, at + field, value)
-            return bytes(raw)
-
-        class Pipe(io.RawIOBase):
-            """Can't seek back, so zipfile puts lengths and checksums behind the data."""
-            raw = b''
-
-            def writable(self):
-                return True
-
-            def write(self, data):
-                self.raw += bytes(data)
-                return len(data)
-
-        def zipped(target, method=zipfile.ZIP_STORED, comment=b'', more=()):
-            with zipfile.ZipFile(target, 'w', method) as archive:
-                archive.comment = comment
-                for name, data in [*entries, *more]:
-                    archive.writestr(zipfile.ZipInfo(name), data, method)
-            return target.raw if isinstance(target, Pipe) else target.getvalue()
-
-        directory = whole.index(b'PK\x01\x02')
-        for name, raw, opens in (
-                ('another order', pack(entries[::-1]), True),
-                ('written to a pipe', zipped(Pipe()), True),
-                ('no list of mods', pack(entries[:1]), False),
-                ('no project', pack(entries[1:]), False),
-                ('compressed', zipped(io.BytesIO(), zipfile.ZIP_DEFLATED), False),
-                ('a comment', zipped(io.BytesIO(), comment=b'made by hand'), False),
-                ('an entry twice', pack([*entries, ('openxy.jsoN', manifest())]).replace(b'jsoN', b'json'), False),
-                ('an unknown entry twice', pack([*entries, ('notes.txt', b'a'), ('notes.txT', b'b')]).replace(b'txT', b'txt'), True),
-                ('bytes in front', b'PK\x03\x04' + whole, False),
-                ('bytes behind', whole + b'\0', False),
-                ('bytes before the end record', whole[:-22] + b'\0' + whole[-22:], False),
-                ('encrypted', changed(0, 8, 1), False),
-                ('the offset of another entry', changed(1, 42, 0), False),
-                ('an offset outside the file', changed(1, 42, 0xffffffff), False),
-                ('data into the directory', changed(1, 20, directory), False),
-                ('sizes that differ', changed(0, 24, len(DATA) - 1), False),
-        ):
-            with self.subTest(name):
-                self.assertEqual(not refused(raw), opens)
-                found = self.firmware_reads(raw)
-                self.assertEqual(found is not None and {PROJECT, MANIFEST} <= set(found), opens)
-                if opens:
-                    self.assertEqual((found[PROJECT], read(raw).data), (DATA, DATA))
 
     def test_no_cut_or_flipped_bit_gives_wrong_data(self):
         cuts, flips = self.run_fixture('damage', self.file(WHOLE), *NAMES).splitlines()

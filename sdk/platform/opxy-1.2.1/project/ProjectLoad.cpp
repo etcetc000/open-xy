@@ -7,13 +7,13 @@
 // place. The numbers of mods in the patterns become this firmware's before stock's check, which
 // would turn a player type nobody has into Arpeggio.
 //
-// A mod that isn't here gets a number from the loader, which keeps its place and what the project has
-// for it (loadable/LoadMissing.hpp). Without the loader, stock's own machine stands in.
+// A mod that isn't here gets a number from the loader, which keeps its place and what the project
+// has for it (loadable/LoadMissing.hpp). Without the loader, stock's own machine stands in.
 //
 // An `.openxy` is checked and read first, so a file that can't be opened changes nothing. Stock's
 // reader then gets the file at its project (sdkProjectOpen). An `.xy` loads as on stock, and then
-// its companion is looked for. The loader is asked what a number means that none lists, and those it
-// doesn't know stay as saved.
+// its companion is looked for. The loader is asked what a number means that none lists, and those
+// it doesn't know stay as saved.
 #include "CompanionReader.hpp"
 #include "MachineRecord.hpp"
 #include "ProjectCompanion.hpp"
@@ -243,7 +243,7 @@ u32 noticeWait;
 constexpr u32 kNoticeWait = 300;
 } // namespace
 
-u32 numberHere(ModKind kind, const char* id, const char* name, const char* version)
+u32 numberHere(ModKind kind, const char* id, const char* name)
 {
     if (kind == ModKind::Player) {
         u32 type = 0;
@@ -253,15 +253,16 @@ u32 numberHere(ModKind kind, const char* id, const char* name, const char* versi
                 return type;
             }
         }
-        return sdkLoaderNumber(poolOf(kind), id, name, version);
+        return sdkLoaderNumber(poolOf(kind), id, name);
     }
     for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) {
         const u32 number = static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(m->number));
-        if (number && number < kFirstModNumber && m->effect == (kind == ModKind::Effect) && same(m->id, id)) {
+        if (number && number < kFirstModNumber && m->effect == (kind == ModKind::Effect) &&
+            same(m->id, id)) {
             return number;
         }
     }
-    return sdkLoaderNumber(poolOf(kind), id, name, version);
+    return sdkLoaderNumber(poolOf(kind), id, name);
 }
 
 void notify(const char* text)

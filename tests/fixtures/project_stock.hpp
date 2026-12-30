@@ -29,7 +29,7 @@ const opxy::platform::NamedRecord* const sdk_machine_records[] = {nullptr};
 const opxy::u32 sdk_machine_record_count = 0;
 #endif
 
-// What the loader says of a mod: 1 running, 2 stopped, 3 as the last project had it, its name and its version. A fixture may set it.
+// What the loader says of a mod: 1 running, 2 stopped, its name and its version. A fixture may set it.
 inline opxy::u32 (*project_loader_mod)(opxy::u32 number, const char* id, const char** name, const char** version);
 // What the build's own extensions say of themselves. A fixture may set it.
 inline const opxy::platform::ExtensionMod* project_extension_mods;

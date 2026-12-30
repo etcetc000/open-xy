@@ -39,12 +39,10 @@ extern "C" opxy::u32 sdk_companion_outcome __asm__("sdk_companion_outcome");
 /// has for it.
 /// @param pool What the number is.
 /// @param id The mod's ID, ended by a NUL.
-/// @param name What the project calls it, or null. The loader keeps it, for a project that gets the
-/// mod's data without it (sdkLoaderMod).
-/// @param version The version the project has for it, or null. It is kept too.
+/// @param name What the project calls it, or null.
 /// @return The number, or 0 when there is no room for another.
-extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name,
-                                     const char* version) __asm__("sdk_loader_number");
+extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id,
+                                     const char* name) __asm__("sdk_loader_number");
 /// This session's number for one below 256 that an old project holds without saying whose. It is
 /// the mod's that state.json has it for.
 /// @param pool What the number is.

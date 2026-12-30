@@ -279,7 +279,7 @@ inline bool playerBytes(Parser& p, bool& ok)
 inline void expectPlayer(const char* id)
 {
     const ProjectMod* const mod = modMemory.next().find(ModKind::Player, id);
-    numberHere(ModKind::Player, id, mod ? mod->name : nullptr, mod ? mod->version : nullptr);
+    numberHere(ModKind::Player, id, mod ? mod->name : nullptr);
 }
 /// Read a copy a track keeps of a player it was switched away from.
 /// @param p The document, at the copy.

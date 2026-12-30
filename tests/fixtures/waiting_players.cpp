@@ -261,7 +261,6 @@ struct Slot {
     char id[opxy::platform::kModIdBytes + 1], name[16];
     u32 number, page, pool, off, reason, playerRoom, playerExtra;
     bool running, placed, playerKnown, effect;
-    char savedName[65], savedVersion[65];
     const MachineRecord* made;
     const opxy::platform::Player* player;  // the placed file's own
 };
@@ -392,7 +391,7 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char*, u32, u32) 
 u32 sdk_loader_player_extra(const Player*, u32, const u8**, u8**) { return 0; }
 u8* sdk_loader_player_spill(const char*, u32, u8*, u32) { return nullptr; }
 const char* sdk_loader_player_id(u32) { return nullptr; }
-u32 sdkLoaderNumber(u32, const char*, const char*, const char*) { return 0; }
+u32 sdkLoaderNumber(u32, const char*, const char*) { return 0; }
 u32 sdkLoaderUnlisted(u32, u32) { return 0; }
 #endif
 

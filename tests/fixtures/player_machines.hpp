@@ -36,10 +36,10 @@ inline opxy::u32 first_missing() {
 }
 // What a fixture does with a mod that got a number, as the loader lists it for the next save.
 inline void (*mod_missing)(opxy::u32 pool, const char* id, opxy::u32 number);
-// The mods that got one, with the name and version of the last project that had them.
-inline struct { opxy::u32 pool; char id[64], name[65], version[65]; } missing[32];
-extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, const char* version) __asm__("sdk_loader_number");
-opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, const char* version) {
+// The mods that got one.
+inline struct { opxy::u32 pool; char id[64]; } missing[32];
+extern "C" opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char*) __asm__("sdk_loader_number");
+opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char*) {
     static opxy::u32 count;
     if (!first_missing()) return 0;
     opxy::u32 k = 0;
@@ -51,12 +51,10 @@ opxy::u32 sdkLoaderNumber(opxy::u32 pool, const char* id, const char* name, cons
         std::strcpy(missing[k].id, id);
         if (mod_missing) mod_missing(pool, missing[k].id, first_missing() + k);
     }
-    std::strcpy(missing[k].name, name ? name : "");
-    std::strcpy(missing[k].version, version ? version : "");
     return first_missing() + k;
 }
 // What a number no companion lists means: engine 200 is oldsynth's in state.json.
 extern "C" opxy::u32 sdkLoaderUnlisted(opxy::u32 pool, opxy::u32 number) __asm__("sdk_loader_unlisted");
 opxy::u32 sdkLoaderUnlisted(opxy::u32 pool, opxy::u32 number) {
-    return pool == 0 && number == 200 ? sdkLoaderNumber(pool, "oldsynth", nullptr, nullptr) : 0;
+    return pool == 0 && number == 200 ? sdkLoaderNumber(pool, "oldsynth", nullptr) : 0;
 }
