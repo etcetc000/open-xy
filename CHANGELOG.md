@@ -1,5 +1,35 @@
 # SDK changelog
 
+## 0.9.3 beta
+
+- Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
+  including both sends. Every base has its hooks, which do nothing until the file is on. A project
+  saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
+  ignore whole, its machine numbers included: back up both files before going back.
+- Duplicating a project that isn't open, or renaming one, takes its companion files along. Before, the copy lost what they
+  hold: extra LFOs, players' state, machines' own data.
+- A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
+  it keeps outside the project.
+- On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
+  first. Before, there was no way to the other aux tracks from there.
+- When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
+  "no room, copy failed".
+- Interface 1.8: `project_copied`.
+- Interface 1.7: an extension's file can turn Four LFOs on.
+- Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor
+  shares (`<opxy/ui/Companion.hpp>`).
+- Interface 1.5: a sample machine can take presses of encoders 1 and 4 with Shift, and single pad clicks on release
+  (`extraShiftPresses`, `padReleaseMask`). A sample machine's file packed with this SDK needs Open-XY 0.9.3 or later;
+  an older one refuses it by its interface version.
+- A synth can read the project's tempo and transport (`transport`, SDK 2).
+- List a machine file that plays on an Aux track with the Aux controllers, not the synths.
+- A sample machine on stock's page keeps its eight live values through a project load, as one with its own screen does.
+  Before, each load set them to the middle: Timestretch came back 6 dB quieter.
+- Draw the text of a machine's browser preview in sans-serif. Before, a browser without the device's font used serif.
+- Load an Aux controller's browser preview when it is opened before its card was on screen. Before, its screen stayed black.
+- Publish TX Kit 1.1.0 and eleven Found Motive machines.
+- Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
+
 ## 0.9.2 beta
 
 - Keep the same second send effect in a pattern when a project opens in a build with different machine numbers. This is
@@ -11,10 +41,6 @@
   naming it.
 
 ## 0.9.1 beta
-
-- Add the experimental Four LFOs capability for every instrument and Aux LFO page, including both sends.
-  The renderer skips background LFOs on unrelated passes. With CPU enabled,
-  the restore stack uses L1 and the copies can use 24 KiB of L2.
 
 - Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
   transport keys and the encoders' presses.

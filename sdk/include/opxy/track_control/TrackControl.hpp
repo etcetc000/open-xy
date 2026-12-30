@@ -254,6 +254,7 @@ struct Overlay {
     /// select nothing and arrive in Input::keys (track_key_position + 0..7), Shift held or not. A second press of
     /// the same track key within a third of a second goes to stock instead, so a double press leaves the page;
     /// never one with Shift held (both presses arrive), nor one of a key keep_double_press names.
+    /// On an aux track's page the aux key then goes back to the last aux track whose page leaves them to stock.
     u32 own_track_keys;
     /// 0 on entry. With own_track_keys: bit i (0..7) keeps a double press of track key i + 1 with the page
     /// (both presses arrive in Input::keys), for a key whose function a quick second press repeats.
@@ -360,6 +361,16 @@ inline i32 from_control(u32 index)
 inline u32 project_name(char* out, u32 capacity)
 {
     return sdk_control_project_name(out, capacity);
+}
+// Inside control_load only: whether the project is a copy of one that is still there, made by duplicating it, by
+// copying its files or by saving it under another name. 0 when it is not. Else a number that is this copy's: the same
+// each time the copy is opened until it is saved, another one for any other copy. A machine that keeps something
+// outside the project, a file say, that the two mustn't share makes its own from it, and saves which that is. A machine
+// that is off when the copy is first opened hears it when it is on. Needs a base with interface 1.8.
+/// @return 0, or this copy's number.
+inline u32 project_copied()
+{
+    return sdk_control_project_copied();
 }
 
 /// @brief Queue an instrument word overlay for the current tick.

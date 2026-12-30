@@ -37,7 +37,7 @@ OPXY_STOCK_AT(kProjectLoading, 840a0528);
 /// @return True when the selector consumed the turn.
 bool selectLfo(void* controller, u32 position, const i32* event, bool aux)
 {
-    if (!controller || !event || !event[1] || (position != 0 && position != 4)) {
+    if (!multi_lfo::enabled() || !controller || !event || !event[1] || (position != 0 && position != 4)) {
         return false;
     }
     const u32 track = byte(kSelectedTrack);
@@ -57,6 +57,10 @@ bool selectLfo(void* controller, u32 position, const i32* event, bool aux)
         return false;
     }
     const u32 step = event[1] > 0 ? 1 : multi_lfo::lfos - 1;
+    const multi_lfo::Turn turn(multi_lfo::Turn::Short);
+    if (!turn) {
+        return true; // stock would take it for its own control
+    }
     const u32 next = (multi_lfo::shown(track) + step) % multi_lfo::lfos;
     if (!multi_lfo::show(track, next)) {
         return false;

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 from machine_fixtures import fixture
@@ -258,13 +259,19 @@ class Build(unittest.TestCase):
                 services = full - {off}
                 if off == 'l2_wide':
                     services.discard('l2_data')
-                source = native.sdk_unit_source([m], (), (), services, '0.0.0')
+                # A loader base compiles the same CPU acceleration but never the built-in GUI room.
+                based = native.sdk_unit_source([m], (), (), services | {'loadable'}, '0.0.0')
+                self.assertNotIn('OPXY_MULTI_LFO_ROOM', str(based(folder, 'multi_lfo_state')))
+                lfos = SimpleNamespace(id='lfos', capabilities=('multi_lfo',), loadable=0)
+                source = native.sdk_unit_source(native.Collection([m], [lfos]), (), (), services, '0.0.0')
+                self.assertIn('OPXY_MULTI_LFO_ROOM', str(source(folder, 'multi_lfo_state')))
                 for name in ('multi_lfo_audio', 'multi_lfo_state', 'multi_lfo_hooks', 'l2_loader'):
                     with self.subTest(off=off, name=name):
                         unit = str(source(folder, name))
                         fast = (name == 'multi_lfo_audio' and off in (None, 'l2_data') or
                                 name == 'l2_loader' and off is None)
                         self.assertEqual('OPXY_MULTI_LFO_FAST' in unit, fast)
+                        self.assertEqual('OPXY_MULTI_LFO_FAST' in str(based(folder, name)), fast)
                         if name == 'multi_lfo_audio':
                             self.assertEqual(native.L2_DATA_DEFINE in unit, off is None)
 

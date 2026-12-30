@@ -11,6 +11,7 @@
 // published after it lost on the way (the audio role can't acknowledge): the
 // GUI publishes every slot again in turn, so LFO 2 comes back without a
 // restart and LFO 1 stops doubling.
+#define OPXY_MULTI_LFO_ROOM // as a build with the capability built in
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
 #include <MultiLfoAudio.cpp>

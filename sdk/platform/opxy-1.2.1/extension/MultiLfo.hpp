@@ -45,16 +45,17 @@ inline u32 settingWords(u32 track)
     return track < instruments ? words : 4;
 }
 
-// B3 virtual parameters, 200-230, clear of device identity and Sample Studio (through 160).
+// B3 virtual parameters, 223-253 of a byte: clear of device identity, Sample Studio (through 160) and a tape machine's
+// (161-222: sdk_tape_receive offers it every one that gets past this unit).
 // - A copy is a transaction: begin (track | slot << 4 | sequence << 6), flags
 //   (on | type << 1), its eight words, then commit (sequence).
 // - A swap is one too: begin (track | slot << 4 | sequence << 6); the slot's
 //   next settings (the LFO stock's storage held: flags, eight words); stock's
 //   next settings (the LFO the slot held: flags, eight words); commit.
 // An incomplete one changes nothing.
-const u32 message_begin = 200, message_flags = 201, message_word = 202, message_commit = 210;
-const u32 swap_begin = 211, swap_slot_flags = 212, swap_slot_word = 213, swap_stock_flags = 221,
-          swap_stock_word = 222, swap_commit = 230;
+const u32 message_begin = 223, message_flags = 224, message_word = 225, message_commit = 233;
+const u32 swap_begin = 234, swap_slot_flags = 235, swap_slot_word = 236, swap_stock_flags = 244,
+          swap_stock_word = 245, swap_commit = 253;
 
 // GUI role.
 // Which LFO (0-3) stock's storage holds, and which LFO copy slot `slot` holds.
@@ -111,6 +112,8 @@ struct Snapshot {
     /// One complete, bounded bank.
     unsigned char data[save_bytes];
 };
+/// The checkpoint service's snapshot `index` of three, or null while off.
+Snapshot* checkpoint(u32 index) __asm__("sdk_multi_lfo_checkpoint");
 bool capture(Snapshot& out) __asm__("sdk_multi_lfo_capture");
 bool compare(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_compare");
 bool canRestore(const Snapshot& saved, const u32* masks) __asm__("sdk_multi_lfo_can_restore");
@@ -147,6 +150,70 @@ bool patternClipboard(u32 track, u32 pattern, bool paste);
 const u32 v2_bytes = instruments * track_bytes;
 const u32 v1_bytes = instruments * copies * (2 + 4 * words);
 bool enabled() __asm__("sdk_multi_lfo_enabled");
+// The GUI processor's state is changed by four of stock's tasks: its main loop, the file worker
+// (loads and saves), the events task (presets) and the sequencer, which can stop the others
+// anywhere. So one of them has it at a time: what a hook calls takes a turn, and nothing inside
+// the state's own units does.
+/// @return Whether the state is this caller's now, without waiting.
+bool takeTurn();
+/// Give it back, after the steps the sequencer reached meanwhile.
+void endTurn();
+/// Sleep for one tick of the OS (MultiLfoSend.cpp, or a test's double).
+void sleepTick();
+/// One caller's turn.
+class Turn {
+public:
+    /// How long a caller may sleep until the state is free: the sequencer not at all, what a person
+    /// waits for up to 200 ticks, and what would lose a project's data until it is.
+    enum Wait : u32 {
+        Never = 0,          ///< Not at all.
+        Short = 200,        ///< Up to 200 ticks.
+        Always = 0xffffffff ///< Until it is free.
+    };
+    /// @param wait The most ticks to sleep.
+    explicit Turn(Wait wait) : held(takeTurn())
+    {
+        for (u32 n = 0; !held && n < wait; n += wait != Always) { // no turn waits for another, so each ends
+            sleepTick();
+            held = takeTurn();
+        }
+    }
+    /// Gives the state back, if this has it.
+    ~Turn()
+    {
+        if (held) {
+            endTurn();
+        }
+    }
+    /// A turn is one caller's.
+    Turn(const Turn&) = delete;
+    /// A turn is one caller's.
+    Turn& operator=(const Turn&) = delete;
+    /// @return Whether the state is the caller's.
+    explicit operator bool() const { return held; }
+
+private:
+    bool held; ///< Whether this caller has the state.
+};
+/// Stock copied a pattern whose LFOs could not be: a paste of it clears them, rather than bringing an
+/// earlier copy's.
+extern volatile bool missedPattern;
+/// The same for a sound.
+extern volatile bool missedSound;
+// Four LFOs is on in a build with the capability built in, or from when an extension's file turns
+// it on until it is given back. Its memory is the GUI processor's alone.
+/// Finish audio memory selection once at boot after all file registrations and rollbacks.
+void filesReady() __asm__("sdk_multi_lfo_files_ready");
+bool turnOn(const void* owner, void* memory) __asm__("sdk_multi_lfo_turn_on");
+void turnOff(const void* owner) __asm__("sdk_multi_lfo_turn_off");
+/// A block of stock's heap that a loader base keeps, or null (loadable/LoadHeap.hpp).
+void* keepBlock(u32 bytes) __asm__("sdk_multi_lfo_keep_block");
+void giveBlock(void* block) __asm__("sdk_multi_lfo_give_block");
+/// The version of the section `save` wrote.
+u32 sectionVersion(const unsigned char* data, u32 size) __asm__("sdk_multi_lfo_section_version");
+/// Around a companion's write: the bytes `save` gives stay until it ends.
+unsigned char* saveBuffer(const void* project) __asm__("sdk_multi_lfo_save_buffer");
+void saveDone() __asm__("sdk_multi_lfo_save_done");
 bool any() __asm__("sdk_multi_lfo_any");
 u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's

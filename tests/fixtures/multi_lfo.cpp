@@ -5,6 +5,9 @@
 // LFOs come back last in first out, stock's telemetry and restore stay stock's
 // LFO's, and showing another LFO swaps it with stock's without restarting or
 // doubling either.
+#ifndef OPXY_TEST_LFO_FILE
+#define OPXY_MULTI_LFO_ROOM // as a build with the capability built in
+#endif
 #include <MultiLfoState.cpp>
 #include "multi_lfo_patterns.hpp"
 #include <MultiLfoAudio.cpp>
@@ -355,7 +358,7 @@ static int automationCases() {
         putLock(127, 1, 100 + i);
         publish();
     }
-    CHECK(ml::automation.size() == 6 && ml::shown(2) == 3);
+    CHECK(ml::room->automation.size() == 6 && ml::shown(2) == 3);
     CHECK(ml::half(ml::lockWord(p, 0, 1)) == 43 && p[0x305c] == 32 && p[0x2c58 + 4] == 32);
     u32 prior = ml::frameCount;
     ml::step(2, 0);
@@ -380,7 +383,7 @@ static int automationCases() {
     ml::exportSound(2, preset);
     ml::soundClipboard(2, 0, false);
     ml::soundClipboard(3, 0, true);
-    CHECK(ml::shown(3) == 3 && !ml::automation.count(3 * 16));
+    CHECK(ml::shown(3) == 3 && !ml::room->automation.count(3 * 16));
     ml::importSound(3, nullptr);
     CHECK(!ml::shown(3) && !ml::get(3, 0).on);
     ml::importSound(3, preset);
@@ -388,7 +391,7 @@ static int automationCases() {
     for (u32 c=0;c<3;++c) CHECK(ml::get(3,c).words[1] == static_cast<i32>(17 + ml::holder(3,c)));
     ml::patternClipboard(2,0,false);
     ml::patternClipboard(4,0,true);
-    CHECK(ml::automation.count(4 * 16) == 6);
+    CHECK(ml::room->automation.count(4 * 16) == 6);
     static ml::Snapshot snap;
     CHECK(ml::capture(snap) && ml::completeBank(snap.data, snap.size, 5));
     CHECK(ml::bankVersion(snap.data, snap.size) == 5);
@@ -408,7 +411,7 @@ static int automationCases() {
     for (u32 i = 0; i < snap.size; ++i) ml::loadByte(snap.data[i]);
     ml::loadEnd(5, true);
     publish();
-    CHECK(ml::automation.size() == 12 && ml::shown(2) == 3);
+    CHECK(ml::room->automation.size() == 12 && ml::shown(2) == 3);
     CHECK(ml::show(2,0));
     CHECK(ml::half(ml::lockWord(p,0,1)) == 40 && ml::half(ml::lockWord(p,127,1)) == 100);
     publish();
@@ -470,7 +473,7 @@ static int linkedLocks() {
     blocks();
     CHECK(ml::audio(t, 0).words[1] == 40 << 16 && trackWords[t][25] == 70);
     const ml::Field locks[] = {{1,41}, {9,42}, {17,43}};
-    CHECK(ml::automation.replace(ml::rowId(t, 0), locks, 3));
+    CHECK(ml::room->automation.replace(ml::rowId(t, 0), locks, 3));
     const u32 pages[] = {3,2,0,1};
     for (u32 page : pages) {
         CHECK(ml::show(t, page));
@@ -510,35 +513,35 @@ static int clipboardLimits() {
     const ml::Field source[] = {{1,11},{9,12}};
     const ml::Field destination[] = {{17,13}};
     CHECK(ml::set(0, 0, lfo(1, 1, 31, 0)));
-    CHECK(ml::automation.replace(0, source, 2));
+    CHECK(ml::room->automation.replace(0, source, 2));
     CHECK(ml::patternClipboard(0,0,false));
     ml::soundClipboard(0,0,false);
     ml::loadBegin();
     ml::loadEnd(0,true);
     publish();
     CHECK(ml::patternClipboard(1,0,true));
-    CHECK(ml::automation.count(16) == 2 && ml::get(1,0).words[1] == 31);
+    CHECK(ml::room->automation.count(16) == 2 && ml::get(1,0).words[1] == 31);
     ml::soundClipboard(2,0,true);
-    CHECK(ml::get(2,0).words[1] == 31 && !ml::automation.count(32));
+    CHECK(ml::get(2,0).words[1] == 31 && !ml::room->automation.count(32));
     CHECK(ml::set(3,0,lfo(1,1,99,0)));
-    CHECK(ml::automation.replace(48, destination, 1));
+    CHECK(ml::room->automation.replace(48, destination, 1));
     stock_gui[4] = lfo(1,1,40,0);
     CHECK(ml::show(4, 1));
     auto* p = ml::patternData(4,0);
     ml::lockMask(p, 0) = p[0x305b] = 2;
     ml::writeHalf(ml::lockWord(p, 0, 1), 77);
     for (u32 i = 0; i < ml::kRowLocks; ++i)
-        ml::scratch[i] = {static_cast<unsigned short>(32 * (i / 24) + i % 24), 99};
-    for (u32 id = 80; ml::automation.size() < ml::lock_limit; id += 16) {
-        const u32 left = ml::lock_limit - ml::automation.size();
-        CHECK(id < 128 && ml::automation.replace(id, ml::scratch, left < ml::kRowLocks ? left : ml::kRowLocks));
+        ml::room->scratch[i] = {static_cast<unsigned short>(32 * (i / 24) + i % 24), 99};
+    for (u32 id = 80; ml::room->automation.size() < ml::lock_limit; id += 16) {
+        const u32 left = ml::lock_limit - ml::room->automation.size();
+        CHECK(id < 128 && ml::room->automation.replace(id, ml::room->scratch, left < ml::kRowLocks ? left : ml::kRowLocks));
     }
     CHECK(!ml::patternClipboard(3,0,true));
-    CHECK(ml::get(3,0).words[1] == 99 && ml::automation.count(48) == 1);
-    CHECK(ml::automation.fields[ml::automation.base[48]].value == 13);
+    CHECK(ml::get(3,0).words[1] == 99 && ml::room->automation.count(48) == 1);
+    CHECK(ml::room->automation.fields[ml::room->automation.base[48]].value == 13);
     CHECK(!ml::show(4,0));
     ml::importSound(4,nullptr);
-    CHECK(ml::shown(4) == 1 && ml::automation.size() == ml::lock_limit);
+    CHECK(ml::shown(4) == 1 && ml::room->automation.size() == ml::lock_limit);
     for (u32 c = 0; c < 3; ++c) CHECK(!ml::get(4,c).on);
     ml::soundClipboard(4,0,true);
     CHECK(ml::shown(4) == 1 && ml::get(4,0).words[1] == 31);
@@ -728,7 +731,10 @@ int main() {
     CHECK(ml::set(2, 2, lfo(6, 0, 50, 0)));
     publish();
     // B3 ids outside the LFOs' are not ours; a bad type or a stale commit is refused.
-    CHECK(!ml::receive(137, 0) && !ml::receive(160, 0) && !ml::receive(ml::swap_commit + 1, 0) && ml::receive(ml::swap_begin, -1));
+    // What the other services send goes past: a tape machine's are 161..222.
+    for (u32 id = 0; id < 223; ++id) CHECK(!ml::receive(id, 1));
+    CHECK(ml::message_begin == 223 && ml::swap_commit <= 255);
+    CHECK(!ml::receive(ml::swap_commit + 1, 0) && ml::receive(ml::swap_begin, -1));
     ml::receive(ml::message_begin, 2 | 1 << 4 | 77 << 6);
     ml::receive(ml::message_flags, 1 | 4 << 1);
     for (u32 i = 0; i < 8; ++i) ml::receive(ml::message_word + i, 99);

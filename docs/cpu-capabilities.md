@@ -5,8 +5,7 @@ This is a platform internals reference. Machine authors can start with
 
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
-cut the stock firmware's audio work, or change how it sheds load. All of them are
-**experimental**. Each is a named group of SDK-owned edits, off unless a settings
+cut the stock firmware's audio work, or change how it sheds load. Each is a named group of SDK-owned edits, off unless a settings
 extension in the collection names it. Off, every one of its sites holds stock's
 bytes and its SDK units are not linked. Every edit carries
 the stock bytes it replaces (`before`), and the build refuses an image whose site
@@ -31,7 +30,7 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects nine:
+The SDK's one CPU extension, `extensions/cpu` ("CPU"), selects nine:
 `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
 `fast_helpers`, `hot_code`, `l2_loader`, `l2_wide`, `l2_data` and `fast_memory`, every one on: it has no settings, so
 ticking it is the one switch. It does not select
@@ -477,8 +476,11 @@ by running it. Every other object links to the same bytes as before.
 
 The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
 1.2.1: no loader record writes it and no stock instruction or data word forms an address in
-it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 948
-bytes stay free: 508 below `mix_buses`, 92 between the blocks and 348 above. That is a static reading of the image: an address
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 bytes. With
+`fast_memory`, the wide L2 loader and Four LFOs support, the CPU extension sets aside 384 bytes below
+`mix_buses` and 192 above the engine state for parameter restores, leaving 372 bytes in separate gaps.
+The build checks these ranges together. An absent file leaves the restore space unused.
+This is a static reading of the image. An address
 stock computes at run time could still reach it, and nothing in this repository has watched
 that range on a device.
 
@@ -919,7 +921,7 @@ repository.**
 
 ### l2_data
 
-**Experimental.** The `cpu` extension enables this with `l2_loader` and `l2_wide`.
+The `cpu` extension enables this with `l2_loader` and `l2_wide`.
 Send effects' buffers ([`bufferBytes`](machines/effect.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
 placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
 scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
@@ -944,10 +946,12 @@ The split is fixed. The loader has 319 KiB for instrument and effect code, compr
 stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 512 KiB for buffers. Neither
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
-In native development builds with [Four LFOs](extensions.md#four-lfos-development-builds)
-and fast memory, the audio processor can reserve the first 24 KiB of the data pool at boot.
-It does so only after the board checks pass and before any buffer is offered. The reservation
-lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
+With fast memory, the audio processor can reserve the first 24 KiB of the data pool for
+[Four LFOs](extensions.md#four-lfos) at boot. A loader base waits for both processors
+to agree on the file. An absent or refused file leaves the full pool for effects.
+A built-in Four LFOs requests space at L2 startup. Both require a validated, unused data pool.
+If the pool is unavailable, busy, or disabled, the oscillator states stay in DDR for that boot.
+The reservation lasts until reboot, even with the extra LFOs off. The sends then share 488 KiB. Two 256 KiB
 buffers will put one send on ordinary scratch. Machine code keeps all 319 KiB, the GUI benchmark
 keeps its full pool and synth voices stay in DDR.
 

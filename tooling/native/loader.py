@@ -13,7 +13,8 @@ from .layout import GRAYSCALE
 from .objects import normalize_object, selected_members
 from .settings import extensions_of, subset
 from .units import (
-    base_plan, build_sdk_unit, built_in, has_loader, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
+    base_plan, build_sdk_unit, built_in, fast_lfo, has_loader, sdk_unit_defines, sdk_unit_source, shared_headers,
+    unit_sources
 )
 
 
@@ -249,7 +250,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     # Never let a browser selection without CPU address the L1 restore
     # intervals. Keep its normal-memory object as the default. The existing
     # wide/data switches supply the fast unit only alongside fast_memory.
-    if wide and {'fast_memory', 'multi_lfo'} <= active:
+    if wide and fast_lfo(machines, active):
         name = 'sdk/multi_lfo_audio.o'
         fast = data_objects if l2_loader.DATA_SERVICE in active else wide_objects
         fast[name] = read(directory / name)

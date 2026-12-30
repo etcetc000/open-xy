@@ -36,4 +36,10 @@ u32 sdk_control_project_name(char* out, u32 capacity)
     return 0;
 }
 #endif
+#ifndef OPXY_PROVIDES_sdk_control_project_copied
+u32 sdk_control_project_copied()
+{
+    return 0;
+}
+#endif
 }

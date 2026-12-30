@@ -124,7 +124,7 @@ def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
     roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame; the
     manifest's memory.gui code + data + working + page. An extension's artwork counts too: stock keeps it, and a
-    player's big room (LoadRooms.hpp): the loader takes it for the slot."""
+    player's big room (LoadRooms.hpp) and Four LFOs' (LoadFile.hpp turnLfosOn): the loader takes it for the slot."""
     sections = section_bytes(data)
     if b'MACH' in sections:
         kept = [body for path, body in sorted(decode_cont(sections[b'CONT']).items()) if path.startswith('display/')] \
@@ -135,6 +135,10 @@ def counted_gui_bytes(data):
             from .eligible import room_block_bytes
             player = unpack(data)['manifest'].get('player')
             room = room_block_bytes(player['project_bytes']) if isinstance(player, dict) else 0
+        elif HEADER.unpack_from(data)[-1] == KINDS['extension'].code:
+            from ..extensions import room_bytes
+            from .container import unpack
+            room = room_bytes(unpack(data)['manifest'].get('uses', ()))
         return sum(PART.unpack_from(sections[b'MACH'])[:2]) + sum(map(artwork_bytes, kept[:1])) + room
     counted = len(sections[b'DESC'])
     if len(sections.get(b'GUIP', b'')) >= 8:

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import native
+from tooling import data_moves, native
 from tooling.firmware import absolute_target, active_services, decode_branch
 from tooling.pipeline import config
 from test_extension_runtime import build_and_run, map_stock
@@ -68,9 +68,14 @@ def stock_call(address, before):
 class MultiLfo(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_fast_memory_routes_warm_start_and_full_restore_stack(self):
-        with tempfile.TemporaryDirectory(prefix='lfo-memory-') as folder:
-            map_stock(Path(folder))
-            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_fast.cpp', folder)
+        for file in (False, True):
+            with self.subTest(file=file), tempfile.TemporaryDirectory(prefix='lfo-memory-') as folder:
+                map_stock(Path(folder))
+                source = Path(folder) / 'fast.cpp'
+                definitions = ''.join('#define ' + d[2:].replace('=', ' ') + '\n' for d in data_moves.LFO_DEFINES)
+                source.write_text(definitions + ('#define OPXY_TEST_LFO_FILE\n' if file else '') +
+                                  '#include "multi_lfo_fast.cpp"\n', encoding='utf-8')
+                build_and_run(self, source, folder, (ROOT / 'tests/fixtures',))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_display_packets_are_bounded_and_do_not_consume_machine_traffic(self):
@@ -99,9 +104,17 @@ class MultiLfo(unittest.TestCase):
             map_stock(folder)
             build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_presets.cpp', folder)
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_off_until_an_extension_brings_memory_and_one_task_at_a_time(self):
+        with tempfile.TemporaryDirectory(prefix='lfo-room-') as folder:
+            build_and_run(self, ROOT / 'tests/fixtures/multi_lfo_room.cpp', folder)
+
     def test_fast_storage_is_outside_all_reviewed_data_moves(self):
-        from tooling import data_moves
         blocks = data_moves.enabled(PROFILE)
+        self.assertEqual((data_moves.LFO_ORIGINALS, data_moves.LFO_TAGS, data_moves.LFO_DEPTH),
+                         (0x119059a8, 0x11907ec0, 96))
+        with self.assertRaisesRegex(ValueError, 'overlapping'):
+            data_moves.check_blocks([data_moves.MIX_BUSES._replace(to=data_moves.LFO_ORIGINALS)])
         for start, size in ((0x119059a8, 384), (0x11907ec0, 192)):
             self.assertGreaterEqual(start, data_moves.BANK_B_FREE[0])
             self.assertLessEqual(start + size, data_moves.BANK_B_FREE[1])
@@ -298,6 +311,13 @@ class MultiLfo(unittest.TestCase):
                              'telemetry', 'audio_tick'} <= enabled)
             self.assertEqual(hook_symbol(receiver, enabled), 'sdk_lfo_receive')
             self.assertNotIn('multi_lfo', active_services(PROFILE, users))
+
+    def test_a_selection_without_an_aux_machine_links(self):
+        # The unit is compiled once for the collection, so it names the aux service's symbol in every selection.
+        fallbacks = native.service_fallbacks(active_services(PROFILE, ['multi_lfo', 'auxTrack']))
+        self.assertEqual(fallbacks['aux']['sdk_lfo_aux_publish'], 'kit_absent')
+        self.assertNotIn('sdk_lfo_aux_publish', native.service_fallbacks(active_services(PROFILE, ['auxTrack']))['aux'])
+        self.assertIn('auxTrack', native.LOADER_BASE_USERS)  # where it can be off, and calls it
 
 
 if __name__ == '__main__':

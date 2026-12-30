@@ -1284,6 +1284,86 @@ int main() {
     selected_byte = 11;
     own_track = keep_double_mask = 0;
 
+    // The aux key on an aux page that takes the track keys: back to the last aux track that leaves them to stock.
+    const u32 aux_down[4] = {3, 0x7f, 0, 0}, aux_up[4] = {3, 0, 0, 0};
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Aux page without the track keys");
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "The aux key is stock's by default");
+    last_aux = previous_aux = control::tracks;
+    own_track = 1;
+    for (u32 i = 0; i < 3; ++i) tick(0, "Aux page with the track keys");
+    shift = 1;
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "Shift + the aux key is stock's");
+    shift = 0;
+    for (u32 screen : {0u, 5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "Aux key taken on another screen");
+    }
+    screen_word = 1;
+    // No other aux track selected yet: Brain, pressed and released once each.
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_down), "Aux key press and repeat");
+    tick(0, "Leave for Brain");
+    require(handled_count == 1 && handled[0][0] == 14 && handled[0][1] == 0x7f, "The first aux track without a history");
+    selected_byte = 8;
+    require(sdk_control_record_key(aux_up), "Its release must not reach the destination");
+    tick(0, "Release Brain's key");
+    require(handled_count == 2 && handled[1][0] == 14 && !handled[1][1], "Released once");
+    tick(0, "On Brain");
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "The aux key is stock's elsewhere");
+    // With one selected before: that one. An instrument in between changes nothing.
+    selected_byte = 15;
+    tick(0, "Aux 8");
+    screen_word = 0;
+    selected_byte = 5;
+    tick(0, "An instrument");
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    tick(0, "Leave for aux 8");
+    selected_byte = 15;
+    tick(0, "Release it");
+    require(handled_count == 2 && handled[0][0] == 21 && handled[1][0] == 21 && !handled[1][1], "The last aux track");
+    // Another screen, or a project load, before the tick cancels it; a new project forgets the history.
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    screen_word = 7;
+    tick(0, "Another screen");
+    screen_word = 1;
+    tick(0, "Back on the page");
+    require(!handled_count, "No track key into another screen");
+    sdk_control_forget();
+    for (u32 i = 0; i < 3; ++i) tick(0, "Back on the page");
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    tick(0, "Leave for Brain");
+    selected_byte = 8;
+    tick(0, "Release it");
+    require(handled_count == 2 && handled[0][0] == 14, "A new project starts from Brain");
+    // Back and forth, the page's own first tick (before it asks for the track keys) included.
+    for (u32 round = 0; round < 3; ++round) for (u32 from : {9u, 14u}) {
+        selected_byte = from;
+        tick(0, "Another aux track");
+        own_track = 0;
+        selected_byte = 11;
+        tick(0, "The page before its first overlay");
+        own_track = 1;
+        tick(0, "The page");
+        handled_count = 0;
+        require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+        tick(0, "Go back");
+        selected_byte = from;
+        tick(0, "Release it");
+        require(handled_count == 2 && handled[0][0] == 14 + from - 8, "Back to the aux track before");
+    }
+    selected_byte = 11;
+    handled_count = own_track = screen_word = 0;
+    tick(0, "Reset navigation");
+
     // Play (own_play_key): taken while asked for, press and release, and stock never sees it; not asked, stock's.
     const u32 play_down[4] = {51, 0x7f, 0, 0}, play_up[4] = {51, 0, 0, 0};
     tick(0, "Play page wrote an overlay");

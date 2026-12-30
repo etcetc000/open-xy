@@ -205,7 +205,9 @@ extern "C" u32 sdkLfoDots(u32) __asm__("sdk_lfo_dots");
 extern "C" u32 sdkLfoDots(u32 buffer)
 {
     const u32 result = stock<u32(u32)>(OPXY_STOCK(8d51e918))(buffer);
-    dots::draw(buffer);
+    if (enabled()) {
+        dots::draw(buffer);
+    }
     return result;
 }
 

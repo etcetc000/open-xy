@@ -37,8 +37,8 @@ writes the part first and then the companion, which names that part; a save
 whose players fit in the companion empties a part an earlier save left, and
 the empty `song@players.oxy` stays, shown over MTP like any other file (delete
 it with the project, or leave it: an empty part is never read). The
-device's own file operations (rename, duplicate, delete) treat neither file,
-as before. A part that is missing, empty, or not the one its companion names
+device's own duplicate and rename take both files along (its delete leaves
+them). A part that is missing, empty, or not the one its companion names
 is not read, and only the players it held start fresh. The part's name is
 the companion a project called `song@players` would have: beside such a
 project the firmware writes no part (and says so, below), and never empties
@@ -133,8 +133,11 @@ limit is 8,192 pairs. Readers reject duplicate or out-of-range entries,
 truncation and trailing data.
 
 The normal write budget stays at 64 KiB. Additional LFO pattern rows can
-use another 80 KiB. Older readers may ignore the entire companion above
-their size limit. Back up the project and companion before downgrading.
+use another 80 KiB. Open-XY 0.9.2 and older ignore a companion above 64 KiB
+whole, its machine numbers included. Back up the project and companion before
+downgrading. While Four LFOs is off, a save writes the section back as it was
+loaded, unless the heap had no room to keep it. Its rows go by pattern number, so
+patterns moved or deleted meanwhile do not take their other LFOs with them.
 
 ### Canonical form
 
@@ -228,6 +231,10 @@ would a listed one; never when two tracks give one type two players, or one
 player two types, and never when the companion has an `open-xy.player-types`
 section at all. Every other type is read as saved, as before.
 
+A companion the card has no room for is cut short, and a reader refuses it whole.
+The project itself is saved, and the screen shows "disk full, save again" (in a
+build with players): what the companion holds is still there to save.
+
 ## `open-xy.control`
 
 Version 1. `machines` holds what each track control machine kept with the
@@ -253,6 +260,19 @@ stock role again and gets those controls back; that pattern's machine and values
 are then lost with the next save. Early test builds of aux tracks wrote one entry per
 track instead (`"machine"` and `"controls"`); the reader skips it, so such a
 project opens with CV on track 12, playing the machine's values as its controls.
+
+With `machines`, `home` is the path the project was saved for, as base64, and
+`home-stamp` a number of that save (`"%08x"`). A project opened under another
+path is a copy while the one at `home` still has its file, and was renamed or
+moved otherwise. The device's rename writes the new path, and its duplicate a
+stamp of its own, with the path when the original's companion has none. The open
+project saved under a name of its own is a copy as well, unless the one it was
+is gone. Each machine hears of a copy with its data
+([project_copied](machines/track-control.md)); `copies` lists, by machine ID,
+the number of each one that had not heard when the project was saved, because it
+was not running. A backup or an autosave is never a copy. A companion without
+these fields, from an earlier version, is no copy's: a project copied on a
+computer before this version has saved it shares what its machines keep elsewhere.
 
 ## `open-xy.locks`
 
