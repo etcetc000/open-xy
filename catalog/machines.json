@@ -3094,6 +3094,19 @@
         "block_percent": 1.248188,
         "peak_percent": 3.190661
       }
+    },
+    {
+      "id": "chance",
+      "kind": "player",
+      "maintainer": "wSzki",
+      "status": "published",
+      "repository": "https://github.com/wSzki/op-xy-chance",
+      "tag": "v1.0.0",
+      "commit": "281381ec415b5e5a6aca619219099eff07e61106",
+      "path": ".",
+      "keywords": [
+        "experimental"
+      ]
     }
   ]
 }
