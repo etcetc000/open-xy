@@ -5183,11 +5183,7 @@ u32 pattern_playing_bar(u32 track) {
     return pattern_cc::pattern_playing_bar(track);
 }
 u32 playing() {
-#if defined(__bfin__)
-    return playing_now();
-#else
-    return 0;
-#endif
+    return (byte(0x860c9b39u) || byte(0x860c9b39u + 1u)) ? 1u : 0u;
 }
 u32 current_pattern(u32 track) {
     const u32 value = track_pattern_value(track);
