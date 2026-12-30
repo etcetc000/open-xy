@@ -1,5 +1,10 @@
 # SDK changelog
 
+## 0.9.4 beta
+
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
+
 ## 0.9.3 beta
 
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
@@ -12,8 +17,6 @@
   it keeps outside the project.
 - On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
   first. Before, there was no way to the other aux tracks from there.
-- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
-  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.
