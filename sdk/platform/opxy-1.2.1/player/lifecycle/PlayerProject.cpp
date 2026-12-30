@@ -689,13 +689,14 @@ bool next_kept(u32 track, Kept& kept) {
     }
 }
 
-// A copy the track keeps of a player that is not its own: its save's bytes (into out, count
-// 0 for none) and its words. False when there is no such copy, or no whole one could be had
-// (a menu build changing the slot throughout).
+// A copy the track keeps of a player: its save's bytes (into out, count 0 for none) and its
+// words. Of the track's own player only the words, which the menu gives back: its State is the
+// track's entry. False when there is no such copy, or no whole one could be had (a menu build
+// changing the slot throughout).
 /// The bytes of a kept copy a save writes (kept_copy): the player's output, or a spilled copy's block.
 const u8* kept_out;
-/// @brief A copy the track keeps of a player that is not its own: its save's bytes (kept_out, count 0 for
-///     none) and its words.
+/// @brief A copy the track keeps of a player: its save's bytes (kept_out, count 0 for none, as for the track's
+///     own player) and its words.
 /// @param track Zero-based stock track index.
 /// @param p Read-only player borrowed for this call.
 /// @param count Number of valid elements.
@@ -706,10 +707,10 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
     const volatile u32* writing = &player_life(player_track_slot(track))->writing;
     OPXY_PROJECT_EXTRA_PREPARE(p, track);
     for (u32 attempt = 0; attempt < kCopyTries; ++attempt) {
-        if (player_object(track, p->vtable)) return false;  // the track's own
         const u32 before = *writing;
         __asm__ volatile("" ::: "memory");
         if (before & 1) continue;
+        const bool own = player_object(track, p->vtable) != nullptr;
         const void* state;
         const i32* kept;
         if (!player_kept(track, p->type(), &state, &kept)) return false;
@@ -718,13 +719,15 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
         if (kept) __builtin_memcpy(words, kept, kWordBytes);
         __asm__ volatile("" ::: "memory");
         if (*writing != before) continue;
+        has_words = kept != nullptr;
+        count = 0;
+        if (own) return has_words;
         kept_out = OPXY_OUT(p);
 #ifdef OPXY_PLAYER_PROJECT_LOADED
         if (KeptSpill* s = live_spill(track, p->type())) {
             if (!big_of(p)) {  // as it came, the words as they are kept now
                 count = s->count;
                 kept_out = s->block;
-                has_words = kept != nullptr;
                 return true;
             }
             give_spill(s->block);  // its player has its room now and holds them
@@ -733,13 +736,12 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
 #endif
         count = state ? p->saved->save(snapshot, OPXY_OUT(p), OPXY_PROJECT_ROOM(p)) : 0;
         if (count > OPXY_PROJECT_ROOM(p)) count = 0;  // more than fits: none of it
-        has_words = kept != nullptr;
         return count || has_words;
     }
     return false;
 }
 
-/// @brief A kept copy that is not the track's own player's, for the save.
+/// @brief A kept copy, for the save.
 /// @param track Zero-based stock track index.
 /// @param one Which, from next_kept.
 /// @param count Set to its State's bytes.
@@ -763,7 +765,7 @@ bool kept_one(u32 track, const Kept& one, u32& count, bool& has_words, i32* word
     return kept_copy(track, one.player, count, has_words, words);
 }
 
-/// @brief Write the copies the tracks keep of players that are not their own.
+/// @brief Write the copies the tracks keep of players.
 /// @param part The part being written.
 void write_kept(PartWriter& part) {
     part.open("kept");
@@ -865,6 +867,10 @@ void entry_to_kept(u32 track) {
     void* const state = p && p->saved ? player_kept_install(track, e.type) : nullptr;
     if (!state) return;
 #ifdef OPXY_PLAYER_PROJECT_LOADED
+    if (KeptSpill* const s = live_spill(track, e.type); s && !s->block) {  // its words, kept by its ID: the area's now
+        give_words(*s, e.type);
+        s->stage = kNoSpill;
+    }
     if (spilled(e, p)) {  // the player can't take them yet: a record's, the area only says that there are some
         entry_to_spill(e, track);
         if (!e.spill) e.stage = kEmpty;

@@ -177,10 +177,10 @@ apply. Without the part, every player gets a zeroed state.
 
 The part may also hold `kept`: by track index, then by
 machine ID, the copy a track keeps of a player the player menu switched away
-from in this project, for each player declaring projectState that is not the
-track's own. `state` is that player's bytes for its copy, as in `tracks`, and
-`words` its eight parameter words, 32 bytes little-endian, base64; either may be
-absent, not both. With `kept` and no track entry, `tracks` is `{}`.
+from in this project, for each player declaring projectState. `state` is that
+player's bytes for its copy, as in `tracks`, and `words` its eight parameter words,
+32 bytes little-endian, base64; either may be absent, not both. The track's own
+player has only `words` here, when the menu left it on another scene. With `kept` and no track entry, `tracks` is `{}`.
 
 ```json
 "open-xy.players": {

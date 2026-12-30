@@ -30,8 +30,7 @@
 //   during which the loader's heap double ends the run (exit 3) if a block is taken or given; `heap` prints
 //   "heap:<n>", the loader's blocks held; `leave <i>` (a loader base) gives player i's room back as the worker does
 //   once its file has left (freeRoom), `place <i>` takes it again (placeRoom), the heap having room by now; `arm` lets FIXTURE_TAKING or
-//   FIXTURE_GIVING preempt the worker from there on (during); `on-scene-1` after an edit: the tracks
-//   are on their second pattern, and the first of 3.. names the next player; `scene <n>` is the sequencer's change to
+//   FIXTURE_GIVING preempt the worker from there on (during); `scene <n>` is the sequencer's change to
 //   every track's pattern n; `open` starts on 0, as a save does not keep where the tracks were.
 #include <algorithm>
 #include <cstdio>
@@ -675,10 +674,6 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "print")) print();
         else if (!std::strcmp(argv[i], "scene") && i + 1 < argc)
             change_scene(static_cast<u32>(std::strtoul(argv[++i], nullptr, 10)));
-        else if (!std::strcmp(argv[i], "on-scene-1")) {
-            scene = 1;
-            for (u32 n = 0; n < spec_count; ++n) pattern_type(3 + n, 0) = specs[(n + 1) % spec_count].type;
-        }
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
             const bool lazy = !std::strcmp(argv[i], "open-lazy");
             if (!open(argv[++i], lazy)) return 1;

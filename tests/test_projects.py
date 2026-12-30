@@ -1826,21 +1826,26 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.assertEqual(int(out[1].split(':')[1]), int(out[0].split(':')[1]) - 1)
 
     # Saved on a scene that isn't the one the project opens with, whose patterns name other players: each player that was
-    # on a track keeps its bytes through opens and saves on the first scene, and has them on the scene it was saved on.
+    # on a track keeps its bytes through opens and saves on the first scene, and has them on the scene it was saved on. The
+    # menu had left each on the first scene with its knobs at 9, and gives them back.
     def test_a_project_saved_on_another_scene_keeps_its_players_bytes(self):
         builds = [(self.built, 'builtin'), *((self.loader, f'loader:{reason}:0') for reason in self.REASONS)]
+        left = [step for n in range(5) for step in ('knobs', str(3 + n), '9', 'menu', str(3 + n), str((n + 1) % 5))]
+        back = [step for n in range(5) for step in ('menu', str(3 + n), str(n))]
         for binary, build in builds:
             for opening in ('open', 'open-lazy'):
                 with self.subTest(build=build, opening=opening):
                     self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
                     self.addCleanup(shutil.rmtree, self.work, True)
-                    before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'on-scene-1', 'save',
-                                            'song.openxy', 'print')
+                    before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', *left, 'scene', '1', 'save',
+                                            'song.openxy', 'print')[5:]
                     self.assertIn('5:probeheld:3728:3003069944', before)
                     for _ in range(2):
                         self.run_build(binary, self.BUILT, build, opening, 'song.openxy', 'save', 'song.openxy')
-                    after = self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'scene', '1', 'print')
-                    self.assertEqual([line for line in after if not line.startswith('kept')], before)
+                    after = self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'scene', '1', 'print',
+                                           'scene', '0', *back)
+                    self.assertEqual([line for line in after[:-5] if not line.startswith('kept')], before)
+                    self.assertEqual([line.split(':', 2)[2] for line in after[-5:]], [':'.join('9' * 8)] * 5)
 
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
