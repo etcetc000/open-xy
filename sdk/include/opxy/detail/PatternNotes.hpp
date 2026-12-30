@@ -429,11 +429,10 @@ u32 held_pattern() __asm__("sdk_pattern_notes_held_pattern");
 u32 pattern_bars(u32 track, u32 pattern) __asm__("sdk_pattern_notes_pattern_bars");
 u32 pattern_playing_bar(u32 track) __asm__("sdk_pattern_notes_pattern_playing_bar");
 // Grid state queries for the Launchpad extension LEDs (the extension API no
-// longer carries a grid context): whether the sequencer plays; the track's
-// current pattern index (0..15, or 0xffffffff when unavailable); the track's
-// mute state; its pattern count; whether a pattern holds notes; and the
-// pattern queued on the track (index + 1, or 0 when none waits).
-u32 playing() __asm__("sdk_pattern_notes_playing");
+// longer carries a grid context): the track's current pattern index (0..15, or
+// 0xffffffff when unavailable), its mute state, its pattern count, whether a
+// pattern holds notes, and the pattern queued on the track (index + 1, or 0
+// when none waits). Play state comes from extensions::Context.
 u32 current_pattern(u32 track) __asm__("sdk_pattern_notes_current_pattern");
 u32 track_muted(u32 track) __asm__("sdk_pattern_notes_track_muted");
 u32 pattern_count(u32 track) __asm__("sdk_pattern_notes_pattern_count");

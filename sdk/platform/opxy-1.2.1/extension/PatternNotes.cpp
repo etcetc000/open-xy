@@ -84,7 +84,6 @@ opxy::u32 sdk_pattern_notes_pattern_bars(opxy::u32 track, opxy::u32 pattern)
     __asm__("sdk_pattern_notes_pattern_bars");
 opxy::u32 sdk_pattern_notes_pattern_playing_bar(opxy::u32 track)
     __asm__("sdk_pattern_notes_pattern_playing_bar");
-opxy::u32 sdk_pattern_notes_playing() __asm__("sdk_pattern_notes_playing");
 opxy::u32 sdk_pattern_notes_current_pattern(opxy::u32 track)
     __asm__("sdk_pattern_notes_current_pattern");
 opxy::u32 sdk_pattern_notes_track_muted(opxy::u32 track)
@@ -5193,9 +5192,6 @@ u32 pattern_bars(u32 track, u32 pattern) {
 u32 pattern_playing_bar(u32 track) {
     return pattern_cc::pattern_playing_bar(track);
 }
-u32 playing() {
-    return (byte(0x860c9b39u) || byte(0x860c9b39u + 1u)) ? 1u : 0u;
-}
 u32 current_pattern(u32 track) {
     const u32 value = track_pattern_value(track);
     return value ? (value - 1u) % 16u : 0xffffffffu;
@@ -6562,7 +6558,6 @@ opxy::u32 sdk_pattern_notes_pattern_bars(opxy::u32 track, opxy::u32 pattern) {
 opxy::u32 sdk_pattern_notes_pattern_playing_bar(opxy::u32 track) {
     return opxy::platform::pattern_notes::pattern_playing_bar(track);
 }
-opxy::u32 sdk_pattern_notes_playing() { return opxy::platform::pattern_notes::playing(); }
 opxy::u32 sdk_pattern_notes_current_pattern(opxy::u32 track) {
     return opxy::platform::pattern_notes::current_pattern(track);
 }
