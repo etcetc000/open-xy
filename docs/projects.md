@@ -177,10 +177,10 @@ which machine was missing. A number two listed machines claim falls back the
 same way, since neither can be trusted. Numbers the section does not list are
 read as saved. A section for another profile is ignored.
 
-A pattern can also name a second effect for its send, experimental, for an extension that runs one
-([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)). It is in the pattern's own words of the `.xy`, so
-stock saves and copies it with the pattern. Its number maps the same way, and a machine this firmware lacks leaves that
-position empty.
+A pattern can also name a second effect for its send. This is experimental, for an extension that runs a second effect
+([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)). The pattern keeps it in its own words in the `.xy`
+file, so stock saves and copies it with the pattern. The loader maps its number in the same way. If this firmware does not
+have the machine, the second position becomes empty.
 
 ## `open-xy.player-types`
 
