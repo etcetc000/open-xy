@@ -283,6 +283,9 @@ void second_turn(u32 track, u32 index, const opxy::i32* event) {
 }
 #endif
 /// @brief The effect a send's page shows and its selection; null for one the SDK does not own.
+/// @param track Zero-based stock track index.
+/// @param t Receives the selection of the effect shown.
+/// @return Borrowed pointer, or null.
 const SynthControls* page_effect(u32 track, Track*& t) {
 #ifdef OPXY_FX_CHAIN
     if (second_shown(track)) return second_effect(track, t);
@@ -783,6 +786,9 @@ opxy::i32 shown_words[opxy::parameter_slots];
 /// Mapping between displayed positions and parameter slots.
 ShownVector shown_vector;
 /// @brief A control of the effect a send's page shows.
+/// @param track Zero-based stock track index.
+/// @param slot Control of the effect, 0 to 7.
+/// @return The setting, Q31.
 opxy::i32 page_value(u32 track, u32 slot) {
 #ifdef OPXY_FX_CHAIN
     if (second_shown(track)) return sdkFxChainValue(track - kSendTracks, slot);
@@ -790,6 +796,8 @@ opxy::i32 page_value(u32 track, u32 slot) {
     return shown_value(track, slot);
 }
 /// @brief The packed shift row of the effect a send's page shows.
+/// @param track Zero-based stock track index.
+/// @return The packed choices.
 opxy::i32 page_row(u32 track) {
 #ifdef OPXY_FX_CHAIN
     if (second_shown(track)) return sdkFxChainRow(track - kSendTracks);

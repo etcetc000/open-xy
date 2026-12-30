@@ -10,28 +10,40 @@ namespace platform {
 namespace fx_chain {
 using opxy::i32;
 using opxy::u32;
-/// The track words that hold the shift rows of a send's first and second effect; stock delivers
-/// both to the audio side.
-constexpr u32 kFirstRow = 36, kSecondRow = 47;
-/// Effect numbers are stock's, below its table's limit. No effect ever has 33, stock's "none"; 0 is
-/// the delay.
-const u32 effect_limit = 63, empty = 33;
+/// The track word that holds the shift row of a send's first effect; stock delivers it to the audio
+/// side, and the next one too.
+constexpr u32 kFirstRow = 36;
+/// The word that holds the second effect's.
+constexpr u32 kSecondRow = 47;
+/// Effect numbers are stock's, below its table's limit; 0 is the delay.
+const u32 effect_limit = 63;
+/// The number of an empty slot: stock's "none", which no effect ever has.
+const u32 empty = 33;
 /// Effects in series on a send, stock's first one included.
 const u32 positions = 2;
-const u32 first_id = 240, commit_id = first_id + 9;
+/// Stock's message ID for a group's header; its eight settings follow.
+const u32 first_id = 240;
+/// The ID for the header again, which commits the group.
+const u32 commit_id = first_id + 9;
 
+/// What one second slot holds.
 struct Slot {
-    u32 effect; ///< Its number, or empty.
-    u32 epoch;  ///< Changes when the effect must start afresh.
-    i32 values[8];
+    u32 effect;    ///< Its number, or empty.
+    u32 epoch;     ///< Changes when the effect must start afresh.
+    i32 values[8]; ///< The effect's settings, Q31.
 };
-/// What both second slots hold at start-up, on both processors.
+/// @brief What both second slots hold at start-up, on both processors.
+/// @return An empty slot.
 constexpr Slot initialSlot()
 {
     return {empty, 0, {}};
 }
 
 /// @brief Sends a slot: a header, its eight settings, and the header again to commit it.
+/// @param sendWord Sends one message: its ID and its value.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param slot What the second slot is to hold.
+/// @param sequence A count that differs from the last group's.
 template <class Send> void publish(Send sendWord, u32 send, const Slot& slot, u32 sequence)
 {
     const i32 header = static_cast<i32>(send | (slot.effect & 63) << 1 | (slot.epoch & 255) << 7 |
@@ -46,6 +58,9 @@ template <class Send> void publish(Send sendWord, u32 send, const Slot& slot, u3
 /// The audio processor's end. receive() may interrupt read(), never the reverse.
 template <class Barrier> class Mailbox {
 public:
+    /// @brief Takes one message.
+    /// @param id Stock's message ID.
+    /// @param value The message's value.
     /// @return Whether the message was the link's. An incomplete or invalid group changes nothing.
     bool receive(u32 id, i32 value)
     {
@@ -75,6 +90,9 @@ public:
         }
         return true;
     }
+    /// @brief Gives a slot that changed since the last call.
+    /// @param send 0 for FX I, 1 for FX II.
+    /// @param out Receives the slot when there is a new one.
     /// @return Whether out holds a slot newer than the last one read. A read overtaken by two
     /// groups waits a block.
     bool read(u32 send, Slot& out)
@@ -96,16 +114,17 @@ public:
     }
 
 private:
+    /// One send's last two committed groups.
     struct Box {
-        Slot slots[2];
-        volatile u32 generation;
-        u32 seen;
+        Slot slots[2];           ///< The last group is in slots[generation & 1].
+        volatile u32 generation; ///< Groups committed so far.
+        u32 seen;                ///< The generation read() last gave.
     };
-    Box boxes_[2];
-    Slot staged_;
-    i32 header_;
-    u32 mask_;
-    bool staging_;
+    Box boxes_[2]; ///< FX I and FX II.
+    Slot staged_;  ///< The group being received.
+    i32 header_;   ///< Its header.
+    u32 mask_;     ///< Bit n is set once setting n arrived.
+    bool staging_; ///< Whether the group is still valid.
 };
 } // namespace fx_chain
 } // namespace platform

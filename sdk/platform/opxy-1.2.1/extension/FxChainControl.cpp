@@ -28,44 +28,51 @@ namespace send_chain = opxy::platform::send_chain;
 namespace {
 /// A send's second slot as the controller last set it.
 struct Position {
-    fx_chain::Slot slot;
-    u32 kept;    ///< The effect an emptied slot held; its settings are still in slot.
-    i32 row;     ///< The effect's shift row, kept for when it is the send's first.
-    bool shown;  ///< The FX page shows and edits the second effect, not stock's.
-    bool unsent; ///< Changed since the last group of messages.
-    bool edited; ///< Changed here since the pattern's words were last written.
-    bool swap;   ///< The two effects are to change places.
+    fx_chain::Slot slot; ///< What the audio processor is to hold.
+    u32 kept;            ///< The effect an emptied slot held; its settings are still in slot.
+    i32 row;             ///< The effect's shift row, kept for when it is the send's first.
+    bool shown;          ///< The FX page shows and edits the second effect, not stock's.
+    bool unsent;         ///< Changed since the last group of messages.
+    bool edited;         ///< Changed here since the pattern's words were last written.
+    bool swap;           ///< The two effects are to change places.
 };
+/// @brief What a position holds before a project opens.
+/// @return An empty position with the first effect shown.
 constexpr Position nothing()
 {
     return {fx_chain::initialSlot(), fx_chain::empty, 0, false, false, false, false};
 }
+/// FX I's and FX II's.
 Position positions[2] = {nothing(), nothing()};
 /// The pattern words each position was last read from or written to, and what they held.
 struct Seen {
-    const i32* words;
-    i32 held[send_chain::words];
+    const i32* words;            ///< The pattern's, or null.
+    i32 held[send_chain::words]; ///< The second effect's part of them.
 };
+/// FX I's and FX II's.
 Seen seen[2];
 u32 opened;   ///< The last open project, or 0 before the first.
 bool held[2]; ///< The send's track key is down.
-u32 sequence;
+u32 sequence; ///< Groups of messages sent.
 
 /// The last choice from stock's effect list, which another task makes. count is odd while it is
 /// being written.
 struct Choice {
-    u32 effect;
-    i32 values[8];
-    volatile u32 count;
-    u32 seen;
+    u32 effect;         ///< Its number.
+    i32 values[8];      ///< Its default settings, Q31.
+    volatile u32 count; ///< Goes up before and after each write.
+    u32 seen;           ///< The count that was last taken.
 };
+/// FX I's and FX II's.
 Choice choices[2];
+/// @brief Keeps the compiler from moving a store across; both tasks run on the one processor.
 inline void ordered()
 {
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
-} // both tasks run on the one processor
+}
 
-/// Empties the slot, or puts back what it held.
+/// @brief Empties the slot, or puts back what it held.
+/// @param p The position.
 void toggle(Position& p)
 {
     const u32 effect = p.slot.effect;
@@ -76,7 +83,9 @@ void toggle(Position& p)
     p.kept = effect;
     p.unsent = p.edited = true;
 }
-/// Takes a finished choice from the list.
+/// @brief Takes a finished choice from the list.
+/// @param p The position.
+/// @param choice The send's last choice from the list.
 void take(Position& p, Choice& choice)
 {
     const u32 now = choice.count;
@@ -99,24 +108,33 @@ void take(Position& p, Choice& choice)
     p.unsent = p.edited = true;
 }
 
-/// The shift row of a send's first effect among the track's words, and how many settings an effect
-/// has.
-const u32 row_word = fx_chain::kFirstRow, settings = 8;
+/// The shift row of a send's first effect among the track's words.
+const u32 row_word = fx_chain::kFirstRow;
+/// Settings of an effect.
+const u32 settings = 8;
 static_assert(fx_chain::kSecondRow == send_chain::word + send_chain::words - 1,
               "The second shift row's word");
-/// A setting as the pattern keeps it: its top 15 bits, as fine as a step lock. Full scale stays
-/// full scale.
+/// @brief A setting as the pattern keeps it: its top 15 bits, as fine as a step lock. Full scale
+/// stays full scale.
+/// @param value A setting, Q31.
+/// @return Its top half.
 inline i32 packed(i32 value)
 {
     return value >> 16;
 }
+/// @brief A setting from its stored half.
+/// @param half A stored half.
+/// @return The setting, Q31.
 inline i32 unpacked(i32 half)
 {
     return (half & 0x7fff) << 16 | (half & 0x7fff) << 1 | (half & 0x7fff) >> 14;
 }
 
-/// Whether the pattern's words are not the ones last read or written: another pattern, a paste, a
-/// loaded project.
+/// @brief Whether the pattern's words are not the ones last read or written: another pattern, a
+/// paste, a loaded project.
+/// @param last What was last read or written.
+/// @param words The pattern's 58 stored words.
+/// @return True when the pattern's effect must be read again.
 bool moved(const Seen& last, const i32* words)
 {
     if (last.words != words) {
@@ -129,6 +147,9 @@ bool moved(const Seen& last, const i32* words)
     }
     return false;
 }
+/// @brief Remembers the pattern's words as read or written.
+/// @param last Receives the words and what they hold.
+/// @param words The pattern's 58 stored words.
 void note(Seen& last, const i32* words)
 {
     last.words = words;
@@ -136,7 +157,10 @@ void note(Seen& last, const i32* words)
         last.held[i] = words[send_chain::word + i];
     }
 }
-/// Takes the pattern's second effect.
+/// @brief Takes the pattern's second effect.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param p The position.
+/// @param words The pattern's 58 stored words.
 void read(u32 send, Position& p, const i32* words)
 {
     const i32* const from = words + send_chain::word;
@@ -170,7 +194,10 @@ void read(u32 send, Position& p, const i32* words)
     p.unsent = p.unsent || !same;
     p.edited = p.swap = false;
 }
-/// Gives the pattern the second effect.
+/// @brief Gives the pattern the second effect.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param p The position.
+/// @param words The pattern's 58 stored words.
 void write(u32 send, const Position& p, i32* words)
 {
     const bool off = p.slot.effect == fx_chain::empty;
@@ -192,8 +219,11 @@ void write(u32 send, const Position& p, i32* words)
         }
     }
 }
-/// Changes the places of the send's two effects, with their settings and shift rows; the page stays
-/// on the one it shows.
+/// @brief Changes the places of the send's two effects, with their settings and shift rows; the
+/// page stays on the one it shows.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param p The position.
+/// @param words The pattern's 58 stored words.
 void exchange(u32 send, Position& p, i32* words)
 {
     const u32 first = sdkFxChainFirst(words);
@@ -329,7 +359,9 @@ void update()
         fx_chain::publish(sdkFxChainSendWord, send, p.slot, ++sequence);
     }
 }
-/// At a change of project, stops the tails; update() then takes the new one's second effects.
+/// @brief At a change of project, stops the tails; update() then takes the new one's second
+/// effects.
+/// @param open The open project's identity.
 void follow(u32 open)
 {
     if (open == opened) {

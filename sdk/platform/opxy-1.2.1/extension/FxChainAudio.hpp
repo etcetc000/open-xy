@@ -10,7 +10,10 @@ namespace fx_chain {
 /// A send's hold that never lets it idle (SendBus.hpp).
 const opxy::u32 endless = 0xffffffffu;
 
-/// Saturating Q31 sum: one instruction on the Blackfin, the same result in C elsewhere.
+/// @brief Saturating Q31 sum: one instruction on the Blackfin, the same result in C elsewhere.
+/// @param a First term.
+/// @param b Second term.
+/// @return The sum, held at full scale.
 inline opxy::i32 add(opxy::i32 a, opxy::i32 b)
 {
 #ifdef __bfin__
@@ -26,20 +29,29 @@ inline opxy::i32 add(opxy::i32 a, opxy::i32 b)
 #endif
 }
 
-/// The quiet blocks a chained send waits before it idles: the first effect's tail, then the
+/// @brief The quiet blocks a chained send waits before it idles: the first effect's tail, then the
 /// second's.
+/// @param first The first effect's hold, in blocks.
+/// @param second The second effect's hold, in blocks.
+/// @return Their sum, or endless.
 inline opxy::u32 chainedHold(opxy::u32 first, opxy::u32 second)
 {
     return first >= endless - second ? endless : first + second;
 }
 
+/// @brief Copies one block.
+/// @param from One block of samples.
+/// @param to Receives them.
 inline void copy(const opxy::i32* __restrict__ from, opxy::i32* __restrict__ to)
 {
     for (opxy::u32 i = 0; i < opxy::block_frames; ++i) {
         *to++ = *from++;
     }
 }
-/// Adds the first effect's output back at the second one's dry level.
+/// @brief Adds the first effect's output back at the second one's dry level.
+/// @param in The first effect's output, one block.
+/// @param out The second effect's output, changed in place.
+/// @param dry Dry level, Q31.
 inline void mix(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, opxy::i32 dry)
 {
     if (dry == opxy::q31::maximum) {
@@ -54,8 +66,12 @@ inline void mix(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, o
 }
 /// Blocks a second effect takes to fade out or in when it is changed: 12 ms.
 const opxy::u32 fade_blocks = 8;
-/// Moves the output from the send without its second effect (in) to the send with it (out), by a
-/// gain that goes from from to to eighths over the block.
+/// @brief Moves the output from the send without its second effect (in) to the send with it (out),
+/// by a gain that goes from from to to eighths over the block.
+/// @param in The send without its second effect, one block.
+/// @param out The send with it, changed in place.
+/// @param from Gain of out at the start, in eighths.
+/// @param to Gain of out at the end, in eighths.
 inline void fade(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, opxy::u32 from,
                  opxy::u32 to)
 {

@@ -24,9 +24,14 @@ extern "C" void sdkFxChainProcess(void* object, i32* left, i32* right,
                                   const i32* parameters) __asm__("sdk_fx_chain_process");
 
 namespace {
+/// An effect's process method.
 using Process = void (*)(void* object, i32* left, i32* right, const i32* parameters);
+/// An effect's dry level, from its settings.
 using Dry = i32 (*)(void* object, const i32* parameters);
-/// An effect object's method table (fx_object.cpp.in): +0x10 process, +0x1c dry level.
+/// @brief An effect object's method table (fx_object.cpp.in): +0x10 process, +0x1c dry level.
+/// @param object The effect object.
+/// @param index Entry of the table.
+/// @return The method.
 template <class Method> Method method(void* object, u32 index)
 {
     return (*static_cast<const Method* const*>(object))[index];
@@ -34,6 +39,7 @@ template <class Method> Method method(void* object, u32 index)
 
 /// Finishes earlier stores before later ones, as the SDK's platform barrier does.
 struct Barrier {
+    /// @brief Completes them.
     void operator()() const
     {
         __atomic_signal_fence(__ATOMIC_SEQ_CST);
@@ -43,20 +49,27 @@ struct Barrier {
         __atomic_signal_fence(__ATOMIC_SEQ_CST);
     }
 };
+/// What the controller sends.
 fx_chain::Mailbox<Barrier> mailbox;
 
 /// Stock's effect slot size, which the SDK holds every effect to.
 const u32 kObjectBytes = 480;
+/// One send's second slot.
 struct Second {
-    fx_chain::Slot now, next; ///< What runs, and what the controller last asked for.
-    void* object;             ///< Null while the slot is empty.
-    u32 hold, level;          ///< Its own tail in blocks; its fade, 0 to fade_blocks.
-    bool ready;
-    alignas(8) unsigned char storage[kObjectBytes];
+    fx_chain::Slot now;                             ///< What runs.
+    fx_chain::Slot next;                            ///< What the controller last asked for.
+    void* object;                                   ///< Null while the slot is empty.
+    u32 hold;                                       ///< Its own tail, in blocks.
+    u32 level;                                      ///< Its fade, 0 to fade_blocks.
+    bool ready;                                     ///< Set once now and next hold a slot.
+    alignas(8) unsigned char storage[kObjectBytes]; ///< The effect object.
 };
+/// FX I's and FX II's.
 Second seconds[2];
 
-/// Puts next in the slot as stock builds a first effect: cleared storage, factory, init.
+/// @brief Puts next in the slot as stock builds a first effect: cleared storage, factory, init.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param second The send's second slot.
 void build(u32 send, Second& second)
 {
     second.now = second.next;
@@ -73,11 +86,16 @@ void build(u32 send, Second& second)
     second.object = factory(second.storage);
     second.hold = sdkFxChainStart(send, second.object);
 }
+/// @brief Whether the slot is to become another effect, or to start afresh.
+/// @param second The send's second slot.
+/// @return True until the new effect is built.
 bool changing(const Second& second)
 {
     return second.now.effect != second.next.effect || second.now.epoch != second.next.epoch;
 }
-/// Takes the controller's last request.
+/// @brief Takes the controller's last request.
+/// @param send 0 for FX I, 1 for FX II.
+/// @param second The send's second slot.
 void refresh(u32 send, Second& second)
 {
     if (!second.ready) {
@@ -91,6 +109,9 @@ void refresh(u32 send, Second& second)
 } // namespace
 
 /// @brief The audio processor's receiver: whether a global parameter message was the link's.
+/// @param id Stock's message ID.
+/// @param value The message's value.
+/// @return True for a message of the link, which stock must not see.
 bool sdkFxChainTake(u32 id, i32 value)
 {
     return mailbox.receive(id, value);
@@ -98,6 +119,7 @@ bool sdkFxChainTake(u32 id, i32 value)
 
 /// @brief Before each send's block, in a build whose sends idle (SendFx.cpp): takes the
 /// controller's last request.
+/// @param send 0 for FX I, 1 for FX II.
 /// @return How long the second effect's tail lasts, 0 without one: a change is due in a block, so
 /// the send must not idle until then.
 u32 sdkFxChainHold(u32 send)
@@ -110,6 +132,10 @@ u32 sdkFxChainHold(u32 send)
 /// @brief Stands in for stock's call of a send effect's process: makes it, then runs the send's
 /// second effect over its output. Effects return wet audio only, so the first one's output is added
 /// back at the second's Dry.
+/// @param object The object stock runs: a first effect, or any other.
+/// @param left The bus, left, one block, changed in place.
+/// @param right The bus, right.
+/// @param parameters The first effect's settings.
 void sdkFxChainProcess(void* object, i32* left, i32* right, const i32* parameters)
 {
     method<Process>(object, 4)(object, left, right, parameters);

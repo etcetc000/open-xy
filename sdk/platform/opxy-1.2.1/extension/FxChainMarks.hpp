@@ -11,12 +11,26 @@ namespace marks {
 /// RGB565 pixels in columns stored right to left, each 256 pixels from the top; 480 x 220 are the
 /// page.
 using Pixel = unsigned short;
-const opxy::u32 width = 480, height = 220, column = 256;
-const opxy::u32 square = 14, letter = 10, wire = 18; ///< Widths; the row is as high as a square.
-const opxy::u32 left = 10, top = 33,
-                border = 3; ///< Level with the header's FX box, which starts at x = 180.
-const Pixel black = 0, grey = 0x7bef, white = 0xffff;
+const opxy::u32 width = 480;  ///< Of the frame, whose columns are stored right to left.
+const opxy::u32 height = 220; ///< Of the frame.
+const opxy::u32 column = 256; ///< Pixels from one column to the next.
+const opxy::u32 square = 14;  ///< Side of a position's square, and the height of the row.
+const opxy::u32 letter = 10;  ///< Width of the I and the O.
+const opxy::u32 wire = 18;    ///< Width of the dots between two marks.
+const opxy::u32 left = 10;    ///< Left edge of the row.
+const opxy::u32 top = 33;     ///< Its top: level with the header's FX box, which starts at x = 180.
+const opxy::u32 border = 3;   ///< Black around the row.
+const Pixel black = 0;        ///< RGB565 black.
+const Pixel grey = 0x7bef;    ///< RGB565 mid grey.
+const Pixel white = 0xffff;   ///< RGB565 white.
 
+/// @brief Fills a rectangle.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param x Left edge, in pixels.
+/// @param y Top edge, in pixels.
+/// @param w Width, in pixels.
+/// @param h Height, in pixels.
+/// @param color RGB565 colour.
 inline void box(Pixel* frame, opxy::u32 x, opxy::u32 y, opxy::u32 w, opxy::u32 h, Pixel color)
 {
     for (opxy::u32 i = x; i < x + w; ++i) {
@@ -26,22 +40,29 @@ inline void box(Pixel* frame, opxy::u32 x, opxy::u32 y, opxy::u32 w, opxy::u32 h
         }
     }
 }
-/// Three dots, evenly spaced between two neighbours.
+/// @brief Three dots, evenly spaced between two neighbours.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param x Left edge of the gap, in pixels.
 inline void dots(Pixel* frame, opxy::u32 x)
 {
     for (opxy::u32 i = 1; i <= 3; ++i) {
         box(frame, x + 4 * i, top + 6, 2, 2, grey);
     }
 }
+/// @brief The row's width.
+/// @param count Positions on the send.
+/// @return Its width, in pixels.
 inline opxy::u32 rowWidth(opxy::u32 count)
 {
     return 2 * letter + count * square + (count + 1) * wire;
 }
 
+/// @brief Draws the row.
 /// @param shown The position the page shows, from 0: its square is white, the others grey.
 /// @param used Bit n is set when position n holds an effect: its square is filled, otherwise
 /// hollow.
 /// @param count Positions on the send, 1 to 4.
+/// @param frame The finished frame, in the display's pixel layout.
 inline void draw(Pixel* frame, opxy::u32 shown, opxy::u32 used, opxy::u32 count)
 {
     opxy::u32 x = left;
