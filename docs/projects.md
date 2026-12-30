@@ -112,6 +112,11 @@ replaces, and drops them otherwise. The firmware writes `open-xy.machines`;
 when a track control machine keeps anything, `open-xy.control`; and when a step
 holds SDK locks, `open-xy.locks`; in a build with players, `open-xy.player-types`;
 and when a track's note player keeps state with the project, `open-xy.players`.
+A build with the Launchpad extension (LAUNCXY) writes `open-xy.launchpad`: version 1
+holds the project's Keys root, scale, Brain flag and custom scale mask; version 2
+adds the base64 `data` blob with its user settings, snapshots and per-track
+level/send snapshots. The writer reserves 8,400 bytes for it while the
+`pattern_cc` capability reports project state.
 
 Four LFOs uses `open-xy.lfo-copies` version 4 without hidden locks and version 5
 with them. The shared base64 payload starts
@@ -268,6 +273,32 @@ the number of each one that had not heard when the project was saved, because it
 was not running. A backup or an autosave is never a copy. A companion without
 these fields, from an earlier version, is no copy's: a project copied on a
 computer before this version has saved it shares what its machines keep elsewhere.
+
+## `open-xy.launchpad`
+
+The Launchpad extension writes this section when a project is saved. Version 1
+holds the project's Keys settings:
+
+```json
+"open-xy.launchpad": {
+  "brain": 0,
+  "custom_mask": 4095,
+  "root": 0,
+  "scale": 1,
+  "version": 1
+}
+```
+
+`root` is the pitch class 0..11 (C..B), `scale` the scale choice, `brain` the
+Brain enable flag (0 or 1), and `custom_mask` the 12-note custom scale mask.
+Version 2 adds `"data"`, a base64 payload of user settings, scale slots,
+snapshots and per-track level/send snapshots, and is written only when that
+payload is non-empty. A reader uses version 1 settings on load and applies the
+version 2 payload after them; a version it does not know is ignored. Version 1
+with no valid key settings, and version 2 without valid `data`, keep the saved
+defaults. A build without the `pattern_cc` capability writes no section and
+reads none. The section's room is reserved in the companion budget while the
+capability is enabled.
 
 ## `open-xy.locks`
 

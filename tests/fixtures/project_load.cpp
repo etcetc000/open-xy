@@ -206,3 +206,13 @@ int main(int argc, char** argv) {
 // The machine tables are this fixture's own (above); startup would build them on the device.
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
+
+// What a build without pattern_cc or pattern_notes gives the companion's launchpad section.
+extern "C" void sdk_pattern_cc_project_reset() {}
+extern "C" opxy::u32 sdk_pattern_cc_project_get(opxy::u32*) { return 0; }
+extern "C" void sdk_pattern_cc_project_set(opxy::u32, opxy::u32, opxy::u32, opxy::u32) {}
+extern "C" opxy::u32 sdk_pattern_notes_project_size() { return 0; }
+extern "C" opxy::u32 sdk_pattern_notes_project_byte(opxy::u32) { return 0; }
+extern "C" void sdk_pattern_notes_project_begin() {}
+extern "C" void sdk_pattern_notes_project_byte_in(opxy::u32) {}
+extern "C" void sdk_pattern_notes_project_apply() {}

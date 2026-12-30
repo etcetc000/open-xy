@@ -40,12 +40,14 @@
 #include "Stock.hpp"
 #include "FileDelete.hpp"
 #include "MasterProcessor.hpp"
+#include "PatternCc.hpp"
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 namespace multi_lfo = opxy::platform::multi_lfo;
 #endif
 
 namespace master_processor = opxy::platform::master_processor;
+namespace pattern_cc = opxy::platform::pattern_cc;
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
@@ -130,6 +132,17 @@ extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_
 extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
 /// @brief Identify the saved control words associated with the current pattern (player state).
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
+// LAUNCXY key/scale section (pattern_cc.cpp), or nothing in a build without pattern_cc.
+extern "C" void sdk_pattern_cc_project_reset() __asm__("sdk_pattern_cc_project_reset");
+extern "C" u32 sdk_pattern_cc_project_get(u32* out) __asm__("sdk_pattern_cc_project_get");
+extern "C" void sdk_pattern_cc_project_set(u32 root, u32 scale, u32 brain, u32 mask)
+    __asm__("sdk_pattern_cc_project_set");
+// LAUNCXY settings and snapshot section data (PatternNotes.cpp), or nothing without pattern_notes.
+extern "C" u32 sdk_pattern_notes_project_size() __asm__("sdk_pattern_notes_project_size");
+extern "C" u32 sdk_pattern_notes_project_byte(u32 index) __asm__("sdk_pattern_notes_project_byte");
+extern "C" void sdk_pattern_notes_project_begin() __asm__("sdk_pattern_notes_project_begin");
+extern "C" void sdk_pattern_notes_project_byte_in(u32 byte) __asm__("sdk_pattern_notes_project_byte_in");
+extern "C" void sdk_pattern_notes_project_apply() __asm__("sdk_pattern_notes_project_apply");
 /// @brief The machine ID of this build's index-th player that has one, and its type (PlayerMachines.cpp), or null
 ///     past the last: kit_absent, which answers null, in a build without players.
 /// @param index Zero-based position among the players with a machine ID.
@@ -464,14 +477,14 @@ u32 player_types(PlayerType (&players)[kMostPlayers]) {
 /// @brief What the companion's sections besides open-xy.control and open-xy.locks may take: its envelope,
 ///     open-xy.master-filter, each machine open-xy.machines lists and each player open-xy.player-types lists.
 /// @return Bytes remaining for locks after reserving the other sections.
-u32 locks_budget() {
+u32 locks_budget(u32 launch_room = 0) {
     // A save may come before startup has built the machine tables; this builds them first.
     sdk_machine_tables();
     const u32 kFixedBytes = 2048, kEntryBytes = 128, kLimit = 64 * 1024;
     // open-xy.player-types: its frame once, and each player's ID and type (tooling/native/services.py counts
     // every machine, players too, at kEntryBytes).
     const u32 kPlayerFrameBytes = 128, kPlayerEntryBytes = 32;
-    u32 rest = kFixedBytes;
+    u32 rest = kFixedBytes + launch_room;
     for (const CompanionMachine* m = sdk_companion_machines; m->id; ++m) rest += kEntryBytes;
     PlayerType players[kMostPlayers];
     const u32 listed = player_types(players);
@@ -528,6 +541,8 @@ const char kPartsUnwritten[] = ",\n    \"open-xy.parts\": {\n      \"players\": 
 /// What the companion keeps for either, with a margin: taken from the locks' budget, so open-xy.locks never
 ///     leaves it short (tooling/native.py COMPANION_PARTS_BYTES).
 const u32 kPartsRoom = kPartsBytes + 64;
+/// Room kept for open-xy.launchpad (version 2 settings and snapshots, base64).
+const u32 kLaunchRoom = 8400;
 static_assert(sizeof kPartsUnwritten - 1 <= kPartsBytes, "the parts section's room");
 /// The part's own first section, before its open-xy.players.
 const char kPartSection[] = "    \"open-xy.part\": {\n      \"of\": \"oxy\",\n      \"version\": 1\n    }";
@@ -638,7 +653,10 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // tracks' entries at their saved bytes and every kept copy: in the companion when all of it
     // fits beside the locks, else all of it in the players' part (song@players.oxy), never a
     // part of it left out. open-xy.control, written first, leaves room for what the companion keeps.
-    const u32 whole = locks_budget();
+    u32 launch[4];
+    const bool has_launch = sdk_pattern_cc_project_get(launch);
+    const u32 launch_room = has_launch ? kLaunchRoom : 0;
+    const u32 whole = locks_budget(launch_room);
 #ifdef OPXY_MULTI_LFO
     // Include the LFO section once, before sizing locks, players and control.
     // Match tooling/native/services.py, including the margin for JSON framing.
@@ -671,7 +689,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const bool inline_players = players && (!in_part || (!parted && players <= room));
     const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
     const bool unwritten = in_part && !parted && ((how & kSayUnwritten) || !(inline_players && kept == all_kept));
-    sdk_companion_reserved = lfoBytes + locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
+    sdk_companion_reserved = launch_room + lfoBytes + locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
@@ -693,6 +711,36 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
         w.flush();
     }
 #endif
+    if (has_launch) {
+        const u32 launch_bytes = sdk_pattern_notes_project_size();
+        w.put("    \"open-xy.launchpad\": {\n      \"brain\": ");
+        w.number(launch[2]);
+        w.put(",\n      \"custom_mask\": ");
+        w.number(launch[3]);
+        if (launch_bytes) {
+            static const char alphabet[] =
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            w.put(",\n      \"data\": \"");
+            for (u32 i = 0; i < launch_bytes; i += 3) {
+                const u32 a = sdk_pattern_notes_project_byte(i);
+                const u32 b = i + 1 < launch_bytes ? sdk_pattern_notes_project_byte(i + 1) : 0u;
+                const u32 c = i + 2 < launch_bytes ? sdk_pattern_notes_project_byte(i + 2) : 0u;
+                w.byte(alphabet[a >> 2]);
+                w.byte(alphabet[((a & 3u) << 4) | (b >> 4)]);
+                w.byte(i + 1 < launch_bytes
+                           ? alphabet[((b & 15u) << 2) | (c >> 6)] : '=');
+                w.byte(i + 2 < launch_bytes ? alphabet[c & 63u] : '=');
+            }
+            w.put("\"");
+        }
+        w.put(",\n      \"root\": ");
+        w.number(launch[0]);
+        w.put(",\n      \"scale\": ");
+        w.number(launch[1]);
+        w.put(launch_bytes ? ",\n      \"version\": 2\n    },\n"
+                           : ",\n      \"version\": 1\n    },\n");
+        w.flush();
+    }
     if (locks) sdk_project_locks_write(file);
     sdk_companion_reserved = 0;
     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
@@ -1643,6 +1691,49 @@ bool master_section(Parser& p, bool& valid) {
     return read;
 }
 
+// open-xy.launchpad (docs/projects.md): the project's LAUNCXY key, scale, settings and snapshots.
+// `ok` says it is a valid object with a positive integer version. Version 1
+// with a valid root, scale, Brain flag and custom mask applies on load; version 2
+// adds the base64 settings and snapshot blob. Other values leave saved defaults.
+bool launch_valid, launch_data;
+u32 launch_root, launch_scale, launch_brain, launch_custom_mask;
+bool launch_section(Parser& p, bool& ok) {
+    launch_valid = false;
+    launch_data = false;
+    launch_root = launch_scale = launch_brain = 0;
+    launch_custom_mask = pattern_cc::kScaleCustomAll;
+    sdk_pattern_notes_project_begin();
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, root_ok = false, scale_ok = false, brain_ok = false, mask_ok = false;
+    bool data_ok = false;
+    u32 version = 0, root = 0, scale = 0, brain = 0, mask = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("root")) return p.natural(root, root_ok);
+        if (key.is("scale")) return p.natural(scale, scale_ok);
+        if (key.is("brain")) return p.natural(brain, brain_ok);
+        if (key.is("custom_mask")) return p.natural(mask, mask_ok);
+        if (key.is("data")) {
+            sdk_pattern_notes_project_begin();
+            data_ok = false;
+            if (p.peek() != '"') return p.skip();
+            return p.base64([](u32 byte) { sdk_pattern_notes_project_byte_in(byte); }, data_ok);
+        }
+        return p.skip();
+    });
+    ok = version_ok && version >= 1;
+    if (ok && (version == 1 || version == 2) && root_ok && scale_ok && brain_ok && mask_ok &&
+        pattern_cc::valid_project_key_scale(root, scale, brain, mask)) {
+        launch_root = root;
+        launch_scale = scale;
+        launch_brain = brain;
+        launch_custom_mask = mask;
+        launch_valid = true;
+        launch_data = version == 2 && data_ok;
+    }
+    return read;
+}
+
 // open-xy.locks (docs/projects.md): false only for malformed JSON; `ok` says it is an
 // object with a positive integer version, as any section. Version 1's pool goes byte by
 // byte to the step locks service's staged pool; locks_ok says it was read whole. A newer
@@ -1821,6 +1912,8 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     Parser p(file, kCompanionLimit);
     bool format = false, version = false, binding = false, sections = false, valid = false;
     applies=false;master_applies=false;
+    launch_valid = false;
+    launch_data = false;
     locks_ok = false;
     players_ok = false;
     types_listed = types_apply = false;
@@ -1846,6 +1939,9 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         // Only the last sections object counts.
         applies = false;
         master_applies=false;
+        launch_valid = false;
+        launch_data = false;
+        sdk_pattern_notes_project_begin();
 #ifdef OPXY_MULTI_LFO
         lfo_ok = false;
         lfo_version = 0;
@@ -1890,6 +1986,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
             }
             if (name.is("open-xy.locks")) {
                 if (!locks_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
+            if (name.is("open-xy.launchpad")) {
+                if (!launch_section(p, ok)) return false;
                 if (!note_section(name, ok)) valid = false;
                 return true;
             }
@@ -2103,6 +2204,10 @@ bool apply_companion(void* project, const char* path) {
         return false;
     sdk_companion_outcome = machines_apply ? 4 : 3;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
+    if (launch_valid) {
+        sdk_pattern_cc_project_set(launch_root, launch_scale, launch_brain, launch_custom_mask);
+        if (launch_data) sdk_pattern_notes_project_apply();
+    }
 #ifdef OPXY_MULTI_LFO
     lfo_applies = lfo_ok;
 #endif
@@ -2418,6 +2523,7 @@ u32 sdk_project_load(void* project, const char* path) {
 #endif
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
+        sdk_pattern_cc_project_reset();
         sdk_project_locks_loaded(project, apply_companion(project, path));
         sdk_project_loaded(path);
     }

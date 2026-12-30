@@ -250,7 +250,20 @@ def service_fallbacks(services, shared=False):
             fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
-    if 'extensions' in services or 'aux_menu' in services:
+        # The extension grid asks pattern_cc for queued launches: none without it.
+        fallbacks.setdefault('pattern_cc', {})['sdk_pattern_cc_queued'] = 'kit_absent'
+    # The companion writes and applies open-xy.launchpad through pattern_cc;
+    # without it there is no key/scale section.
+    fallbacks.setdefault('pattern_cc', {}).update(dict.fromkeys(
+        ('sdk_pattern_cc_project_reset', 'sdk_pattern_cc_project_get', 'sdk_pattern_cc_project_set'),
+        'kit_absent'))
+    # The companion also reads and writes the launchpad settings and snapshot
+    # blob through pattern_notes; without it the section carries only key/scale.
+    fallbacks.setdefault('pattern_notes', {}).update(dict.fromkeys(
+        ('sdk_pattern_notes_project_size', 'sdk_pattern_notes_project_byte',
+         'sdk_pattern_notes_project_begin', 'sdk_pattern_notes_project_byte_in',
+         'sdk_pattern_notes_project_apply'), 'kit_absent'))
+    if 'extensions' in services or 'aux_menu' in services or 'pattern_notes' in services:
         fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
                                                 'sdk_live_input_rendered', 'sdk_live_input_turn',
                                                 'sdk_live_input_page', 'sdk_live_input_toggle_page',

@@ -18,6 +18,8 @@
     "block_trims": {"build": true},
     "output_slack": {"build": true},
     "aux_brain": {"build": true},
+    "pattern_cc": {"build": true},
+    "pattern_notes": {"build": true},
     "dev_tools": {"build": true, "development": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},
