@@ -33,259 +33,259 @@ namespace opxy {
 namespace platform {
 namespace pattern_cc {
 namespace {
-/// @brief K Project.
+/// @brief Stock project pointer word at 0x840a0524.
 OPXY_STOCK_AT(kProject, 840a0524);
-/// @brief K Patterns Offset.
+/// @brief Offset of the track pattern table in the project record (0x0d7c).
 const u32 kPatternsOffset = 0xd7c;
-/// @brief K Track Bytes.
+/// @brief Bytes per track block in the pattern table (0x53f44).
 const u32 kTrackBytes = 0x53f44;
-/// @brief K Pattern Bytes.
+/// @brief Bytes per pattern record (0x53f4).
 const u32 kPatternBytes = 0x53f4;
-/// @brief K Scene Offset.
+/// @brief Offset of the scene table in the project record (0x98).
 const u32 kSceneOffset = 0x98;
-/// @brief K Scene Bytes.
+/// @brief Bytes per scene record (33).
 const u32 kSceneBytes = 33;
-/// @brief K Scene Byte.
+/// @brief Offset of the active scene index in the project record (6).
 const u32 kSceneByte = 6;
-/// @brief K Scenes.
+/// @brief Scene slots in the project before the pattern table (computed, 100).
 const u32 kScenes = (kPatternsOffset - kSceneOffset) / kSceneBytes;
-/// @brief K Flags Offset.
+/// @brief Offset of the per-track scene flags in a scene record (16).
 const u32 kFlagsOffset = 16;
-/// @brief K Mute Flag.
+/// @brief Scene flag bit for a muted track (0x02).
 const u32 kMuteFlag = 0x02;
-/// @brief K Notes Offset.
+/// @brief Offset of the notes container in a pattern record (0x457c).
 const u32 kNotesOffset = 0x457c;
-/// @brief K Edited Flag.
+/// @brief Offset of the flags byte in a pattern record (0x14).
 const u32 kEditedFlag = 0x14;
-/// @brief K Edited Bit.
+/// @brief Bit mask for the edited flag in the flags byte (8).
 const u32 kEditedBit = 8;
-/// @brief K Edit Page Mask.
+/// @brief Mask for the 3-bit pattern edit page in the flags byte (7).
 const u32 kEditPageMask = 7;
-/// @brief K Locks Offset.
+/// @brief Offset of the step-lock table in a pattern record (0x258).
 const u32 kLocksOffset = 0x258;
-/// @brief K Lock Step Bytes.
+/// @brief Bytes per step-lock entry (0x54).
 const u32 kLockStepBytes = 0x54;
-/// @brief K Masks Offset.
+/// @brief Offset of the step-mask table in a pattern record (0x2c58).
 const u32 kMasksOffset = 0x2c58;
-/// @brief K Mask Step Bytes.
+/// @brief Bytes per step-mask entry (8).
 const u32 kMaskStepBytes = 8;
-/// @brief K Mask Union Offset.
+/// @brief Offset of the cached OR of all step masks (0x3058).
 const u32 kMaskUnionOffset = 0x3058;
-/// @brief K Max Steps.
+/// @brief Steps in the longest pattern (128).
 const u32 kMaxSteps = 128;
-/// @brief K Step Ticks.
+/// @brief Pattern position units per step (480).
 const u32 kStepTicks = 480;
-/// @brief K Paste.
+/// @brief Stock scene record paste routine at 0x8d585b90.
 OPXY_STOCK_AT(kPaste, 8d585b90);
-/// @brief K Refresh.
+/// @brief Stock track pattern refresh routine at 0x8d587668.
 OPXY_STOCK_AT(kRefresh, 8d587668);
-/// @brief K Publish.
+/// @brief Stock track publish routine at 0x8d597730.
 OPXY_STOCK_AT(kPublish, 8d597730);
-/// @brief K Dirty.
+/// @brief Stock project dirty routine at 0x8d585ee8.
 OPXY_STOCK_AT(kDirty, 8d585ee8);
-/// @brief K Reset Automation.
+/// @brief Stock automation reset routine at 0x8d587a68.
 OPXY_STOCK_AT(kResetAutomation, 8d587a68);
-/// @brief K Clear Undo.
+/// @brief Stock undo clear routine at 0x8d591948.
 OPXY_STOCK_AT(kClearUndo, 8d591948);
-/// @brief K Mute.
+/// @brief Stock track mute routine at 0x8d5934fc.
 OPXY_STOCK_AT(kMute, 8d5934fc);
-/// @brief K Controller.
+/// @brief Stock controller state address at 0x860c6adc.
 OPXY_STOCK_AT(kController, 860c6adc);
-/// @brief K Pattern Length.
+/// @brief Stock pattern length routine at 0x8d586800.
 OPXY_STOCK_AT(kPatternLength, 8d586800);
-/// @brief K Position.
+/// @brief Stock transport position query at 0x8d592a94.
 OPXY_STOCK_AT(kPosition, 8d592a94);
-/// @brief K Ticks96.
+/// @brief Stock 96-tick clock word at 0x86bd0080.
 OPXY_STOCK_AT(kTicks96, 86bd0080);
-/// @brief K Playing.
+/// @brief Stock transport playing flag at 0x860c9b39.
 OPXY_STOCK_AT(kPlaying, 860c9b39);
-/// @brief K Scene Select.
+/// @brief Stock scene select routine at 0x8d5857ac.
 OPXY_STOCK_AT(kSceneSelect, 8d5857ac);
-/// @brief K Scene Refresh.
+/// @brief Stock scene refresh routine at 0x8d597ad0.
 OPXY_STOCK_AT(kSceneRefresh, 8d597ad0);
-/// @brief K Scene Refresh Tracks.
+/// @brief Stock redraw routine used after a scene edit (0x8d55adf0).
 OPXY_STOCK_AT(kSceneRefreshTracks, 8d55adf0);
-/// @brief K Scene Dirty.
+/// @brief Stock scene dirty routine at 0x8d584284.
 OPXY_STOCK_AT(kSceneDirty, 8d584284);
 /// Stock song cue state: the selected song record in the project and the
 /// controller song position words, started flag, play/tick entries and redraw.
 const u32 kSongOffset = 0x5401bc;
-/// @brief K Song Entries.
+/// @brief Bytes per song record (0x68).
 const u32 kSongBytes = 0x68;
-/// @brief K Song Length Offset.
+/// @brief Offset of the song length word in a song record (0x60).
 const u32 kSongLengthOffset = 0x60;
-/// @brief K Song Count.
+/// @brief Song records per project (14).
 const u32 kSongCount = 14;
-/// @brief K Song Entries.
+/// @brief Maximum entries in one song (96).
 const u32 kSongEntries = 96;
-/// @brief K Song Mode Clear.
+/// @brief Stock song mode clear routine at 0x8d5842a0.
 OPXY_STOCK_AT(kSongModeClear, 8d5842a0);
-/// @brief K Song Play.
+/// @brief Stock song play routine at 0x8d597f7c.
 OPXY_STOCK_AT(kSongPlay, 8d597f7c);
-/// @brief K Song Tick.
+/// @brief Stock song tick routine at 0x8d597e10.
 OPXY_STOCK_AT(kSongTick, 8d597e10);
-/// @brief K Song Redraw.
+/// @brief Stock redraw routine used after a song change (0x8d55adf0).
 OPXY_STOCK_AT(kSongRedraw, 8d55adf0);
-/// @brief K Song Position.
+/// @brief Stock song position word at 0x860c9b40.
 OPXY_STOCK_AT(kSongPosition, 860c9b40);
-/// @brief K Song Position Second.
+/// @brief Second stock song position word at 0x860c9b44.
 OPXY_STOCK_AT(kSongPositionSecond, 860c9b44);
-/// @brief K Song Started.
+/// @brief Stock song started flag at 0x860c9b48.
 OPXY_STOCK_AT(kSongStarted, 860c9b48);
-/// @brief K Song Playing.
+/// @brief Stock song playing flag at 0x860c9b39.
 OPXY_STOCK_AT(kSongPlaying, 860c9b39);
 
 /// Stock's own preference file API, as the input monitor uses it.
 OPXY_STOCK_AT(kOpen, 8fed0348);
-/// @brief K Read.
+/// @brief Stock preference file read routine at 0x8fed05bc.
 OPXY_STOCK_AT(kRead, 8fed05bc);
-/// @brief K Write.
+/// @brief Stock preference file write routine at 0x8fed0780.
 OPXY_STOCK_AT(kWrite, 8fed0780);
-/// @brief K Close.
+/// @brief Stock preference file close routine at 0x8fed00ae.
 OPXY_STOCK_AT(kClose, 8fed00ae);
-/// @brief K Settings Path.
+/// @brief Relative path of the launchpad settings file (user/launchpad.cfg).
 const char kSettingsPath[] = "user/launchpad.cfg";
 
 /// The MIDI task is the only producer of the ring and the controller path the
 /// only consumer. Each slot is written fully before the head moves.
 enum RequestOp {
-    OpLaunch = 0, ///< Op Launch.
-    OpCreate,     ///< Op Create.
-    OpLength,     ///< Op Length.
-    OpScene,      ///< Op Scene.
-    OpCopy,       ///< Op Copy.
-    OpDelete,     ///< Op Delete.
-    OpDouble,     ///< Op Double.
-    OpSong,       ///< Op Song.
+    OpLaunch = 0, ///< Pastes a pattern launch.
+    OpCreate,     ///< Creates a pattern and launches it.
+    OpLength,     ///< Sets a pattern length in bars.
+    OpScene,      ///< Launches a scene.
+    OpCopy,       ///< Copies a pattern to a target slot.
+    OpDelete,     ///< Deletes a pattern.
+    OpDouble,     ///< Doubles a pattern of up to 4 bars.
+    OpSong,       ///< Cues a song entry.
 };
-/// @brief K Queue Size.
+/// @brief Slots in the MIDI-to-controller request ring (32).
 const u32 kQueueSize = 32;
-/// @brief Queued.
+/// @brief One queued pattern, scene or song request in the MIDI ring.
 struct Queued {
-    /// @brief Track.
+    /// @brief Track index (0 to 15) for a pattern request; zero for scene and song requests.
     u8 track;
-    /// @brief Index.
+    /// @brief Pattern index, scene index or song entry index, depending on op.
     u8 index;
-    /// @brief Playing.
+    /// @brief Transport playing flag sampled when the request was queued.
     u8 playing;
-    /// @brief Quantization.
+    /// @brief Pattern or scene launch quantization choice sampled when the request was queued.
     u8 quantization;
-    /// @brief Tick.
+    /// @brief Transport tick sampled when the request was queued.
     u32 tick;
-    /// @brief Op.
+    /// @brief Request operation code from RequestOp.
     u8 op;
-    /// @brief Value.
+    /// @brief Operation argument: pattern length in bars or copy target pattern index.
     u8 value;
 };
-/// @brief Queue.
+/// @brief Bounded ring of requests written by the MIDI task and read by the controller update.
 volatile Queued queue[kQueueSize];
-/// @brief Queue head.
+/// @brief Next write slot in the request ring.
 volatile u8 queue_head;
-/// @brief Queue tail.
+/// @brief Next read slot in the request ring.
 volatile u8 queue_tail;
-/// @brief Delete pending.
+/// @brief Nonzero while a queued delete waits for a track.
 volatile u8 delete_pending[kTracks];
 
 /// Controller-only scheduler state, one pending launch per track.
 struct Pending {
-    /// @brief Active.
+    /// @brief Nonzero when this pending slot holds a request.
     u8 active;
-    /// @brief Index.
+    /// @brief Pattern index (0 to 15) for a pattern request.
     u8 index;
-    /// @brief Mode.
+    /// @brief PendingMode value that says when the request applies.
     u8 mode;
-    /// @brief Armed.
+    /// @brief Nonzero when the request reached its boundary and waits to paste.
     u8 armed;
-    /// @brief Target.
+    /// @brief Target transport tick for a timed launch (0 when not timed).
     u32 target;
-    /// @brief Last Position.
+    /// @brief Transport position seen on the previous controller update.
     i32 lastPosition;
 };
-/// @brief Pending Mode.
+/// @brief How a pending request waits before it pastes.
 enum PendingMode {
-    Immediate = 0,  ///< Immediate.
-    Timed = 1,      ///< Timed.
-    PatternEnd = 2, ///< Pattern End.
+    Immediate = 0,  ///< Applies on the next controller update.
+    Timed = 1,      ///< Applies at the target transport tick.
+    PatternEnd = 2, ///< Applies when the active pattern ends.
 };
-/// @brief Pending.
+/// @brief Pending pattern launch for each track (0 to 15).
 Pending pending[kTracks];
-/// @brief Pending Scene.
+/// @brief Pending scene launch.
 struct PendingScene {
-    /// @brief Active.
+    /// @brief Nonzero when this pending slot holds a request.
     u8 active;
-    /// @brief Scene.
+    /// @brief Scene index for a scene launch.
     u8 scene;
-    /// @brief Mode.
+    /// @brief PendingMode value that says when the request applies.
     u8 mode;
-    /// @brief Armed.
+    /// @brief Nonzero when the request reached its boundary and waits to paste.
     u8 armed;
-    /// @brief Target.
+    /// @brief Target transport tick for a timed launch (0 when not timed).
     u32 target;
-    /// @brief Last Position.
+    /// @brief Transport position seen on the previous controller update.
     i32 lastPosition;
 };
-/// @brief Pending scene.
+/// @brief Pending scene launch request and its timing state.
 PendingScene pending_scene;
-/// @brief Pending Song.
+/// @brief Pending song entry cue.
 struct PendingSong {
-    /// @brief Active.
+    /// @brief Nonzero when this pending slot holds a request.
     u8 active;
-    /// @brief Slot.
+    /// @brief Song entry index (0 to 95) for a song cue.
     u8 slot;
-    /// @brief Mode.
+    /// @brief PendingMode value that says when the request applies.
     u8 mode;
-    /// @brief Armed.
+    /// @brief Nonzero when the request reached its boundary and waits to paste.
     u8 armed;
-    /// @brief Target.
+    /// @brief Target transport tick for a timed launch (0 when not timed).
     u32 target;
-    /// @brief Last Position.
+    /// @brief Transport position seen on the previous controller update.
     i32 lastPosition;
 };
-/// @brief Pending song.
+/// @brief Pending song entry cue and its timing state.
 PendingSong pending_song;
-/// @brief Pending project.
+/// @brief Project pointer that owns the pending requests.
 u32 pending_project;
 
-/// @brief Settings loaded.
+/// @brief Nonzero after the settings file was read once.
 volatile bool settings_loaded;
-/// @brief Launch enabled.
+/// @brief Nonzero when MIDI pattern launch is enabled (default on).
 volatile u8 launch_enabled = 1; // default: Launch XY on
-/// @brief Launch quantization.
+/// @brief Launch quantization choice (default Quant32).
 volatile u8 launch_quantization = Quant32; // default: 1/32 note
-/// @brief Launch root.
+/// @brief Root pitch class 0 to 11 kept with the project (default C).
 volatile u8 launch_root = 0; // default: C
-/// @brief Launch scale.
+/// @brief Scale choice kept with the project (default chromatic).
 volatile u8 launch_scale = ScaleChromatic;
-/// @brief Launch brain.
+/// @brief Nonzero when the stock Brain scale supplies key and scale.
 volatile u8 launch_brain = 0; // default: off
-/// @brief Launch scene order.
+/// @brief Scene order choice (default descending, scene 1 at top left).
 volatile u8 launch_scene_order = SceneDescending; // default: scene 1 top-left
-/// @brief Launch scene quantization.
+/// @brief Scene launch quantization choice (default Quant32).
 volatile u8 launch_scene_quantization = Quant32; // default: 1/32 note
-/// @brief Launch new pattern bars.
+/// @brief Bar length of a new pattern, 1 to 8 (default 1).
 volatile u8 launch_new_pattern_bars = 1; // default: new patterns are one bar
-/// @brief Launch long press.
+/// @brief Long-press duration choice (default 350 ms).
 volatile u8 launch_long_press = LongPressLong; // default: 350 ms long press
-/// @brief Launch auto capture.
+/// @brief Nonzero when Auto Capture Settings is on (default off).
 volatile u8 launch_auto_capture = 0; // default: Auto Capture Settings off
-/// @brief Launch track11 mode.
+/// @brief Track 11 mode choice: regular Keys grid or drum page (default Keys).
 volatile u8 launch_track11_mode = 0; // default: Track 11 regular Keys grid
-/// @brief Launch custom mask.
+/// @brief Custom 12-note pitch-class mask (default all notes).
 volatile u32 launch_custom_mask = kScaleCustomAll; // default custom: all 12 notes
 /// Seven saved custom scale masks in user/launchpad.cfg, empty by default.
 volatile u8 launch_custom_slot_valid;
-/// @brief Launch custom slots.
+/// @brief Seven saved custom-scale masks, zero when unused.
 volatile u32 launch_custom_slots[kCustomScaleSlots];
 /// Saved config key/scale, used when a project has no open-xy.launchpad section.
 volatile u8 config_root = 0;
-/// @brief Config scale.
+/// @brief Fallback saved scale choice used without a project companion section.
 volatile u8 config_scale = ScaleChromatic;
-/// @brief Config brain.
+/// @brief Fallback Brain flag used without a project companion section.
 volatile u8 config_brain = 0;
-/// @brief Config custom mask.
+/// @brief Fallback custom pitch-class mask used without a project companion section.
 volatile u32 config_custom_mask = kScaleCustomAll;
 
-/// @brief Block.
+/// @brief Returns the track block address inside the project pattern table.
 /// @param project Project record address.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
@@ -301,7 +301,7 @@ u32 count(u32 project, u32 track)
 {
     return word(block(project, track) + kPatterns * kPatternBytes);
 }
-/// @brief Playing Now.
+/// @brief Reports whether the stock transport is playing.
 /// @return Result of the operation.
 bool playingNow()
 {
@@ -350,7 +350,7 @@ u32 playingBarIndex(u32 project, u32 track, u32 pattern, u32 bars)
     return bar % bars;
 }
 
-/// @brief Set Edit Page.
+/// @brief Sets the 3-bit edit page in a pattern record flag byte.
 /// @param record Record address or identifier.
 /// @param page Page number.
 void setEditPage(u32 record, u32 page)
@@ -415,7 +415,7 @@ void recomputeMaskUnion(u32 record)
     }
 }
 
-/// @brief Settings Check.
+/// @brief Computes the checksum byte for the launchpad settings values.
 /// @param enabled Whether the feature is enabled.
 /// @param quantization The quantization value.
 /// @param root Root pitch class (0 to 11).
@@ -440,7 +440,7 @@ u8 settingsCheck(u8 enabled, u8 quantization, u8 root, u8 scale, u8 brain, u8 sc
                            (track11 * 107u) ^ 0x5au);
 }
 
-/// @brief Custom Slots Check.
+/// @brief Computes the checksum byte for the seven custom-scale masks.
 /// @param valid The valid value.
 /// @param bytes Output byte buffer.
 /// @return Result of the operation.
@@ -457,7 +457,7 @@ u8 customSlotsCheck(u8 valid, const u8* bytes)
     return check;
 }
 
-/// @brief Set Key Values.
+/// @brief Sets the launch key, scale, Brain flag and custom mask.
 /// @param root Root pitch class (0 to 11).
 /// @param scale Scale choice.
 /// @param brain The brain value.
@@ -469,7 +469,7 @@ void setKeyValues(u32 root, u32 scale, u32 brain, u32 mask)
     launch_brain = static_cast<u8>(brain);
     launch_custom_mask = mask & kScaleCustomAll;
 }
-/// @brief Remember Key Scale.
+/// @brief Copies the launch key settings into the fallback config values.
 void rememberKeyScale()
 {
     config_root = launch_root;
@@ -478,7 +478,7 @@ void rememberKeyScale()
     config_custom_mask = launch_custom_mask;
 }
 
-/// @brief Load Settings.
+/// @brief Reads launchpad settings from user/launchpad.cfg when needed.
 void loadSettings()
 {
     if (settings_loaded) {
@@ -735,7 +735,7 @@ void loadSettings()
     rememberKeyScale();
 }
 
-/// @brief Save Settings.
+/// @brief Saves launchpad settings to user/launchpad.cfg.
 void saveSettings()
 {
     rememberKeyScale();
@@ -794,7 +794,7 @@ void saveSettings()
     stock<int(void*)>(kClose)(file);
 }
 
-/// @brief Clear Pending.
+/// @brief Clears all pending pattern, scene and song requests.
 void clearPending()
 {
     for (u32 i = 0; i < kTracks; ++i) {
@@ -806,7 +806,7 @@ void clearPending()
     pending_project = 0;
 }
 
-/// @brief Launch.
+/// @brief Pastes one pattern into the live scene, keeps mute state and publishes the track.
 /// @param controller The controller value.
 /// @param project Project record address.
 /// @param track Track index (0 to 15).
@@ -1121,7 +1121,7 @@ bool doublePattern(u32 project, u32 track, u32 pattern, u32 controller)
     return true;
 }
 
-/// @brief Schedule.
+/// @brief Schedules a queued pattern request for its launch boundary.
 /// @param request The request value.
 void schedule(const Queued& request)
 {
@@ -1141,7 +1141,7 @@ void schedule(const Queued& request)
     p.active = 1;
 }
 
-/// @brief Schedule Scene.
+/// @brief Schedules a queued scene request for its launch boundary.
 /// @param request The request value.
 void scheduleScene(const Queued& request)
 {
@@ -1161,7 +1161,7 @@ void scheduleScene(const Queued& request)
     p.active = 1;
 }
 
-/// @brief Schedule Song.
+/// @brief Schedules a queued song cue for its launch boundary.
 /// @param request The request value.
 void scheduleSong(const Queued& request)
 {
@@ -1181,7 +1181,7 @@ void scheduleSong(const Queued& request)
     p.active = 1;
 }
 
-/// @brief Drain.
+/// @brief Drains queued ring requests into pending launches or direct pattern edits.
 /// @param project Project record address.
 /// @param controller The controller value.
 void drain(u32 project, u32 controller)
@@ -1246,7 +1246,7 @@ void drain(u32 project, u32 controller)
     }
 }
 
-/// @brief Process.
+/// @brief Applies due pending pattern launches for all tracks.
 /// @param controller The controller value.
 /// @param project Project record address.
 void process(u32 controller, u32 project)
@@ -1295,7 +1295,7 @@ void process(u32 controller, u32 project)
     }
 }
 
-/// @brief Enqueue Request.
+/// @brief Adds one request to the bounded MIDI ring when there is room.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
 /// @param op The op value.
@@ -1319,7 +1319,7 @@ bool enqueueRequest(u8 track, u8 index, u8 op, u8 value)
     return true;
 }
 
-/// @brief Enqueue.
+/// @brief Queues a pattern launch request for a track.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
 void enqueue(u8 track, u8 index)
@@ -1327,7 +1327,7 @@ void enqueue(u8 track, u8 index)
     enqueueRequest(track, index, OpLaunch, 0);
 }
 
-/// @brief Enqueue Scene.
+/// @brief Queues a scene launch request.
 /// @param scene Scene number.
 void enqueueScene(u8 scene)
 {
@@ -1346,7 +1346,7 @@ void enqueueScene(u8 scene)
     queue_head = next;
 }
 
-/// @brief Enqueue Song.
+/// @brief Queues a song entry cue.
 /// @param slot Slot number.
 void enqueueSong(u8 slot)
 {
@@ -1365,7 +1365,7 @@ void enqueueSong(u8 slot)
     queue_head = next;
 }
 
-/// @brief Process Scene.
+/// @brief Applies a pending scene launch at its boundary.
 /// @param controller The controller value.
 /// @param project Project record address.
 void processScene(u32 controller, u32 project)
@@ -1409,7 +1409,7 @@ void processScene(u32 controller, u32 project)
     stock<void()>(kSceneDirty)();
 }
 
-/// @brief Process Song.
+/// @brief Applies a pending song entry cue at its boundary.
 /// @param controller The controller value.
 /// @param project Project record address.
 void processSong(u32 controller, u32 project)

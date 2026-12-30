@@ -123,30 +123,61 @@ namespace opxy {
 namespace platform {
 namespace pattern_notes {
 
-const u32 kPages = 2, kRowsPerPage = 8;
+const u32 kPages = 2;
+const u32 kRowsPerPage = 8;
 const u32 kPads = 64;
 
 // The Launchpad Mini MK3 top buttons in Programmer mode.
-const u32 kArrowUp = 91, kArrowDown = 92, kArrowLeft = 93, kArrowRight = 94, kSession = 95,
-          kScene = 96, kKeys = 97, kUser = 98;
+const u32 kArrowUp = 91;
+const u32 kArrowDown = 92;
+const u32 kArrowLeft = 93;
+const u32 kArrowRight = 94;
+const u32 kSession = 95;
+const u32 kScene = 96;
+const u32 kKeys = 97;
+const u32 kUser = 98;
 // The Launchpad Pro MK3 Programmer mode buttons. The Pro has a different
 // physical layout; launchpad_pro translates these to the Mini CC numbers so
 // the same page and mode logic drives both pads.
-const u32 kProShiftCc = 90, kProLeftCc = 91, kProRightCc = 92, kProSessionCc = 93, kProKeysCc = 94,
-          kProChordCc = 95, kProCustomCc = 96, kProSequencerCc = 97, kProProjectsCc = 98,
-          kProLogo = 99, kProUpCc = 80, kProDownCc = 70;
-const u32 kProRecordCc = 10, kProPlayCc = 20;
-const u32 kProPatternCc = 89, kProStepsCc = 79, kProViewCc = 69, kProVelocityCc = 59,
-          kProSend1Cc = 49, kProSend2Cc = 39, kProMixerCc = 29, kProPrintCc = 19;
-const u32 kProSetupCc = 1, kProMuteCc = 2, kProVolumeCc = 4, kProSendsCc = 6, kProDeviceCc = 7;
-const u32 kProTrackSelectFirstCc = 101, kProTrackSelectLastCc = 108;
+const u32 kProShiftCc = 90;
+const u32 kProLeftCc = 91;
+const u32 kProRightCc = 92;
+const u32 kProSessionCc = 93;
+const u32 kProKeysCc = 94;
+const u32 kProChordCc = 95;
+const u32 kProCustomCc = 96;
+const u32 kProSequencerCc = 97;
+const u32 kProProjectsCc = 98;
+const u32 kProLogo = 99;
+const u32 kProUpCc = 80;
+const u32 kProDownCc = 70;
+const u32 kProRecordCc = 10;
+const u32 kProPlayCc = 20;
+const u32 kProPatternCc = 89;
+const u32 kProStepsCc = 79;
+const u32 kProViewCc = 69;
+const u32 kProVelocityCc = 59;
+const u32 kProSend1Cc = 49;
+const u32 kProSend2Cc = 39;
+const u32 kProMixerCc = 29;
+const u32 kProPrintCc = 19;
+const u32 kProSetupCc = 1;
+const u32 kProMuteCc = 2;
+const u32 kProVolumeCc = 4;
+const u32 kProSendsCc = 6;
+const u32 kProDeviceCc = 7;
+const u32 kProTrackSelectFirstCc = 101;
+const u32 kProTrackSelectLastCc = 108;
 // Logical controls that exist only on the Pro: the column 8 velocity view
 // button and the eight track select buttons. They use values above any MIDI
 // CC so they cannot clash with a real controller.
-const u32 kProVelocityViewLogical = 0x100, kProTrackSelectLogicalBase = 0x110,
-          kProCcInert = 0xffffffffu;
+const u32 kProVelocityViewLogical = 0x100;
+const u32 kProTrackSelectLogicalBase = 0x110;
+const u32 kProCcInert = 0xffffffffu;
 // The right column CCs: 89 (top) to 19 (bottom), step 10.
-const u32 kTrackTopCc = 89, kTrackBottomCc = 19, kTrackStep = 10;
+const u32 kTrackTopCc = 89;
+const u32 kTrackBottomCc = 19;
+const u32 kTrackStep = 10;
 // Keys mode follows the XY's selected track across all 16 tracks.
 const u32 kKeysTracks = pattern_cc::kTracks;
 // Right column (top to bottom CC 89, 79, 69, 59, 49, 39, 29, 19): 89 opens
@@ -158,9 +189,15 @@ const u32 kKeysTracks = pattern_cc::kTracks;
 // pad. The bar view and mute
 // pads work in Session and Scene mode. In Keys mode Send 1/Send 2/Mixer turn
 // column 8 into the active track's fader instead of showing all track columns.
-const u32 kPatternPerformanceCc = 89, kPatternViewCc = 79, kPatternSeqCc = 69, kPatternMuteCc = 59,
-          kPatternShiftPadCc = 19, kPatternMixerCc = 29, kPatternSend1Cc = 49, kPatternSend2Cc = 39,
-          kPatternLengthBars = 4;
+const u32 kPatternPerformanceCc = 89;
+const u32 kPatternViewCc = 79;
+const u32 kPatternSeqCc = 69;
+const u32 kPatternMuteCc = 59;
+const u32 kPatternShiftPadCc = 19;
+const u32 kPatternMixerCc = 29;
+const u32 kPatternSend1Cc = 49;
+const u32 kPatternSend2Cc = 39;
+const u32 kPatternLengthBars = 4;
 // Scene/Song mode: the third right-column button is the held Label modifier.
 const u32 kSceneLabelCc = 69;
 inline u32 sceneModifierBit(u32 number)
@@ -170,13 +207,18 @@ inline u32 sceneModifierBit(u32 number)
     }
     return 0;
 }
-const u32 kPatternSend1Param = 22, kPatternSend2Param = 23, kPatternSendModeOff = 0,
-          kPatternSendModeFx1 = 1, kPatternSendModeFx2 = 2, kPatternSendModeVolume = 3,
-          kPatternSendLevels = 8;
+const u32 kPatternSend1Param = 22;
+const u32 kPatternSend2Param = 23;
+const u32 kPatternSendModeOff = 0;
+const u32 kPatternSendModeFx1 = 1;
+const u32 kPatternSendModeFx2 = 2;
+const u32 kPatternSendModeVolume = 3;
+const u32 kPatternSendLevels = 8;
 // The mixer and send faders use all eight pads of a column: rows 0 (bottom,
 // off) to 7 (top, maximum) are eight equal linear Q31 steps. Stock's default
 // volume maps to row_up 5 (third from the top).
-const u32 kPatternVolumeParam = 41, kPatternVolumeRowMute = 0;
+const u32 kPatternVolumeParam = 41;
+const u32 kPatternVolumeRowMute = 0;
 const u32 kPatternVolumeLevels = 8;
 // Every long press uses the saved long press time: short 150 ms, medium
 // 250 ms or long 350 ms (default).
@@ -289,7 +331,8 @@ inline bool patternLengthBar(u32 number, u32& bars)
     bars = index + 1;
     return true;
 }
-const u32 kTrackBanks = 2, kTracksPerBank = 8;
+const u32 kTrackBanks = 2;
+const u32 kTracksPerBank = 8;
 
 using opxy::pattern_notes::kKeysColumn8Blank;
 using opxy::pattern_notes::kKeysColumn8None;
@@ -389,8 +432,12 @@ inline u32 scenePageStep(u32 current, i32 direction)
 }
 // Scene mode top four rows (row_up 4..7) show the 32 song slots: row_up 7 is
 // slots 0..7 and row_up 4 is slots 24..31.
-const u32 kSongOffset = 0x5401bc, kSongBytes = 0x68, kSongLengthOffset = 0x60,
-          kSongLoopOffset = 0x64, kSongCount = 14, kSongEntries = 96;
+const u32 kSongOffset = 0x5401bc;
+const u32 kSongBytes = 0x68;
+const u32 kSongLengthOffset = 0x60;
+const u32 kSongLoopOffset = 0x64;
+const u32 kSongCount = 14;
+const u32 kSongEntries = 96;
 /// @brief Stock song position word, when a song is cued.
 OPXY_STOCK_AT(kSongPosition, 860c9b40);
 /// @brief Redraw the stock song page after a song edit.
@@ -414,7 +461,8 @@ inline u32 sceneLedState(bool current, bool used)
 }
 // Keys mode has one octave per track. Track 3 (index 2) starts one octave down,
 // where stock usually puts a bass track; every other track starts at 0.
-const i32 kOctaveMin = -4, kOctaveMax = 6;
+const i32 kOctaveMin = -4;
+const i32 kOctaveMax = 6;
 const u32 kDefaultOctaveTrack = 2;
 inline i32 defaultKeyOctave(u32 track)
 {
@@ -601,9 +649,11 @@ inline i32 octaveAfter(u32 number, u32 value, i32 current)
 // The 12-bit pitch-class sets of stock's two Brain families. A triad-family
 // scale can be rotated to any member note; Brain stores the parent root and
 // the key as two words, so the seven notes come from the family set.
-const u32 kBrainMajorMask = 0x0ab5u, kBrainMinorMask = 0x0b35u;
+const u32 kBrainMajorMask = 0x0ab5u;
+const u32 kBrainMinorMask = 0x0b35u;
 
-const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
+const u32 kSettingsBrainColumn = 7;
+const u32 kSettingsBrainRow = 7;
 // The bottom three rows are four 2x3 page-setting groups. Group 0 (columns 0
 // and 1) holds the current page settings; the other three groups stay free for
 // future page settings. Group 0 holds launch quantization (row 6 column 1,
@@ -611,16 +661,25 @@ const u32 kSettingsBrainColumn = 7, kSettingsBrainRow = 7;
 // press time (row 6 column 3), scene launch quantization in row 6 column 4 and
 // scene order next to it in row 6 column 5. The old default Keys layout pad at
 // row 6 column 7 is removed.
-const u32 kSettingsGroupColumns = 2, kSettingsGroupRows = 3, kSettingsGroups = 4;
-const u32 kSettingsLaunchQuantColumn = 0, kSettingsLaunchQuantRow = 2;
-const u32 kSettingsNewPatternLengthColumn = 1, kSettingsNewPatternLengthRow = 2;
-const u32 kSettingsLongPressColumn = 2, kSettingsLongPressRow = 2;
-const u32 kSettingsSceneQuantColumn = 3, kSettingsSceneQuantRow = 2;
-const u32 kSettingsSceneOrderColumn = 4, kSettingsSceneOrderRow = 2;
+const u32 kSettingsGroupColumns = 2;
+const u32 kSettingsGroupRows = 3;
+const u32 kSettingsGroups = 4;
+const u32 kSettingsLaunchQuantColumn = 0;
+const u32 kSettingsLaunchQuantRow = 2;
+const u32 kSettingsNewPatternLengthColumn = 1;
+const u32 kSettingsNewPatternLengthRow = 2;
+const u32 kSettingsLongPressColumn = 2;
+const u32 kSettingsLongPressRow = 2;
+const u32 kSettingsSceneQuantColumn = 3;
+const u32 kSettingsSceneQuantRow = 2;
+const u32 kSettingsSceneOrderColumn = 4;
+const u32 kSettingsSceneOrderRow = 2;
 // Auto Capture Settings: row 6 column 6 (row_up 2 column 5), default off.
-const u32 kSettingsAutoCaptureColumn = 5, kSettingsAutoCaptureRow = 2;
+const u32 kSettingsAutoCaptureColumn = 5;
+const u32 kSettingsAutoCaptureRow = 2;
 // Track 11 mode: row 6 column 7 (row_up 2 column 6): Keys or Drums.
-const u32 kSettingsTrack11Column = 6, kSettingsTrack11Row = 2;
+const u32 kSettingsTrack11Column = 6;
+const u32 kSettingsTrack11Row = 2;
 inline bool settingsTrack11Cell(u32 column, u32 rowUp)
 {
     return column == kSettingsTrack11Column && rowUp == kSettingsTrack11Row;
@@ -661,8 +720,10 @@ inline bool settingsBrainCell(u32 column, u32 rowUp)
 // pad to cancel. Hold a saved slot with Shift for the long press time to start
 // it flashing red; a second press deletes it. A short tap on a saved slot
 // recalls that custom scale.
-const u32 kSettingsCustomColumn = 0, kSettingsCustomRow = 4, kSettingsCustomSlots = 7,
-          kSettingsCustomSlotFirstColumn = 1;
+const u32 kSettingsCustomColumn = 0;
+const u32 kSettingsCustomRow = 4;
+const u32 kSettingsCustomSlots = 7;
+const u32 kSettingsCustomSlotFirstColumn = 1;
 inline bool settingsCustomCell(u32 column, u32 rowUp)
 {
     return column == kSettingsCustomColumn && rowUp == kSettingsCustomRow;
@@ -775,7 +836,10 @@ inline u32 keyNoteMask(u32 column, u32 rowUp, u32 root, u32 mask, i32 octave = 0
 
 // The 24 drum sample notes are MIDI 53 to 76. On a drum track they sit in a
 // 6-column by 4-row box at the bottom-left of the grid.
-const u32 kDrumFirstNote = 53, kDrumNotes = 24, kDrumColumns = 6, kDrumRows = 4;
+const u32 kDrumFirstNote = 53;
+const u32 kDrumNotes = 24;
+const u32 kDrumColumns = 6;
+const u32 kDrumRows = 4;
 inline bool drumCell(u32 column, u32 rowUp, u32& note)
 {
     if (column >= kDrumColumns || rowUp >= kDrumRows) {
@@ -786,7 +850,8 @@ inline bool drumCell(u32 column, u32 rowUp, u32& note)
 }
 
 // The punch-in FX track (track 9, 0-based, MIDI 53 to 76).
-const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
+const u32 kPunchInTrack = 9;
+const u32 kPunchFirstNote = 53;
 // Keys page layout on an instrument track: a 6x6 isomorphic grid at the
 // bottom-left, pitch bend pads in column 6 (row_up 0 down, row_up 1 center,
 // row_up 2 up), the red Undo pad at column 6 row_up 5, and top-corner pages
@@ -797,7 +862,8 @@ const u32 kPunchInTrack = 9, kPunchFirstNote = 53;
 // ARP -> SNAPSHOT -> BAR (BAR is the default). The BAR page holds bars 1..4 on
 // row_up 7 and 5..8 on row_up 6 (with Double at row_up 6 column 4, Clear notes
 // at row_up 6 column 5 and Clear parameters at row_up 6 column 6).
-const u32 kHybridGridColumns = 6, kHybridGridRows = 6;
+const u32 kHybridGridColumns = 6;
+const u32 kHybridGridRows = 6;
 inline bool hybridGridCell(u32 column, u32 rowUp)
 {
     return column < kHybridGridColumns && rowUp < kHybridGridRows;
@@ -805,7 +871,9 @@ inline bool hybridGridCell(u32 column, u32 rowUp)
 // Two green pitch-bend pads in column 7: row_up 2 (up) and row_up 0 (down).
 // The middle cell (row_up 1) is dark and inert. On the drum page the column
 // holds five velocity level pads instead (row_up 0..4).
-const u32 kHybridBendColumn = 6, kHybridBendUpRow = 2, kHybridBendDownRow = 0;
+const u32 kHybridBendColumn = 6;
+const u32 kHybridBendUpRow = 2;
+const u32 kHybridBendDownRow = 0;
 inline bool hybridBendCell(u32 column, u32 rowUp, bool& up)
 {
     if (column != kHybridBendColumn) {
@@ -848,12 +916,14 @@ inline u32 keysCornerStep(u32 current, i32 direction)
 // Arp page controls inside the 2x7 block: column 0 is on/off (row 7) and hold
 // (row 6); columns 1 to 3 are up (row 7) and down (row 6) pairs for rate, type
 // and range. Columns 4..6 are dark.
-const u32 kHybridArpToggleColumn = 0, kHybridArpToggleRow = 7;
+const u32 kHybridArpToggleColumn = 0;
+const u32 kHybridArpToggleRow = 7;
 inline bool hybridArpToggleCell(u32 column, u32 rowUp)
 {
     return column == kHybridArpToggleColumn && rowUp == kHybridArpToggleRow;
 }
-const u32 kHybridArpHoldColumn = 0, kHybridArpHoldRow = 6;
+const u32 kHybridArpHoldColumn = 0;
+const u32 kHybridArpHoldRow = 6;
 inline bool hybridArpHoldCell(u32 column, u32 rowUp)
 {
     return column == kHybridArpHoldColumn && rowUp == kHybridArpHoldRow;
@@ -900,12 +970,19 @@ inline bool hybridArpControlCell(u32 column, u32 rowUp, ArpControl& control)
 // Shift + long press then press deletes. Hold a modulator pad and press a
 // stored snapshot in its group to modulate from the live settings to it over
 // the playing pattern's remaining time.
-const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7, kSnapshotFilterTracks = 8,
-          kSnapshotSynthParams = 8;
-const u32 kSnapshotFilterBank = 0, kSnapshotParameterBank = 1;
+const u32 kSnapshotColumns = 4;
+const u32 kSnapshotRows = 2;
+const u32 kSnapshotSlots = 7;
+const u32 kSnapshotFilterTracks = 8;
+const u32 kSnapshotSynthParams = 8;
+const u32 kSnapshotFilterBank = 0;
+const u32 kSnapshotParameterBank = 1;
 // Level snapshot banks: 2 tape mix, 3 FX I send, 4 FX II send; 7 slots each.
-const u32 kSnapshotTapeBank = 2, kSnapshotSend1Bank = 3, kSnapshotSend2Bank = 4, kSnapshotBanks = 5,
-          kSnapshotLevels = 16;
+const u32 kSnapshotTapeBank = 2;
+const u32 kSnapshotSend1Bank = 3;
+const u32 kSnapshotSend2Bank = 4;
+const u32 kSnapshotBanks = 5;
+const u32 kSnapshotLevels = 16;
 inline bool snapshotLevelBankOk(u32 bank)
 {
     return bank >= kSnapshotTapeBank && bank <= kSnapshotSend2Bank;
@@ -974,9 +1051,12 @@ inline bool hybridSnapshotModulatorCell(u32 column, u32 rowUp, u32& bank)
     }
     return false;
 }
-const u32 kFilterCutoffParam = 16, kFilterResonanceParam = 17, kFilterEnvelopeParam = 18,
-          kFilterKeyParam = 19;
-const u32 kFilterFirstParam = kFilterCutoffParam, kFilterParamCount = 4;
+const u32 kFilterCutoffParam = 16;
+const u32 kFilterResonanceParam = 17;
+const u32 kFilterEnvelopeParam = 18;
+const u32 kFilterKeyParam = 19;
+const u32 kFilterFirstParam = kFilterCutoffParam;
+const u32 kFilterParamCount = 4;
 // Snapshot transition tick: one parameter step every 20 ms.
 const u32 kMorphTickUs = 20000;
 // The pattern bar-length page (the default top-corner page) uses a 2x4 block:
@@ -1009,8 +1089,13 @@ inline u32 seqPageStep(u32 column, u32 rowUp)
 // column 7 (row_up 6, column 6) and Double is row_up 6 column 4. The red
 // Undo pad stays at column 7 row 3 (column 6, row_up 5), above the three green
 // pads, and is active on every Keys subpage.
-const u32 kHybridClearNotesColumn = 5, kHybridClearParamsColumn = 6, kHybridClearRow = 6,
-          kHybridUndoColumn = 6, kHybridUndoRow = 5, kHybridDoubleColumn = 4, kHybridDoubleRow = 6;
+const u32 kHybridClearNotesColumn = 5;
+const u32 kHybridClearParamsColumn = 6;
+const u32 kHybridClearRow = 6;
+const u32 kHybridUndoColumn = 6;
+const u32 kHybridUndoRow = 5;
+const u32 kHybridDoubleColumn = 4;
+const u32 kHybridDoubleRow = 6;
 inline bool hybridUndoCell(u32 column, u32 rowUp)
 {
     return column == kHybridUndoColumn && rowUp == kHybridUndoRow;
@@ -1060,7 +1145,8 @@ inline u32 keysColumn8Step(u32 current, i32 direction)
 // (16) to full (127). Keys notes default to row 7 (127); drum hits keep their
 // own level, defaulting to row 5 (96) so the velocity modifier pads have room
 // to raise and lower the hit.
-const u32 kKeysVelocityLevels = 8, kKeysVelocityDefaultRow = 7;
+const u32 kKeysVelocityLevels = 8;
+const u32 kKeysVelocityDefaultRow = 7;
 // Tracks 9..16 (zero-based 8..15) have custom Keys pages, except tracks 11
 // and 13:
 // 9: top 2 rows BAR submenu (no cycling) + brain row + 2-octave keyboard
@@ -1074,7 +1160,8 @@ const u32 kKeysVelocityLevels = 8, kKeysVelocityDefaultRow = 7;
 //     FX II send faders for tracks 1..8 (Up/Down selects tracks 9..16)
 const u32 kCustomKeysFirstTrack = 8;
 // Tracks 11 (zero-based 10) and 13 (zero-based 12) use the regular Keys page.
-const u32 kRegularKeysPageTrack = 12, kRegularKeysTrack11 = 10;
+const u32 kRegularKeysPageTrack = 12;
+const u32 kRegularKeysTrack11 = 10;
 inline bool customKeysTrack(u32 track)
 {
     return track >= kCustomKeysFirstTrack && track < pattern_cc::kTracks &&
@@ -1133,11 +1220,15 @@ inline bool brainTrackCell(u32 column, u32 rowUp)
 }
 // Track 14 rows 3..5: three-step mix fader for tape track 1..8 using track
 // parameter word 21 (tape input gain): row_up 3 = 0%, 4 = 50%, 5 = 100%.
-const u32 kTapeMixParam = 21, kTapeMixFirstRow = 3, kTapeMixLevels = 3;
+const u32 kTapeMixParam = 21;
+const u32 kTapeMixFirstRow = 3;
+const u32 kTapeMixLevels = 3;
 // Tracks 15..16 rows 3..8 (row_up 0..5): six-step send faders for FX I
 // (track 15, parameter 22) or FX II (track 16, parameter 23) on the eight
 // tracks of the selected bank.
-const u32 kFxSendFirstTrack = 14, kFxSendLevels = 6, kFxFaderBanks = 2;
+const u32 kFxSendFirstTrack = 14;
+const u32 kFxSendLevels = 6;
+const u32 kFxFaderBanks = 2;
 inline bool fxSendCell(u32 column, u32 rowUp, u32& step)
 {
     if (column >= 8 || rowUp >= kFxSendLevels) {
@@ -1231,7 +1322,9 @@ inline u8 keysVelocityValue(u32 rowUp)
 // Arpeggio options: slot 0 speed (9 choices), slot 1 pattern (6 choices), slot
 // 2 range (4 octaves). The stock readers bucket the Q31 words with the same
 // formula as stock's discrete encoder turn.
-const u32 kArpSpeedChoices = 9, kArpPatternChoices = 6, kArpRangeChoices = 4;
+const u32 kArpSpeedChoices = 9;
+const u32 kArpPatternChoices = 6;
+const u32 kArpRangeChoices = 4;
 inline u32 arpOptionIndex(i32 value, u32 choices)
 {
     if (choices < 2) {
@@ -1276,10 +1369,16 @@ const i32 kArpHoldOn = 0x7fffffff;
 // The top two rows (row_up 6 and 7) are send holds for tracks 1 to 8: the top
 // row (pink 82) holds Send 1 at maximum and the row below (purple 49) holds
 // Send 2 at maximum; releasing restores the previous level.
-const u32 kPerformanceRows = 3, kPerformanceColumns = 4, kPerformanceEffects = 12,
-          kInstrumentFirstNote = 65;
-const u32 kTapeTrack = 13, kTapeFirstNote = 53, kTapeRows = 3, kTapeNotes = 24;
-const u32 kPerformanceSendLowRow = 6, kPerformanceSendHighRow = 7;
+const u32 kPerformanceRows = 3;
+const u32 kPerformanceColumns = 4;
+const u32 kPerformanceEffects = 12;
+const u32 kInstrumentFirstNote = 65;
+const u32 kTapeTrack = 13;
+const u32 kTapeFirstNote = 53;
+const u32 kTapeRows = 3;
+const u32 kTapeNotes = 24;
+const u32 kPerformanceSendLowRow = 6;
+const u32 kPerformanceSendHighRow = 7;
 // Performance send rows: row_up 7 (top, pink) sets Send 1 to maximum, row_up
 // 6 (second row, purple) sets Send 2 to maximum. Each row restores only its
 // own send when released.
@@ -1334,8 +1433,10 @@ inline bool performancePadGroup(u32 column, u32 rowUp, bool& instrument)
 // drum Keys page: tapping a drum pad while it is active turns that pad's level
 // down to muted or restores its saved level. On the isomorphic instrument grid
 // the Mute pad does nothing.
-const u32 kDrumVelocityColumn = 6, kDrumVelocityFirstRow = 0, kDrumVelocityPads = 5,
-          kDrumVelocityDefaultLevel = 3;
+const u32 kDrumVelocityColumn = 6;
+const u32 kDrumVelocityFirstRow = 0;
+const u32 kDrumVelocityPads = 5;
+const u32 kDrumVelocityDefaultLevel = 3;
 const i32 kVolumeMutedDb = -30;
 inline bool drumVelocityCell(u32 column, u32 rowUp, u32& level)
 {

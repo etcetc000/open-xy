@@ -91,7 +91,7 @@ class Profile(unittest.TestCase):
 
     def test_the_range_and_the_queue(self):
         header = (PLATFORM / platform_files.relative('PatternCc.hpp')).read_text(encoding='utf-8')
-        self.assertIn('const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;', header)
+        self.assertIn('const u32 kFirstCc = 108;\nconst u32 kTracks = 16;\nconst u32 kPatterns = 16;', header)
         source = (PLATFORM / platform_files.relative('PatternCc.cpp')).read_text(encoding='utf-8')
         # The MIDI task only queues; the paste runs on the controller path.
         self.assertIn('if (!requestFor(number, value, request)) {', source)

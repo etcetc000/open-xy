@@ -11,7 +11,9 @@ namespace pattern_cc {
 
 // CC 108 is track 1 and CC 123 is track 16; value 1 is pattern 1 and 16 is
 // pattern 16. Stock acts on no CC above 107, so it leaves these alone.
-const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
+const u32 kFirstCc = 108;
+const u32 kTracks = 16;
+const u32 kPatterns = 16;
 
 // Launch XY settings, stored in user/launchpad.cfg. Launch quantization is in
 // 96-per-quarter transport ticks, except off (start at once) and pattern end,
@@ -147,9 +149,9 @@ inline u32 scaleMask(u32 scale)
 
 /// What a message or pad asks for: a track from 0 to 15 and a pattern from 0 to 15.
 struct Request {
-    /// @brief Track.
+    /// @brief Track index (0 to 15).
     u32 track;
-    /// @brief Index.
+    /// @brief Pattern index (0 to 15).
     u32 index;
 };
 
@@ -199,7 +201,8 @@ inline u32 patternAfterDelete(u32 pattern, u32 deleted, u32 stored)
 
 // Pattern length is stored in steps at the record's first byte, 16 steps per
 // bar. Bars are 1 to 8.
-const u32 kPatternBars = 8, kPatternStepsPerBar = 16;
+const u32 kPatternBars = 8;
+const u32 kPatternStepsPerBar = 16;
 inline bool validPatternBars(u32 bars)
 {
     return bars >= 1 && bars <= kPatternBars;

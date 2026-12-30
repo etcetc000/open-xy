@@ -127,16 +127,16 @@ void clearSceneEdit();
 void cancelSceneLabel();
 void clearSceneColours();
 bool sceneUsed(u32 project, u32 scene);
-/// @brief K Player Note Off.
+/// @brief Stock note-off handler at 0x8d57ed70.
 OPXY_STOCK_AT(kPlayerNoteOff, 8d57ed70);
 /// Written by the MIDI task on a button press and by the extension at connect;
 /// one byte each, so a read never sees a half-written value.
 volatile u8 project_blob_pending;
-/// @brief Current page.
+/// @brief Active Pattern view page: 0 shows patterns 1 to 8, 1 shows 9 to 16.
 volatile u8 current_page;
-/// @brief Current bank.
+/// @brief Active track bank: 0 shows tracks 1 to 8, 1 shows tracks 9 to 16.
 volatile u8 current_bank;
-/// @brief Current mode.
+/// @brief Active pad mode: Pattern, Keys, Scene, User settings or Performance.
 volatile u8 current_mode;
 /// 1 when the attached pad is a Launchpad Pro MK3. The Pro uses the same page,
 /// mode and grid logic through button translation and sends live pad velocity.
@@ -146,19 +146,19 @@ volatile u8 launchpad_pro;
 /// key events (key 51 Play, key 50 Record) and settings_poll sends them to
 /// stock's queued key dispatch. Each ring entry is key | (pressed << 8).
 OPXY_STOCK_AT(kStockKeyDispatch, 8c0b5d58);
-/// @brief K Key Input Enabled.
+/// @brief Address of the stock key-input enable flag (0x08023c48).
 const u32 kKeyInputEnabled = 0x08023c48;
-/// @brief K Stock Key Play.
+/// @brief Stock key code for Play (51).
 const u32 kStockKeyPlay = 51;
-/// @brief K Stock Key Record.
+/// @brief Stock key code for Record (50).
 const u32 kStockKeyRecord = 50;
-/// @brief Pro key head.
+/// @brief Next write position in the Pro transport key queue.
 volatile u8 pro_key_head;
-/// @brief Pro key tail.
+/// @brief Next read position in the Pro transport key queue.
 volatile u8 pro_key_tail;
-/// @brief Pro key queue.
+/// @brief Queued Pro transport keys as key | (pressed << 8).
 volatile u16 pro_key_queue[8];
-/// @brief Current track.
+/// @brief Selected track index (0 to 15).
 volatile u8 current_track;
 /// Keys mode on an instrument track: 1 shows the keys page layout (6x6 grid,
 /// pitch bend pads, Clear/Double pads, and arpeggiator, filter, synth and bar
@@ -180,57 +180,57 @@ volatile u8 keys_corner_page;
 /// track, right_track_page 0 shows tracks 1..8 and 1 shows 9..16). Shift + Left
 /// opens it, Right arrow closes it.
 volatile u8 rightMode;
-/// @brief Right Track Page.
+/// @brief Track page shown by the Keys track selector: 0 for 1 to 8, 1 for 9 to 16.
 volatile u8 rightTrackPage;
 /// 64-step sequencer page (right-column pad CC 69 in Pattern view and Keys
 /// mode): tap latches, hold is temporary. seq_page_view 0 shows bars 1..4 and
 /// 1 shows bars 5..8.
 volatile u8 seq_page_latched;
-/// @brief Seq page down.
+/// @brief Nonzero while the 64-step page button is held.
 volatile u8 seq_page_down;
-/// @brief Seq Page View.
+/// @brief Visible 64-step page: 0 for bars 1 to 4, 1 for bars 5 to 8.
 volatile u8 seqPageView;
-/// @brief Seq page press us.
+/// @brief Press time of the 64-step page button in microseconds.
 volatile u32 seq_page_press_us;
 /// Keys track selected through the Keys track selector: while keys_track_manual
 /// is set, Keys mode keeps current_track even when it differs from the XY
 /// selected track. It snaps back to the XY active track when the XY selects
 /// another track (keys_track_manual_stock is the XY track seen at selection).
 volatile u8 keys_track_manual;
-/// @brief Keys track manual stock.
+/// @brief XY selected track seen when the Keys track was detached.
 volatile u8 keys_track_manual_stock;
 /// Right-column View pad (CC 79): in Pattern view it opens the bottom-row bar
 /// length view, in Keys mode it opens the column 8 pattern launch overlay.
 /// A tap toggles the latch; holding shows the view only while held.
 volatile u8 pattern_bar_latched;
-/// @brief Pattern bar down.
+/// @brief Nonzero while the Pattern bar button is held.
 volatile u8 pattern_bar_down;
-/// @brief Pattern bar press us.
+/// @brief Press time of the Pattern bar button in microseconds.
 volatile u32 pattern_bar_press_us;
-/// @brief Keys launch latched.
+/// @brief Nonzero while the Keys pattern launch overlay is latched.
 volatile u8 keys_launch_latched;
-/// @brief Keys launch down.
+/// @brief Nonzero while the Keys pattern launch button is held.
 volatile u8 keys_launch_down;
-/// @brief Keys launch press us.
+/// @brief Press time of the Keys pattern launch button in microseconds.
 volatile u32 keys_launch_press_us;
 /// Right-column Mute pad (CC 59): while held or latched in Pattern view the
 /// bottom grid row toggles each track's mute. In Keys mode on the drum page it
 /// is a held or tap-latched modifier that mutes drum pads, replacing the old
 /// Shift + drum pad gesture; on the instrument grid it does nothing.
 volatile u8 pattern_mute_latched;
-/// @brief Pattern mute down.
+/// @brief Nonzero while the Pattern mute button is held.
 volatile u8 pattern_mute_down;
-/// @brief Pattern mute press us.
+/// @brief Press time of the Pattern mute button in microseconds.
 volatile u32 pattern_mute_press_us;
-/// @brief Keys mute latched.
+/// @brief Nonzero while the Keys drum mute modifier is latched.
 volatile u8 keys_mute_latched;
-/// @brief Keys mute down.
+/// @brief Nonzero while the Keys mute button is held.
 volatile u8 keys_mute_down;
-/// @brief Keys mute press us.
+/// @brief Press time of the Keys mute button in microseconds.
 volatile u32 keys_mute_press_us;
 /// Pending Keys subpage name popup, emitted by settings_poll().
 volatile u8 keys_corner_popup_pending;
-/// @brief Keys corner popup page.
+/// @brief Page index shown by the pending Keys corner popup.
 volatile u8 keys_corner_popup_page;
 /// 64-step page held step: the held pad (0xff when none), its track, bar, step
 /// and active pattern value, mode 1 while a short tap still toggles the last
@@ -243,45 +243,45 @@ volatile u8 keys_corner_popup_page;
 /// to see whether stock toggled the note itself. seq_last_note stores pitch + 1
 /// per track (0 = none).
 volatile u8 seq_hold_pad = 0xff;
-/// @brief Seq hold step.
+/// @brief Step index (0 to 15) held on the 64-step page.
 volatile u8 seq_hold_step;
-/// @brief Seq hold bar.
+/// @brief Bar index (0 to 7) held on the 64-step page.
 volatile u8 seq_hold_bar;
-/// @brief Seq hold mode.
+/// @brief Tap handling mode: 1 for note toggle on release, 2 for live toggles.
 volatile u8 seq_hold_mode;
-/// @brief Seq hold long.
+/// @brief Nonzero when the press passed the long-press threshold.
 volatile u8 seq_hold_long;
-/// @brief Seq hold length.
+/// @brief Nonzero when the double-hold length edit is active.
 volatile u8 seq_hold_length;
-/// @brief Seq hold modified.
+/// @brief Nonzero when the held step was edited while held.
 volatile u8 seq_hold_modified;
-/// @brief Seq hold track.
+/// @brief Track index (0 to 15) of the held step.
 volatile u8 seq_hold_track;
-/// @brief Seq hold active.
+/// @brief Active pattern value of the held step.
 volatile u32 seq_hold_active;
-/// @brief Seq hold press us.
+/// @brief Press time of the held step in microseconds.
 volatile u32 seq_hold_press_us;
-/// @brief Seq hold project.
+/// @brief Project pointer that owns the held step.
 volatile u32 seq_hold_project;
-/// @brief Seq hold generation.
+/// @brief Project generation that owns the held step.
 volatile u32 seq_hold_generation;
-/// @brief Seq last note.
+/// @brief Last live pitch plus one per track (0 when none).
 volatile u8 seq_last_note[kKeysTracks];
-/// @brief Seq seen mask.
+/// @brief Pitches already handled during the current press.
 volatile u8 seq_seen_mask[4];
-/// @brief Seq pending mask.
+/// @brief Pitches waiting for the next poll to confirm a stock toggle.
 volatile u8 seq_pending_mask[4];
-/// @brief Seq pending had.
+/// @brief Pitches already present before the pending poll.
 volatile u8 seq_pending_had[4];
-/// @brief Seq pending us.
+/// @brief Poll start time for pending sequence steps in microseconds.
 volatile u32 seq_pending_us;
-/// @brief Seq stock held.
+/// @brief Nonzero while the 64-step bridge owns the stock held step.
 volatile u8 seq_stock_held;
-/// @brief Seq stock step.
+/// @brief Step index written to the stock held-step word.
 volatile u8 seq_stock_step;
-/// @brief Seq stock page.
+/// @brief Pattern edit page index set by the bridge.
 volatile u8 seq_stock_page;
-/// @brief Seq stock old page.
+/// @brief Pattern edit page index saved before the bridge changed it.
 volatile u8 seq_stock_old_page;
 /// Step-off memory: tapping a step with notes turns the whole step off and
 /// remembers all its notes; tapping that empty step again restores them.
@@ -289,61 +289,61 @@ volatile u8 seq_stock_old_page;
 /// off steps cover a full bar, and each entry holds every note slot of a
 /// pattern so no note on the step is lost.
 const u32 kSeqOffEntries = 16;
-/// @brief K Seq Off Notes.
+/// @brief Note slots in one step-off cache entry (notes::capacity).
 const u32 kSeqOffNotes = notes::capacity;
-/// @brief Seq Off Note.
+/// @brief One saved note of a step turned off by the 64-step page.
 struct SeqOffNote {
-    /// @brief Offset.
+    /// @brief Offset of the note from the step start in pattern position units.
     i16 offset;
-    /// @brief Length.
+    /// @brief Length of the note in pattern position units.
     u16 length;
-    /// @brief Pitch.
+    /// @brief MIDI pitch of the saved note.
     u8 pitch;
-    /// @brief Velocity.
+    /// @brief MIDI velocity of the saved note.
     u8 velocity;
 };
-/// @brief Seq Off Entry.
+/// @brief Saved notes for one step turned off by the 64-step page.
 struct SeqOffEntry {
-    /// @brief Project.
+    /// @brief Project pointer this step-off entry belongs to.
     u32 project;
-    /// @brief Generation.
+    /// @brief Project generation this step-off entry belongs to.
     u32 generation;
-    /// @brief Active.
+    /// @brief Active pattern value this step-off entry belongs to.
     u32 active;
-    /// @brief Bar.
+    /// @brief Bar index (0 to 7) of the saved step.
     u8 bar;
-    /// @brief Step.
+    /// @brief Step index (0 to 15) in the bar.
     u8 step;
-    /// @brief Count.
+    /// @brief Number of saved notes in notes.
     u8 count;
-    /// @brief Valid.
+    /// @brief Nonzero when this entry holds saved notes.
     u8 valid;
-    /// @brief Notes.
+    /// @brief Saved note records for this step.
     SeqOffNote notes[kSeqOffNotes];
 };
-/// @brief Seq off cache.
+/// @brief Ring of remembered step-off entries.
 SeqOffEntry seq_off_cache[kSeqOffEntries];
-/// @brief Seq off next.
+/// @brief Next ring slot in the step-off cache.
 u8 seq_off_next;
 
 /// Right-column Performance pad (CC 89): a tap enters Performance and keeps it
 /// open, a hold enters only while held and returns on release. A tap while
 /// already in Performance returns to the mode that opened it.
 volatile u8 performance_down;
-/// @brief Performance press in perf.
+/// @brief Nonzero when the current Performance press started inside Performance.
 volatile u8 performance_press_in_perf;
-/// @brief Performance return mode.
+/// @brief Mode restored when a tap leaves Performance.
 volatile u8 performance_return_mode;
-/// @brief Performance press us.
+/// @brief Press time of the Performance button in microseconds.
 volatile u32 performance_press_us;
 /// Scene mode scene page (0..3, 32 scenes each) and the scene pad held now
 /// (0xff when none), used to append that scene to the active song.
 volatile u8 scene_page_index;
-/// @brief Scene pad held.
+/// @brief Scene index held to append to the song (0xff when none).
 volatile u8 scene_pad_held = 0xff;
-/// @brief Scene pad hold pad.
+/// @brief Pad index held while appending a scene (0xff when none).
 volatile u8 scene_pad_hold_pad = 0xff;
-/// @brief Scene pad appended.
+/// @brief Nonzero when the held scene pad already appended its scene.
 volatile u8 scene_pad_appended;
 /// Velocity column 8 view row 0 to 7 for notes sent to the Launchpad Keys
 /// track in Keys mode. Defaults to row 7 (velocity 127). A drum track keeps its
@@ -358,45 +358,45 @@ volatile u8 custom_edit_held;
 /// press on a saved slot arms it (flashing red); a second press deletes it and
 /// any other pad cancels.
 volatile u8 custom_slot_press_pad = 0xff;
-/// @brief Custom slot press slot.
+/// @brief Custom-scale slot sampled at the current press.
 volatile u8 custom_slot_press_slot;
-/// @brief Custom slot press us.
+/// @brief Press time of the custom-scale slot pad in microseconds.
 volatile u32 custom_slot_press_us;
-/// @brief Custom slot armed pad.
+/// @brief Pad index armed to overwrite a custom-scale slot (0xff when none).
 volatile u8 custom_slot_armed_pad = 0xff;
-/// @brief Custom slot armed slot.
+/// @brief Slot index armed for the long-press overwrite.
 volatile u8 custom_slot_armed_slot;
-/// @brief Custom delete press pad.
+/// @brief Pad index pressed for a custom-scale delete (0xff when none).
 volatile u8 custom_delete_press_pad = 0xff;
-/// @brief Custom delete press slot.
+/// @brief Slot index pressed for a custom-scale delete.
 volatile u8 custom_delete_press_slot;
-/// @brief Custom delete press us.
+/// @brief Press time of the custom-scale delete pad in microseconds.
 volatile u32 custom_delete_press_us;
-/// @brief Custom delete armed pad.
+/// @brief Pad index armed to delete a custom-scale slot (0xff when none).
 volatile u8 custom_delete_armed_pad = 0xff;
-/// @brief Custom delete armed slot.
+/// @brief Slot index armed for the long-press delete.
 volatile u8 custom_delete_armed_slot;
 /// Performance send previews: the top row (row_up 7, pink) sets Send 1 to
 /// maximum and the second row (row_up 6, purple) sets Send 2 to maximum. Each
 /// row/send keeps its own hold count and saved live value so releasing one row
 /// leaves the other row's send untouched.
 struct PerfSendHold {
-    /// @brief Count1.
+    /// @brief Hold count for the Send 1 row.
     u8 count1;
-    /// @brief Count2.
+    /// @brief Hold count for the Send 2 row.
     u8 count2;
-    /// @brief Project.
+    /// @brief Project pointer when the performance send hold started.
     u32 project;
-    /// @brief Generation.
+    /// @brief Project generation when the performance send hold started.
     u32 generation;
-    /// @brief Saved1.
+    /// @brief Saved Send 1 level before the temporary preview.
     i32 saved1;
-    /// @brief Saved2.
+    /// @brief Saved Send 2 level before the temporary preview.
     i32 saved2;
 };
-/// @brief Perf send hold.
+/// @brief Performance send hold state for each track column.
 volatile PerfSendHold perf_send_hold[8];
-/// @brief Perf send pad.
+/// @brief Pad index that started each performance send hold (0 when none).
 volatile u8 perf_send_pad[kPads];
 /// Drum page: five green velocity level pads in column 7 rows 1..5 (row_up
 /// 0..4, top = 127, bottom = 1); the selection is latched by a tap.
@@ -404,40 +404,40 @@ volatile u8 drum_velocity_option = kDrumVelocityDefaultLevel;
 /// Track 9 Brain enable row: bit c controls whether Brain affects track c+1
 /// (tracks 1..8). All tracks are controlled by default.
 volatile u8 brain_track_mask = 0xff;
-/// @brief Drum mute saved.
+/// @brief Saved drum mute values for each track and drum note.
 volatile i8 drum_mute_saved[kKeysTracks][kDrumNotes];
-/// @brief Drum mute saved mask.
+/// @brief Bit mask of drum pads with saved mute values per track.
 volatile u32 drum_mute_saved_mask[kKeysTracks];
-/// @brief Drum mute project.
+/// @brief Project pointer that owns the saved drum mutes.
 volatile u32 drum_mute_project;
-/// @brief Drum mute generation.
+/// @brief Project generation that owns the saved drum mutes.
 volatile u32 drum_mute_generation;
 /// Keys Clear notes/Clear parameters pads: the pad and action tracked for the
 /// long press hold, and whether the hold is armed (the pad pulses until a second tap
 /// of the same pad applies it or a tap of the other Clear pad cancels it).
 volatile u8 clear_hold_pad = 0xff;
-/// @brief Clear hold which.
+/// @brief Target selected by the Clear long press.
 volatile u8 clear_hold_which;
-/// @brief Clear hold armed.
+/// @brief Nonzero while the Clear long press waits for a second press.
 volatile u8 clear_hold_armed;
-/// @brief Clear hold press us.
+/// @brief Press time of the Clear pad in microseconds.
 volatile u32 clear_hold_press_us;
-/// @brief Clear hold project.
+/// @brief Project pointer that owns the Clear hold.
 volatile u32 clear_hold_project;
-/// @brief Clear hold generation.
+/// @brief Project generation that owns the Clear hold.
 volatile u32 clear_hold_generation;
 /// Keys undo pad: long press and release to apply stock's single-track
 /// undo. The pad pulses when the hold is armed.
 volatile u8 undo_hold_pad = 0xff;
-/// @brief Undo hold armed.
+/// @brief Nonzero while the Undo long press waits for a release.
 volatile u8 undo_hold_armed;
-/// @brief Undo hold track.
+/// @brief Track index whose undo state is armed.
 volatile u8 undo_hold_track;
-/// @brief Undo hold press us.
+/// @brief Press time of the Undo pad in microseconds.
 volatile u32 undo_hold_press_us;
-/// @brief Undo hold project.
+/// @brief Project pointer that owns the Undo hold.
 volatile u32 undo_hold_project;
-/// @brief Undo hold generation.
+/// @brief Project generation that owns the Undo hold.
 volatile u32 undo_hold_generation;
 /// Per-track Keys octaves; track 3 (index 2) starts one octave down.
 volatile i8 key_octaves[kKeysTracks] = {0, 0, -1, 0, 0, 0, 0, 0};
@@ -446,15 +446,15 @@ volatile i8 key_octaves[kKeysTracks] = {0, 0, -1, 0, 0, 0, 0, 0};
 /// track it plays on. kCurrentTrackPad means the selected track; Performance
 /// pads store the punch-in FX track or the tape track.
 volatile u8 held[kPads];
-/// @brief Held track.
+/// @brief Track index for each held pad.
 volatile u8 held_track[kPads];
 /// 1 when this pad's press started a stock note, 0 when its note-on was
 /// suppressed. A suppressed duplicate must not keep the note alive when the
 /// pad that started the note releases.
 volatile u8 held_owner[kPads];
-/// @brief K Current Track Pad.
+/// @brief Sentinel pad value that selects the current track (0xff).
 const u8 kCurrentTrackPad = 0xff;
-/// @brief Held Track For.
+/// @brief Returns the track index held by a pad, or the current track when none.
 /// @param pad Pad identifier or index.
 /// @return Result of the operation.
 u32 heldTrackFor(u32 pad)
@@ -462,41 +462,41 @@ u32 heldTrackFor(u32 pad)
     const u8 track = held_track[pad];
     return track == kCurrentTrackPad ? current_track : track;
 }
-/// @brief K No Pad.
+/// @brief Sentinel pad index for no held pad (0xff).
 const u8 kNoPad = 0xff;
 /// Keys top-corner bar page: the bar pad held for the long press time sets
 /// the active track's current pattern length. bar_hold_active is the pattern
 /// value (track * 16 + pattern + 1) it applies to.
 volatile u8 bar_hold_pad = 0xff;
-/// @brief Bar hold bar.
+/// @brief Bar index selected by the held bar pad.
 volatile u8 bar_hold_bar;
-/// @brief Bar hold active.
+/// @brief Active pattern value checked by the bar hold.
 volatile u32 bar_hold_active;
-/// @brief Bar hold us.
+/// @brief Press time of the bar pad in microseconds.
 volatile u32 bar_hold_us;
-/// @brief Bar hold project.
+/// @brief Project pointer that owns the bar hold.
 volatile u32 bar_hold_project;
-/// @brief Bar hold generation.
+/// @brief Project generation that owns the bar hold.
 volatile u32 bar_hold_generation;
 /// Keys top-corner Double pad confirm press: a press is a candidate while held
 /// (double_press_pad); after the long press time it arms (double_armed_pad) and
 /// pulses red until a second press confirms or any other pad or button cancels.
 volatile u8 double_press_pad = 0xff;
-/// @brief Double armed pad.
+/// @brief Pad index armed by the Double long press.
 volatile u8 double_armed_pad = 0xff;
-/// @brief Double press active.
+/// @brief Active pattern value checked by the double press.
 volatile u32 double_press_active;
-/// @brief Double press us.
+/// @brief Press time of the Double pad in microseconds.
 volatile u32 double_press_us;
-/// @brief Double press project.
+/// @brief Project pointer that owns the double press.
 volatile u32 double_press_project;
-/// @brief Double press generation.
+/// @brief Project generation that owns the double press.
 volatile u32 double_press_generation;
-/// @brief Double armed active.
+/// @brief Active pattern value checked by the armed Double pad.
 volatile u32 double_armed_active;
-/// @brief Double armed project.
+/// @brief Project pointer that owns the armed Double pad.
 volatile u32 double_armed_project;
-/// @brief Double armed generation.
+/// @brief Project generation that owns the armed Double pad.
 volatile u32 double_armed_generation;
 /// Snapshot page: seven snapshot pads each for the filter (tracks 1..8 only)
 /// and the active synth engine (all 16 tracks), per loaded project and track.
@@ -504,52 +504,52 @@ volatile u32 double_armed_generation;
 /// parameters; the parameter bank stores the eight M1 engine parameters (track
 /// parameter words 0..7). A project change clears both banks.
 volatile u8 snapshot_press_pad = 0xff;
-/// @brief Snapshot press slot.
+/// @brief Slot index sampled at the current snapshot press.
 volatile u8 snapshot_press_slot;
-/// @brief Snapshot press bank.
+/// @brief Snapshot bank sampled at the current snapshot press.
 volatile u8 snapshot_press_bank;
-/// @brief Snapshot press us.
+/// @brief Press time of the snapshot pad in microseconds.
 volatile u32 snapshot_press_us;
-/// @brief Snapshot armed pad.
+/// @brief Pad index armed for the snapshot long press.
 volatile u8 snapshot_armed_pad = 0xff;
-/// @brief Snapshot armed slot.
+/// @brief Slot index armed for the snapshot long press.
 volatile u8 snapshot_armed_slot;
-/// @brief Snapshot armed bank.
+/// @brief Snapshot bank armed for the snapshot long press.
 volatile u8 snapshot_armed_bank;
-/// @brief Snapshot delete press pad.
+/// @brief Pad index pressed to delete a snapshot.
 volatile u8 snapshot_delete_press_pad = 0xff;
-/// @brief Snapshot delete press slot.
+/// @brief Slot index pressed to delete a snapshot.
 volatile u8 snapshot_delete_press_slot;
-/// @brief Snapshot delete press bank.
+/// @brief Snapshot bank pressed to delete a snapshot.
 volatile u8 snapshot_delete_press_bank;
-/// @brief Snapshot delete press us.
+/// @brief Press time of the snapshot delete pad in microseconds.
 volatile u32 snapshot_delete_press_us;
-/// @brief Snapshot delete armed pad.
+/// @brief Pad index armed to delete a snapshot.
 volatile u8 snapshot_delete_armed_pad = 0xff;
-/// @brief Snapshot delete armed slot.
+/// @brief Slot index armed to delete a snapshot.
 volatile u8 snapshot_delete_armed_slot;
-/// @brief Snapshot delete armed bank.
+/// @brief Snapshot bank armed to delete a snapshot.
 volatile u8 snapshot_delete_armed_bank;
-/// @brief Snapshot project.
+/// @brief Project pointer that owns stored snapshots.
 volatile u32 snapshot_project;
-/// @brief Snapshot generation.
+/// @brief Project generation that owns stored snapshots.
 volatile u32 snapshot_generation;
-/// @brief Filter snapshot valid.
+/// @brief Bit mask of valid filter snapshot slots for each track.
 volatile u16 filter_snapshot_valid[kSnapshotFilterTracks];
-/// @brief Filter snapshot value.
+/// @brief Stored filter parameter values for each track, slot and parameter index.
 volatile i32 filter_snapshot_value[kSnapshotFilterTracks][kSnapshotSlots][kFilterParamCount];
-/// @brief Filter snapshot on.
+/// @brief Nonzero when the stored filter snapshot is enabled.
 volatile u8 filter_snapshot_on[kSnapshotFilterTracks][kSnapshotSlots];
-/// @brief Filter snapshot type.
+/// @brief Stored filter type for each track and snapshot slot.
 volatile u32 filter_snapshot_type[kSnapshotFilterTracks][kSnapshotSlots];
-/// @brief Synth snapshot valid.
+/// @brief Bit mask of valid synth snapshot slots for each track.
 volatile u16 synth_snapshot_valid[kKeysTracks];
-/// @brief Synth snapshot value.
+/// @brief Stored synth parameter values for each track, slot and parameter index.
 volatile i32 synth_snapshot_value[kKeysTracks][kSnapshotSlots][kSnapshotSynthParams];
 /// Level snapshot banks (2 tape mix, 3 FX I send, 4 FX II send): one set of
 /// seven slots per bank with 8 tape levels or 16 send levels each.
 volatile u8 level_snapshot_valid[kSnapshotBanks - kSnapshotTapeBank];
-/// @brief Level snapshot value.
+/// @brief Stored values for each level snapshot bank, slot and value index.
 volatile i32 level_snapshot_value[kSnapshotBanks - kSnapshotTapeBank][kSnapshotSlots]
                                  [kSnapshotLevels];
 /// Snapshot modulation state: one modulator pad per bank (0 filter, 1
@@ -558,26 +558,26 @@ volatile i32 level_snapshot_value[kSnapshotBanks - kSnapshotTapeBank][kSnapshotS
 /// left in the playing pattern; the target pulses red while modulating. The
 /// active snapshot in each bank is shown green.
 volatile u8 snapshot_active_slot[kSnapshotBanks];
-/// @brief Snapshot modulator pad.
+/// @brief Pad index of the snapshot modulator for each bank.
 volatile u8 snapshot_modulator_pad[kSnapshotBanks];
 /// Per-bank transition start values captured from the live parameters when the
 /// modulation begins, the target slot, and the timing/project identity.
 volatile i32 snapshot_transition_start_value[kSnapshotBanks][kSnapshotLevels];
-/// @brief Snapshot transition active.
+/// @brief Nonzero while a snapshot transition animates.
 volatile u8 snapshot_transition_active[kSnapshotBanks];
-/// @brief Snapshot transition track.
+/// @brief Track index whose snapshot transitions.
 volatile u8 snapshot_transition_track[kSnapshotBanks];
-/// @brief Snapshot transition to.
+/// @brief Target snapshot slot index.
 volatile u8 snapshot_transition_to[kSnapshotBanks];
-/// @brief Snapshot transition start us.
+/// @brief Transition start time in microseconds.
 volatile u32 snapshot_transition_start_us[kSnapshotBanks];
-/// @brief Snapshot transition duration us.
+/// @brief Transition length in microseconds.
 volatile u32 snapshot_transition_duration_us[kSnapshotBanks];
-/// @brief Snapshot transition project.
+/// @brief Project pointer that owns the transition.
 volatile u32 snapshot_transition_project[kSnapshotBanks];
-/// @brief Snapshot transition generation.
+/// @brief Project generation that owns the transition.
 volatile u32 snapshot_transition_generation[kSnapshotBanks];
-/// @brief Snapshot transition last step.
+/// @brief Last transition step already applied.
 volatile u32 snapshot_transition_last_step[kSnapshotBanks];
 /// Tracks 15..16 send-fader bank: 0 edits sends for tracks 1..8, 1 for
 /// tracks 9..16 (Up/Down arrows).
@@ -590,81 +590,81 @@ volatile u32 arp_latch[kKeysTracks][4];
 /// Pattern copy chord: while a pattern pad is held, an empty pad in the same
 /// track receives a copy. The pad index lets the physical release clear it.
 volatile u8 pattern_copy_active;
-/// @brief Pattern copy track.
+/// @brief Destination track index for the pattern copy.
 volatile u8 pattern_copy_track;
-/// @brief Pattern copy source.
+/// @brief Source pattern index for the pattern copy.
 volatile u8 pattern_copy_source;
-/// @brief Pattern copy pad.
+/// @brief Pad index that selected the pattern copy source.
 volatile u8 pattern_copy_pad = kNoPad;
 /// Button holds and the generic Shift pad (the red bottom button of the
 /// Launchpad track column, CC 19). This is not the OP-XY Shift key.
 /// clock_us is the low 32 bits of motion time (microseconds).
 volatile u8 scene_held;
-/// @brief Shift pad held.
+/// @brief Nonzero while the Shift pad is held.
 volatile u8 shift_pad_held;
-/// @brief Scene saved during hold.
+/// @brief Nonzero when a scene was saved while Scene stayed held.
 volatile u8 scene_saved_during_hold;
-/// @brief Clock us.
+/// @brief Current controller time in microseconds.
 volatile u32 clock_us;
 /// Scene/Song modifiers held on the top four right-column buttons: bit 0
 /// Play, bit 1 Insert, bit 2 Replace and bit 3 Label. Insert/Replace select
 /// one used bottom scene first; Label is active only while held.
 volatile u8 scene_mod_held;
-/// @brief Scene edit scene.
+/// @brief Scene index being colour-edited.
 volatile u8 scene_edit_scene = 0xff;
-/// @brief Scene edit kind.
+/// @brief Kind of scene edit in progress.
 volatile u8 scene_edit_kind;
-/// @brief Label pad.
+/// @brief Pad index held for the scene Label modifier.
 volatile u8 label_pad = 0xff;
-/// @brief Label scene.
+/// @brief Scene index labelled by the held modifier.
 volatile u8 label_scene = 0xff;
-/// @brief Label long.
+/// @brief Nonzero when the Label press passed the long-press threshold.
 volatile u8 label_long;
-/// @brief Label pulse scene.
+/// @brief Scene index whose colour pulses.
 volatile u8 label_pulse_scene = 0xff;
-/// @brief Label press us.
+/// @brief Press time of the Label pad in microseconds.
 volatile u32 label_press_us;
 /// Scene colour labels (0 default, 1..7 palette), per loaded project.
 volatile u8 scene_colour[kSceneUiScenes];
-/// @brief Scene colour project.
+/// @brief Project pointer that owns the scene colours.
 volatile u32 scene_colour_project;
-/// @brief Scene colour generation.
+/// @brief Project generation that owns the scene colours.
 volatile u32 scene_colour_generation;
 /// Scene/song-slot delete: Shift + long press on a used scene pad or song slot
 /// arms it (pulsing red); a second press deletes it and any other pad cancels.
 /// kind 1 is a scene, kind 2 a song slot.
 volatile u8 scene_delete_press_pad = 0xff;
-/// @brief Scene delete press target.
+/// @brief Target index pressed for a scene delete.
 volatile u8 scene_delete_press_target;
-/// @brief Scene delete press kind.
+/// @brief Target kind pressed for a scene delete.
 volatile u8 scene_delete_press_kind;
-/// @brief Scene delete press us.
+/// @brief Press time of the scene delete pad in microseconds.
 volatile u32 scene_delete_press_us;
-/// @brief Scene delete pad.
+/// @brief Pad index armed for a scene delete.
 volatile u8 scene_delete_pad = 0xff;
-/// @brief Scene delete target.
+/// @brief Target index armed for a scene delete.
 volatile u8 scene_delete_target;
-/// @brief Scene delete kind.
+/// @brief Target kind armed for a scene delete.
 volatile u8 scene_delete_kind;
-/// @brief Scene delete project.
+/// @brief Project pointer that owns the scene delete.
 volatile u32 scene_delete_project;
-/// @brief Scene delete generation.
+/// @brief Project generation that owns the scene delete.
 volatile u32 scene_delete_generation;
 /// Pattern delete: Shift + long press on an existing pattern pad arms it
 /// (pulsing red); a second press deletes it and any other pad cancels. While
 /// armed == 0 and pad != kNoPad the press is a candidate waiting for the hold.
 volatile u8 delete_hold_pad = kNoPad;
-/// @brief Delete hold track.
+/// @brief Track index armed for a pattern delete.
 volatile u8 delete_hold_track;
-/// @brief Delete hold pattern.
+/// @brief Pattern index armed for a pattern delete.
 volatile u8 delete_hold_pattern;
-/// @brief Delete hold armed.
+/// @brief Nonzero while a second press confirms a pattern delete.
 volatile u8 delete_hold_armed;
-/// @brief Delete hold press us.
+/// @brief Press time of the pattern delete pad in microseconds.
 volatile u32 delete_hold_press_us;
-/// @brief Delete hold project.
+/// @brief Project pointer that owns the pattern delete.
 volatile u32 delete_hold_project;
-/// @brief Delete hold generation.
+/// @brief Project generation that owns the pattern delete.
 volatile u32 delete_hold_generation;
 /// Session selects Pattern view on release.
 volatile u8 session_down;
@@ -673,44 +673,44 @@ volatile u8 session_down;
 /// persistent values; a value changed while held previews live and restores the
 /// previous live words on release without latching.
 volatile u8 fader_latch;
-/// @brief Fader latch before.
+/// @brief Latch state saved before the current fader press.
 volatile u8 fader_latch_before;
-/// @brief Fader button.
+/// @brief Pattern view fader button held for the current preview.
 volatile u8 fader_button;
 /// Keys column 8 send/mixer hold: the button held (CC 29/39/49), the column 8
 /// view to return to, and the temporary live target in fader_hold.
 volatile u8 keys_fader_button;
-/// @brief Keys fader before.
+/// @brief Keys column 8 fader view saved before the press.
 volatile u8 keys_fader_before;
-/// @brief Fader press us.
+/// @brief Press time of the Pattern view fader button in microseconds.
 volatile u32 fader_press_us;
-/// @brief Keys fader press us.
+/// @brief Press time of the Keys fader button in microseconds.
 volatile u32 keys_fader_press_us;
-/// @brief Fader Hold.
+/// @brief Saved live values for a temporary fader preview.
 struct FaderHold {
-    /// @brief Mode.
+    /// @brief Fader mode active in the preview (send 1, send 2 or volume).
     u8 mode;
-    /// @brief Changed.
+    /// @brief Nonzero when the fader preview changed a value.
     u8 changed;
-    /// @brief Project.
+    /// @brief Project pointer when the fader preview started.
     u32 project;
-    /// @brief Generation.
+    /// @brief Project generation when the fader preview started.
     u32 generation;
-    /// @brief Saved.
+    /// @brief Saved live parameter values before the preview.
     i32 saved[pattern_cc::kTracks];
-    /// @brief Target.
+    /// @brief Preview value to write for each track.
     i32 target[pattern_cc::kTracks];
 };
-/// @brief Fader hold.
+/// @brief Current temporary fader preview.
 volatile FaderHold fader_hold;
 /// The last pattern triggered from a pad; active_pattern() falls back to the
 /// current pattern of stock's selected track when this is unset or stale.
 volatile u8 active_pattern_valid;
-/// @brief Active pattern track.
+/// @brief Track index whose active pattern changed.
 volatile u8 active_pattern_track;
-/// @brief Active pattern index.
+/// @brief Pattern index of the active pattern.
 volatile u8 active_pattern_index;
-/// @brief Active pattern project.
+/// @brief Project pointer that owns the active pattern.
 volatile u32 active_pattern_project;
 /// The stock selected-track byte last seen; a track change clears the active
 /// pattern cache so the bar display follows the newly selected track.
@@ -726,15 +726,15 @@ OPXY_STOCK_AT(kNoteMap, 86bda258);
 /// at + 0x3048, track at entry + 0xc and pitch at + 0xd. Synthetic no-op
 /// releases must avoid pitches in this table too: an entry can exist while the
 /// GUI note gate map is clear, and releasing it would cut another live note.
-/// @brief K Note Table.
+/// @brief Stock note table base pointer at 0x860c94e4.
 OPXY_STOCK_AT(kNoteTable, 860c94e4);
-/// @brief K Note Table Count.
+/// @brief Stock note table entry count at 0x860c9b24.
 OPXY_STOCK_AT(kNoteTableCount, 860c9b24);
-/// @brief K Note Table Entries.
+/// @brief Capacity of the stock note table (50 entries).
 const u32 kNoteTableEntries = 50;
-/// @brief K Note Table Bytes.
+/// @brief Bytes per stock note-table entry (32).
 const u32 kNoteTableBytes = 32;
-/// @brief Note Active.
+/// @brief Reports whether a note is active in the stock gate map for a track.
 /// @param track Track index (0 to 15).
 /// @param note MIDI note number.
 /// @return Result of the operation.
@@ -747,15 +747,15 @@ bool noteActive(u32 track, u32 note)
 /// with Record+Play) and Record held. Either one means notes played now are
 /// being recorded.
 OPXY_STOCK_AT(kRecordArmed, 860c9b3b);
-/// @brief K Record Held.
+/// @brief Stock Record-held flag byte at 0x860c9b3c.
 OPXY_STOCK_AT(kRecordHeld, 860c9b3c);
-/// @brief Live Recording.
+/// @brief Reports whether stock is armed or holding Record for live recording.
 /// @return Result of the operation.
 bool liveRecording()
 {
     return byte(kRecordArmed) || byte(kRecordHeld);
 }
-/// @brief Note In Table.
+/// @brief Reports whether a note is in the stock sounding-note table for a track.
 /// @param track Track index (0 to 15).
 /// @param note MIDI note number.
 /// @return Result of the operation.
@@ -780,64 +780,64 @@ bool noteInTable(u32 track, u32 note)
 /// controller path by apply_keys_bend(). keys_bend_cents follows the held pad
 /// towards +/-200 cents at 600 cents a second and returns to 0 on release.
 volatile u8 keys_bend_up;
-/// @brief Keys bend down.
+/// @brief Nonzero while a pitch-bend pad is held.
 volatile u8 keys_bend_down;
-/// @brief Keys bend track.
+/// @brief Track index driven by the pitch-bend pads.
 volatile u8 keys_bend_track = kNoPad;
-/// @brief Keys bend sent.
+/// @brief Last pitch-bend value sent to stock.
 volatile i32 keys_bend_sent;
-/// @brief Keys bend ticked.
+/// @brief Nonzero when the pitch-bend ramp has captured its start time.
 bool keys_bend_ticked;
-/// @brief Keys bend last tick.
+/// @brief Time of the previous pitch-bend ramp update in microseconds.
 u32 keys_bend_last_tick;
-/// @brief Keys bend carry.
+/// @brief Microsecond remainder carried between pitch-bend ramp updates.
 u32 keys_bend_carry;
-/// @brief Keys bend last send.
+/// @brief Time of the last bend send in microseconds.
 u32 keys_bend_last_send;
-/// @brief Keys bend cents.
+/// @brief Current pitch-bend amount in cents.
 i32 keys_bend_cents;
 /// Per-pad marker for a press that started no stock note and whose synthetic
 /// release stock calls straight away. A mask per pad, not one shared marker, so
 /// overlapping messages cannot clear or consume another pad's suppression.
 volatile u8 suppress_pending[kPads];
-/// @brief K Project Dirty.
+/// @brief Stock project dirty routine at 0x8d585ee8.
 OPXY_STOCK_AT(kProjectDirty, 8d585ee8);
-/// @brief K Refresh Track.
+/// @brief Stock track refresh routine at 0x8d587668.
 OPXY_STOCK_AT(kRefreshTrack, 8d587668);
-/// @brief K Publish Track.
+/// @brief Stock track publish routine at 0x8d597730.
 OPXY_STOCK_AT(kPublishTrack, 8d597730);
 /// kProject points to the current project data (scenes, patterns). Stock's GUI
 /// parameter object is separate and fixed at kProjectBase; its live track words
 /// start at kProjectBase + 0x4080, and 8d5acea8/8d5acf28 take kProjectBase.
 OPXY_STOCK_AT(kProject, 840a0524);
-/// @brief K Project Generation.
+/// @brief Stock project generation word at 0x840a0538.
 OPXY_STOCK_AT(kProjectGeneration, 840a0538);
-/// @brief K Project Base.
+/// @brief Stock GUI parameter block base pointer at 0x86bd027c (live track words at +0x4080).
 OPXY_STOCK_AT(kProjectBase, 86bd027c);
-/// @brief K Pad Level.
+/// @brief Offset of the signed level byte in a stock drum pad record (0x1d).
 const u32 kPadLevel = 0x1d;
-/// @brief K Publish Pad.
+/// @brief Stock drum pad level publish routine at 0x8d4d5f18.
 OPXY_STOCK_AT(kPublishPad, 8d4d5f18);
-/// @brief K Scene Offset.
+/// @brief Offset of the scene table in the project record (0x98).
 const u32 kSceneOffset = 0x98;
-/// @brief K Scene Bytes.
+/// @brief Bytes per scene record (33).
 const u32 kSceneBytes = 33;
-/// @brief K Scene Byte.
+/// @brief Offset of the active scene index in the project record (6).
 const u32 kSceneByte = 6;
-/// @brief K Flags Offset.
+/// @brief Offset of the per-track scene flags in a scene record (16).
 const u32 kFlagsOffset = 16;
-/// @brief K Scene Used Offset.
+/// @brief Offset of the scene-used byte in a scene record (32).
 const u32 kSceneUsedOffset = 32;
-/// @brief K Scenes.
+/// @brief Scene slots in the project before the pattern table (computed, 100).
 const u32 kScenes = (0xd7c - kSceneOffset) / kSceneBytes;
 /// Stock song edit helpers: 8d5842a0(project) clears the Scene-mode bit
 /// (project +7 bit 4), which also disables song playback; 8d585898(position,
 /// scene) inserts an entry and shifts later entries forward; 8d5859f8(index)
 /// removes one. Song cue playback is quantized in PatternCc.cpp.
 OPXY_STOCK_AT(kSongModeClear, 8d5842a0);
-/// @brief K Song Insert.
+/// @brief Stock song insert routine at 0x8d585898.
 OPXY_STOCK_AT(kSongInsert, 8d585898);
-/// @brief K Song Remove.
+/// @brief Stock song remove routine at 0x8d5859f8.
 OPXY_STOCK_AT(kSongRemove, 8d5859f8);
 /// Stock's 58-word track parameter block at the fixed base + 0x4080; FX I and
 /// FX II sends are words 22 and 23 and track volume is word 41. The live setter
@@ -845,30 +845,30 @@ OPXY_STOCK_AT(kSongRemove, 8d5859f8);
 /// stored project data; settings_poll refreshes the held send live each update.
 /// Volume uses the persistent setter so it stays changed.
 OPXY_STOCK_AT(kProjectParameters, 86bd42fc);
-/// @brief K Track Parameter Words.
+/// @brief Words in each track's live parameter block (58).
 const u32 kTrackParameterWords = 58;
-/// @brief K Set Parameter Live.
+/// @brief Stock live parameter setter at 0x8d5acea8.
 OPXY_STOCK_AT(kSetParameterLive, 8d5acea8);
-/// @brief K Set Parameter.
+/// @brief Stock stored parameter setter at 0x8d5acf28.
 OPXY_STOCK_AT(kSetParameter, 8d5acf28);
 /// Stock's track filter state: the track data block (8d587708) holds the filter
 /// type word at +0x28 and the on byte at +0x2c. The setters mark the project
 /// dirty; 8d4dc6dc(track, type, on) publishes the filter to the audio side (and
 /// caches it on the GUI side).
 OPXY_STOCK_AT(kFilterTypeGet, 8d5878d4);
-/// @brief K Filter Type Set.
+/// @brief Stock filter-type setter at 0x8d58789c.
 OPXY_STOCK_AT(kFilterTypeSet, 8d58789c);
-/// @brief K Filter On Get.
+/// @brief Stock filter enable getter at 0x8d587970.
 OPXY_STOCK_AT(kFilterOnGet, 8d587970);
-/// @brief K Filter On Set.
+/// @brief Stock filter enable setter at 0x8d587934.
 OPXY_STOCK_AT(kFilterOnSet, 8d587934);
-/// @brief K Filter Publish.
+/// @brief Stock filter publish routine at 0x8d4dc6dc.
 OPXY_STOCK_AT(kFilterPublish, 8d4dc6dc);
 /// Stock's mute setter (8d5934fc), called from stock's CC 9 handler at 8d58e7d2:
 /// writes the scene flag (8d585394) and publishes it to the audio side (8d4dc8d2).
 /// It ignores R0; pass stock's controller object as the handler does.
 OPXY_STOCK_AT(kController, 860c6adc);
-/// @brief K Mute.
+/// @brief Stock track mute routine at 0x8d5934fc.
 OPXY_STOCK_AT(kMute, 8d5934fc);
 /// Stock's pattern-parameter clear and single-track undo entries:
 /// 8d587a68(pattern record) resets the lock-derived automation lists,
@@ -878,47 +878,47 @@ OPXY_STOCK_AT(kMute, 8d5934fc);
 /// controller + 0x4610 (track), +0x4614 (pattern) and +0x4618 (spent flag,
 /// nonzero after an undo).
 OPXY_STOCK_AT(kResetPatternAutomation, 8d587a68);
-/// @brief K Clear Undo.
+/// @brief Stock undo clear routine at 0x8d591948.
 OPXY_STOCK_AT(kClearUndo, 8d591948);
-/// @brief K Pattern Undo.
+/// @brief Stock pattern undo routine at 0x8d5929f0.
 OPXY_STOCK_AT(kPatternUndo, 8d5929f0);
-/// @brief K Undo Identity Track.
+/// @brief Stock undo identity track word at 0x860cb0ec.
 OPXY_STOCK_AT(kUndoIdentityTrack, 860cb0ec);
-/// @brief K Undo Identity Pattern.
+/// @brief Stock undo identity pattern word at 0x860cb0f0.
 OPXY_STOCK_AT(kUndoIdentityPattern, 860cb0f0);
-/// @brief K Undo Spent.
+/// @brief Stock undo-spent flag word at 0x860cb0f4.
 OPXY_STOCK_AT(kUndoSpent, 860cb0f4);
 /// Stock's strip pitch-bend entry: 8d5974e0(controller, track, pressure, source)
 /// with full deflection +/-8191 and 0 centered (as bend_keys uses it).
 OPXY_STOCK_AT(kPitchBendContact, 8d5974e0);
-/// @brief K Pitch Bend Full Pressure.
+/// @brief Full pitch-bend pressure value (8191).
 const i32 kPitchBendFullPressure = 8191;
-/// @brief K Pitch Bend Range Cents.
+/// @brief Pitch-bend range in cents (200).
 const i32 kPitchBendRangeCents = 200;
-/// @brief K Pitch Bend Cents Per Second.
+/// @brief Pitch-bend ramp speed in cents per second (600).
 const u32 kPitchBendCentsPerSecond = 600;
-/// @brief K Pitch Bend Send Every Us.
+/// @brief Pitch-bend send interval in microseconds (20000).
 const u32 kPitchBendSendEveryUs = 20000;
-/// @brief K Pitch Bend Hold Every Us.
+/// @brief Pitch-bend hold interval in microseconds (100000).
 const u32 kPitchBendHoldEveryUs = 100000;
 /// Stock's player record: type at +0x34 and on byte at +0x30, written by
 /// stock's own setters (8d5861f0 and 8d5860a8). The arpeggio player is type 2;
 /// 8d57ef3c builds a missing player object, 8d57f114 replaces it, 8d5863d8
 /// returns the eight parameter words and 8d586474 writes one persistently.
 OPXY_STOCK_AT(kPlayerType, 8d586298);
-/// @brief K Set Player Type.
+/// @brief Stock player type setter at 0x8d5861f0.
 OPXY_STOCK_AT(kSetPlayerType, 8d5861f0);
-/// @brief K Set Player On.
+/// @brief Stock player enable setter at 0x8d5860a8.
 OPXY_STOCK_AT(kSetPlayerOn, 8d5860a8);
-/// @brief K Player Ensure.
+/// @brief Stock player ensure routine at 0x8d57ef3c.
 OPXY_STOCK_AT(kPlayerEnsure, 8d57ef3c);
-/// @brief K Player Rebuild.
+/// @brief Stock player rebuild routine at 0x8d57f114.
 OPXY_STOCK_AT(kPlayerRebuild, 8d57f114);
-/// @brief K Player Params.
+/// @brief Stock player parameter table at 0x8d5863d8.
 OPXY_STOCK_AT(kPlayerParams, 8d5863d8);
-/// @brief K Set Player Param.
+/// @brief Stock player parameter setter at 0x8d586474.
 OPXY_STOCK_AT(kSetPlayerParam, 8d586474);
-/// @brief K Arp Player Type.
+/// @brief Stock player type value for the arpeggiator.
 const u32 kArpPlayerType = 2;
 /// Stock's resolved Brain triple at 860bf520. Stock's getter 8d58b324 reads
 /// flags at +0 and +8 and copies a four-word triple's first three words from
@@ -931,41 +931,41 @@ OPXY_STOCK_AT(kBrainResolved, 860bf520);
 /// Stock's note-off handler (8d58e44a), called to release held Keys notes on
 /// the old track before a track change, while the old track is still selected.
 OPXY_STOCK_AT(kNoteOffHandler, 8d58e44a);
-/// @brief Releasing held.
+/// @brief Nonzero while held note releases are pending.
 volatile bool releasing_held;
-/// @brief Releasing track.
+/// @brief Track index whose held notes are releasing.
 volatile u8 releasing_track;
 
 /// Stock's popup call (8d549168(text, line, 0, seconds_bits)); line 0 centers
 /// the text and line 1 puts it at the top. 0x3f000000 is 2.0 seconds in
 /// binary32 bits.
 OPXY_STOCK_AT(kPopup, 8d549168);
-/// @brief K Popup Line.
+/// @brief Line index used for the Keys corner popup (0).
 const u32 kPopupLine = 0;
-/// @brief K Popup Seconds.
+/// @brief Binary32 duration bits passed to the stock Keys corner popup (0x3f000000).
 const u32 kPopupSeconds = 0x3f000000u;
-/// @brief K Quant Labels.
+/// @brief Names of the launch quantization choices.
 const char* const kQuantLabels[pattern_cc::QuantizationChoices] = {
     "off",    "1/32",   "1/16",   "1/8",    "1/4",    "1/2",    "1 bar",  "2 bars",
     "3 bars", "4 bars", "5 bars", "6 bars", "7 bars", "8 bars", "pattern"};
-/// @brief K Long Press Labels.
+/// @brief Names of the long-press duration choices.
 const char* const kLongPressLabels[pattern_cc::LongPressChoices] = {"short", "medium", "long"};
-/// @brief K Track11 Labels.
+/// @brief Names of the Track 11 mode choices.
 const char* const kTrack11Labels[pattern_cc::Track11ModeChoices] = {"Keys", "Drums"};
-/// @brief K Root Labels.
+/// @brief Names of the twelve root pitch classes.
 const char* const kRootLabels[12] = {"C",  "C#", "D",  "D#", "E",  "F",
                                      "F#", "G",  "G#", "A",  "A#", "B"};
-/// @brief K Scale Labels.
+/// @brief Names of the key and scale choices.
 const char* const kScaleLabels[pattern_cc::ScaleChoices] = {
     "chromatic", "major",  "minor",      "brain",   "dorian",
     "phrygian",  "lydian", "mixolydian", "locrian", "custom"};
-/// @brief K Length Labels.
+/// @brief Names of the new-pattern bar lengths.
 const char* const kLengthLabels[pattern_cc::kPatternBars] = {
     "1 bar", "2 bars", "3 bars", "4 bars", "5 bars", "6 bars", "7 bars", "8 bars"};
 // The MIDI task queues settings actions; the controller path applies them and
 // shows the popup in settings_poll().
 
-/// @brief Copy Text.
+/// @brief Copies a text value into a bounded buffer and terminates it.
 /// @param out Output value.
 /// @param text The text value.
 /// @param size Buffer size in bytes.
@@ -1040,14 +1040,14 @@ u32 resolvedRoot(u32& mask, u32 track = 0xffffffffu)
 /// keyboard. limited is false for chromatic (all 12 notes lit); an unresolved
 /// Brain shows only its saved root note.
 struct SettingsScale {
-    /// @brief Root.
+    /// @brief Root pitch class (0 to 11).
     u32 root;
-    /// @brief Mask.
+    /// @brief Pitch-class mask for the active scale.
     u32 mask;
-    /// @brief Limited.
+    /// @brief True when keys outside the active scale are dimmed.
     bool limited;
 };
-/// @brief Settings Scale.
+/// @brief Returns the root, pitch-class mask and limited flag for the User settings keyboard.
 /// @return Result of the operation.
 SettingsScale settingsScale()
 {
@@ -1083,7 +1083,7 @@ SettingsScale settingsScale()
     return s;
 }
 
-/// @brief Append Text.
+/// @brief Appends text to a bounded buffer without overrunning it.
 /// @param out Output value.
 /// @param size Buffer size in bytes.
 /// @param text The text value.
@@ -1098,7 +1098,7 @@ void appendText(char* out, u32 size, const char* text)
     }
 }
 
-/// @brief Popup Text.
+/// @brief Builds popup text from a prefix and optional label.
 /// @param out Output value.
 /// @param size Buffer size in bytes.
 /// @param prefix The prefix value.
@@ -1114,30 +1114,30 @@ void popupText(char* out, u32 size, const char* prefix, const char* label)
 /// The MIDI task queues settings actions and the controller path drains them.
 /// Each slot packs the action in the high nibble and its value in the low nibble.
 enum SettingsAction {
-    ActionRoot = 1,         ///< Action Root.
-    ActionScale,            ///< Action Scale.
-    ActionBrain,            ///< Action Brain.
-    ActionQuant,            ///< Action Quant.
-    ActionSceneOrder,       ///< Action Scene Order.
-    ActionSceneQuant,       ///< Action Scene Quant.
-    ActionNewPatternLength, ///< Action New Pattern Length.
-    ActionToggleNote,       ///< Action Toggle Note.
-    ActionSaveCustomSlot,   ///< Action Save Custom Slot.
-    ActionRecallCustomSlot, ///< Action Recall Custom Slot.
-    ActionDeleteCustomSlot, ///< Action Delete Custom Slot.
-    ActionLongPress,        ///< Action Long Press.
-    ActionAutoCapture,      ///< Action Auto Capture.
-    ActionTrack11Mode,      ///< Action Track11 Mode.
+    ActionRoot = 1,         ///< Changes the launch root pitch class.
+    ActionScale,            ///< Changes the launch scale.
+    ActionBrain,            ///< Toggles Brain scale control.
+    ActionQuant,            ///< Changes pattern launch quantization.
+    ActionSceneOrder,       ///< Changes scene launch order.
+    ActionSceneQuant,       ///< Changes scene launch quantization.
+    ActionNewPatternLength, ///< Changes the bar length of new patterns.
+    ActionToggleNote,       ///< Toggles a pitch in the custom-scale mask.
+    ActionSaveCustomSlot,   ///< Saves the current custom scale to a slot.
+    ActionRecallCustomSlot, ///< Recalls a saved custom scale slot.
+    ActionDeleteCustomSlot, ///< Deletes a saved custom scale slot.
+    ActionLongPress,        ///< Changes the long-press duration.
+    ActionAutoCapture,      ///< Toggles Auto Capture Settings.
+    ActionTrack11Mode,      ///< Changes the Track 11 mode.
 };
-/// @brief K Settings Queue.
+/// @brief Capacity of the settings action queue (16).
 const u32 kSettingsQueue = 16;
-/// @brief Settings queue.
+/// @brief Queued settings actions written by note hooks and read by settingsPoll.
 volatile u8 settings_queue[kSettingsQueue];
-/// @brief Settings head.
+/// @brief Next write slot in the settings queue.
 volatile u8 settings_head;
-/// @brief Settings tail.
+/// @brief Next read slot in the settings queue.
 volatile u8 settings_tail;
-/// @brief Queue Action.
+/// @brief Adds one settings action to the controller queue.
 /// @param action Action to perform.
 /// @param value Value to apply.
 void queueAction(u8 action, u8 value)
@@ -1150,7 +1150,7 @@ void queueAction(u8 action, u8 value)
     settings_queue[head] = static_cast<u8>((action << 4) | (value & 0x0fu));
     settings_head = next;
 }
-/// @brief Clear Settings Queue.
+/// @brief Drops all queued settings actions.
 void clearSettingsQueue()
 {
     settings_head = settings_tail = 0;
@@ -1166,7 +1166,7 @@ void seqStockRelease();
 bool seqPageActive();
 u32 seqTargetTrack();
 
-/// @brief Clear Delete Hold.
+/// @brief Clears the pattern delete long-press state.
 void clearDeleteHold()
 {
     delete_hold_pad = kNoPad;
@@ -1177,7 +1177,7 @@ void clearDeleteHold()
     delete_hold_project = 0;
     delete_hold_generation = 0;
 }
-/// @brief Project Generation Matches.
+/// @brief Reports whether a project pointer and generation match the current project.
 /// @param project Project record address.
 /// @param generation Project generation counter.
 /// @return Result of the operation.
@@ -1202,7 +1202,7 @@ bool holdTimePassed(u32 nowUs, volatile u32& startUs)
     const u32 elapsed = nowUs - startUs;
     return elapsed >= buttonHoldUs() && elapsed < 0x80000000u;
 }
-/// @brief Clear Scene Delete.
+/// @brief Clears the scene delete long-press state.
 void clearSceneDelete()
 {
     scene_delete_press_pad = 0xff;
@@ -1281,7 +1281,7 @@ void releaseSceneDeletePress(u32 pad)
         pattern_cc::queueSong(target);
     }
 }
-/// @brief Clear Clear Hold.
+/// @brief Clears the Clear long-press state.
 void clearClearHold()
 {
     clear_hold_pad = kNoPad;
@@ -1291,7 +1291,7 @@ void clearClearHold()
     clear_hold_project = 0;
     clear_hold_generation = 0;
 }
-/// @brief Clear Undo Hold.
+/// @brief Clears the Undo long-press state.
 void clearUndoHold()
 {
     undo_hold_pad = kNoPad;
@@ -1301,7 +1301,7 @@ void clearUndoHold()
     undo_hold_project = 0;
     undo_hold_generation = 0;
 }
-/// @brief Clear Bar Hold.
+/// @brief Clears the held bar pad state.
 void clearBarHold()
 {
     bar_hold_pad = 0xff;
@@ -1311,7 +1311,7 @@ void clearBarHold()
     bar_hold_project = 0;
     bar_hold_generation = 0;
 }
-/// @brief Clear Seq Step Hold.
+/// @brief Clears the held 64-step pad state.
 void clearSeqStepHold()
 {
     if (seq_hold_pad != 0xff) {
@@ -1336,7 +1336,7 @@ void clearSeqStepHold()
     }
     seq_pending_us = 0;
 }
-/// @brief Clear Seq Page.
+/// @brief Drops the 64-step page state and returns to the stock page.
 void clearSeqPage()
 {
     seq_page_latched = 0;
@@ -1345,13 +1345,13 @@ void clearSeqPage()
     seq_page_press_us = 0;
     clearSeqStepHold();
 }
-/// @brief Clear Right Mode.
+/// @brief Closes the right-column alternate mode and resets its track page.
 void clearRightMode()
 {
     rightMode = kRightModePrimary;
     rightTrackPage = 0;
 }
-/// @brief Clear Seq Stock Bridge.
+/// @brief Clears the 64-step stock bridge state.
 void clearSeqStockBridge()
 {
     seq_stock_held = 0;
@@ -1359,7 +1359,7 @@ void clearSeqStockBridge()
     seq_stock_page = 0;
     seq_stock_old_page = 0;
 }
-/// @brief Clear Double Press.
+/// @brief Clears the Double long-press state.
 void clearDoublePress()
 {
     double_press_pad = 0xff;
@@ -1368,7 +1368,7 @@ void clearDoublePress()
     double_press_project = 0;
     double_press_generation = 0;
 }
-/// @brief Clear Double State.
+/// @brief Clears both Double press and armed pad state.
 void clearDoubleState()
 {
     clearDoublePress();
@@ -1377,7 +1377,7 @@ void clearDoubleState()
     double_armed_project = 0;
     double_armed_generation = 0;
 }
-/// @brief Clear Custom Slot Hold.
+/// @brief Clears the custom-scale slot long-press state.
 void clearCustomSlotHold()
 {
     custom_slot_press_pad = 0xff;
@@ -1391,7 +1391,7 @@ void clearCustomSlotHold()
     custom_delete_armed_pad = 0xff;
     custom_delete_armed_slot = 0;
 }
-/// @brief Clear Snapshot Delete.
+/// @brief Clears the snapshot delete long-press state.
 void clearSnapshotDelete()
 {
     snapshot_delete_press_pad = 0xff;
@@ -1402,7 +1402,7 @@ void clearSnapshotDelete()
     snapshot_delete_armed_slot = 0;
     snapshot_delete_armed_bank = 0;
 }
-/// @brief Clear Snapshot Holds.
+/// @brief Clears all snapshot long-press and delete holds.
 void clearSnapshotHolds()
 {
     snapshot_press_pad = 0xff;
@@ -1414,7 +1414,7 @@ void clearSnapshotHolds()
     snapshot_armed_bank = 0;
     clearSnapshotDelete();
 }
-/// @brief Clear Morph State.
+/// @brief Clears the snapshot morph and transition state.
 void clearMorphState()
 {
     for (u32 bank = 0; bank < kSnapshotBanks; ++bank) {
@@ -1422,7 +1422,7 @@ void clearMorphState()
         snapshot_modulator_pad[bank] = 0xff;
     }
 }
-/// @brief Clear Snapshot Transition Bank.
+/// @brief Clears snapshot transition state for one bank.
 /// @param bank Bank number.
 void clearSnapshotTransitionBank(u32 bank)
 {
@@ -1441,14 +1441,14 @@ void clearSnapshotTransitionBank(u32 bank)
         snapshot_transition_start_value[bank][i] = 0;
     }
 }
-/// @brief Clear Snapshot Transition.
+/// @brief Stops the current snapshot transition.
 void clearSnapshotTransition()
 {
     for (u32 bank = 0; bank < kSnapshotBanks; ++bank) {
         clearSnapshotTransitionBank(bank);
     }
 }
-/// @brief Clear Right Views.
+/// @brief Clears the right-column view state for the Keys page.
 void clearRightViews()
 {
     pattern_bar_latched = 0;
@@ -1464,14 +1464,14 @@ void clearRightViews()
     keys_mute_down = 0;
     keys_mute_press_us = 0;
 }
-/// @brief Clear Performance Pad.
+/// @brief Clears the held Performance pad state.
 void clearPerformancePad()
 {
     performance_down = 0;
     performance_press_in_perf = 0;
     performance_press_us = 0;
 }
-/// @brief Clear Snapshot Memory.
+/// @brief Clears stored snapshots, valid flags and active snapshot state.
 void clearSnapshotMemory()
 {
     clearSnapshotHolds();
@@ -1508,7 +1508,7 @@ void clearSnapshotMemory()
     snapshot_project = 0;
     snapshot_generation = 0;
 }
-/// @brief Clear Arp Latches.
+/// @brief Clears arpeggiator latches and optionally sends note-offs.
 /// @param sendOffs The send offs value.
 void clearArpLatches(bool sendOffs)
 {
@@ -1543,14 +1543,14 @@ bool snapshotEnsureProject(u32& project)
     }
     return true;
 }
-/// @brief Snapshot Tracks.
+/// @brief Returns the number of tracks in a snapshot bank: 8 for filters and 16 for other banks.
 /// @param bank Bank number.
 /// @return Result of the operation.
 u32 snapshotTracks(u32 bank)
 {
     return bank == kSnapshotFilterBank ? kSnapshotFilterTracks : kKeysTracks;
 }
-/// @brief Snapshot Level Track Matches.
+/// @brief Reports whether the track is in the bank's level group, or the bank stores no levels.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
@@ -1558,7 +1558,7 @@ bool snapshotLevelTrackMatches(u32 bank, u32 track)
 {
     return !snapshotLevelBankOk(bank) || snapshotLevelBank(track) == bank;
 }
-/// @brief Snapshot Stored.
+/// @brief Reports whether a snapshot slot holds a stored value.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -1580,7 +1580,7 @@ bool snapshotStored(u32 bank, u32 track, u32 slot)
         bank == kSnapshotFilterBank ? filter_snapshot_valid[track] : synth_snapshot_valid[track];
     return (mask & (1u << slot)) != 0;
 }
-/// @brief Clear Pattern Modifiers.
+/// @brief Clears the Pattern view modifier state.
 void clearPatternModifiers()
 {
     clearBarHold();
@@ -1601,7 +1601,7 @@ void clearPatternModifiers()
     pattern_copy_pad = kNoPad;
     custom_edit_held = 0;
 }
-/// @brief Clear Pattern Controls.
+/// @brief Clears held Pattern view control buttons.
 void clearPatternControls()
 {
     clearPatternModifiers();
@@ -1630,7 +1630,7 @@ void clearPatternControls()
     keys_bend_down = 0;
     drum_velocity_option = kDrumVelocityDefaultLevel;
 }
-/// @brief Clear Pad Holds.
+/// @brief Clears all held pad tracking state.
 void clearPadHolds()
 {
     for (u32 i = 0; i < kPads; ++i) {
@@ -1656,7 +1656,7 @@ void clearPadHolds()
     clearUndoHold();
     clearSeqStepHold();
 }
-/// @brief Clear Drum Mute Saved.
+/// @brief Clears the saved drum mute values and masks.
 void clearDrumMuteSaved()
 {
     for (u32 track = 0; track < kKeysTracks; ++track) {
@@ -1667,7 +1667,7 @@ void clearDrumMuteSaved()
     }
 }
 
-/// @brief Keys Bend Ramp.
+/// @brief Advances the pitch-bend ramp for the current time.
 /// @param now The now value.
 void keysBendRamp(u32 now)
 {
@@ -1706,7 +1706,7 @@ void keysBendRamp(u32 now)
     }
 }
 
-/// @brief Apply Keys Bend.
+/// @brief Sends the current pitch-bend amount to stock.
 /// @param nowUs Current time in microseconds.
 void applyKeysBend(u32 nowUs)
 {
@@ -1735,7 +1735,7 @@ void applyKeysBend(u32 nowUs)
     stock<void(u32, u32, i32, u32)>(kPitchBendContact)(kController, track, pressure, 0);
 }
 
-/// @brief Release Keys Bend Now.
+/// @brief Ends a pitch-bend pad press and returns the bend to zero.
 void releaseKeysBendNow()
 {
     keys_bend_up = 0;
@@ -1753,7 +1753,7 @@ void releaseKeysBendNow()
 }
 
 void clearProKeyQueue();
-/// @brief Reset Launchpad State.
+/// @brief Resets all Launchpad runtime state to startup values.
 void resetLaunchpadState()
 {
     releaseKeysBendNow();
@@ -1834,7 +1834,7 @@ void releaseCustomSlotPress(u32 pad)
         queueAction(ActionRecallCustomSlot, static_cast<u8>(slot));
     }
 }
-/// @brief Refresh Custom Slot.
+/// @brief Updates the flashing custom-scale slot LED state.
 /// @param nowUs Current time in microseconds.
 void refreshCustomSlot(u32 nowUs)
 {
@@ -1957,7 +1957,7 @@ u32 settingsState(u32 role, bool selected)
     return 1u | role | (selected ? 2u : 0u);
 }
 
-/// @brief Settings Key State.
+/// @brief Returns the LED state of one User settings key or legend cell.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 /// @return Result of the operation.
@@ -2055,7 +2055,7 @@ u32 stockChannel(const u8* record)
     return record[0] & 0x0fu;
 }
 
-/// @brief Pad Index.
+/// @brief Returns the pad index (0 to 63) for a grid column and row_up value.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 /// @return Result of the operation.
@@ -2066,7 +2066,7 @@ u32 padIndex(u32 column, u32 rowUp)
 } // namespace
 
 namespace {
-/// @brief Drum Engine.
+/// @brief Reports whether an engine ID is a stock drum engine (3, 4 or the stock drum predicate).
 /// @param engine The engine value.
 /// @return Result of the operation.
 bool drumEngine(u32 engine)
@@ -2095,7 +2095,7 @@ bool hybridKeysLayout()
 {
     return current_mode == kModeKeys && !drumTrack() && !customKeysTrack(current_track);
 }
-/// @brief Apply Default Keys Layout.
+/// @brief Sets the Keys page layout to hybrid or standard for the current track.
 void applyDefaultKeysLayout()
 {
     keys_page_layout = hybridKeysLayout() ? 1 : 0;
@@ -2137,31 +2137,31 @@ bool drumNoteHasSample(u32 track, u32 note)
 /// +0x258 (42 halfwords a step, 0x54 bytes, 128 steps), its 64-bit step masks at
 /// +0x2c58, the mask union at +0x3058 and the slide byte at +0x3060.
 const u32 kMutePatternsOffset = 0xd7c;
-/// @brief K Mute Track Bytes.
+/// @brief Track record stride for mute copies (0x53f44).
 const u32 kMuteTrackBytes = 0x53f44;
-/// @brief K Mute Pattern Bytes.
+/// @brief Pattern record stride for mute copies (0x53f4).
 const u32 kMutePatternBytes = 0x53f4;
-/// @brief K Mute Notes Offset.
+/// @brief Offset of the notes container in a pattern record (0x457c).
 const u32 kMuteNotesOffset = 0x457c;
-/// @brief K Record Edited Flag.
+/// @brief Offset of the flags byte in a pattern record (0x14).
 const u32 kRecordEditedFlag = 0x14;
-/// @brief K Record Edited Bit.
+/// @brief Bit mask for the edited flag in the flags byte (8).
 const u32 kRecordEditedBit = 8;
-/// @brief K Record Edit Page Mask.
+/// @brief Mask for the 3-bit pattern edit page (7).
 const u32 kRecordEditPageMask = 7;
-/// @brief K Record Locks.
+/// @brief Offset of the step-lock table in a pattern record (0x258).
 const u32 kRecordLocks = 0x258;
-/// @brief K Record Lock Step Bytes.
+/// @brief Bytes per step-lock entry (0x54).
 const u32 kRecordLockStepBytes = 0x54;
-/// @brief K Record Lock Steps.
+/// @brief Step-lock entries per pattern (128).
 const u32 kRecordLockSteps = 128;
-/// @brief K Record Masks.
+/// @brief Offset of the step-mask table in a pattern record (0x2c58).
 const u32 kRecordMasks = 0x2c58;
-/// @brief K Record Mask Bytes.
+/// @brief Bytes per step-mask entry (8).
 const u32 kRecordMaskBytes = 8;
-/// @brief K Record Mask Union.
+/// @brief Offset of the cached OR of all step masks (0x3058).
 const u32 kRecordMaskUnion = 0x3058;
-/// @brief K Record Slide.
+/// @brief Offset of the slide data in a pattern record (0x3060).
 const u32 kRecordSlide = 0x3060;
 
 /// Sign-extend stock's per-key level byte without relying on the signedness of char.
@@ -2244,7 +2244,7 @@ bool enabled()
 }
 
 namespace {
-/// @brief Loaded Project.
+/// @brief Outputs the loaded stock project pointer and reports whether one exists.
 /// @param project Project record address.
 /// @return Result of the operation.
 bool loadedProject(u32& project)
@@ -2252,7 +2252,8 @@ bool loadedProject(u32& project)
     project = word(kProject);
     return project && !word(kProject + 4);
 }
-/// @brief Scene Live.
+/// @brief Outputs the address of the live scene record and reports whether the scene index is
+/// valid.
 /// @param project Project record address.
 /// @param live The live value.
 /// @return Result of the operation.
@@ -2265,7 +2266,7 @@ bool sceneLive(u32 project, u32& live)
     live = project + kSceneOffset + scene * kSceneBytes;
     return true;
 }
-/// @brief Set Active Pattern.
+/// @brief Records the selected track and pattern as the active pattern and clears stale holds.
 /// @param track Track index (0 to 15).
 /// @param pattern Pattern index (0 to 15).
 void setActivePattern(u32 track, u32 pattern)
@@ -2289,14 +2290,14 @@ void setActivePattern(u32 track, u32 pattern)
 /// Stock's player object table: each track's player object pointer, or null;
 /// the object's method table has all-notes-off at entry 10 (+0x28).
 OPXY_STOCK_AT(kPlayerObjects, 84efc768);
-/// @brief Arp On.
+/// @brief Reports whether the stock player is on for a track.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 bool arpOn(u32 track)
 {
     return track < kKeysTracks && stock<u32(u32)>(kPlayerOn)(track) != 0;
 }
-/// @brief Arp Hold On.
+/// @brief Reports whether the stock player hold parameter is set for a track.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 bool arpHoldOn(u32 track)
@@ -2394,20 +2395,20 @@ void arpLatchClear(u32 track, bool sendOffs, bool unheldOnly)
         arp_latch[track][wordIndex] = 0;
     }
 }
-/// @brief Arp Latch Clear Track.
+/// @brief Clears arpeggiator latches for one track.
 /// @param track Track index (0 to 15).
 /// @param sendOffs The send offs value.
 void arpLatchClearTrack(u32 track, bool sendOffs)
 {
     arpLatchClear(track, sendOffs, false);
 }
-/// @brief Arp Latch Release Unheld.
+/// @brief Releases latched arpeggiator notes that are no longer held.
 /// @param track Track index (0 to 15).
 void arpLatchReleaseUnheld(u32 track)
 {
     arpLatchClear(track, true, true);
 }
-/// @brief Arp Hold Active.
+/// @brief Reports whether the arpeggiator is on with hold active for a track.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 bool arpHoldActive(u32 track)
@@ -2415,7 +2416,7 @@ bool arpHoldActive(u32 track)
     return track < kKeysTracks && arpOn(track) &&
            stock<u32(u32)>(kPlayerType)(track) == kArpPlayerType && arpHoldOn(track);
 }
-/// @brief Arp Capture Release.
+/// @brief Latches a released note for a track while arpeggiator hold is active.
 /// @param track Track index (0 to 15).
 /// @param note MIDI note number.
 /// @return Result of the operation.
@@ -2467,7 +2468,7 @@ void stepHybridArpOption(u32 slot, bool up)
     const u32 next = arpStepIndex(current, choices, up);
     stock<void(u32, u32, i32)>(kSetPlayerParam)(track, slot, arpOptionWord(next, choices));
 }
-/// @brief Track Pattern Value.
+/// @brief Returns the active pattern value (track * 16 + pattern + 1) for a track, or 0 when none.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 u32 trackPatternValue(u32 track)
@@ -2483,7 +2484,7 @@ u32 trackPatternValue(u32 track)
     }
     return track * 16u + pattern + 1u;
 }
-/// @brief Active Pattern Value.
+/// @brief Returns the active pattern value (track * 16 + pattern + 1), or 0 when none.
 /// @return Result of the operation.
 u32 activePatternValue()
 {
@@ -2525,7 +2526,7 @@ bool undoAvailable(u32 track)
     }
     return byte(kUndoSpent) == 0;
 }
-/// @brief Apply Pattern Undo.
+/// @brief Applies the stock pattern undo and refreshes the track.
 /// @param track Track index (0 to 15).
 void applyPatternUndo(u32 track)
 {
@@ -2566,7 +2567,8 @@ bool clearActivePatternNotes()
     stock<void(u32, u32)>(kPublishTrack)(kController, track);
     return true;
 }
-/// @brief Clear Active Pattern Params.
+/// @brief Clears step locks and masks in the current pattern; returns false when no pattern is
+/// active.
 /// @return Result of the operation.
 bool clearActivePatternParams()
 {
@@ -2604,7 +2606,7 @@ bool clearActivePatternParams()
     stock<void(u32, u32)>(kPublishTrack)(kController, track);
     return true;
 }
-/// @brief Apply Clear Hold.
+/// @brief Applies the action selected by the Clear long press.
 /// @param which The which value.
 /// @param project Project record address.
 /// @param generation Project generation counter.
@@ -2649,7 +2651,7 @@ void startClearHold(u32 pad, u32 which)
     clear_hold_project = project;
     clear_hold_generation = word(kProjectGeneration);
 }
-/// @brief Release Clear Hold.
+/// @brief Handles the release of the Clear pad.
 /// @param pad Pad identifier or index.
 void releaseClearHold(u8 pad)
 {
@@ -2678,7 +2680,7 @@ void applyDouble(u32 active, u32 project, u32 generation)
     const u32 pattern = index % 16u;
     pattern_cc::queueDouble(track, pattern);
 }
-/// @brief Start Double Press.
+/// @brief Starts the Double long press on a pattern pad.
 /// @param pad Pad identifier or index.
 void startDoublePress(u32 pad)
 {
@@ -2713,7 +2715,7 @@ void startDoublePress(u32 pad)
     double_press_project = project;
     double_press_generation = word(kProjectGeneration);
 }
-/// @brief Release Double Press.
+/// @brief Handles the release of the Double pad.
 /// @param pad Pad identifier or index.
 void releaseDoublePress(u8 pad)
 {
@@ -2721,7 +2723,7 @@ void releaseDoublePress(u8 pad)
         clearDoublePress();
     }
 }
-/// @brief Start Bar Hold.
+/// @brief Starts a hold on a bar select pad.
 /// @param pad Pad identifier or index.
 /// @param bar The bar value.
 void startBarHold(u32 pad, u32 bar)
@@ -2745,7 +2747,7 @@ void startBarHold(u32 pad, u32 bar)
     bar_hold_project = project;
     bar_hold_generation = word(kProjectGeneration);
 }
-/// @brief Release Bar Hold.
+/// @brief Handles the release of a held bar pad.
 /// @param pad Pad identifier or index.
 void releaseBarHold(u8 pad)
 {
@@ -2753,7 +2755,7 @@ void releaseBarHold(u8 pad)
         clearBarHold();
     }
 }
-/// @brief Start Undo Hold.
+/// @brief Starts the Undo long press on a track.
 /// @param pad Pad identifier or index.
 void startUndoHold(u32 pad)
 {
@@ -2769,7 +2771,7 @@ void startUndoHold(u32 pad)
     undo_hold_generation = word(kProjectGeneration);
     undo_hold_track = current_track;
 }
-/// @brief Release Undo Hold.
+/// @brief Handles the release of the Undo pad.
 /// @param pad Pad identifier or index.
 void releaseUndoHold(u8 pad)
 {
@@ -2789,7 +2791,7 @@ void releaseUndoHold(u8 pad)
     }
     applyPatternUndo(track);
 }
-/// @brief Snapshot Level Param.
+/// @brief Returns the live parameter index used by a level snapshot bank (tape mix or FX send).
 /// @param bank Bank number.
 /// @return Result of the operation.
 u32 snapshotLevelParam(u32 bank)
@@ -2799,7 +2801,7 @@ u32 snapshotLevelParam(u32 bank)
     }
     return fxSendParam(bank == kSnapshotSend1Bank ? 14u : 15u);
 }
-/// @brief Snapshot Live Value.
+/// @brief Reads the current live value of a snapshot parameter.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
@@ -2814,7 +2816,7 @@ i32 snapshotLiveValue(u32 bank, u32 track, u32 index)
     }
     return trackParameter(index, snapshotLevelParam(bank));
 }
-/// @brief Snapshot Apply Value.
+/// @brief Writes one value to the stored track parameter for a snapshot bank.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
@@ -2829,7 +2831,7 @@ void snapshotApplyValue(u32 bank, u32 track, u32 index, i32 value)
         setStoredParameter(index, snapshotLevelParam(bank), value);
     }
 }
-/// @brief Snapshot Value Count.
+/// @brief Returns the number of parameter values stored in one snapshot of a bank.
 /// @param bank Bank number.
 /// @return Result of the operation.
 u32 snapshotValueCount(u32 bank)
@@ -2842,7 +2844,7 @@ u32 snapshotValueCount(u32 bank)
     }
     return snapshotLevelCount(bank);
 }
-/// @brief Snapshot Param Value.
+/// @brief Returns the stored value of a snapshot parameter.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -2858,7 +2860,7 @@ i32 snapshotParamValue(u32 bank, u32 track, u32 slot, u32 index)
     }
     return level_snapshot_value[bank - kSnapshotTapeBank][slot][index];
 }
-/// @brief Snapshot Index Valid.
+/// @brief Reports whether bank, track and slot indices are in range.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -2868,7 +2870,7 @@ bool snapshotIndexValid(u32 bank, u32 track, u32 slot)
     return bank < kSnapshotBanks && slot < kSnapshotSlots && track < snapshotTracks(bank) &&
            snapshotLevelTrackMatches(bank, track);
 }
-/// @brief Snapshot Store Slot.
+/// @brief Stores current live values into a snapshot slot.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -2981,7 +2983,7 @@ void snapshotMaybeAutoCapture(u32 bank, u32 track)
         return;
     }
 }
-/// @brief Snapshot Recall Slot.
+/// @brief Recalls a snapshot slot into the live parameters.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -3018,7 +3020,7 @@ void snapshotRecallSlot(u32 bank, u32 track, u32 slot)
         }
     }
 }
-/// @brief Snapshot Clear Slot.
+/// @brief Clears a snapshot slot and resets its stored values.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -3116,7 +3118,7 @@ void snapshotStartTransition(u32 bank, u32 track, u32 to)
     snapshot_transition_generation[bank] = word(kProjectGeneration);
     snapshot_transition_last_step[bank] = 0;
 }
-/// @brief Refresh Snapshot Transition.
+/// @brief Advances all active snapshot transitions for the current time.
 /// @param nowUs Current time in microseconds.
 void refreshSnapshotTransition(u32 nowUs)
 {
@@ -3185,7 +3187,7 @@ void refreshSnapshotTransition(u32 nowUs)
         }
     }
 }
-/// @brief Snapshot Modulator Press.
+/// @brief Handles a press of the snapshot modulator pad.
 /// @param pad Pad identifier or index.
 /// @param bank Bank number.
 void snapshotModulatorPress(u32 pad, u32 bank)
@@ -3206,7 +3208,7 @@ void snapshotModulatorPress(u32 pad, u32 bank)
     }
     snapshot_modulator_pad[bank] = static_cast<u8>(pad);
 }
-/// @brief Snapshot Modulator Release.
+/// @brief Handles the release of the snapshot modulator pad.
 /// @param pad Pad identifier or index.
 void snapshotModulatorRelease(u8 pad)
 {
@@ -3233,7 +3235,8 @@ bool snapshotModulatorSelect(u32 bank, u32 track, u32 slot)
     }
     return true;
 }
-/// @brief Snapshot Cell State.
+/// @brief Outputs the LED state of one snapshot grid cell and reports whether the bank and slot are
+/// valid.
 /// @param bank Bank number.
 /// @param track Track index (0 to 15).
 /// @param slot Slot number.
@@ -3277,7 +3280,7 @@ bool snapshotCellState(u32 bank, u32 track, u32 slot, u32 pad, u32& state)
     }
     return true;
 }
-/// @brief Snapshot Press.
+/// @brief Handles a press of a snapshot pad.
 /// @param pad Pad identifier or index.
 /// @param bank Bank number.
 /// @param slot Slot number.
@@ -3341,7 +3344,7 @@ void snapshotPress(u32 pad, u32 bank, u32 slot)
     snapshot_press_bank = static_cast<u8>(bank);
     snapshot_press_us = clock_us;
 }
-/// @brief Release Snapshot Press.
+/// @brief Handles the release of a snapshot pad.
 /// @param pad Pad identifier or index.
 void releaseSnapshotPress(u8 pad)
 {
@@ -3360,7 +3363,7 @@ void releaseSnapshotPress(u8 pad)
     snapshot_press_us = 0;
     snapshotRecallSlot(bank, current_track, slot);
 }
-/// @brief Refresh Snapshot Hold.
+/// @brief Refreshes the snapshot long-press state and LEDs.
 /// @param nowUs Current time in microseconds.
 void refreshSnapshotHold(u32 nowUs)
 {
@@ -3391,7 +3394,7 @@ void refreshSnapshotHold(u32 nowUs)
         }
     }
 }
-/// @brief Keys Corner Page Current.
+/// @brief Returns the page shown by the Keys corner selector.
 /// @return Result of the operation.
 u32 keysCornerPageCurrent()
 {
@@ -3477,7 +3480,7 @@ u32 seqActivePattern(u32 track, u32& active)
     active = value;
     return (value - 1u) % 16u;
 }
-/// @brief Seq Page Active.
+/// @brief Reports whether the 64-step page is active.
 /// @return Result of the operation.
 bool seqPageActive()
 {
@@ -3502,7 +3505,7 @@ i32 seqRoundedStep(i32 position)
     }
     return -(((-scaled) + 479) / 480);
 }
-/// @brief Seq Pattern Steps.
+/// @brief Returns the number of steps in a pattern for a track.
 /// @param track Track index (0 to 15).
 /// @param pattern Pattern index (0 to 15).
 /// @return Result of the operation.
@@ -3514,7 +3517,7 @@ u32 seqPatternSteps(u32 track, u32 pattern)
     const u32 bars = pattern_cc::patternBars(track, pattern);
     return bars ? bars * 16u : 0u;
 }
-/// @brief Seq Position Step.
+/// @brief Returns the step index for a pattern position, clamped to the pattern length.
 /// @param position The position value.
 /// @param steps The steps value.
 /// @return Result of the operation.
@@ -3529,7 +3532,7 @@ i32 seqPositionStep(i32 position, u32 steps)
     }
     return index;
 }
-/// @brief Seq Fill Step Bits.
+/// @brief Builds the per-bar bit mask of steps that contain notes for a page view.
 /// @param view The view value.
 /// @param track Track index (0 to 15).
 /// @param pattern Pattern index (0 to 15).
@@ -3576,7 +3579,7 @@ void seqFillStepBits(u32 view, u32 track, u32 pattern, u32* bits)
 /// makes the XY highlight the notes in that step. The old edit page is restored
 /// when the held step is released.
 OPXY_STOCK_AT(kStockHeldStep, 86bda0c8);
-/// @brief Seq Stock Bind.
+/// @brief Binds a 64-step page step to the stock held-step word and edit page.
 /// @param project Project record address.
 /// @param track Track index (0 to 15).
 /// @param pattern Pattern index (0 to 15).
@@ -3602,7 +3605,7 @@ void seqStockBind(u32 project, u32 track, u32 pattern, u32 bar, u32 step)
     seq_stock_held = 1;
     stock<void(u32)>(kRefreshTrack)(track);
 }
-/// @brief Seq Stock Release.
+/// @brief Restores the stock held-step word and edit page after the 64-step bridge.
 void seqStockRelease()
 {
     if (!seq_stock_held) {
@@ -3664,20 +3667,20 @@ void seqLiveNotes(u32 track, u32* mask, u32& lastPitch)
         lastPitch = pitch;
     }
 }
-/// @brief Seq Step Window.
+/// @brief Pattern record and note position range for one step.
 struct SeqStepWindow {
-    /// @brief Record.
+    /// @brief Pattern record that holds the notes for this window.
     u32 record;
-    /// @brief Start.
+    /// @brief First note position in the window (480 units per step).
     i32 start;
-    /// @brief End.
+    /// @brief One past the last note position in the window.
     i32 end;
-    /// @brief Index.
+    /// @brief Step index in the pattern for this window.
     u32 index;
-    /// @brief Steps.
+    /// @brief Length of the active pattern in steps.
     u32 steps;
 };
-/// @brief Seq Step Window.
+/// @brief Computes the pattern record and note position range for one step.
 /// @param project Project record address.
 /// @param track Track index (0 to 15).
 /// @param pattern Pattern index (0 to 15).
@@ -3706,7 +3709,7 @@ bool seqStepWindow(u32 project, u32 track, u32 pattern, u32 bar, u32 step, SeqSt
     w.end = w.start + 480;
     return true;
 }
-/// @brief Seq In Window.
+/// @brief Reports whether a note position lies inside the step window.
 /// @param position The position value.
 /// @param w The w value.
 /// @return Result of the operation.
@@ -3732,7 +3735,7 @@ notes::Container* seqNotesForEdit(u32 record, bool* used)
     }
     return &list;
 }
-/// @brief Seq Step Has Pitch.
+/// @brief Reports whether a step window already contains a note at a pitch.
 /// @param list The list value.
 /// @param used The used value.
 /// @param w The w value.
@@ -3752,7 +3755,7 @@ bool seqStepHasPitch(const notes::Container& list, const bool* used, const SeqSt
     }
     return false;
 }
-/// @brief Seq Remove Pitch.
+/// @brief Removes every note at a pitch inside a step window from a pattern note list.
 /// @param list The list value.
 /// @param used The used value.
 /// @param w The w value.
@@ -3821,7 +3824,7 @@ bool seqInsertNote(notes::Container& list, i32 position, u32 length, u32 pitch, 
     ++list.count;
     return true;
 }
-/// @brief Seq Add Pitch.
+/// @brief Adds a note at the start of a step window when that pitch is absent.
 /// @param list The list value.
 /// @param used The used value.
 /// @param w The w value.
@@ -3940,7 +3943,7 @@ bool seqRestoreStepOff(notes::Container& list, bool* used, const SeqStepWindow& 
     entry->count = 0;
     return restored;
 }
-/// @brief Seq Pattern Changed.
+/// @brief Handles a pattern change while the 64-step page is active.
 /// @param track Track index (0 to 15).
 /// @param record Record address or identifier.
 void seqPatternChanged(u32 track, u32 record)
@@ -3951,7 +3954,8 @@ void seqPatternChanged(u32 track, u32 record)
     stock<void(u32)>(kRefreshTrack)(track);
     stock<void(u32, u32)>(kPublishTrack)(kController, track);
 }
-/// @brief Seq Hold Live.
+/// @brief Reports whether the held 64-step pad still belongs to the current page and active
+/// pattern.
 /// @return Result of the operation.
 bool seqHoldLive()
 {
@@ -4026,7 +4030,7 @@ void seqFillLengthBits(u32 view, u32* bits)
         }
     }
 }
-/// @brief Seq Held Step Has Pitch.
+/// @brief Reports whether a held step still contains a pitch.
 /// @param pitch The pitch value.
 /// @return Result of the operation.
 bool seqHeldStepHasPitch(u32 pitch)
@@ -4213,7 +4217,7 @@ void seqStepBegin(u32 column, u32 rowUp, u32 bar, u32 step)
         seqPatternChanged(track, w.record);
     }
 }
-/// @brief Press Seq Step.
+/// @brief Handles a press of a 64-step page pad.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 void pressSeqStep(u32 column, u32 rowUp)
@@ -4277,7 +4281,7 @@ void pressSeqStep(u32 column, u32 rowUp)
     }
     seqStepBegin(column, rowUp, bar, step);
 }
-/// @brief Release Seq Step.
+/// @brief Handles a release of a 64-step page pad.
 /// @param pad Pad identifier or index.
 void releaseSeqStep(u8 pad)
 {
@@ -4316,7 +4320,7 @@ void releaseSeqStep(u8 pad)
 /// runs on every settings poll so the last-note memory is kept while the
 /// 64-step page is closed.
 const u32 kSeqStockWaitUs = 30000u;
-/// @brief Seq Poll Notes.
+/// @brief Polls stock note changes for live updates on the 64-step page.
 void seqPollNotes()
 {
     const u32 target = seqTargetTrack();
@@ -4415,7 +4419,7 @@ void launchGridRow(u32 row)
     }
     (void)any;
 }
-/// @brief Select Keys Track.
+/// @brief Selects a track from the Keys track selector.
 /// @param track Track index (0 to 15).
 void selectKeysTrack(u32 track)
 {
@@ -4432,7 +4436,7 @@ void selectKeysTrack(u32 track)
         keys_track_manual_stock = static_cast<u8>(stockTrack < kKeysTracks ? stockTrack : 0xff);
     }
 }
-/// @brief Right Column Alt Press.
+/// @brief Handles an alternate right-column press in the Keys page.
 /// @param index Index to select or inspect.
 void rightColumnAltPress(u32 index)
 {
@@ -4445,7 +4449,7 @@ void rightColumnAltPress(u32 index)
         selectKeysTrack(rightTrackPage * 8u + index);
     }
 }
-/// @brief Right Alt Arrow.
+/// @brief Handles Up, Down and Right arrows while the right-column alternate mode is open.
 /// @param number MIDI controller number.
 void rightAltArrow(u32 number)
 {
@@ -4461,7 +4465,8 @@ void rightAltArrow(u32 number)
         }
     }
 }
-/// @brief Right Mode Open.
+/// @brief Opens the right-column alternate mode for Pattern or Keys mode and clears conflicting
+/// holds.
 void rightModeOpen()
 {
     if (rightMode != kRightModePrimary) {
@@ -4489,7 +4494,7 @@ void rightModeOpen()
     clearSeqPage();
     clearBarHold();
 }
-/// @brief Seq Page Button.
+/// @brief Handles the 64-step page button.
 /// @param value Value to apply.
 void seqPageButton(u32 value)
 {
@@ -4526,7 +4531,7 @@ void seqPageButton(u32 value)
         }
     }
 }
-/// @brief Seq Page View Switch.
+/// @brief Switches the visible 64-step page.
 /// @param number MIDI controller number.
 void seqPageViewSwitch(u32 number)
 {
@@ -4540,7 +4545,7 @@ void seqPageViewSwitch(u32 number)
     seqPageView = view;
     clearSeqStepHold();
 }
-/// @brief Handle Hybrid Controls.
+/// @brief Handles the right-column controls on the hybrid Keys page.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 /// @return Result of the operation.
@@ -4651,7 +4656,7 @@ bool handleCustomMenu(u32 column, u32 rowUp)
     }
     return true;
 }
-/// @brief Toggle Track Mute.
+/// @brief Toggles the mute state of a track.
 /// @param track Track index (0 to 15).
 void toggleTrackMute(u32 track)
 {
@@ -4673,7 +4678,7 @@ void clearSceneColours()
         scene_colour[i] = 0;
     }
 }
-/// @brief Ensure Scene Colours.
+/// @brief Rebuilds the scene colour cache when the project changes.
 /// @param project Project record address.
 void ensureSceneColours(u32 project)
 {
@@ -4684,7 +4689,7 @@ void ensureSceneColours(u32 project)
         scene_colour_generation = generation;
     }
 }
-/// @brief Scene Colour For.
+/// @brief Returns the cached colour label (0 to 7) for a scene, or 0 when the cache is stale.
 /// @param project Project record address.
 /// @param scene Scene number.
 /// @return Result of the operation.
@@ -4698,13 +4703,13 @@ u32 sceneColourFor(u32 project, u32 scene)
     }
     return scene_colour[scene] & 7u;
 }
-/// @brief Clear Scene Edit.
+/// @brief Clears the scene colour edit state.
 void clearSceneEdit()
 {
     scene_edit_scene = 0xff;
     scene_edit_kind = 0;
 }
-/// @brief Cancel Scene Label.
+/// @brief Cancels a pending scene label edit.
 void cancelSceneLabel()
 {
     label_pad = 0xff;
@@ -4713,7 +4718,7 @@ void cancelSceneLabel()
     label_press_us = 0;
     label_pulse_scene = 0xff;
 }
-/// @brief Start Scene Label.
+/// @brief Starts the scene Label modifier.
 /// @param pad Pad identifier or index.
 /// @param scene Scene number.
 void startSceneLabel(u32 pad, u32 scene)
@@ -4723,7 +4728,7 @@ void startSceneLabel(u32 pad, u32 scene)
     label_scene = static_cast<u8>(scene);
     label_press_us = clock_us;
 }
-/// @brief Refresh Scene Label.
+/// @brief Updates the scene label LED feedback.
 /// @param nowUs Current time in microseconds.
 void refreshSceneLabel(u32 nowUs)
 {
@@ -4735,7 +4740,7 @@ void refreshSceneLabel(u32 nowUs)
         label_pulse_scene = label_scene;
     }
 }
-/// @brief Release Scene Label.
+/// @brief Handles the release of the Label modifier.
 /// @param pad Pad identifier or index.
 void releaseSceneLabel(u32 pad)
 {
@@ -4755,7 +4760,7 @@ void releaseSceneLabel(u32 pad)
     ensureSceneColours(project);
     scene_colour[scene] = static_cast<u8>((scene_colour[scene] + 1u) & 7u);
 }
-/// @brief Start Scene Delete Press.
+/// @brief Starts a scene delete press and its confirmation timer.
 /// @param project Project record address.
 /// @param pad Pad identifier or index.
 /// @param kind The kind value.
@@ -4812,7 +4817,7 @@ bool saveSceneLowest(u32 project)
     }
     return false;
 }
-/// @brief Scene For Pad Current.
+/// @brief Returns the scene index shown by a scene pad.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 /// @return Result of the operation.
@@ -4846,7 +4851,7 @@ bool songSelected(u32 project, u32& song, u32& length)
     }
     return true;
 }
-/// @brief Song Base.
+/// @brief Returns the address of a song record in the project.
 /// @param project Project record address.
 /// @param song Song slot number.
 /// @return Result of the operation.
@@ -4854,7 +4859,7 @@ u32 songBase(u32 project, u32 song)
 {
     return project + kSongOffset + song * kSongBytes;
 }
-/// @brief Song Entry At.
+/// @brief Outputs the scene number stored at a song entry and reports whether the entry exists.
 /// @param project Project record address.
 /// @param slot Slot number.
 /// @param scene Scene number.
@@ -4869,7 +4874,7 @@ bool songEntryAt(u32 project, u32 slot, u32& scene)
     scene = byte(songBase(project, song) + slot);
     return true;
 }
-/// @brief Song Playhead Slot.
+/// @brief Outputs the song entry index at the playhead and reports whether one is available.
 /// @param project Project record address.
 /// @param slot Slot number.
 /// @return Result of the operation.
@@ -4916,7 +4921,7 @@ bool songInsertScene(u32 project, u32 position, u32 scene)
     stock<void()>(kSongRedraw)();
     return true;
 }
-/// @brief Song Remove Slot.
+/// @brief Removes one entry from the selected song through stock and redraws the song page.
 /// @param project Project record address.
 /// @param index Index to select or inspect.
 /// @return Result of the operation.
@@ -4966,7 +4971,7 @@ bool deleteSceneSlot(u32 project, u32 scene)
     stock<void()>(kSongRedraw)();
     return true;
 }
-/// @brief Song Slot State For.
+/// @brief Returns the LED state of a song slot.
 /// @param project Project record address.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
@@ -5011,7 +5016,7 @@ u32 songSlotStateFor(u32 project, u32 column, u32 rowUp)
     }
     return state;
 }
-/// @brief Scene Pad State For.
+/// @brief Returns the LED state of a scene pad.
 /// @param project Project record address.
 /// @param order The order value.
 /// @param current The current value.
@@ -5048,7 +5053,7 @@ u32 scenePadStateFor(u32 project, u32 order, u32 current, u32 column, u32 rowUp)
     }
     return state;
 }
-/// @brief Scene Pad State.
+/// @brief Returns the LED state of the current scene pad grid.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 /// @return Result of the operation.
@@ -5061,28 +5066,29 @@ u32 scenePadState(u32 column, u32 rowUp)
     return scenePadStateFor(project, pattern_cc::sceneOrder(), byte(project + kSceneByte), column,
                             rowUp);
 }
-/// @brief Is Send Mode.
+/// @brief Reports whether a fader mode is an FX send mode.
 /// @param mode Mode to use.
 /// @return Result of the operation.
 bool isSendMode(u32 mode)
 {
     return mode == kPatternSendModeFx1 || mode == kPatternSendModeFx2;
 }
-/// @brief Send Parameter Index.
+/// @brief Returns the FX send parameter index for a fader mode: send 1 unless FX II is selected.
 /// @param mode Mode to use.
 /// @return Result of the operation.
 u32 sendParameterIndex(u32 mode)
 {
     return mode == kPatternSendModeFx1 ? kPatternSend1Param : kPatternSend2Param;
 }
-/// @brief Fader Parameter Index.
+/// @brief Returns the live parameter index for a fader mode: a send index for FX modes, otherwise
+/// track volume.
 /// @param mode Mode to use.
 /// @return Result of the operation.
 u32 faderParameterIndex(u32 mode)
 {
     return isSendMode(mode) ? sendParameterIndex(mode) : kPatternVolumeParam;
 }
-/// @brief Track Parameter.
+/// @brief Returns the live value of one parameter in a track's parameter block.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
 /// @return Result of the operation.
@@ -5091,7 +5097,7 @@ i32 trackParameter(u32 track, u32 index)
     return *at<const volatile i32>(kProjectParameters +
                                    static_cast<Address>(track * kTrackParameterWords + index) * 4u);
 }
-/// @brief Set Live Parameter.
+/// @brief Sets a live parameter value in the current project.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
 /// @param value Value to apply.
@@ -5099,7 +5105,7 @@ void setLiveParameter(u32 track, u32 index, i32 value)
 {
     stock<void(u32, u32, u32, i32)>(kSetParameterLive)(kProjectBase, track, index, value);
 }
-/// @brief Set Stored Parameter.
+/// @brief Sets a stored parameter value in the current project.
 /// @param track Track index (0 to 15).
 /// @param index Index to select or inspect.
 /// @param value Value to apply.
@@ -5107,7 +5113,7 @@ void setStoredParameter(u32 track, u32 index, i32 value)
 {
     stock<void(u32, u32, u32, i32)>(kSetParameter)(kProjectBase, track, index, value);
 }
-/// @brief Keys Column8 View For Mode.
+/// @brief Returns the Keys column 8 view for a mode.
 /// @param mode Mode to use.
 /// @return Result of the operation.
 u32 keysColumn8ViewForMode(u32 mode)
@@ -5123,14 +5129,14 @@ u32 keysColumn8ViewForMode(u32 mode)
     }
     return kKeysColumn8Blank;
 }
-/// @brief Keys Column8 View For Cc.
+/// @brief Returns the Keys column 8 view for a controller change.
 /// @param number MIDI controller number.
 /// @return Result of the operation.
 u32 keysColumn8ViewForCc(u32 number)
 {
     return keysColumn8ViewForMode(faderModeForCc(number));
 }
-/// @brief Keys Column8 Active.
+/// @brief Reports whether Keys column 8 has an active view.
 /// @return Result of the operation.
 bool keysColumn8Active()
 {
@@ -5184,7 +5190,7 @@ u32 keysLaunchPageFor(u32 track)
     }
     return ((active - 1u) % 16u) >= 8u ? 1u : 0u;
 }
-/// @brief Keys Launch First Pattern.
+/// @brief Returns the first pattern index shown by the Keys pattern launch page for a track.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 u32 keysLaunchFirstPattern(u32 track)
@@ -5211,7 +5217,7 @@ void patternLaunchRow(u32 track, u32 rowUp)
         setActivePattern(track, count);
     }
 }
-/// @brief Keys Column8 Press.
+/// @brief Handles a press in Keys column 8.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 void keysColumn8Press(u32 column, u32 rowUp)
@@ -5243,7 +5249,7 @@ void keysColumn8Press(u32 column, u32 rowUp)
         setStoredParameter(current_track, kPatternSend2Param, patternSendLevelWord(rowUp));
     }
 }
-/// @brief Clear Fader Hold.
+/// @brief Drops the saved fader preview state.
 void clearFaderHold()
 {
     fader_hold.mode = 0;
@@ -5251,7 +5257,7 @@ void clearFaderHold()
     fader_hold.project = 0;
     fader_hold.generation = 0;
 }
-/// @brief Restore Fader Hold.
+/// @brief Restores live values saved before the fader preview.
 void restoreFaderHold()
 {
     const u32 mode = fader_hold.mode;
@@ -5293,7 +5299,7 @@ void restorePerfSendOne(u32 column, bool send1)
         setLiveParameter(column, param, saved);
     }
 }
-/// @brief Restore Perf Send Track.
+/// @brief Restores performance send values for one track.
 /// @param column Pad column (0 to 8).
 void restorePerfSendTrack(u32 column)
 {
@@ -5323,7 +5329,7 @@ void restorePerfSendTrack(u32 column)
         setLiveParameter(column, kPatternSend2Param, saved2);
     }
 }
-/// @brief Restore Perf Send Hold.
+/// @brief Restores saved performance send values for one pad.
 /// @param pad Pad identifier or index.
 void restorePerfSendHold(u32 pad)
 {
@@ -5351,7 +5357,7 @@ void restorePerfSendHold(u32 pad)
         }
     }
 }
-/// @brief Restore Perf Send Holds.
+/// @brief Restores all saved performance send values.
 void restorePerfSendHolds()
 {
     for (u32 pad = 0; pad < kPads; ++pad) {
@@ -5361,7 +5367,7 @@ void restorePerfSendHolds()
         restorePerfSendTrack(column);
     }
 }
-/// @brief End Fader Modes.
+/// @brief Ends temporary fader modes and restores their values.
 void endFaderModes()
 {
     restoreFaderHold();
@@ -5374,13 +5380,13 @@ void endFaderModes()
     fader_press_us = 0;
     keys_fader_press_us = 0;
 }
-/// @brief Clear Pro Key Queue.
+/// @brief Drops all queued Pro transport key events.
 void clearProKeyQueue()
 {
     pro_key_head = 0;
     pro_key_tail = 0;
 }
-/// @brief Queue Pro Key.
+/// @brief Queues one Pro transport key event.
 /// @param key Key number.
 /// @param pressed The pressed value.
 void queueProKey(u32 key, bool pressed)
@@ -5392,7 +5398,7 @@ void queueProKey(u32 key, bool pressed)
     pro_key_queue[pro_key_tail] = static_cast<u16>(key | (pressed ? 0x100u : 0u));
     pro_key_tail = next;
 }
-/// @brief Flush Pro Keys.
+/// @brief Sends queued Pro transport key events to stock.
 void flushProKeys()
 {
     while (pro_key_head != pro_key_tail) {
@@ -5405,7 +5411,7 @@ void flushProKeys()
         stock<void(const u32*)>(kStockKeyDispatch)(event);
     }
 }
-/// @brief Fader Hold Valid.
+/// @brief Reports whether a saved fader preview is still valid.
 /// @return Result of the operation.
 bool faderHoldValid()
 {
@@ -5420,7 +5426,7 @@ bool faderHoldValid()
     clearFaderHold(); // project changed: never restore old words
     return false;
 }
-/// @brief Begin Fader Hold.
+/// @brief Saves live values before a temporary fader preview.
 /// @param mode Mode to use.
 void beginFaderHold(u32 mode)
 {
@@ -5440,7 +5446,7 @@ void beginFaderHold(u32 mode)
         fader_hold.target[track] = value;
     }
 }
-/// @brief Refresh Fader Hold.
+/// @brief Writes preview values to the live parameters when they differ.
 void refreshFaderHold()
 {
     if (!faderHoldValid()) {
@@ -5453,7 +5459,7 @@ void refreshFaderHold()
         }
     }
 }
-/// @brief Fader Button Press.
+/// @brief Handles a press of a Pattern view fader button.
 /// @param number MIDI controller number.
 void faderButtonPress(u32 number)
 {
@@ -5466,7 +5472,7 @@ void faderButtonPress(u32 number)
     fader_press_us = clock_us;
     beginFaderHold(faderModeForCc(number));
 }
-/// @brief Button Release Held.
+/// @brief Reports whether a press has lasted at least the long-press duration.
 /// @param nowUs Current time in microseconds.
 /// @param pressUs Time in microseconds.
 /// @return Result of the operation.
@@ -5478,7 +5484,7 @@ bool buttonReleaseHeld(u32 nowUs, u32 pressUs)
     const u32 elapsed = nowUs - pressUs;
     return elapsed >= buttonHoldUs() && elapsed < 0x80000000u;
 }
-/// @brief Fader Button Release.
+/// @brief Handles the release of a Pattern view fader button.
 /// @param number MIDI controller number.
 void faderButtonRelease(u32 number)
 {
@@ -5497,7 +5503,7 @@ void faderButtonRelease(u32 number)
     fader_button = 0;
     fader_press_us = 0;
 }
-/// @brief Handle Fader Button.
+/// @brief Dispatches a Pattern view fader button press or release.
 /// @param number MIDI controller number.
 /// @param value Value to apply.
 void handleFaderButton(u32 number, u32 value)
@@ -5508,13 +5514,13 @@ void handleFaderButton(u32 number, u32 value)
         faderButtonRelease(number);
     }
 }
-/// @brief Keys Fader Temp.
+/// @brief Reports whether a Keys fader preview is active and valid.
 /// @return Result of the operation.
 bool keysFaderTemp()
 {
     return keys_fader_button && fader_hold.mode && faderHoldValid();
 }
-/// @brief Keys Fader Button Press.
+/// @brief Handles a press of a Keys fader button.
 /// @param number MIDI controller number.
 void keysFaderButtonPress(u32 number)
 {
@@ -5540,7 +5546,7 @@ void keysFaderButtonPress(u32 number)
         keys_fader_press_us = 0;
     }
 }
-/// @brief Keys Fader Button Release.
+/// @brief Handles the release of a Keys fader button.
 /// @param number MIDI controller number.
 void keysFaderButtonRelease(u32 number)
 {
@@ -5562,7 +5568,7 @@ void keysFaderButtonRelease(u32 number)
     keys_fader_before = 0;
     keys_fader_press_us = 0;
 }
-/// @brief Keys Handle Fader Button.
+/// @brief Dispatches a Keys fader button press or release.
 /// @param number MIDI controller number.
 /// @param value Value to apply.
 void keysHandleFaderButton(u32 number, u32 value)
@@ -5573,7 +5579,7 @@ void keysHandleFaderButton(u32 number, u32 value)
         keysFaderButtonRelease(number);
     }
 }
-/// @brief Apply Keys Fader Pad.
+/// @brief Applies a Keys fader pad press.
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 void applyKeysFaderPad(u32 rowUp)
 {
@@ -5597,7 +5603,7 @@ void applyKeysFaderPad(u32 rowUp)
     fader_hold.target[current_track] = value;
     setLiveParameter(current_track, faderParameterIndex(fader_hold.mode), value);
 }
-/// @brief Keys Column8 Pad Press.
+/// @brief Handles a pad press in Keys column 8.
 /// @param rowUp Pad row counted from the bottom (0 to 8).
 void keysColumn8PadPress(u32 rowUp)
 {
@@ -5607,7 +5613,7 @@ void keysColumn8PadPress(u32 rowUp)
     }
     keysColumn8Press(7, rowUp);
 }
-/// @brief Button Held Us.
+/// @brief Reports whether a press has lasted at least the long-press duration.
 /// @param nowUs Current time in microseconds.
 /// @param startUs Start time in microseconds.
 /// @return Result of the operation.
@@ -5619,7 +5625,7 @@ bool buttonHeldUs(u32 nowUs, u32 startUs)
     const u32 elapsed = nowUs - startUs;
     return elapsed >= buttonHoldUs() && elapsed < 0x80000000u;
 }
-/// @brief Pattern Bar View Active.
+/// @brief Reports whether Pattern bar view is active.
 /// @return Result of the operation.
 bool patternBarViewActive()
 {
@@ -5627,7 +5633,7 @@ bool patternBarViewActive()
            (current_mode == kModePatterns || current_mode == kModeScenes) &&
            (pattern_bar_latched || pattern_bar_down);
 }
-/// @brief Pattern Mute View Active.
+/// @brief Reports whether Pattern mute view is active.
 /// @return Result of the operation.
 bool patternMuteViewActive()
 {
@@ -5635,7 +5641,7 @@ bool patternMuteViewActive()
            (current_mode == kModePatterns || current_mode == kModeScenes) &&
            (pattern_mute_latched || pattern_mute_down);
 }
-/// @brief Keys Pattern Launch Active.
+/// @brief Reports whether the Keys pattern launch overlay is active.
 /// @return Result of the operation.
 bool keysPatternLaunchActive()
 {
@@ -5662,7 +5668,7 @@ void proTrackSelect(u32 index)
         selectKeysTrack((shift_pad_held ? 8u : 0u) + index);
     }
 }
-/// @brief Pattern Bottom Pad.
+/// @brief Handles a bottom-row Pattern pad for bar length or track mute.
 /// @param column Pad column (0 to 8).
 void patternBottomPad(u32 column)
 {
@@ -5812,13 +5818,13 @@ bool keysMutePageAvailable()
 {
     return current_mode == kModeKeys && keysColumn8Active() && drumTrack();
 }
-/// @brief Keys Mute Active.
+/// @brief Reports whether Keys mute mode is active.
 /// @return Result of the operation.
 bool keysMuteActive()
 {
     return keysMutePageAvailable() && (keys_mute_down || keys_mute_latched);
 }
-/// @brief Keys Mute Pad Button.
+/// @brief Handles the Keys mute button press and release, latching on a tap.
 /// @param value Value to apply.
 void keysMutePadButton(u32 value)
 {
@@ -5840,18 +5846,18 @@ void keysMutePadButton(u32 value)
         }
     }
 }
-/// @brief Shift Pad Button.
+/// @brief Sets the Shift pad held state from its CC value.
 /// @param value Value to apply.
 void shiftPadButton(u32 value)
 {
     shift_pad_held = value ? 1 : 0;
 }
-/// @brief Scene Button Press.
+/// @brief Handles a scene button press.
 void sceneButtonPress()
 {
     scene_held = 1;
 }
-/// @brief Scene Button Release.
+/// @brief Clears the Scene hold and leaves Scene mode after a saved scene.
 void sceneButtonRelease()
 {
     scene_held = 0;
@@ -5868,7 +5874,7 @@ void sessionButtonPress()
 {
     session_down = 1;
 }
-/// @brief Session Button Release.
+/// @brief Handles a session button release.
 void sessionButtonRelease()
 {
     if (!session_down) {
@@ -5926,7 +5932,8 @@ void applyFaderPad(u32 column, u32 rowUp)
     }
     setStoredParameter(track, sendParameterIndex(mode), patternSendLevelWord(rowUp));
 }
-/// @brief Send Fader Value.
+/// @brief Returns the send or volume fader row (0 to 7) for a track, or 0xffffffff when no fader is
+/// active.
 /// @param track Track index (0 to 15).
 /// @return Result of the operation.
 u32 sendFaderValue(u32 track)
@@ -5956,14 +5963,14 @@ u32 sendFaderValue(u32 track)
     return mode == kPatternSendModeVolume ? patternVolumeFaderRow(word) : patternSendFaderRow(word);
 }
 
-/// @brief Held Code.
+/// @brief Returns the one-based held-note code for a MIDI note (0 means none).
 /// @param note MIDI note number.
 /// @return Result of the operation.
 u8 heldCode(u32 note)
 {
     return static_cast<u8>(note + 1u);
 }
-/// @brief Held Mapped.
+/// @brief Returns the MIDI note for a one-based held-note code, or 0xffffffff for code 0.
 /// @param code The code value.
 /// @return Result of the operation.
 u32 heldMapped(u8 code)
@@ -6037,21 +6044,22 @@ u32 safeReleasePitch()
     // stock's gate-map clear touch the next track's byte.
     return 127u;
 }
-/// @brief Suppress Release.
+/// @brief Sets a stock note record to release at a safe pitch and marks it suppressed.
 /// @param record Record address or identifier.
 void suppressRelease(u8* record)
 {
     record[1] = static_cast<u8>(safeReleasePitch());
     record[0x11] = static_cast<u8>(record[0x11] | 1u);
 }
-/// @brief Silence Note.
+/// @brief Sets the note velocity byte to 0 and clears the record flag bit 0.
 /// @param record Record address or identifier.
 void silenceNote(u8* record)
 {
     record[2] = 0;
     record[0x11] = static_cast<u8>(record[0x11] & 0xfe);
 }
-/// @brief Suppress Note On.
+/// @brief Marks the pad synthetic release as pending, silences the note record and returns the
+/// current track.
 /// @param record Record address or identifier.
 /// @param pad Pad identifier or index.
 /// @return Result of the operation.
@@ -7173,48 +7181,48 @@ u32 keyOctave()
 }
 
 namespace {
-/// @brief Key Frame.
+/// @brief Pad state computed for one LED update.
 struct KeyFrame {
-    /// @brief Drum.
+    /// @brief True when the selected track is a drum track.
     bool drum;
-    /// @brief Hybrid.
+    /// @brief True for the hybrid 6x6 Keys page.
     bool hybrid;
-    /// @brief Custom.
+    /// @brief True for a fixed custom Keys page.
     bool custom;
-    /// @brief Track.
+    /// @brief Track index (0 to 15).
     u32 track;
-    /// @brief Octave.
+    /// @brief Keys octave offset for the track.
     i32 octave;
-    /// @brief Root.
+    /// @brief Root pitch class (0 to 11).
     u32 root;
-    /// @brief Mask.
+    /// @brief Pitch-class mask for the active scale.
     u32 mask;
-    /// @brief Muted Mask.
+    /// @brief Bit mask of drum notes at a muted volume level.
     u32 mutedMask;
-    /// @brief Chromatic.
+    /// @brief True when the grid shows every chromatic note.
     bool chromatic;
-    /// @brief Brain Valid.
+    /// @brief True when the stock Brain triple is valid.
     bool brainValid;
-    /// @brief Brain Root.
+    /// @brief Root pitch class of the stock Brain scale.
     u32 brainRoot;
-    /// @brief Brain Mask.
+    /// @brief Pitch-class mask of the stock Brain scale.
     u32 brainMask;
-    /// @brief Seq Page.
+    /// @brief True while the 64-step page is active.
     bool seqPage;
-    /// @brief Seq View.
+    /// @brief Step page shown: 0 for bars 1 to 4, 1 for bars 5 to 8.
     u8 seqView;
-    /// @brief Seq Bars.
+    /// @brief Bars in the active pattern.
     u8 seqBars;
-    /// @brief Seq Playing Bar.
+    /// @brief Bar playing now (1 to 8).
     u8 seqPlayingBar;
-    /// @brief Seq Playing Step.
+    /// @brief Step playing now (0 to 15).
     u8 seqPlayingStep;
-    /// @brief Seq Bits.
+    /// @brief Bit mask of steps that have notes.
     u32 seqBits[4];
-    /// @brief Seq Length Bits.
+    /// @brief Bit mask of steps covered by the held length edit.
     u32 seqLengthBits[4];
 };
-/// @brief Prepare Key Frame.
+/// @brief Fills the per-update pad state for the Keys and 64-step pages.
 /// @param frame The frame value.
 void prepareKeyFrame(KeyFrame& frame)
 {
@@ -7613,7 +7621,7 @@ u32 customKeyState(const KeyFrame& frame, u32 column, u32 rowUp)
     }
     return 0;
 }
-/// @brief Key State For.
+/// @brief Computes the LED state for one pad from a prepared frame.
 /// @param frame The frame value.
 /// @param column Pad column (0 to 8).
 /// @param rowUp Pad row counted from the bottom (0 to 8).

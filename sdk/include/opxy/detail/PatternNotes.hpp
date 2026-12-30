@@ -174,11 +174,17 @@ namespace opxy {
 namespace pattern_notes {
 
 // Mode values for mode() and set_mode().
-const u32 kModePatterns = 0, kModeKeys = 1, kModeScenes = 2, kModeSettings = 3,
-          kModePerformance = 4;
+const u32 kModePatterns = 0;
+const u32 kModeKeys = 1;
+const u32 kModeScenes = 2;
+const u32 kModeSettings = 3;
+const u32 kModePerformance = 4;
 // Pattern view fader modes for send_mode(): FX I and FX II send faders, and
 // track volume faders for the mixer (CC 29).
-const u32 kSendModeOff = 0, kSendModeFx1 = 1, kSendModeFx2 = 2, kSendModeVolume = 3;
+const u32 kSendModeOff = 0;
+const u32 kSendModeFx1 = 1;
+const u32 kSendModeFx2 = 2;
+const u32 kSendModeVolume = 3;
 // Note-outside-scale state bit: in Keys mode a chromatic-mode note outside the
 // stock Brain scale is shown off (the root stays light blue); in User settings
 // mode a piano key outside the chosen key/scale is shown dimmed.
@@ -191,8 +197,12 @@ const u32 kLedOutOfScale = 32768;
 // held on a track with 8 to 15 patterns it shows patterns 9-16 so the next
 // create slot is visible. keys_column8() returns one of these values, or
 // kKeysColumn8None outside drum/keys page Keys mode (including expanded view).
-const u32 kKeysColumn8Blank = 0, kKeysColumn8Velocity = 2, kKeysColumn8Volume = 3,
-          kKeysColumn8Send1 = 4, kKeysColumn8Send2 = 5, kKeysColumn8None = 0xffffffff;
+const u32 kKeysColumn8Blank = 0;
+const u32 kKeysColumn8Velocity = 2;
+const u32 kKeysColumn8Volume = 3;
+const u32 kKeysColumn8Send1 = 4;
+const u32 kKeysColumn8Send2 = 5;
+const u32 kKeysColumn8None = 0xffffffff;
 // Keys view top-corner pages in drum and keys page layout: BAR (default), ARP
 // and SNAPSHOT. keys_corner() returns one of these, or kKeysCornerNone in
 // expanded view or another mode. On the BAR page the 2x4 block shows bars 1 to
@@ -202,21 +212,28 @@ const u32 kKeysColumn8Blank = 0, kKeysColumn8Velocity = 2, kKeysColumn8Volume = 
 // current pattern length to that bar. Double (row_up 6 column 4), Clear notes
 // (row_up 6 column 5) and Clear parameters (row_up 6 column 6) work only while
 // the BAR page is open; Undo (column 6 row_up 5) works on every page.
-const u32 kKeysCornerBars = 0, kKeysCornerArp = 1, kKeysCornerSnapshot = 2,
-          kKeysCornerNone = 0xffffffff;
+const u32 kKeysCornerBars = 0;
+const u32 kKeysCornerArp = 1;
+const u32 kKeysCornerSnapshot = 2;
+const u32 kKeysCornerNone = 0xffffffff;
 // Right-column alternative modes, opened by Shift + Left in Pattern view
 // (kRightModeRows: each right-column pad launches a whole grid row of patterns
 // on the current track bank and pattern page) and in Keys mode
 // (kRightModeTracks: each right-column pad selects a Keys track, Up/Down pick
 // tracks 1..8 or 9..16). Right arrow closes the alternative mode.
-const u32 kRightModePrimary = 0, kRightModeRows = 1, kRightModeTracks = 2;
+const u32 kRightModePrimary = 0;
+const u32 kRightModeRows = 1;
+const u32 kRightModeTracks = 2;
 // Keys filter and synth snapshot pads: kLedSnapshotPad marks a snapshot pad,
 // bits 1..4 hold a role (kSnapshotRole*) for empty, stored, store-armed and
 // delete-armed, and the pad colour depends on that role.
 const u32 kLedSnapshotPad = 16384;
-const u32 kSnapshotRoleShift = 1, kSnapshotRoleMask = 0x1e;
-const u32 kSnapshotRoleStored = 12, kSnapshotRoleEmpty = 13, kSnapshotRoleArmed = 14,
-          kSnapshotRoleDelete = 15;
+const u32 kSnapshotRoleShift = 1;
+const u32 kSnapshotRoleMask = 0x1e;
+const u32 kSnapshotRoleStored = 12;
+const u32 kSnapshotRoleEmpty = 13;
+const u32 kSnapshotRoleArmed = 14;
+const u32 kSnapshotRoleDelete = 15;
 // User settings pad role bits and Scene mode state bits in key_state().
 // kLedCustomEdit (bits 5 and 6 together) marks a custom-scale edit keyboard
 // note; bit 3 (kLedCustomOff) marks a note that is off. The root keeps its
@@ -229,14 +246,26 @@ const u32 kSnapshotRoleStored = 12, kSnapshotRoleEmpty = 13, kSnapshotRoleArmed 
 // with kLedSceneUsed, which is Scene mode only) marks the long press time pad
 // in row 6 column 3; bits 1 and 2 hold the choice (0 short 150 ms, 1 medium
 // 250 ms, 2 long 350 ms).
-const u32 kLedWhiteKey = 512, kLedBlackKey = 1024, kLedScale = 2048, kLedQuant = 4096,
-          kLedBrain = 8192, kLedKeyMode = 128, kLedDouble = 128, kLedCustomEdit = 96,
-          kLedCustomOff = 8, kLedCustomSlot = 65536, kLedLongPress = 131072;
-const u32 kLedSceneCurrent = 65536, kLedSceneUsed = 131072, kLedSceneOrder = 262144,
-          kLedSceneQuant = 4194304, kLedSceneDelete = 8388608;
+const u32 kLedWhiteKey = 512;
+const u32 kLedBlackKey = 1024;
+const u32 kLedScale = 2048;
+const u32 kLedQuant = 4096;
+const u32 kLedBrain = 8192;
+const u32 kLedKeyMode = 128;
+const u32 kLedDouble = 128;
+const u32 kLedCustomEdit = 96;
+const u32 kLedCustomOff = 8;
+const u32 kLedCustomSlot = 65536;
+const u32 kLedLongPress = 131072;
+const u32 kLedSceneCurrent = 65536;
+const u32 kLedSceneUsed = 131072;
+const u32 kLedSceneOrder = 262144;
+const u32 kLedSceneQuant = 4194304;
+const u32 kLedSceneDelete = 8388608;
 // Performance mode pad role bits in key_state().
-const u32 kLedPerformanceTape = 524288, kLedPerformanceSendLow = 1048576,
-          kLedPerformanceSendHigh = 2097152;
+const u32 kLedPerformanceTape = 524288;
+const u32 kLedPerformanceSendLow = 1048576;
+const u32 kLedPerformanceSendHigh = 2097152;
 // Column 7 green pads in key_state(). On the keys page rows 7 and 8 (row_up 1
 // and 0) are the two normal pitch bend pads: row_up 1 bends up and row_up 0
 // bends down; there is no centre pad and no mod-wheel mode. On the drum page
@@ -244,7 +273,8 @@ const u32 kLedPerformanceTape = 524288, kLedPerformanceSendLow = 1048576,
 // 96, 64, 32 and 1 from top to bottom; a tap selects a level and the selected
 // pad pulses (bit 4). Velocity pads use the kLedPitchBendUp role bit and the
 // selected pad also has bit 4 set.
-const u32 kLedPitchBendUp = 16777216, kLedPitchBendDown = 33554432;
+const u32 kLedPitchBendUp = 16777216;
+const u32 kLedPitchBendDown = 33554432;
 // Tracks 9..16 custom Keys pages (see the platform Geometry helpers). State
 // bit 5 (kLedBrainTrack, shared with kLedSnapshotParameter, kLedSeqLength and
 // the kLedCustomEdit pair in other modes) marks the track 9 Brain track mask
@@ -254,7 +284,9 @@ const u32 kLedPitchBendUp = 16777216, kLedPitchBendDown = 33554432;
 // level marker (light blue), bit 1 = lit range below it (dim white), neither =
 // off. The extension distinguishes these shared-bit roles by matching the
 // exact role-bit set, not by testing one bit alone.
-const u32 kLedBrainTrack = 32, kLedTapeMix = 32768, kLedSnapshotParameter = 32;
+const u32 kLedBrainTrack = 32;
+const u32 kLedTapeMix = 32768;
+const u32 kLedSnapshotParameter = 32;
 // Bit 23 (kLedUndo) marks the red Undo pad (column 7 row 3, row_up 5) on the
 // keys and drum pages: bit 2 is set when stock's single-track undo is
 // available (bright red; dim red when clear) and bit 4 while the long press
@@ -285,22 +317,33 @@ const u32 kLedBrainTrack = 32, kLedTapeMix = 32768, kLedSnapshotParameter = 32;
 const u32 kLedSeqStep = 4194304;
 const u32 kLedSeqPlaying = 8;
 const u32 kLedSeqLength = 32;
-const u32 kLedPatternBar = 67108864, kLedSceneQueued = 134217728,
-          kLedPerformancePercussion = 268435456, kLedNewPatternLength = 536870912,
-          kLedArpToggle = 1073741824, kLedArpOption = 2147483648u,
-          kLedUndo = 8388608, // same bit as kLedSceneDelete; Keys mode only
-    kLedDrumMute = 64, kLedClear = 64;
+const u32 kLedPatternBar = 67108864;
+const u32 kLedSceneQueued = 134217728;
+const u32 kLedPerformancePercussion = 268435456;
+const u32 kLedNewPatternLength = 536870912;
+const u32 kLedArpToggle = 1073741824;
+const u32 kLedArpOption = 2147483648u;
+const u32 kLedUndo = 8388608; // same bit as kLedSceneDelete; Keys mode only
+const u32 kLedDrumMute = 64;
+const u32 kLedClear = 64;
 // Scene mode shows song slots on the top four rows and 32 scenes on the
 // bottom four rows. The scene page steps through 32-scene blocks with the
 // Left/Right arrows. Stock holds 99 scenes (indices 0 to 98) and 14 songs.
-const u32 kScenePageSize = 32, kSceneUiPages = 4, kSceneUiScenes = 99, kSceneSongSlots = 32;
+const u32 kScenePageSize = 32;
+const u32 kSceneUiPages = 4;
+const u32 kSceneUiScenes = 99;
+const u32 kSceneSongSlots = 32;
 // Scene mode top-row song slot bits: bit 0 and kLedSongSlot mark a song slot,
 // kLedSongPlayhead marks the current playhead slot (pulsing white), and
 // kLedSongNext marks the next append slot while a scene pad is held.
-const u32 kLedSongSlot = 512, kLedSongPlayhead = 1024, kLedSongNext = 2048;
+const u32 kLedSongSlot = 512;
+const u32 kLedSongPlayhead = 1024;
+const u32 kLedSongNext = 2048;
 // Scene mode colour label bits (bits 18..20, User settings scene order and
 // launch quantization are other modes) and pulse bit 4.
-const u32 kLedSceneColourShift = 18, kLedSceneColourMask = 7, kLedScenePulse = 4;
+const u32 kLedSceneColourShift = 18;
+const u32 kLedSceneColourMask = 7;
+const u32 kLedScenePulse = 4;
 // Scene/Song modifier: the third right-column button (CC 69) is the held
 // Label modifier. It colour-labels or pulses a scene and all its song
 // instances. scene_modifiers() returns the held modifier bits.
@@ -310,9 +353,13 @@ const u32 kSceneModifierLabel = 8;
 // 0..7 (the basic active synth engine parameters on the M1 screen). In each
 // group slots 0..3 are row_up 7 columns 0..3 (or 4..7) and slots 4..6 are
 // row_up 6 columns 0..2 (or 4..6); the eighth pad is the modulator.
-const u32 kSnapshotColumns = 4, kSnapshotRows = 2, kSnapshotSlots = 7, kSnapshotFilterTracks = 8,
-          kSnapshotSynthParams = 8;
-const u32 kSnapshotFilterBank = 0, kSnapshotParameterBank = 1;
+const u32 kSnapshotColumns = 4;
+const u32 kSnapshotRows = 2;
+const u32 kSnapshotSlots = 7;
+const u32 kSnapshotFilterTracks = 8;
+const u32 kSnapshotSynthParams = 8;
+const u32 kSnapshotFilterBank = 0;
+const u32 kSnapshotParameterBank = 1;
 // Holding a modulator pad and pressing one stored snapshot in its group
 // transitions the filter or parameter parameters from the current live values
 // to that snapshot over the time left in the active track's playing pattern,
@@ -340,7 +387,8 @@ const u32 kLedSnapshotLevel = 64;
 // kLedBrainTrack (bit 5) marks the track 9 Brain mask row (green on, dim red
 // off) and kLedTapeMix (bit 15) marks the track 14 five-step tape mix faders
 // (bit 2 marker, bit 1 lit range).
-const u32 kLedSnapshotMorphA = 67108864, kLedSnapshotMorphB = 134217728;
+const u32 kLedSnapshotMorphA = 67108864;
+const u32 kLedSnapshotMorphB = 134217728;
 
 // Track 11 mode: kLedKeyMode (bit 7, shared with kLedDouble) with bit 4 set
 // and bit 1 set for Drums. The entry pad is row_up 2 column 6.
