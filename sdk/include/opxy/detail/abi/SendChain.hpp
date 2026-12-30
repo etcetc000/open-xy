@@ -1,32 +1,25 @@
 /// @file
-/// Experimental: further effects on the send tracks, kept with a project (docs/projects.md).
+/// Experimental: where a pattern keeps a send's second effect (docs/projects.md).
 #pragma once
 #include <opxy/types.hpp>
 
-namespace opxy { namespace platform {
-/// Send tracks, and the positions after stock's own effect a project can keep for each.
-const u32 kSendChainSends = 2, kSendChainSlots = 2;
-/// One further effect on a send. All zero is an empty position.
-struct SendChainSlot {
-    /// Nonzero when the position holds an effect.
-    u32 used;
-    /// Its effect number in this build.
-    u32 effect;
-    /// Its eight settings, normalized Q31.
-    i32 values[8];
-};
-/// Every further effect of a project, by send (track 14, then 15) and position.
-struct SendChain {
-    SendChainSlot slots[kSendChainSends][kSendChainSlots];
-};
-}}
+namespace opxy { namespace platform { namespace send_chain {
+/// First of the send track's 58 stored words that hold it: this one names the effect, the next four hold its
+/// settings in pairs, and the sixth its shift row, as word 36 does the first effect's.
+/// Stock gives words 42 to 47, 49 to 51 and 53 to 56 of a send track no meaning, leaves them 0, and stores, copies
+/// and saves them with the pattern.
+const u32 word = 42;
+/// Words in use from there.
+const u32 words = 6;
+/// The naming word's top half; any other word there means no second effect.
+const u32 mark = 0x46580000u;
+/// Bits of the naming word that hold the effect's number in the build that saved the pattern.
+const u32 effect_mask = 0x3f;
+/// Set while the position is emptied but keeps its effect.
+const u32 off = 0x100;
 
-// Further effects on the sends (open-xy.send-chain), for the extension that runs them. A build without
-// one neither writes the section nor uses what it read. GUI processor only.
-/// The extension's current state, which a save writes while sdk_send_chain_live is nonzero.
-extern "C" opxy::platform::SendChain sdk_send_chain __asm__("sdk_send_chain");
-extern "C" opxy::u32 sdk_send_chain_live __asm__("sdk_send_chain_live");
-/// What the last project load read, and that project, or 0 when there is nothing to take. The extension takes it
-/// when that project is the open one, then sets the project to 0; an open project it does not name has no chain.
-extern "C" opxy::platform::SendChain sdk_send_chain_loaded __asm__("sdk_send_chain_loaded");
-extern "C" opxy::u32 sdk_send_chain_project __asm__("sdk_send_chain_project");
+/// @brief Whether a naming word holds an effect.
+/// @param value The pattern's word.
+/// @return False for a pattern without a second effect.
+inline bool used(u32 value) { return (value & 0xffff0000u) == mark; }
+}}}

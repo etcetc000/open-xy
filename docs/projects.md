@@ -177,6 +177,11 @@ which machine was missing. A number two listed machines claim falls back the
 same way, since neither can be trusted. Numbers the section does not list are
 read as saved. A section for another profile is ignored.
 
+A pattern can also name a second effect for its send, experimental, for an extension that runs one
+([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)). It is in the pattern's own words of the `.xy`, so
+stock saves and copies it with the pattern. Its number maps the same way, and a machine this firmware lacks leaves that
+position empty.
+
 ## `open-xy.player-types`
 
 Version 1. `profile` is the firmware profile that saved the project, and
@@ -398,29 +403,6 @@ all parameters become active only when their matching project is published.
 Missing/unusable state selects stock EQ and declared defaults. Stock EQ values
 remain in `.xy`; projects without `.oxy` remain compatible. New projects and
 abandoned loads cannot inherit pending state from another project.
-
-## `open-xy.send-chain`
-
-Version 1, experimental. `sends` holds the effects an extension runs after stock's own one, by send track (`14`, `15`)
-and position (`2`, `3`; stock's effect is the first):
-
-```json
-"open-xy.send-chain": {
-  "sends": {
-    "14": {"2": {"machine": "pingpong", "values": {"0": 1409286143, "1": 1073741824}}},
-    "15": {"2": {"stock": 0, "values": {"0": 536870912}}}
-  },
-  "version": 1
-}
-```
-
-A machine's effect is named by its ID, so it survives a renumbering; stock's own by its number in the profile. `values`
-are the eight settings by index, normalized Q31 integers, 0-2147483647; a missing one is 0. An effect this build lacks
-leaves its position empty, and the next save drops it. An unsupported version, or an invalid entry, applies none of the
-section.
-
-Only a build whose extension runs such effects writes the section
-([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)). Other firmware ignores it, and a save there drops it.
 
 ## Commands
 

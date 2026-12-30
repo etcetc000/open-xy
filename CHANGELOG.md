@@ -2,8 +2,8 @@
 
 ## 0.9.2 beta
 
-- Keep further effects on the sends with a project, for an extension that runs them (`open-xy.send-chain`, experimental).
-  A build without such an extension writes projects as before.
+- Keep a pattern's second send effect the same machine when a project opens in a build that numbers it otherwise, for an
+  extension that runs one (experimental).
 - Show a machine in grayscale on the device where its grayscale design has its own display code
   (`graphics.grayscale.include`). Such a machine is packaged with a second file for that design, which the builder shows
   and installs in grayscale. Before, a machine that came as a file stayed in colour.

@@ -75,6 +75,9 @@ opxy::u32* count(unsigned track) { return reinterpret_cast<opxy::u32*>(project +
 opxy::u32* player_type(unsigned track, unsigned pattern) {
     return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x34);
 }
+opxy::u32* second_effect(unsigned track, unsigned pattern) {
+    return reinterpret_cast<opxy::u32*>(project + 0xd7c + track * kTrack + pattern * kPattern + 0x3864 + 42 * 4);
+}
 const unsigned kScene = 3;
 opxy::u32 stock_deserialize(void*, const char*) {
     project[6] = kScene;
@@ -84,6 +87,13 @@ opxy::u32 stock_deserialize(void*, const char*) {
             const unsigned track = static_cast<unsigned>(std::strtoul(spec + 1, &spec, 10));
             unsigned patterns = 0;
             while (*spec == ':' || *spec == ',') *player_type(track, patterns++) = static_cast<opxy::u32>(std::strtol(spec + 1, &spec, 10));
+            if (*count(track) < patterns) *count(track) = patterns;
+            continue;
+        }
+        if (*spec == 'c') {
+            const unsigned track = static_cast<unsigned>(std::strtoul(spec + 1, &spec, 10));
+            unsigned patterns = 0;
+            while (*spec == ':' || *spec == ',') *second_effect(track, patterns++) = static_cast<opxy::u32>(std::strtoul(spec + 1, &spec, 10));
             if (*count(track) < patterns) *count(track) = patterns;
             continue;
         }
@@ -174,20 +184,16 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    if (std::getenv("CHAIN")) {
-        std::printf("chain:%d\n", sdk_send_chain_project == static_cast<opxy::u32>(reinterpret_cast<Address>(project)));
-        for (const auto& send : sdk_send_chain_loaded.slots)
-            for (const auto& slot : send) {
-                std::printf("%u,%u", slot.used, slot.effect);
-                for (const int v : slot.values) std::printf(",%d", v);
-                std::printf("\n");
-            }
-        std::free(allocation);
-        return 0;
-    }
     std::fprintf(stderr, "companion=%u\n", static_cast<unsigned>(sdk_companion_outcome));
     for (int i = 0; i < tracks; ++i) {
         if (specs[i][0] == 's') continue;
+        if (specs[i][0] == 'c') {
+            const unsigned track = static_cast<unsigned>(std::strtoul(specs[i] + 1, nullptr, 10));
+            std::printf("c%u:", track);
+            for (unsigned k = 0; k < *count(track); ++k) std::printf(k ? ",%u" : "%u", *second_effect(track, k));
+            std::printf("\n");
+            continue;
+        }
         const bool players = specs[i][0] == 'p';
         const unsigned track = static_cast<unsigned>(std::strtoul(specs[i] + (players ? 1 : 0), nullptr, 10));
         std::printf(players ? "p%u:" : "%u:", track);

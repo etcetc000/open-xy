@@ -2,7 +2,6 @@
 
 // Project companions (docs/projects.md): what a saved project's machine numbers meant.
 #pragma once
-#include <opxy/detail/abi/SendChain.hpp>
 #include <opxy/types.hpp>
 
 namespace opxy { namespace platform {
