@@ -237,17 +237,22 @@ void sdk_extensions_stop(u32 controller) {
     // Both stock playing flags are already clear at this call site.
     extensions_sync();
 }
-/// @brief The pitch a routed key plays.
-/// @param route sdk_control_key_offer's answer.
-/// @param note The key.
-/// @return The route's own pitch, or the key's.
-// The flags stock's own keyboard gives a note for a track (8d594278, its release 8d5941ac), less bit 0, which
-// records it: bit 1 hands it to the track's player while that is on (8d57f29c), bit 3 is a player's own routing
-// (8d57f260), which a release doesn't carry.
+/// @brief The flags a key gets on the track it is routed to.
+///
+/// The flags stock's own keyboard gives a note for a track (8d594278, its release 8d5941ac), less bit 0, which
+/// records it: bit 1 hands it to the track's player while that is on (8d57f29c), bit 3 is a player's own routing
+/// (8d57f260), which a release doesn't carry.
+/// @param track Zero-based stock track index.
+/// @param pressed True for a press, false for its release.
+/// @return The flags for stock's note start or stop.
 static u32 redirected_flags(u32 track, bool pressed) {
     const u32 player = stock<u32(u32)>(OPXY_STOCK(8d57f29c))(track) ? 2 : 0;
     return pressed && stock<u32(u32)>(OPXY_STOCK(8d57f260))(track) ? player | 8 : player;
 }
+/// @brief The pitch a routed key plays.
+/// @param route sdk_control_key_offer's answer.
+/// @param note The key.
+/// @return The route's own pitch, or the key's.
 static u32 preview_note(u32 route, u32 note) {
     const u32 pitch = route >> 16;
     return pitch ? pitch - 1 : note;
