@@ -426,6 +426,11 @@ const u32 kAuxScreen = 1; ///< kScreen while the aux tracks show.
 u32 last_aux = control::tracks;
 u32 previous_aux = control::tracks; ///< The aux track before last_aux. Both Brain, the first, until others were.
 bool aux_taken; ///< The SDK took the aux key's press, so its release too.
+/// The player key. Its press shows screen 8 for the selected track, an aux track too (8c092628's case 0x16); with
+/// Shift it lists that track's players (8c092304's).
+const u32 kPlayerKey = 22;
+/// Stock's track selection without a screen change (8c091d6c), as its instrument and aux keys make it: the track, then 0.
+OPXY_STOCK_AT(kSelectTrack, 8c091d6c);
 /// @brief Follow the instrument track selected.
 /// @param track The track selected now.
 void remember_instrument(u32 track) {
@@ -555,6 +560,19 @@ bool page_shown(u32 t) {
     if (t >= control::all_tracks || word(kScreen) > (t < control::tracks ? 0u : 1u) || word(kProjectLoading)) return false;
     if (t < control::tracks && return_on_instrument[t] && (word(kInstrumentPageWord) || leave_due == 1)) return false;
     return hosts[t] && owner(t) == hosts[t];
+}
+/// The player key on an aux page whose keyboard plays an instrument track (Overlay::play_keys_on): that track is
+/// selected first, so stock shows its player, not the aux track's, whose player plays nothing. With Shift its page
+/// opens under the list, so closing the list leaves an instrument's page showing. Stock still gets the key.
+/// @param event Its number, its value (0 on release) and its time.
+void player_key(const u32* event) {
+    const u32 selected = byte(kSelectedTrack);
+    if (!event[1] || selected < control::tracks || !page_shown(selected) ||
+        !play_on[selected] || owning_keys[selected]) return;
+    stock<void(u32, u32)>(kSelectTrack)(play_on[selected] - 1u, 0);
+    if (!shift_held()) return;
+    stock_key_unshifted(kPlayerKey, true);
+    stock_key_unshifted(kPlayerKey, false);
 }
 }
 
@@ -1077,6 +1095,7 @@ extern "C" __attribute__((optimize("Os"))) u32 sdk_control_record_key(const u32*
         aux_taken = true;
         return 1;
     }
+    if (event[0] == kPlayerKey) player_key(event);   // then stock's
     if (event[0] >= kPageKeyFirst && event[0] < kPageKeyFirst + kPageKeys) return page_key_event(event);
     if (event[0] >= kEncoderKeyFirst && event[0] < kEncoderKeyFirst + kEncoderKeys) return encoder_key(event);
     if (event[0] == kPlayKey) return play_key(event);
