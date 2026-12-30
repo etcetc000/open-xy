@@ -4,7 +4,7 @@
 #define OPXY_SCREEN_KIT 1
 #endif
 // Exercise the actual native renderer's activation/reset/cache boundary.
-#include <screen_drawing.hpp>
+#include <ScreenDrawing.hpp>
 #include <cstdio>
 #include <cstdlib>
 #define require(value) do { if (!(value)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)
@@ -13,7 +13,8 @@ static opxy::u32 token = 1;
 opxy::u32 sdk_screen_activation(opxy::u32 page, opxy::u32) { return page == 84 ? token : 0; }
 void sdk_display_note_activity(opxy::u32, opxy::draw::Input*) {}
 void sdk_sample_overview_update(opxy::u32) {}
-bool sdk_drum_kit_readout(opxy::u32, opxy::u32, opxy::u8*, const char**, char*) { return false; }
+static unsigned readouts = 0;
+bool sdk_drum_kit_readout(opxy::u32, opxy::u32, opxy::u8*, const char**, char*) { ++readouts; return false; }
 struct Machine {
     static const bool sample = false, percent_sends = true;
     static const bool played_pad = OPXY_SCREEN_KIT == 1, selected_pad = OPXY_SCREEN_KIT == 2;
@@ -38,6 +39,9 @@ int main() {
     Renderer::Object object = {};
     object.base.page = 84;
     screen::Controls controls = {}; controls.valid = true;
+    // Without a pad the Shift cells must not request drum readouts.
+    screen::kit_cells(&object.base, controls);
+    require(readouts == 0);
     object.keys[0] = 77;
     Renderer::animate(&object, controls);
     require(binding::resets == 1 && binding::renders == 1 && object.keys[0] == 0);

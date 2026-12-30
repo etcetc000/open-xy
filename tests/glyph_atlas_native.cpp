@@ -1,4 +1,4 @@
-#include "glyph_atlas.hpp"
+#include "GlyphAtlas.hpp"
 using namespace opxy;
 using namespace opxy::screen;
 using F=opxy::draw::GlyphFrame<opxy::draw::AffineFrame<0,0,4,0,0>,2,2,0>;

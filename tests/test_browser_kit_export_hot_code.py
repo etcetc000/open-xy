@@ -2,6 +2,7 @@
 
 One of the test_browser_kit_export_*.py modules: the browser builder export (`sdk.py kit`) run end to end, split so
 the parallel suite runs the parts side by side. Their helpers are in browser_kit_export_support.py."""
+import base64
 import json
 import unittest
 
@@ -49,6 +50,12 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         kit_dir = self.export(collection=self.hot_collection(*machines, also=['l2_loader']))
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
         self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
+        def startup(objects):
+            return base64.b64decode(next(o['bytes'] for o in objects if o['name'] == 'sdk/startup.o'))
+
+        # The registration call belongs only to the enabled variant, including during recovery.
+        self.assertNotIn(b'sdk_l2_startup', startup(kit['objects']))
+        self.assertIn(b'sdk_l2_startup', startup(kit['switchUnits']['l2_loader']))
         self.assertEqual(kit['tailClaims']['l2_loader'],
                          [[l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES]])
         for loader in (True, False):

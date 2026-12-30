@@ -1,0 +1,30 @@
+{
+  "id": "ether",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "published",
+  "repository": "https://github.com/johnnywagner/open-xy-ether",
+  "tag": "v1.0.0",
+  "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
+  "path": ".",
+  "keywords": [
+    "additive",
+    "ambient",
+    "pad"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
+    "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+    "runs": 1,
+    "block_percent": 2.481117,
+    "peak_percent": 2.980087,
+    "midpoint_percent": 2.456703,
+    "combined_percent": 2.452125,
+    "worst_setting": {
+      "control": 3,
+      "label": "unison",
+      "value": 268435455
+    }
+  }
+}

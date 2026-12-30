@@ -5,7 +5,8 @@
 #include <opxy/types.hpp>
 #include <cstdio>
 #include <cstring>
-namespace opxy { namespace platform { const __UINTPTR_TYPE__ kVoiceDefaultMethod = 0x8d5051c4u; } }
+#include "../../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp"
+namespace opxy { namespace platform { OPXY_STOCK_AT(kVoiceDefaultMethod, 8d5051c4); } }
 namespace wide {
 #include "refusal_wide.inc"
 }
@@ -21,6 +22,12 @@ typedef int (*Start)(void*, opxy::u32);
 typedef int (*Plain)(void*);
 typedef int (*Stereo)();
 typedef void (*Noop)();
+// The adapter stores function addresses as const void*. Recover the callable
+// type without changing any entry in the read-only method table.
+template <typename Function>
+static Function method(const void* address) {
+    return reinterpret_cast<Function>(const_cast<void*>(address));
+}
 template <typename Refuse>
 static void check(Refuse refuse, const opxy::u32& count, unsigned words, int stereo, const char* name) {
     const opxy::u32 before = count;
@@ -33,18 +40,18 @@ static void check(Refuse refuse, const opxy::u32& count, unsigned words, int ste
     opxy::i32 output[129];
     for (opxy::i32& word : output) word = 0x5a5a5a5a;
     const opxy::i32 parameters[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    require(reinterpret_cast<Render>(table[2])(object, output, parameters) == 0, "render returns 0");
+    require(method<Render>(table[2])(object, output, parameters) == 0, "render returns 0");
     for (unsigned i = 0; i < words; ++i) require(output[i] == 0, "render writes silence");
     require(output[words] == 0x5a5a5a5a, "render stays within the block");
-    require(reinterpret_cast<Plain>(table[0])(object) == 0 && reinterpret_cast<Plain>(table[1])(object) == 0,
+    require(method<Plain>(table[0])(object) == 0 && method<Plain>(table[1])(object) == 0,
             "destroy entries do nothing");
-    require(reinterpret_cast<Start>(table[4])(object, 60) == 0, "start does nothing");
-    require(reinterpret_cast<Plain>(table[6])(object) == 0 && reinterpret_cast<Plain>(table[9])(object) == 0,
+    require(method<Start>(table[4])(object, 60) == 0, "start does nothing");
+    require(method<Plain>(table[6])(object) == 0 && method<Plain>(table[9])(object) == 0,
             "query entries answer 0");
-    reinterpret_cast<Noop>(table[3])();
-    reinterpret_cast<Noop>(table[5])();
-    reinterpret_cast<Noop>(table[7])();
-    require(reinterpret_cast<Stereo>(table[8])() == stereo, "stereo answers the machine's layout");
+    method<Noop>(table[3])();
+    method<Noop>(table[5])();
+    method<Noop>(table[7])();
+    require(method<Stereo>(table[8])() == stereo, "stereo answers the machine's layout");
     require(reinterpret_cast<__UINTPTR_TYPE__>(table[10]) == 0x8d5051c4u, "stock default method last");
     require(std::memcmp(snapshot, object, sizeof snapshot) == 0, "no call changes the object");
     if (!failures) std::printf("PASS: %s refusal\n", name);

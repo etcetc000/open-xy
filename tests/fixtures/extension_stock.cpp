@@ -1,11 +1,18 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
-#include <extension_stock.cpp>
-#include <input_monitor_stock.cpp>
+#include <ExtensionStock.cpp>
+#include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+void sdk_live_input_publish() {}
+// Default to stock input. A page can redirect a live preview to a track and pitch.
+static opxy::u32 preview_route;
+static const void* offered_event;
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void* event) { offered_event = event; return preview_route; }
+opxy::u32 sdk_control_track_key(const opxy::u32*) { return 0; }
+opxy::u32 sdk_control_record_key(const opxy::u32*) { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
@@ -220,6 +227,17 @@ int main() {
     CHECK(seen.activity_details==2 && seen.input.track==0 && seen.input.pitch==64 && seen.input.velocity==0 && !seen.input.pressed);
     CHECK(machine_activity_calls==2 && machine_pitch==64 && machine_velocity==0 && !machine_pressed);
 
+    preview_route=0x103u | (77u << 16);
+    note(64,98);
+    CHECK(args[1]==3 && args[2]==76 && args[5]==98 && args[10]==0 && !last_event);
+    release(64);
+    CHECK(args[1]==3 && args[2]==76 && args[4]==0 && !last_event);
+    CHECK(seen.notes_on==0 && seen.notes_off==1);
+    preview_route=0x103u | (1u << 16);
+    note(12,90); CHECK(args[2]==0);
+    release(12); CHECK(args[2]==0);
+    preview_route=0;
+
     // Playing: an accepted live onset on the selected track is recordable, with
     // stock's position and its scale's collision radius.
     play(); CHECK(seen.context.playing);
@@ -230,7 +248,10 @@ int main() {
     reject_note=true; note(); reject_note=false;
     step_entry=true; note(); step_entry=false;
     sdk_extensions_note_accepted(selected,60);
-    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr);
+    const unsigned char midi[8]={0x97,72,80};
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_off(0x860c6adc,7,72,1,2,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr); CHECK(!offered_event);
     CHECK(seen.notes_on==1);
     CHECK(seen.input.track==7 && seen.input.pitch==72 && seen.input.velocity==80 && seen.input.pressed);
     // A step or sample recorder workflow leaves the pattern editable, not recordable.

@@ -1,5 +1,6 @@
 #include "core.h"
 #include <opxy/q31.hpp>
+#include <opxy/drum/Drum.hpp>
 
 namespace probekit25 {
 // Callbacks run serially per voice; owner is a stable nonzero voice ID.
@@ -43,9 +44,9 @@ opxy::u32 parameter_count(opxy::u32) { return 8; }
 // model and below 0 into the previous, ends held; eight values a detent, sixteen on a fast turn.
 // Every other control moves one value a detent within the key's model.
 opxy::u32 edit_model_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value, opxy::i32 delta, opxy::u32 speed) {
-    const opxy::i32 here = static_cast<opxy::i32>(model * 128 + value);
-    const opxy::i32 low = slot == 0 ? 0 : static_cast<opxy::i32>(model * 128);
-    const opxy::i32 high = slot == 0 ? 3 * 128 - 1 : static_cast<opxy::i32>(model * 128 + 127);
+    const opxy::i32 here = static_cast<opxy::i32>(opxy::drum::modelPosition(model, value));
+    const opxy::i32 low = slot == 0 ? 0 : static_cast<opxy::i32>(opxy::drum::modelPosition(model, 0));
+    const opxy::i32 high = static_cast<opxy::i32>(opxy::drum::modelPosition(slot == 0 ? 2 : model, 127));
     opxy::i32 next = here + (slot == 0 ? delta * (speed ? 16 : 8) : delta);
     if (next < low) next = low;
     if (next > high) next = high;

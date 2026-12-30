@@ -2,10 +2,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "stock.hpp"
+#include "Stock.hpp"
 #include <opxy/draw.hpp>
-#include "master_filter.hpp"
-#include "stock_browser.hpp"
+#include "MasterFilter.hpp"
+#include "StockBrowser.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 // Match production asm labels before any host definition or call (Clang/GCC).
@@ -33,8 +33,9 @@ namespace opxy { namespace platform { namespace master_processor {
 // Only host diagnostics use the old sweep packet, never production transport.
 const u32 initial_packet=512;
 struct Controls {u32 sweep,type;static Controls unpack(u32 n){return {n&1023,(n>>30)&1};}};
-u32 legacy_packet(){return (menu.type<<30)|(static_cast<u32>(menu.values[0])>>21);}
-void loaded(u32 project,u32 packet){State state={};state.type=(packet>>30)&1;state.values[0]=(packet&1023)<<21;loaded_state(project,state);}
+u32 legacy_packet(){return ((menu.type ? 1u : 0u)<<30)|(static_cast<u32>(menu.values[0])>>21);}
+void loaded(u32 project,u32 packet){loaded_state(project,(packet>>30)&1 ? Saved{"probe",1,{{"sweep",static_cast<i32>((packet&1023)<<21)}}}
+    : Saved{"eq",1,{{"sweep",static_cast<i32>((packet&1023)<<21)}}});}
 }}}
 namespace lifecycle_fixture {
 struct State { u32 reset_slot; };
@@ -248,19 +249,21 @@ void process_second(i32* left,i32* right){process_probe(1,left,right);}
 const master::Processor probe_processor={"probe filter",reset_audio,prepare_audio,process_audio};
 const master::Processor second_processor={"probe second",reset_second,prepare_second,process_second};
 u32 parameter_count=1;
-u32 processor_count(){return 2;}
-Registration registration(u32 type){
-    static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
-    static const Parameter second[8]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
-    if(type==1)return {"probe",&probe_processor,p,parameter_count,nullptr};
-#ifdef OPXY_M3_ALT_OWNER
-    if(type==2)return {"second",&second_processor,second,8,nullptr};
-#else
-    if(type==2)return {"second",&second_processor,second,2,nullptr};
-#endif
-    return {};
-}
+bool first_active=true;
 }}} // namespace opxy::platform::master_filter
+// Rows 2 and 5, so the processors' numbers are 3 and 6.
+const master_processor::Registration* sdkExtensionsMaster(u32 row){
+    using namespace master_processor;
+    static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
+    static const Parameter other[8]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
+    static Registration first={"probe",&probe_processor,p,1,nullptr};
+    static Registration second={"second",&second_processor,other,2,nullptr};
+#ifdef OPXY_M3_ALT_OWNER
+    second.parameterCount=8;
+#endif
+    first.parameterCount=parameter_count;
+    return row==2 && first_active ? &first : row==5 ? &second : nullptr;
+}
 extern "C" void sdk_project_stock_new() {
 }
 #include "master_filter_stock_fixture.cpp"
@@ -285,13 +288,13 @@ int main() {
         controller[34]=1;
         sdk_master_shift_buttons(controller,key);
         browser_highlight_id(0,1);browser_click_encoder(0);
-        require(menu.type==1,"M2 filter selected");
+        require(menu.type==3,"M2 filter selected");
         const auto initial=menu.signature();
         key[0]=8;
         sdk_master_buttons(controller,key);
         require(controller[34]==2,"First M3 opens saturator");
         sdk_master_buttons(controller,key);
-        require(controller[34]==1 && visible_menu().type==2,"Second M3 opens insert");
+        require(controller[34]==1 && visible_menu().type==6,"Second M3 opens insert");
         sdk_master_turn(controller,0,turn);
         const auto saved=insert_menu.signature();
         for (u32 click=10;click<=13;++click) {
@@ -304,14 +307,14 @@ int main() {
         require(insert_menu.values[0]>1234 && menu.signature()==initial,"Independent editing");
         key[0]=7;
         sdk_master_buttons(controller,key);
-        require(visible_menu().type==1,"M2 returns to filter");
+        require(visible_menu().type==3,"M2 returns to filter");
         i32 left[64]={},right[64]={};
         for(u32 n=0;n<20;++n)sdk_master_process(nullptr,left,right);
         require(audio_processes[0]==20 && audio_processes[1]==20,"Both run once per block");
         require(prepared_values[1][0]==insert_menu.values[0],"Insert retains edits");
         pending_insert=insert_state;
-        loaded_state(23,audio_state);
-        require(restore_state(23).type==1 && insert_menu.values[0]>1234,"Both restored");
+        loaded_state(23,{"probe",0,{}});
+        require(restore_state(23).type==3 && insert_menu.values[0]>1234,"Both restored");
         restore_state(24);
         require(insert_menu.values[0]==1234,"No stale insert on next project");
         return 0;
@@ -446,7 +449,7 @@ int main() {
     sdk_master_project();
     require(sent_packet == 512, "Missing companion resets only the extension to EQ/neutral");
     // The same controller accepts unrelated parameters and alternates.
-    parameter_count=5;menu.reset();menu.type=1;
+    parameter_count=5;menu.reset();menu.type=3;
     require(menu.values[1]==100 && menu.values[4]==300,"Declared defaults for every parameter");
     menu.click(0);require(menu.shown[0]==4,"Shared alternate convention");
     const i32 alternate_before=menu.values[4];
@@ -456,21 +459,22 @@ int main() {
     require(menu.values[3]>enum_before && menu.values[3]<0x40000000,"Enum advances one detent");
     menu.values[1]=999;menu.click(1);require(menu.values[1]==100,"Reset uses declared default");
     const State previous=audio_state;
-    sdk_master_receive(123,message_id,(21<<10)|(5<<5)|1);
+    sdk_master_receive(123,message_id,(21<<10)|(5<<5)|3);
     sdk_master_receive(123,message_id+1,1000);
     sdk_master_receive(123,commit_id,21);
     require(audio_state.values[0]==previous.values[0],"Incomplete snapshot never reaches audio");
-    sdk_master_receive(123,message_id,(22<<10)|(5<<5)|1);
+    sdk_master_receive(123,message_id,(22<<10)|(5<<5)|3);
     for(u32 i=0;i<5;++i)sdk_master_receive(123,message_id+1+i,1234567+i);
     require(audio_state.values[0]==previous.values[0],"Complete staged snapshot waits for commit");
     sdk_master_receive(123,commit_id,22);
     for(u32 i=0;i<5;++i)require(audio_state.values[i]==static_cast<i32>(1234567+i),"All slots published together");
 
     // Registry, independent parameter banks and audio-safe lifecycle.
-    auto choose=[&](u32 type) {
+    // `row` of the chooser: they have no gaps, as the numbers do.
+    auto choose=[&](u32 row) {
         shifted=true;key[0]=7;controller[34]=1;press(controller,key);shifted=false;
-        browser_highlight_id(0,static_cast<i32>(type));browser_click_encoder(0);
-        require(menu.type==type,"Chooser selects any registered processor");
+        browser_highlight_id(0,static_cast<i32>(row));browser_click_encoder(0);
+        require(menu.type==row*3,"Chooser selects any registered processor");
     };
     auto blocks=[&](u32 count,i32 input) {
         for(u32 b=0;b<count;++b) {
@@ -500,7 +504,7 @@ int main() {
     // A project reset followed by a parameter update before the next block must
     // retain the reset request, even when the selected processor has not changed.
     blocks(1,1000000000);require(retained[1]!=0,"Delay has audio before project change");
-    State restored=defaults(2);restored.values[0]=9999;loaded_state(567,restored);
+    loaded_state(567,{"second",1,{{"depth",9999}}});
     const u32 reset_b=audio_resets[1];sdk_master_project();
     require(audio_resets[1]==reset_b,"Project publication never resets DSP in GUI/receiver");
     menu.values[0]=8888;publish();blocks(40,0);
@@ -513,4 +517,33 @@ int main() {
     require(audio_processes[0]==inactive_a && audio_processes[1]==inactive_b,"EQ stops all extension processing after transition");
     choose(2);blocks(1,0);
     require(!retained[1] && l[63]==0,"Reselection cannot replay old audio");
+
+    // A processor whose file is not active, or not yet: the EQ plays, and the choice waits and is saved as it was.
+    first_active=false;
+    Saved saved;
+    auto kept_is=[&](const char* owner,i32 value) {
+        return save_state(saved) && !std::strcmp(saved.owner,owner) && saved.count==2 &&
+               !std::strcmp(saved.values[0].id,"sweep") && saved.values[0].value==value && saved.values[1].value==7;
+    };
+    loaded_state(567,{"probe",2,{{"sweep",1111},{"gain",7}}});sdk_master_project();
+    require(menu.type==0 && kept_is("probe",1111),"A project's absent processor is kept");
+    sdk_master_loaded();
+    require(menu.type==0 && kept_is("probe",1111),"Still absent after the loader's start");
+    first_active=true;sdk_master_loaded();
+    require(menu.type==3 && menu.values[0]==1111 && menu.values[1]==7 && menu.values[2]==200,"Taken once it is active");
+    blocks(40,0);require(audio_state.type==3 && prepared_values[0][0]==1111,"And published to the audio");
+    menu.values[0]=2222;
+    require(save_state(saved) && !std::strcmp(saved.owner,"probe") && saved.count==5 && saved.values[0].value==2222,"What plays is saved after that");
+    sdk_master_loaded();require(menu.type==3 && menu.values[0]==2222,"What plays stays when nothing waits");
+    first_active=false;
+    loaded_state(567,{"eq",2,{{"sweep",3333},{"gain",7}}});sdk_master_project();
+    require(menu.type==0 && kept_is("eq",3333),"The EQ's kept values wait for their processor too");
+    first_active=true;sdk_master_loaded();require(menu.type==0 && menu.values[0]==3333,"And are taken");
+    first_active=false;
+    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}}});sdk_master_project();
+    first_active=true;choose(0);require(save_state(saved) && !std::strcmp(saved.owner,"eq"),"A choice made meanwhile replaces it");
+    loaded_state(567,{"probe",2,{{"sweep",4444},{"gain",7}}});sdk_master_project();
+    sdk_project_new();sdk_master_project();
+    require(save_state(saved) && !std::strcmp(saved.owner,"eq"),"A new project has none");
+
 }

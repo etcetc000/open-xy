@@ -1,4 +1,4 @@
-// The diagnostic runner with the mixed workload (benchmark_mix.hpp): six synths and an
+// The diagnostic runner with the mixed workload (BenchmarkMix.hpp): six synths and an
 // effect. After the machines' runs, every synth alone and then the groups the host lists
 // (tooling/benchmark.py mix_groups) render together, each report with the whole and each
 // member's share; a member that is not registered leaves its groups' reports empty. It
@@ -13,7 +13,7 @@
 #define OPXY_BENCHMARK_MIX 1
 #define OPXY_ENGINE_RECORDS 0x080394fcu
 #define OPXY_ENGINE_LIMIT 256
-#include <benchmark.cpp>
+#include <Benchmark.cpp>
 
 namespace {
 const u32 kSynthCount = 6;
@@ -63,6 +63,11 @@ int render(void* self, i32* output, const i32* parameters) {
     need(amplitude[0] == 0x7fffffff && amplitude[63] == 0x7fffffff);
     amplitude[0] = 0;  // stock's would change between renders: each render's is set again
     need(pitch[0] == 42852281u || pitch[0] == 64205876u);
+    auto& clock = opxy::benchmark::synth_clock;
+    need(!clock.engine && clock.voice == self);
+    const u32 block = (renders[voice->machine] / 2) % opxy::benchmark::blocks;
+    const auto time = clock.read();
+    need(time.playing && time.bpm_x10 == 1200 && time.ticks96 == block * 1024u / 3675u);
     ++renders[voice->machine];
     clock_value += cost[voice->machine];
     for (u32 i = 0; i < 64; ++i) output[i] = voice->machine == silent ? 0 : 1;
@@ -152,6 +157,7 @@ int main() {
     // Stock's nine, each synth's standard run, then the ten mixed reports.
     expected_total = 9 + kSynthCount + 10 * kPasses;
     sdk_benchmark_run();
+    need(!opxy::benchmark::synth_clock.voice && !opxy::benchmark::synth_clock.engine);
     need(calls == 9 + kSynthCount && resets == 10 * kPasses && exports == 10 * kPasses && live == 0 && starts == destroys);
     u32 members = 0;
     for (u32 r = 0; r < 10 * kPasses; ++r) {

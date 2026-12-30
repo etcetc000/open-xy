@@ -5,7 +5,7 @@
 // Latch is on and plays every other note with its Offset control's semitones. sdk_player_note_source is what
 // the service's stub (player_source_hooks.s) writes before stock calls the player's note-on;
 // press reads it into Controls.note_source, and only press: the rest of Controls is the
-// player's as players.cpp builds it, its note_source OtherNote.
+// player's as Players.cpp builds it, its note_source OtherNote.
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -25,16 +25,16 @@ u32 unexpected(void*) { require(false); return 0; }
 bool fake_gui = false;
 const void* stock_address(u32) { return reinterpret_cast<const void*>(&unexpected); }
 namespace opxy { namespace platform {
-volatile u8 sdk_player_note_source;  // the stub's byte, declared extern "C" by players.hpp
+volatile u8 sdk_player_note_source;  // the stub's byte, declared extern "C" by Players.hpp
 void* player_state(void* object) { return static_cast<char*>(object) + 0x800; }
-// players.cpp's Controls up to clicks; the note source after them is players.hpp's.
+// Players.cpp's Controls up to clicks; the note source after them is Players.hpp's.
 void player_base_controls(void*, void* into) { std::memcpy(into, &controls, offsetof(player::Controls, note_source)); }
 void player_keep_state(void*, u32) {}
 void play_plan(void*, u32, const player::Plan&) { require(false); }
 void update_plan(void*, const player::Update&) { require(false); }
 void player_mute_gate(void*) {}
 void player_output(void*, player::Display&) {}
-// The tone pitch service's entries (tone_pitch.cpp; host-tested by tone_pitch_service.cpp).
+// The tone pitch service's entries (TonePitch.cpp; host-tested by tone_pitch_service.cpp).
 void tone_play(void* object, u32 root, const player::Plan& plan) {
     require(object == slot);
     played_root = root; played_count = plan.count;

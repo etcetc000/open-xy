@@ -7,6 +7,7 @@ import unittest
 
 from tooling.definitions import ROOT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PROGRAM = r'''
 #include <opxy/page_header.hpp>
@@ -70,6 +71,10 @@ int main() {
         if ((seed & 127) == 0) ++input.track;
         page_header(state, input, frame, labels, captions, 1, solar);
         if (!valid(frame) || state.position < 0 || state.position > unit) return 13;
+        for (i32 bar = 0; bar < 8; ++bar) {
+            const auto& node = frame.nodes[1 + bar];
+            if (node.x != bar * 60 * unit || node.y != 18 * state.position) return 16;
+        }
     }
     char amount[header_capacity];
     header_amount(amount, header_capacity, 0x7fffffff);
@@ -195,7 +200,7 @@ class PageHeaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source, binary = Path(folder) / 'header.cpp', Path(folder) / 'header.exe'
             source.write_text(program, encoding='utf-8')
-            subprocess.run([HOST_CXX, '-std=c++11', '-O1', '-I', str(ROOT / 'sdk/include'),
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-I', str(ROOT / 'sdk/include'),
                             str(source), '-o', str(binary)], check=True, capture_output=True, timeout=120, **hidden)
             result = subprocess.run([str(binary)], capture_output=True, timeout=30, **hidden)
             self.assertEqual(result.returncode, 0, result.stderr)

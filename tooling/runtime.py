@@ -22,10 +22,36 @@ _si_to_df _si_to_sf _thenan_df _thenan_sf _udivdi3 _udivsi3 _umoddi3
 _umodsi3 _unpack_df _unpack_sf _unord_df _unord_sf _usi_to_df _usi_to_sf
 '''.split())
 PREFIX = 'sdk/runtime/'
+# SDK sources are compiled locally, never looked up in the compiler archive.
+# Member -> (source, Blackfin global symbol). Each table is a leaf.
+LIBRARY = {
+    '_opxy_sine_q10.o': ('sdk/src/SineQ10.cpp', '__ZN4opxy4draw8sine_q10E'),
+    '_opxy_sine_q31.o': ('sdk/src/SineQ31.cpp', '__ZN4opxy4math8sine_q31E'),
+    '_opxy_exp_q30.o': ('sdk/src/ExpQ30.cpp', '__ZN4opxy4math7exp_q30E'),
+    '_opxy_note_names.o': ('sdk/src/NoteNames.cpp', '__ZN4opxy4text10note_namesE'),
+    '_opxy_octave_q16.o': ('sdk/src/OctaveQ16.cpp', '__ZN4opxy5music10octave_q16E'),
+}
+TABLES = '-DOPXY_LINK_SDK_TABLES'
+
+
+def uses_archive(members):
+    return any(member not in LIBRARY for member in members)
+
+
+def library_needed(objects):
+    imports = set()
+    for obj in objects:
+        exports, unresolved = symbols(obj)
+        for member, (_source, symbol) in LIBRARY.items():
+            require(symbol not in exports, 'Object replaces SDK table: ' + symbol)
+            if symbol in unresolved:
+                imports.add(member)
+    return sorted(imports)
+
 
 
 def object_name(member):
-    require(member.endswith('.o') and member[:-2] in MEMBERS, 'Unreviewed arithmetic member: ' + member)
+    require(member in LIBRARY or (member.endswith('.o') and member[:-2] in MEMBERS), 'Unreviewed arithmetic member: ' + member)
     return PREFIX + member
 
 

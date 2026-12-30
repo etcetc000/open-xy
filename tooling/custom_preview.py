@@ -29,6 +29,8 @@ def source_files(directory):
     files = {}
     for path in directory.rglob('*'):
         require(path.resolve() == path, 'Redirected machine source: ' + str(path))
+        if path.relative_to(directory).parts[:2] == ('.opxy', 'generated'):
+            continue
         if path.is_file() and path.suffix in SUFFIXES:
             require(path.stat().st_size <= 1024 * 1024 and len(files) < 128, 'Machine source limit exceeded')
             files[path.relative_to(directory).as_posix()] = path.read_bytes()
@@ -48,7 +50,10 @@ def source_files(directory):
             include = match[1]
             require('..' not in include.split('/') and not include.startswith('/'), 'Include escapes machine: ' + include)
             local = (Path(name).parent / include).as_posix()
-            sdk = re.fullmatch(r'opxy/[a-z0-9_]+\.hpp', include) and (ROOT / 'sdk/include' / include).is_file()
+            from .boundary import public_header
+            sdk = (include.startswith('opxy/') and public_header((ROOT / 'sdk/include' / include).resolve())
+                   and (ROOT / 'sdk/include' / include).is_file())
+            sdk = sdk or re.fullmatch(r'opxy_generated/[a-z][a-z0-9_]*/parameters\.hpp', include)
             require(local in files or include in files or sdk, 'Include is not a machine or SDK header: ' + include)
     return files
 
@@ -56,7 +61,7 @@ def source_files(directory):
 def custom_identity(identity):
     stock_name(identity)
     stock_content.check_identity(identity)
-    # Published machines hold their IDs for good (catalog/machines.json), as do those with fixed numbers.
+    # Published machines hold their IDs for good (catalog/machines/<id>.json), as do those with fixed numbers.
     from .catalog import load
     from .machines import FIXED_NUMBERS
     require(identity not in FIXED_NUMBERS and all(e['id'] != identity for e in load()),
@@ -114,17 +119,18 @@ def grayscale_source(files):
 
 
 def source_hashes(files):
-    from .preview import SDK_FOLDERS, SDK_SOURCES
-    paths = set(SDK_SOURCES) | {'tooling/custom_preview.py', 'tooling/native.py'}
-    for folder in SDK_FOLDERS:
+    from .preview import SDK_FOLDERS, SDK_SOURCES, sdk_identity
+    paths = set(SDK_SOURCES) | {'tooling/custom_preview.py'}
+    for folder in (*SDK_FOLDERS, 'tooling/native'):
         paths |= {p.relative_to(ROOT).as_posix() for p in (ROOT / folder).rglob('*')
                   if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.md'}
+    hashes = {name: sha((ROOT / name).read_bytes()) for name in sorted(paths)}
     return {'machine': {name: sha(data) for name, data in sorted(files.items())},
-            'sdk': {name: sha((ROOT / name).read_bytes()) for name in sorted(paths)}}
+            'sdk': sdk_identity(hashes, json.loads(files['definition.json']).get('schema'))}
 
 
 def build(compiler, source, out, overwrite=False):
-    from .preview import compile_preview, preview_bundle
+    from .preview import compile_preview, manifest_text, preview_bundle, preview_definition
     source = Path(os.path.abspath(source))
     require(not Path(out).resolve().is_relative_to(source.resolve()), 'Keep preview output outside the machine source directory')
     files = source_files(source)
@@ -134,16 +140,27 @@ def build(compiler, source, out, overwrite=False):
     require(compiler, 'Clang++ with wasm32/wasm-ld required; run python sdk.py doctor --preview')
     compiler = Path(compiler).resolve()
     out = fresh_output(out, overwrite, [source])
-    compile_preview(compiler, definition, out, source)
+    # Source-only previews can lack a manifest. A v2 starter still needs the
+    # same typed drawing adapter as a machine preview, independent of its schema.
+    machine = None
+    if 'machine.json' in files:
+        from .machines.versions import sdk_version
+        record = json.loads(files['machine.json'])
+        if 'sdk' in record and sdk_version(record['sdk'])[0] == 2:
+            from .machines import machine_at
+            machine = machine_at(source)
+            require(machine.kind == 'synth' and not machine.modules and not machine.sources and not machine.includes,
+                    'Use preview --machine for a multi-file machine')
+    compile_preview(compiler, definition, out, source, machine=machine)
     require(source_hashes(source_files(source)) == before, 'Sources changed during preview build')
     (out / 'panel.svg').write_bytes(files['panel.svg.fragment'])
     variant = grayscale_source(files)
     if variant:
         (out / 'panel.grayscale.svg').write_bytes(files[variant])
-    manifest = dict(schema=1, kind=KIND, engine=definition['id'], sample_rate=44100, definition=definition,
+    manifest = dict(schema=1, kind=KIND, engine=definition['id'], sample_rate=44100, definition=preview_definition(definition),
                     source_root=str(source), sources=before, graphics=graphics,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), compiler={'sha256': sha(compiler.read_bytes())})
-    (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+    (out / 'manifest.json').write_text(manifest_text(manifest), encoding='utf-8', newline='\n')
     preview_bundle(out)
     print('Local custom-machine preview: ' + str(out))
     print('Run: python tools/serve_harness.py --preview "' + str(out) + '"')
@@ -158,7 +175,8 @@ def authenticate(manifest, artifacts):
     files = source_files(Path(manifest['source_root']))
     definition, graphics = metadata(files)
     require(manifest['sources'] == source_hashes(files), 'Preview is stale; rebuild from current source')
-    require(manifest['definition'] == definition and manifest['engine'] == definition['id'] and
+    from .preview import preview_definition
+    require(manifest['definition'] == preview_definition(definition) and manifest['engine'] == definition['id'] and
             manifest['graphics'] == graphics, 'Custom preview metadata differs from source')
     variant = grayscale_source(files)
     if variant:
@@ -174,7 +192,7 @@ STARTERS = ('synth', 'effect')
 QA_PARTS = ('setup', 'listed', 'playing', 'lfo', 'presets')
 
 
-def scaffold(out, identity, name, kind='synth', repository=False, controls=None, overwrite=False):
+def scaffold(out, identity, name, kind='synth', repository=False, controls=None, overwrite=False, schema=2):
     require(kind in STARTERS, 'sdk.py new starts a ' + ' or '.join(STARTERS))
     controls = 4 if controls is None else controls
     require(type(controls) is int and 4 <= controls <= 8 and (kind == 'synth' or controls == 4),
@@ -196,11 +214,20 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
     # placeholder's line: a part the kind lacks leaves the line out.
     qa = {part: (ROOT / 'sdk/templates/qa' / kind / (part + '.md')) for part in QA_PARTS}
     qa = {part: path.read_text(encoding='utf-8') if path.is_file() else '' for part, path in qa.items()}
+    def control(match):
+        index, name = int(match[1]), match[2]
+        if schema == 1:
+            return f'parameters[{index}]'
+        return f'controls.{name}().toQ31()' if index < controls else '0'
+
     for starter in starters:
         for template in sorted(starter.rglob('*.in')):
             text = template.read_text(encoding='utf-8').replace('@AUDITION@', audition)
             for part, part_text in qa.items():
                 text = text.replace('@QA_' + part.upper() + '@\n', part_text)
+            text = re.sub(r'^@SCHEMA([12])@ ?(.*\n)', lambda m: m[2] if int(m[1]) == schema else '',
+                          text, flags=re.M)
+            text = re.sub(r'@CONTROL_([0-7])_([a-z]+)@', control, text)
             text = text.replace('@KIND@', kind)
             text = text.replace('@ID@', identity).replace('@NAME@', name)
             text = text.replace('@CONTROLS@', str(controls))
@@ -212,13 +239,17 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
         shutil.copyfile(ROOT / 'LICENSE', out / 'LICENSE')
         print('Repository-ready source: README.md, AGENTS.md, QA.md and CI included; Git is not initialized.')
     from .machines import SDK_VERSION
+    target = '^2.0' if schema == 2 else '%d.%d' % SDK_VERSION
     python = 'python3' if Path(sys.executable).name.startswith('python3') else 'python'
     if kind == 'effect':
         from .machines import machine_at
         # The send's dry level follows the Dry control (docs/api.md, effects).
-        record = {'schema': 1, 'sdk': '%d.%d' % SDK_VERSION, 'kind': 'effect', 'description': name,
+        record = {'schema': 1, 'sdk': target, 'kind': 'effect', 'description': name,
                   'dryParameter': 'dry'}
         (out / 'machine.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8', newline='\n')
+        if schema == 2:
+            from .migrate import migrate
+            migrate(out, False, suggestions=False)
         machine_at(out)
         print('Created local effect: ' + str(out))
         print(f'Each build gives it an effect number. Effects have no browser preview; '
@@ -250,8 +281,11 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
     artwork.append('</g>')
     (out / 'panel.svg.fragment').write_text('\n'.join(artwork) + '\n', encoding='utf-8', newline='\n')
     # For a device build of this folder (sdk.py build --machine), which gives its numbers.
-    record = {'schema': 1, 'sdk': '%d.%d' % SDK_VERSION, 'kind': 'synth', 'description': name}
+    record = {'schema': 1, 'sdk': target, 'kind': 'synth', 'description': name}
     (out / 'machine.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8', newline='\n')
+    if schema == 2:
+        from .migrate import migrate
+        migrate(out, False, suggestions=False)
     metadata(source_files(out))
     print('Created local machine: ' + str(out))
     print(f'Preview with: {python} sdk.py preview --source "{out}" --out local/my-preview-001'
@@ -276,6 +310,7 @@ def main(argv=None):
     parser.add_argument('--id', required=True, help='lower-case machine ID, also its stock name and artwork prefix')
     parser.add_argument('--name', required=True, help='name shown on the OP-XY')
     parser.add_argument('--kind', choices=STARTERS, default='synth', help='machine kind to start (default: synth)')
+    parser.add_argument('--schema', type=int, choices=(1, 2), default=2, help='starter contract and definition version (default 2)')
     parser.add_argument('--controls', type=int, choices=range(4, 9),
                         help='control count (default: 4); synths with 5..8 use two pages; effects use 4')
     parser.add_argument('--out', required=True, type=Path, help='new source folder, such as ../mymachine')
@@ -284,7 +319,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         scaffold(args.out, args.id, args.name, args.kind, repository=args.repository, controls=args.controls,
-                 overwrite=args.overwrite)
+                 overwrite=args.overwrite, schema=args.schema)
         return 0
     except (ValueError, OSError, ET.ParseError) as error:
         print('FAIL: ' + str(error), file=sys.stderr)

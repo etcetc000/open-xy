@@ -1,11 +1,22 @@
 """Exported objects: what both linkers receive after normalization."""
+import json
+import os
+from pathlib import Path
 import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from tooling.formats import elf_sections
-from tooling.native import global_definitions, normalize_object, one_definition, readable_symbol
+from tooling.pipeline import NO_WINDOW, ROOT
+from tooling.toolchain import TOOLCHAIN_HOME
+from tooling.native import (fold_inline_definitions, folded_imports, global_definitions, normalize_object,
+                            object_tables, one_definition, variant_inline,
+                            readable_symbol)
 
-ALLOC, MERGE_STRINGS, GROUP = 0x2, 0x30, 0x200
+ALLOC, MERGE_STRINGS, GROUP, WRITE = 0x2, 0x30, 0x200, 0x1
+SYMTAB = object()
 
 
 def obj(sections, symbols):
@@ -19,15 +30,17 @@ def obj(sections, symbols):
     def symbol(binding, section, symbol_name='', kind=2):
         return struct.pack('<IIIBBH', name(symbol_name) if symbol_name else 0, 0, 0, binding << 4 | kind, 0, section)
     table = b'\0' * 16 + b''.join(symbol(*s) for s in symbols)
-    entries = [(name(n), kind, flags, data, 0, 0) for n, kind, flags, data in sections]
-    symtab = len(entries) + 1
+    symtab = len(sections) + 1
+    # A section may give its link and info: SYMTAB for the symbol table's index.
+    entries = [(name(n), kind, flags, data, *([symtab if v is SYMTAB else v for v in rest] or (0, 0)))
+               for n, kind, flags, data, *rest in sections]
     entries.append((name('.symtab'), 2, 0, table, symtab + 1, 1))
     entries.append((name('.shstrtab'), 3, 0, None, 0, 0))
     body, headers = bytearray(), [b'\0' * 40]
     for n, kind, flags, data, link, info in entries:
         data = names if data is None else data
         headers.append(struct.pack('<10I', n, kind, flags, 0, 52 + len(body), len(data), link, info, 1,
-                                   16 if kind == 2 else 0))
+                                   {2: 16, 4: 12, 9: 8}.get(kind, 0)))
         body += data
     header = bytearray(52)
     header[:6] = b'\x7fELF\x01\x01'
@@ -124,6 +137,132 @@ class OneDefinition(unittest.TestCase):
                         ('mdkit', obj(TEXT, [(1, 1, ROTATION)])), ('mdkit', obj(TEXT, [(1, 1, ROTATION)])),
                         (None, obj(TEXT, [(1, 1, '_moth_register')]))],
                        {'moth': 'Moth', 'mdkit': 'MD KIT'})
+
+
+def symbols_of(data):
+    """(name offset, binding, visibility, section) of each symbol after the null one, and the table's first global."""
+    headers = [h for _at, h in elf_sections(data)]
+    table = next(h for h in headers if h[1] == 2)
+    entries = [struct.unpack_from('<IIIBBH', data, table[4] + 16 * i) for i in range(1, table[5] // 16)]
+    return [(e[0], e[3] >> 4, e[4] & 3, e[5]) for e in entries], table[7]
+
+
+def relocation_symbols(data, index):
+    header = [h for _at, h in elf_sections(data)][index]
+    return [struct.unpack_from('<I', data, header[4] + at + 4)[0] >> 8 for at in range(0, header[5], 12)]
+
+
+GAIN = '__ZN10probesynth6Tables5kGainE'
+
+
+class InlineDefinitions(unittest.TestCase):
+    """A read-only inline definition has one address across a machine."""
+
+    def grouped(self, writable=False, extra=()):
+        # .group naming the constant, its .rodata.* member, .text referring to it, and the relocations.
+        flags = ALLOC | GROUP | (WRITE if writable else 0)
+        return obj([('.group', 17, 0, struct.pack('<II', 1, 2), SYMTAB, 2),
+                     ('.rodata._ZN10probesynth6Tables5kGainE', 1, flags, b'\0' * 16),
+                     ('.text', 1, ALLOC | 0x4, b'\0' * 8),
+                     ('.rela.text', 4, 0, struct.pack('<IIi', 0, 2 << 8 | 6, 0) + struct.pack('<IIi', 4, 1 << 8 | 6, 0),
+                      SYMTAB, 3)],
+                    [(1, 3, '_render'), (2, 2, GAIN, 1), *extra])
+
+    def test_later_unit_imports_the_first_definition_at_the_same_symbol_index(self):
+        data = self.grouped()
+        seen = {}
+        first = normalize_object(fold_inline_definitions(data, seen))
+        other = normalize_object(fold_inline_definitions(data, seen))
+        self.assertEqual(global_definitions(first), {'_render', GAIN})
+        self.assertEqual(global_definitions(other), {'_render'})
+        self.assertEqual(folded_imports(other), {GAIN})
+        self.assertEqual(relocation_symbols(other, 4), [2, 1])
+        self.assertEqual(object_tables(other)[1][2], (GAIN, 0, 1, 0))
+        self.assertEqual(elf_sections(other)[2][1][1:3], (0, 0))
+        self.assertEqual(elf_sections(first)[2][1][1:3], (1, ALLOC))
+
+    def test_different_constants_fail(self):
+        data = self.grouped()
+        seen = {}
+        fold_inline_definitions(data, seen)
+        changed = bytearray(data)
+        changed[elf_sections(data)[2][1][4]] = 42
+        with self.assertRaisesRegex(ValueError, 'Cannot share'):
+            fold_inline_definitions(bytes(changed), seen)
+
+    def test_equal_code_must_relocate_to_the_same_target_even_when_indices_differ(self):
+        def function(target, extra=(), addend=0, binding=1):
+            return obj([('.group', 17, 0, struct.pack('<III', 1, 2, 3), SYMTAB, 1),
+                        ('.text.fn', 1, ALLOC | GROUP | 4, b'\0' * 8),
+                        ('.rela.text.fn', 4, GROUP, struct.pack('<IIi', 0, (2 + len(extra)) << 8 | 6, addend),
+                         SYMTAB, 2)],
+                       [(2, 2, '_fn'), *extra, (binding, 0, target)])
+        seen = {}
+        fold_inline_definitions(function('_gain'), seen)
+        other = fold_inline_definitions(function('_gain', [(1, 0, '_another')]), seen)
+        self.assertEqual(folded_imports(other), {'_fn'})
+        self.assertFalse(object_tables(other)[2])
+        for invalid in (function('_offset'), function('_gain', addend=2), function('_gain', binding=0)):
+            with self.assertRaisesRegex(ValueError, 'Cannot share'):
+                fold_inline_definitions(invalid, seen)
+
+    def test_writable_or_ungrouped_symbols_are_never_folded(self):
+        for data in (self.grouped(writable=True), obj(TEXT, [(2, 1, '_weak_without_group')])):
+            seen = {}
+            self.assertEqual(fold_inline_definitions(data, seen), data)
+            self.assertFalse(seen)
+
+    def test_two_machines_may_not_share_an_inline_definition(self):
+        engine = normalize_object(fold_inline_definitions(self.grouped(), {}))
+        with self.assertRaisesRegex(ValueError, "can't be in one OS: both define"):
+            one_definition([('probesynth', engine), ('other', engine)], {'probesynth': 'Probe', 'other': 'Other'})
+
+    def test_partial_rebuild_replays_the_fold_and_refuses_a_different_shared_constant(self):
+        from types import SimpleNamespace
+        m = SimpleNamespace(definition={'resources': {}})
+        data, seen = self.grouped(), {}
+        objects = {name: normalize_object(fold_inline_definitions(data, seen)) for name in ('engine', 'display')}
+        finish = variant_inline(objects, [(name, m, name) for name in objects])
+        for name in objects:
+            self.assertEqual(finish(data, name, m, name, True), objects[name])
+            self.assertEqual(finish(data, name, m, name, False), objects[name])
+            changed = bytearray(data)
+            changed[elf_sections(data)[2][1][4]] = 42
+            with self.assertRaisesRegex(ValueError, 'changes a shared'):
+                finish(bytes(changed), name, m, name, False)
+
+
+TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
+
+
+@unittest.skipUnless((TOOLS / ('bfin-elf-g++' + ('.exe' if os.name == 'nt' else ''))).is_file(),
+                     'Needs the pinned Blackfin toolchain (python sdk.py toolchain fetch)')
+class NativeInlineDefinitions(unittest.TestCase):
+    """A machine whose units each define one inline constant links (probeinline)."""
+
+    def test_engine_and_display_use_one_table_and_callback(self):
+        with tempfile.TemporaryDirectory(prefix='inline-') as folder:
+            out = Path(folder) / 'module'
+            result = subprocess.run([sys.executable, ROOT / 'sdk.py', 'compile', '--profiling', 'off',
+                                     '--machine', ROOT / 'tests/fixtures/machines/probeinline',
+                                     '--machine', ROOT / 'tests/fixtures/machines/probesynth',
+                                     '--toolchain', TOOLS, '--compiler', TOOLS.parent, '--out', out],
+                                    capture_output=True, text=True, timeout=900, creationflags=NO_WINDOW)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            self.assertIn('probeinline', report['linked'])
+            objects = [path.read_bytes() for path in (out / 'probeinline').glob('*.o')]
+            for part in ('5kGainE', '6lookupE'):
+                definitions = [name for data in objects for name in global_definitions(data) if part in name]
+                self.assertEqual(len(definitions), 1, definitions)
+                name = definitions[0]
+                self.assertTrue(any(name in folded_imports(data) for data in objects))
+                # The address-taking relocations in both units resolve to this one named definition.
+                references = 0
+                for data in objects:
+                    _, symbols, relocations = object_tables(data)
+                    references += any(symbols[i][0] == name for _, _, _, i in relocations)
+                self.assertGreaterEqual(references, 2)
 
 
 if __name__ == '__main__':

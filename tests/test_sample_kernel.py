@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tooling import native
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / 'sdk/platform/blackfin/sample_kernel.s'
@@ -174,8 +175,8 @@ def run_reference(host_cxx, value):
     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
     with tempfile.TemporaryDirectory(prefix='sample-kernel-') as folder:
         binary = Path(folder) / ('kernel' + ('.exe' if os.name == 'nt' else ''))
-        subprocess.run([host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
-                        str(ROOT / 'tests/fixtures/sample_kernel.cpp'), str(ROOT / 'sdk/host/sample_kernel.cpp'),
+        subprocess.run([host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+                        str(ROOT / 'tests/fixtures/sample_kernel.cpp'), str(ROOT / 'sdk/host/SampleKernel.cpp'),
                         '-o', str(binary)], check=True, capture_output=True, **hidden)
         ran = subprocess.run([str(binary)], input=encode(value), capture_output=True, text=True, check=True, **hidden)
     return [[int(word) for word in line.split()] for line in ran.stdout.splitlines()]
@@ -344,7 +345,7 @@ class Selection(unittest.TestCase):
             self.assertFalse(select([other]))
             self.assertFalse(select([only_tests]))
             # Its host tests still link the host build.
-            self.assertEqual(native.host_units(only_tests), [ROOT / 'sdk/host/sample_kernel.cpp'])
+            self.assertEqual(native.host_units(only_tests), [ROOT / 'sdk/host/SampleKernel.cpp'])
             self.assertEqual(native.host_units(other), [])
             self.assertFalse(select([SimpleNamespace(kind='synth', definition={'resources': {}})]))
 
@@ -381,7 +382,7 @@ class Selection(unittest.TestCase):
             source = root / 'sample.cpp'
             source.write_text('#include <opxy/sample_kernel.hpp>\n' + source.read_text(encoding='utf-8'), encoding='utf-8')
             uses = replace(plain, root=root)
-            self.assertEqual(native.host_units(uses), [ROOT / 'sdk/host/sample_kernel.cpp'])
+            self.assertEqual(native.host_units(uses), [ROOT / 'sdk/host/SampleKernel.cpp'])
             # A test that calls the routine links.
             (root / 'tests').mkdir()
             (root / 'tests/kernel.cpp').write_text(KERNEL_TEST, encoding='utf-8')
@@ -406,7 +407,7 @@ class Selection(unittest.TestCase):
             # The device build is unchanged: the machine itself does not include the header.
             self.assertFalse(native.includes_header([m], 'sample_kernel'))
             self.assertNotIn('sdk/sample_kernel.o', [name for name, _m, _step in native.plan([m])])
-            self.assertEqual(native.host_units(m), [ROOT / 'sdk/host/sample_kernel.cpp'])
+            self.assertEqual(native.host_units(m), [ROOT / 'sdk/host/SampleKernel.cpp'])
             scratch = Path(folder) / 'scratch'
             scratch.mkdir()
             self.assertEqual(machine_test.host_tests(m, HOST_CXX, scratch), 1)
@@ -415,7 +416,7 @@ class Selection(unittest.TestCase):
         self.assertIn('sample_kernel', native.SDK_UNITS)
         self.assertEqual(native.KERNEL_ASM, 'sdk/platform/blackfin/sample_kernel.s')
         # A machine's host build compiles the reference through this file.
-        host = (ROOT / 'sdk/host/sample_kernel.cpp').read_text(encoding='utf-8')
+        host = (ROOT / 'sdk/host/SampleKernel.cpp').read_text(encoding='utf-8')
         self.assertIn('extern "C" void opxy_sample_interpolate(', host)
         self.assertIn('extern "C" void opxy_sample_crossfade(', host)
 

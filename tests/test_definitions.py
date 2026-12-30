@@ -1,3 +1,4 @@
+from tooling import platform_files
 import copy
 import dataclasses
 import os
@@ -15,6 +16,7 @@ from tooling.adapters import (catalog_defaults, catalog_entry, control_cycles, d
 from tooling.definitions import ROOT, control_positions, extended_display, paged, validate_definition
 from machine_fixtures import FOLDER, fixture
 from tooling.native import display_ids
+from tooling.language import DEVICE_STD
 
 
 def layout_compiler():
@@ -136,6 +138,70 @@ class Definitions(unittest.TestCase):
         files = preset_files(overridden)
         self.assertEqual(files, {f'content/presets/{synth.id}/default.json': own,
                                  f'content/presets/{synth.id}/warm.json': other})
+
+    def test_track_control_depends_on_the_declared_role_and_sdk_major(self):
+        from tooling.definition_v2 import upgrade
+        self.engine['resources']['trackControl'] = dict(stateBytes=4, stateAlignment=4, unique=True, aux=[12])
+        for value in (self.engine, upgrade(self.engine)):
+            with self.subTest(schema=value['schema']):
+                validate_definition(value, 'synth', sdk=(1, 47))
+                validate_definition(value, 'controller', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'trackControl'):
+                    validate_definition(value, 'synth', sdk=(2, 0))
+                with self.assertRaisesRegex(ValueError, 'Unsupported SDK major'):
+                    validate_definition(value, 'synth', sdk=(3, 0))
+
+    def test_controller_manifest_and_legacy_synth_share_the_aux_contract(self):
+        from tooling import definition_v2, native
+        from tooling.adapters import aux_preset_files
+        from tooling.machines import machine_at
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / 'probesynth'
+            shutil.copytree(FOLDER / 'probesynth', root)
+            path = root / 'machine.json'
+            manifest = json.loads(path.read_bytes())
+            del manifest['identity']
+            manifest.update(kind='controller', sdk='1.47')
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'SDK 2.x'):
+                machine_at(root)
+            manifest['sdk'] = '^2.0'
+            path.write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'trackControl.aux'):
+                machine_at(root)
+            definition = definition_v2.upgrade(self.engine)
+            control = dict(stateBytes=4, stateAlignment=4, unique=True, aux=['externalCv'])
+            definition['resources']['trackControl'] = control
+            source = root / 'definition.json'
+            source.write_text(json.dumps(definition))
+            with self.assertRaisesRegex(ValueError, 'control.cpp'):
+                machine_at(root)
+            (root / 'control.cpp').write_text('// Discovery only')
+            path.write_text(json.dumps(dict(manifest, presets='bank')))
+            with self.assertRaisesRegex(ValueError, 'controller presets in definition'):
+                machine_at(root)
+            path.write_text(json.dumps(manifest))
+            controller = machine_at(root)
+            self.assertEqual((controller.manifest_kind, controller.kind), ('controller', 'synth'))
+            self.assertIn('auxTrack', native.service_users([controller]))
+            self.assertEqual(catalog_entry(controller), '')
+            self.assertIsNone(preset_path(controller))
+            self.assertIn('content/aux_presets/cv/init.json', aux_preset_files(controller))
+            for invalid in ([], [1], [12, 12]):
+                control['aux'] = invalid
+                source.write_text(json.dumps(definition))
+                with self.assertRaisesRegex(ValueError, 'aux'):
+                    machine_at(root)
+            legacy = copy.deepcopy(self.engine)
+            legacy['resources']['trackControl'] = dict(control, aux=[12])
+            source.write_text(json.dumps(legacy))
+            path.write_text(json.dumps(dict(manifest, kind='synth', sdk='1.9')))
+            old = machine_at(root)
+            self.assertEqual(old.manifest_kind, 'synth')
+            self.assertEqual(old.identity, controller.identity)
+            self.assertEqual(native.service_users([old]), native.service_users([controller]))
+            self.assertEqual(aux_preset_files(old), aux_preset_files(controller))
 
     def test_an_aux_track_control_machine_keeps_no_instrument_preset_folder(self):
         synth = fixture('probesynth')
@@ -298,7 +364,8 @@ class Definitions(unittest.TestCase):
         self.assertEqual(row.group(1), '0, 1, 2, 5, 4, 3, 6, 7')
         self.assertEqual(int(row.group(2)) & 24, 0)
         self.assertEqual(row.group(3), '24')
-        self.assertNotIn('    case 3:', text.split('gap_format')[1].split('default:')[0])
+        captions = text.split('LegacyCaption gap_captions[] = {')[1].split('};')[0]
+        self.assertEqual(re.findall(r'LegacyStyle::(\w+)', captions)[3], 'Stock')
 
     def test_a_paged_synth_can_blank_a_position_on_its_second_page(self):
         # Slots: the engine's four, then page 2: a real alternate on 0, an absent one on 1.
@@ -436,8 +503,8 @@ class Definitions(unittest.TestCase):
                 if LAYOUT_CXX:
                     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                     result = subprocess.run(
-                        [LAYOUT_CXX, '-m32', '-std=gnu++11', '-fsyntax-only', '-Wall', '-Werror', '-ffreestanding',
-                         *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1',
+                        [LAYOUT_CXX, '-m32', DEVICE_STD, '-fsyntax-only', '-Wall', '-Werror', '-ffreestanding',
+                         *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES,
                                                          FOLDER / 'probesynth')), source.name],
                         cwd=directory, capture_output=True, text=True, timeout=120, **hidden)
                     self.assertEqual(result.returncode, 0, result.stderr)

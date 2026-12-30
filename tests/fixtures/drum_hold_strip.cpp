@@ -1,6 +1,6 @@
 // A drum kit's held-pad strip follows Drumline's frame (8d531192..8d531260): the
 // delay, the four items, the slide and the park below the screen, on a host page.
-#include <drum_hold_strip.hpp>
+#include <DrumHoldStrip.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

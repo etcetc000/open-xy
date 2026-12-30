@@ -1,0 +1,30 @@
+{
+  "id": "fermi",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Nonagon",
+  "tag": "v0.10.0",
+  "commit": "be646ec42674da7bd8ad1721edb82d2cb93e111e",
+  "path": "fermi",
+  "keywords": [
+    "physical",
+    "experimental",
+    "additive"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "be646ec42674da7bd8ad1721edb82d2cb93e111e",
+    "firmware_sha256": "bbe061b4525b36bbee79acd17b0e5bcd292a8fc6887093a6e89f84643ba477dd",
+    "runs": 3,
+    "block_percent": 4.486152,
+    "peak_percent": 5.055314,
+    "midpoint_percent": 2.565042,
+    "combined_percent": 2.986191,
+    "worst_setting": {
+      "control": 0,
+      "label": "Energy",
+      "value": 1879048191
+    }
+  }
+}

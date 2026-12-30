@@ -15,15 +15,21 @@ for the supported interfaces. Follow the
 [UX conventions](https://github.com/etcetc000/open-xy/blob/staging/docs/ux.md);
 Macro Osc is the two-page reference. Synth starters with five to eight controls
 use the [shared header](https://github.com/etcetc000/open-xy/blob/staging/docs/display.md#two-page-header):
-keep its SVG block and update the labels/value captions with your controls.
+keep its SVG block. Edit labels, units and captions in `definition.json`.
+@SCHEMA2@ Generated control IDs, typed getters and captions come from that file alone.
+@SCHEMA2@ Run `python ../open-xy/sdk.py definition generate --machine .` to refresh
+@SCHEMA2@ editor completion under `.opxy/generated` after editing controls.
+@SCHEMA2@ Builds regenerate parameters independently.
 Columns without alternates repeat the same saved parameter on both rows.
+If the SDK lacks a service, [prototype it locally](https://github.com/etcetc000/open-xy/blob/staging/docs/extensions.md#local-platform-extensions)
+and propose it through an [SDK request](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
 Agent instructions are in [AGENTS.md](AGENTS.md).
 
 @AUDITION@
 
 For synth previews, the workbench's **Graphics** selector compares Colorful and
 Grayscale with the same sound and animation code. To control grayscale yourself,
-declare SDK 1.5 and `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
+declare `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
 in machine.json and supply that SVG fragment. Follow the SDK's
 [grayscale artwork contract](https://github.com/etcetc000/open-xy/blob/staging/docs/display.md#grayscale-artwork).
 Already-grayscale originals remain unchanged; without a variant, the installer
