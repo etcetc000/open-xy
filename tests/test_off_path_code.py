@@ -8,14 +8,14 @@ import unittest
 
 from off_path_code import (OUTSIDE_CPU_EXTENSION, compare, cpu_capabilities, object_record, removed_capabilities, toolchain,
                            without_capabilities)
-from tooling import native
+from tooling import native, platform_files
 from tooling.pipeline import ROOT, document
 
 
 class WithoutCapabilities(unittest.TestCase):
     def test_the_copy_has_none_of_them_and_the_rest_unchanged(self):
         names = set(removed_capabilities(ROOT))
-        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain'} <= names)
+        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain', 'dev_tools'} <= names)
         extension = ROOT / 'extensions/cpu/extension.json'
         if extension.is_file():
             # idle is deprecated and out of cpu: its code is still the SDK's, so the copy removes it too.
@@ -30,20 +30,21 @@ class WithoutCapabilities(unittest.TestCase):
             self.assertFalse(names & set(profile['services']))
             self.assertFalse([p for p in profile['patches'] if p.get('service') in names])
             self.assertFalse([p for p in profile['patches'] if names & set(p.get('symbols', {}))])
-            self.assertEqual(profile['services']['audio_tick'], ['audioTransport'])
+            self.assertEqual(profile['services']['audio_tick'], ['multi_lfo', 'audioTransport', 'loadable', 'tape'])
             self.assertEqual(len(profile['patches']),
                              len([p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches']
                                   if p.get('service') not in names]))
             for unit, service in native.UNIT_SERVICES.items():
                 if service in names:
-                    self.assertFalse([f for f in (bare / 'sdk/platform').rglob(unit + '.*') if f.suffix in ('.cpp', '.s')])
+                    for name in (unit + '.s', platform_files.cpp_stem(unit) + '.cpp'):
+                        self.assertFalse(list((bare / 'sdk/platform').rglob(name)), name)
             for chosen in getattr(native, 'UNIT_SOURCES', {}).values():
                 for source in chosen.values():
                     self.assertFalse((bare / source).exists())
             self.assertFalse(any('@IDLE_' in t.read_text(encoding='utf-8') for t in (bare / 'sdk/platform').rglob('*.in')))
             # Everything else is the checkout's, byte for byte.
-            for rel in ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp', 'tooling/adapters.py',
-                        'sdk/platform/opxy-1.2.1/drum_send.cpp'):
+            for rel in ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp', 'tooling/adapters/synth.py',
+                        'sdk/platform/opxy-1.2.1/drum/DrumSend.cpp'):
                 self.assertEqual((bare / rel).read_bytes(), (ROOT / rel).read_bytes(), rel)
 
 

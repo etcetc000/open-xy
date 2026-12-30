@@ -1,5 +1,6 @@
 #include "core.h"
-#include <opxy/q31.hpp>
+@SCHEMA2@ #include <opxy_generated/@ID@/parameters.hpp>
+#include <opxy/math/Q31.hpp>
 
 namespace @ID@ {
 namespace {
@@ -40,7 +41,9 @@ void initialize(State& state) { state.level = 0; }
 // Learning effect: a soft-clipping drive on the send. Add sound tests before
 // treating a modified effect as a production instrument.
 void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parameters parameters) {
-    const opxy::i32 drive = parameters[0], level = parameters[1] < 0 ? 0 : parameters[1];
+@SCHEMA1@     const opxy::i32 drive = parameters[0], level = parameters[1] < 0 ? 0 : parameters[1];
+@SCHEMA2@     const params::Values controls{parameters};
+@SCHEMA2@     const opxy::i32 drive = controls.drive().toQ31(), level = controls.level().toQ31();
     for (unsigned i = 0; i < opxy::block_frames; ++i) {
         state.level = smooth(state.level, level);
         left[i] = opxy::q31::multiply(clip(boost(left[i], drive)), state.level);

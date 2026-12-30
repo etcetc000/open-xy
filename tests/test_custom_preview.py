@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from tooling import custom_preview as custom
 from tooling.formats import sha
-from tooling.machines import SDK_VERSION, machine_at
+from tooling.machines import machine_at
 from tooling.preview import preview_bundle
 from test_sample_services import HOST_CXX
 
@@ -63,7 +63,7 @@ class CustomPreviewTests(unittest.TestCase):
         self.assertEqual((m.kind, m.dry_parameter, m.identity), ('effect', 2, {'effect': None, 'page': 21}))
         # Starters target this SDK and name no numbers: each build gives them.
         for record in (json.loads((f / 'machine.json').read_text()) for f in (folder, self.source)):
-            self.assertEqual(record['sdk'], '%d.%d' % SDK_VERSION)
+            self.assertEqual(record['sdk'], '^2.0')
             self.assertNotIn('identity', record)
         with self.assertRaises(ValueError):
             custom.scaffold(self.root / 'other', 'drive', 'Drive', 'player')
@@ -83,7 +83,7 @@ class CustomPreviewTests(unittest.TestCase):
         for count in range(4, 9):
             with self.subTest(controls=count), redirect_stdout(io.StringIO()):
                 folder = self.root / ('controls%d' % count)
-                custom.scaffold(folder, 'counted', 'Counted', controls=count)
+                custom.scaffold(folder, 'counted', 'Counted', controls=count, schema=1)
                 m = machine_at(folder)
                 self.assertEqual(len(m.definition['parameters']), count)
                 self.assertEqual(m.definition.get('press'), 'page' if count > 4 else None)
@@ -191,12 +191,31 @@ class CustomPreviewTests(unittest.TestCase):
             preview_bundle(out)
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'Clang with wasm-ld and Node are required')
+    def test_preview_accepts_both_q31_endpoints_only_at_full_scale(self):
+        path = self.source / 'engine.cpp'
+        engine = path.read_text()
+        definition = self.source / 'definition.json'
+        data = json.loads(definition.read_text())
+        for name, sample in [('both', 'i & 1 ? 2147483647 : (-2147483647 - 1)'),
+                             ('negative', '(-2147483647 - 1)'), ('positive', '2147483647')]:
+            with self.subTest(name=name), redirect_stdout(io.StringIO()):
+                path.write_text(engine.replace('voice.phase += pitch[i];',
+                                               f'output[i] = {sample};\n        voice.phase += pitch[i];'))
+                data['resources']['outputPeakQ31'] = 2147483647 if name == 'both' else 2147483646
+                definition.write_text(json.dumps(data))
+                if name == 'both':
+                    custom.build('clang++', self.source, self.root / name)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'Declared output peak'):
+                        custom.build('clang++', self.source, self.root / name)
+
+    @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'Clang with wasm-ld and Node are required')
     def test_wavetable_larger_than_old_browser_allowance_builds_without_growth(self):
         # Retained constant data alone exceeds the old 512 KiB allowance.
         path = self.source / 'engine.cpp'
         source = path.read_text().replace('namespace example {',
             'namespace example {\nconst opxy::i32 table[160000] = {1};')
-        source = source.replace('output[i] = opxy::q31::multiply(mixed, parameters[2]);',
+        source = source.replace('output[i] = opxy::q31::multiply(mixed, controls.level().toQ31());',
                                 'output[i] = table[voice.phase % 160000];')
         path.write_text(source)
         with patch('tooling.preview.MEMORY', 512 * 1024), self.assertRaisesRegex(ValueError, 'Preview compilation failed'):
@@ -214,7 +233,7 @@ class CustomPreviewTests(unittest.TestCase):
             custom.metadata(files)
 
     def test_custom_definition_cannot_reuse_curated_identity(self):
-        definition, _ = custom.metadata(custom.source_files(self.source))
+        definition = json.loads((self.source / 'definition.json').read_bytes())
         # A machine with fixed numbers, and one the catalog holds the ID of.
         for identity in ('fm2op', 'karplus'):
             definition['id'] = identity

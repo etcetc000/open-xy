@@ -1,6 +1,6 @@
-// Track mute for SDK players (players.hpp player_mute_gate), through the player's generated
+// Track mute for SDK players (Players.hpp player_mute_gate), through the player's generated
 // adapter (player_object.cpp.in), the SDK's own chord-record edits and the gate's whole decision
-// (player_plans.hpp player_store, player_mute_gate_at), over a model of stock's Maestro step
+// (PlayerPlans.hpp player_store, player_mute_gate_at), over a model of stock's Maestro step
 // and release (OS 1.2.1):
 // - step (8d57d8cc, each record through 8d57d5e8): a tone whose delay is 0 starts (note start
 //   8d595738), and every tone's delay counts down by one; a record left with no tones goes;
@@ -14,7 +14,7 @@
 #include <cstring>
 #include <initializer_list>
 #include "player_object_probemute.cpp"
-#include <player_plans.hpp>
+#include <PlayerPlans.hpp>
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d: %s\n",__LINE__,#x); std::abort(); } } while(0)
 using opxy::u32;
 using opxy::u8;
@@ -81,7 +81,7 @@ void update_plan(void* object, const player::Update& u) {
     player_store(records(), held(), u.root, u.plan, true, u.mode == player::Add,
                  [object](u32 note) { release_stock(object, note); });
 }
-// players.cpp's gate, with the fixture's flags for stock's getter.
+// Players.cpp's gate, with the fixture's flags for stock's getter.
 void player_mute_gate(void* object) {
     player_mute_gate_at(object, [](u32 track) { require(track == kTrack); return flags[track]; });
 }

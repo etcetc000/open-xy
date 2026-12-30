@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 extern "C" void host_barrier();
-#include "../../sdk/platform/opxy-1.2.1/sample_cache.cpp"
+#include "../../sdk/platform/opxy-1.2.1/sample/SampleCache.cpp"
 
 static unsigned analysis_words(const opxy::SampleView& sample) {
     return 4 + ((sample.frames + 31) / 32) * sample.channels;
@@ -49,11 +49,11 @@ static int third_ready() { return third_registered; }
 static const char* engine_symbol(unsigned id) { return reinterpret_cast<const char*>(static_cast<__UINTPTR_TYPE__>(id)); }
 static const opxy::platform::SampleMachine sdk_sample_machines_rows[] = {
     {engine_symbol(34), 7, third_ready, nullptr, nullptr, nullptr, nullptr, 8u * 1024u,
-     fake_words, fake_begin, fake_step, fake_prepared},
+     fake_words, fake_begin, fake_step, fake_prepared, nullptr, 0, 0},
     {engine_symbol(35), 7, first_ready, nullptr, nullptr, nullptr, nullptr, 2u * 1024u * 1024u,
-     fake_words, fake_begin, fake_step, fake_prepared},
+     fake_words, fake_begin, fake_step, fake_prepared, nullptr, 0, 0},
     {engine_symbol(46), 7, second_ready, nullptr, nullptr, nullptr, nullptr, 64u * 1024u,
-     fake_words, fake_begin, fake_step, fake_prepared},
+     fake_words, fake_begin, fake_step, fake_prepared, nullptr, 0, 0},
 };
 const opxy::platform::SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
 unsigned sdk_sample_machine_count = 3;
@@ -330,6 +330,9 @@ int main() {
             "preview-cache-hit assignment failed to force both stock refresh gates");
     require(sdk_sample_cache_snapshot_keys(123, 123, pending, 2) == 123 &&
             !sdk_sample_cache_take_force_send(), "unchanged assignment forced IPC resend");
+    sdk_sample_cache_forget_keys();  // the last machine that analyzes samples left memory, and is back
+    require(sdk_sample_cache_tag_priority(key, 5) == 5 && sdk_sample_cache_snapshot_keys(123, 123, pending, 2) != 123 &&
+            sdk_sample_cache_take_force_send(), "a machine loaded again did not get its assignment sent again");
     for (unsigned priority : {0u, 1u, 5u, 6u, 10u, 11u, 15u, 16u, 99u}) {
         const unsigned tagged = sdk_sample_cache_tag_priority(key, priority);
         require(tagged == (priority | 128u), "assigned priority missing marker");

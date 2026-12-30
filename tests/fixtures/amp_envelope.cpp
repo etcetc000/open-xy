@@ -2,7 +2,7 @@
 // is tested.
 #include <cstdio>
 #include <cstdlib>
-#include <amp_envelope.hpp>
+#include <AmpEnvelope.hpp>
 
 namespace {
 using opxy::platform::EnvelopeWords;

@@ -301,7 +301,7 @@ class Placement(unittest.TestCase):
 
     def test_the_audio_slots_reach_by_direct_calls_only(self):
         tables = dict(self.OBJECTS)
-        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        m = mock.Mock(prefix='probe', kind='synth', id='probe', loadable=False)
         with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
             self.assertEqual(native.audio_sections([(name, name) for name, _t in self.OBJECTS], [m]), self.HOT)
 
@@ -329,7 +329,7 @@ class Placement(unittest.TestCase):
             [('', 0, 0, 0), ('_probe_vtable', 0, 1, 3), ('render', 0, 0, 1), ('_stock_fn', 0, 1, 0)],
             [(3, 8, 18, 2), (1, 0, 10, 3)]))]
         tables = dict(objects)
-        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        m = mock.Mock(prefix='probe', kind='synth', id='probe', loadable=False)
         with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
             self.assertEqual(native.audio_sections([(name, name) for name, _t in objects], [m]),
                              [('probesynth/engine.o', '.text._ZN5probe6renderEv')])
@@ -382,9 +382,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(struct.unpack('<11I', stock.read(facts.jump_table, 44)), facts.jump_entries)
         for pc, target in facts.near_calls.items():
             self.assertEqual(hot_code.call_target(pc, stock.read(pc, 4)), target)
-        # The method slot's entry is the render drumline.cpp loads whole, the load the step points at its new place.
+        # The method slot's entry is the render Drumline.cpp loads whole, the load the step points at its new place.
         self.assertEqual(facts.method_entry, 0x11a06d28)
-        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drum/Drumline.cpp').read_text(encoding='utf-8'))
 
 
 class Pin(unittest.TestCase):

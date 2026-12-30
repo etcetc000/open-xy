@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "machines": [
+    {"path": "../../open-xy-core-machines/machines/fm2op"},
+    {"path": "../../open-xy-core-machines/machines/karplus"},
+    {"path": "../../open-xy-core-machines/machines/macroosc"},
+    {"path": "../../open-xy-core-machines/machines/timestretch"},
+    {"path": "../../open-xy-core-machines/machines/chords"},
+    {"path": "../../open-xy-core-machines/machines/pingpong"},
+    {"path": "../../open-xy-core-machines/machines/ringmod"}
+  ],
+  "extensions": [{"path": "../../open-xy-core-machines/extensions/multi_lfo"}]
+}

@@ -1,9 +1,9 @@
 // SDK ABI fixture: exercise dispatch through the actual generated method table.
 #include <cstdlib>
-#include "stock.hpp"
+#include "Stock.hpp"
 #include "fx_object_probefx.cpp"
 
-// The sends' stock words (send_fade.hpp): no send holds the object here, so a declared Dry
+// The sends' stock words (SendFade.hpp): no send holds the object here, so a declared Dry
 // comes back unchanged; tests/test_send_fade.py covers the fade.
 static const void* objects[16];
 static opxy::u32 words[3][16];

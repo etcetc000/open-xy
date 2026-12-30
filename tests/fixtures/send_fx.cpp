@@ -1,12 +1,12 @@
-// Execute the real send hook (send_fx.cpp) against stock boundary doubles: a
+// Execute the real send hook (SendFx.cpp) against stock boundary doubles: a
 // stock-shaped send call that runs a stereo feedback delay, beside a reference
 // delay that stock would run every block.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "send_bus.hpp"
-#include "stock.hpp"
+#include "SendBus.hpp"
+#include "Stock.hpp"
 
 using namespace opxy;
 using namespace opxy::platform;
@@ -15,7 +15,7 @@ extern "C" void sdk_send_fx(u32 engine, u32 track, i32* bus) __asm__("sdk_send_f
 
 namespace {
 const u32 kFrames = 64;
-// The idle floor in raw bus units, the same for every effect (send_fx.cpp).
+// The idle floor in raw bus units, the same for every effect (SendFx.cpp).
 const i32 kFloor = 1 << 6;
 i32 floor_now = kFloor;
 // The stock hold: a 512 KiB request as a 16-bit mono line (262144 frames), plus 64 blocks.
@@ -260,7 +260,7 @@ int main() {
     for (u32 block = 0; block < 50; ++block) require(run(15, block ? 0 : 0x20000000, 0).called, "Send 15 idled");
     require(!run(14, 0, 0).called, "Send 14 woke for send 15");
 
-    // A send holding a bus-shifted effect (send_bus.hpp) idles at the same
+    // A send holding a bus-shifted effect (SendBus.hpp) idles at the same
     // floor, in raw bus units, whatever its shift; its record's hold applies.
     {
         settle(15, 4410, 0x60000000);
@@ -317,7 +317,7 @@ int main() {
                 "A send resting at 34 raw did not idle one hold after its last audible block");
     }
 
-    // An SDK effect's own hold (send_bus.hpp, adapters.send_hold): a short
+    // An SDK effect's own hold (SendBus.hpp, adapters.send_hold): a short
     // declared tail idles one short hold after its last audible block, while a
     // stale record (another vtable in the slot) falls back to the stock hold.
     {

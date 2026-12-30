@@ -1,0 +1,7 @@
+# The public headers also name their numbers (docs/style.md). Q31 and Q15 limits and powers of
+# two are allowed as they are; every other constant gets a kName with its meaning and units.
+InheritParentConfig: true
+Checks: readability-magic-numbers
+CheckOptions:
+  - { key: readability-magic-numbers.IgnorePowersOf2IntegerValues, value: true }
+  - { key: readability-magic-numbers.IgnoredIntegerValues, value: '1;2;3;4;2147483647;32767;65535;4294967295' }

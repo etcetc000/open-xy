@@ -1,5 +1,5 @@
 #include <cstdlib>
-#include <benchmark.hpp>
+#include <Benchmark.hpp>
 static unsigned allocations, releases, clock_value;
 static bool fail;
 extern "C" opxy::u32 sdk_benchmark_cycles() { clock_value += 100; return clock_value; }

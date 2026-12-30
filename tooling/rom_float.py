@@ -7,7 +7,7 @@ boot_rom record gives (check_profile). Other machines' objects, and every build 
 a machine, are unchanged: their float operations stay libgcc's, and they have no libm.
 The browser builder links the renamed objects the native build made, with the same unit and
 the same addresses (its kit's definitions). The browser preview uses wasm's float and links
-sdk/host/float_maths.cpp for the functions; host builds use the host's float and <math.h>.
+sdk/host/FloatMaths.cpp for the functions; host builds use the host's float and <math.h>.
 """
 import re
 import struct
@@ -27,6 +27,8 @@ ROUTINES = OPERATIONS + FUNCTIONS
 # The routines lie in the boot ROM's first 256 KiB page, [0x04000000, 0x04040000), of the
 # two read-only 256 KiB pages stock maps there.
 ROM_PAGE_START, ROM_PAGE_END = 0x04000000, 0x04040000
+# The part of it that holds them. A sound's numbers are common near the page's start (2^26), not here.
+ROM_ROUTINES = (0x0401a000, 0x04022000)
 
 
 def stem(name):

@@ -1,0 +1,23 @@
+{
+  "id": "cloudpad",
+  "kind": "sample",
+  "maintainer": "FoundMotive",
+  "status": "draft",
+  "repository": "https://github.com/etcetc000/found-motive-opxy-sdk2",
+  "tag": "v0.56.0-sdk2.1",
+  "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+  "path": "machines/cloudpad",
+  "keywords": [
+    "granular",
+    "ambient",
+    "pad"
+  ],
+  "cpu": {
+    "benchmark": "opxy-sample-callback-v2",
+    "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+    "firmware_sha256": "375c2fa8d0568b667dd12607f9e4867316198b9704a704aaddf32a5376350ddd",
+    "runs": 1,
+    "block_percent": 7.437247,
+    "peak_percent": 9.3019
+  }
+}
