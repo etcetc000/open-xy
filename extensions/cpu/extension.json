@@ -1,8 +1,8 @@
 {
   "id": "cpu",
-  "name": "CPU (experimental)",
-  "description": "Experimental: block trims, output slack, governor, pitch, fast helpers, hot code, fast memory and on-chip L2 for code and FX, all on",
-  "note": "Experimental. Governor on: cuts later, misses bursts. Every speed-up on; nothing to set.",
+  "name": "CPU",
+  "description": "Block trims, output slack, governor, pitch, fast helpers, hot code, fast memory and on-chip L2 for code and FX, all on",
+  "note": "Governor on: cuts later, misses bursts. Every speed-up on; nothing to set.",
   "claims": [],
   "actions": [],
   "capabilities": [

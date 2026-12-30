@@ -3,7 +3,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
+from .. import extensions, full_memory, l2_loader, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
 from ..loadable import eligible, loader_source, xymod
@@ -158,8 +158,9 @@ FIT = 'fit'
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
     """The machines the module links: all of them when they fit. Otherwise, a collection
     holding Open-XY's own machines links those and every extension; each other machine
-    must fit on its own, and each extension beside those machines. People choose which
-    machines they install, and the builder refuses a selection that does not fit."""
+    must fit on its own, and each extension beside those machines. When all of these are too much together,
+    the extensions a file brings the memory for (extensions.ROOMS) are left out, since built in they take it from the module.
+    People choose which machines they install, and the builder refuses a selection that does not fit."""
     from . import link
     from ..catalog import OFFICIAL
     overflow = link(directory, tools, profile, definitions, machines, machines, runtime_members=runtime_members)
@@ -186,6 +187,12 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)
+    kept = extensions_of(machines)
     overflow = link(directory, tools, profile, definitions, machines, core, runtime_members=runtime_members)
+    without_rooms = tuple(e for e in kept if not extensions.ROOMS.keys() & set(e.capabilities))
+    if overflow is not None and len(without_rooms) < len(kept):
+        kept = without_rooms
+        overflow = link(directory, tools, profile, definitions, machines, core, runtime_members=runtime_members,
+                        chosen_extensions=kept)
     require(overflow is None, 'The official machines and the extensions exceed the shared module memory, ' + str(overflow))
-    return subset(machines, core)
+    return subset(machines, core, kept)

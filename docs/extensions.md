@@ -391,7 +391,7 @@ addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
-## Four LFOs (experimental)
+## Four LFOs
 
 The `multi_lfo` settings extension enables four LFOs in total on each of the
 eight instrument tracks and on every Aux track with the stock LFO page,

@@ -569,9 +569,9 @@ int main() {
         check(sdk_sample_create_voice(35, output, 23, 0) == 1 && !preview_seen);
         ready = true;
     }
-    // Where stock sets a sampler's eight words to neutral: stock samplers and engines
-    // on a stock page still say yes, an engine with its own screen no, a synth no.
-    check(sdk_sample_neutral_engine(2) == 1 && sdk_sample_neutral_engine(35) == 1 && sdk_sample_neutral_engine(36) == 1);
+    // Where stock sets a sampler's eight words to neutral: stock samplers still say
+    // yes, an owned engine, on its own screen or a stock page, no, a synth no.
+    check(sdk_sample_neutral_engine(2) == 1 && sdk_sample_neutral_engine(35) == 0 && sdk_sample_neutral_engine(36) == 0);
     check(sdk_sample_neutral_engine(38) == 0 && sdk_sample_neutral_engine(50) == 0);
     check(plain_packets > 0 && extended_packets > 0);
 

@@ -846,7 +846,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.doesNotMatch(html, /extension-setting/);
   savedBrowserState.delete('open-xy-selection');
   const cpuKit = {...currentFixture.kit, extensions:[{
-    id:'cpu', name:'CPU (experimental)', description:'Every speed-up on.', origin:'official',
+    id:'cpu', name:'CPU', description:'Every speed-up on.', origin:'official',
     claims:[], actions:[], linked:false, capabilities:['fast_helpers', 'hot_code', 'l2_loader', 'l2_wide'],
   }]};
   await builder.loadCollection(cpuKit);
@@ -856,6 +856,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.equal(await wizardOptions.onFirmware({name:'Recovered with old capability values', size:1,
     arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
   assert.deepEqual(wizardOptions.getSelected(), ['probe']);
+  assert.deepEqual([$('extension-name').textContent, $('extension-tag').hidden], ['CPU', true]);   // no Experimental tag
   assert.ok(linkSettings.length > 0);
   assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
   await $('build').onclick();
