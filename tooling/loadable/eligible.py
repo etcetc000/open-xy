@@ -65,6 +65,7 @@ PLAYER_REFUSED = {
 # What an extension may declare that the loader does not serve yet.
 EXTENSION_REFUSED = {
     'prototype': 'a local platform extension',
+    'player_editor': 'the built-in Player editor',
 }
 
 

@@ -583,6 +583,68 @@ extension per build owns it. Beside a master processor, one handler runs both
 on the master bus's sites (`MasterBus.cpp`): the master processor's stage, then
 the studio's player.
 
+## Player editor
+
+An extension can bind the four module keys while Player is held. A build has at
+most one owner. In an SDK 2.x **built-in** extension, declare both
+`"experimental": ["playerEditor"]` and `"claims": ["player_menu"]`. Supply
+the regular hooks, which may be empty, and one constant named `playerEditor`
+in the extension's namespace. This example just copies player settings and
+pastes them on another track.
+
+```cpp
+#include <opxy/extension/Extension.hpp>
+#include <opxy/extension/PlayerEditor.hpp>
+
+namespace opxy::extensions::clipboard {
+namespace edit = opxy::extensions::player_editor;
+
+constexpr edit::Strip kStrip{{{}, {"copy", edit::Operation::Copy, true},
+                              {"paste", edit::Operation::Paste, true}, {}}};
+
+extern constexpr edit::Controls playerEditor{
+    300000, [](bool, bool) { return &kStrip; }, nullptr};
+extern constexpr Hooks hooks{};
+}
+```
+
+The threshold is in microseconds from the first press, including time spent
+opening the editor. A tap outside the editor opens it. A tap inside it replays
+the original control once. Shift, modal input and a pending chord stay with the
+existing dispatcher. Module presses can arrive before the animation starts.
+An enabled slot acts once until release, in either release order.
+
+The layout callback receives the current player switch and whether this hold
+owns an undo. Return a pointer to a static immutable strip. The compositor
+keeps that pointer until the animation ends. Return null for no actions. Empty
+slots and dimmed slots consume their presses silently. The optional result
+callback may return a static notification of 1–31 bytes or null. Both callbacks
+run on the controller. Keep them bounded and free of side effects.
+
+- **Copy** saves the player controls, enabled state, Maestro chord and supported
+  Shift values until another successful copy or power-off. **Paste** preserves
+  notes, BAR settings, sound and playhead. Switching types can end sounding notes.
+- **Render** prints one dry loop from the stored notes, including BAR length
+  and quantization. It turns the player off, resets BAR length to 240 ticks and
+  clears quantization. Disabled players cannot render. **Undo** restores the
+  stored fields during the same hold if the destination is unchanged.
+- The controller checks project generation, selection, live keys, recording,
+  notes, timing and controls before writing. Running edits commit after a
+  recorder tick. Each running render slice processes at most 96 operations and
+  checks a 500 microsecond budget between operations. A stopped render runs
+  synchronously. A refusal leaves the original sequence in place.
+- Linked players with extra state, source-dependent notes or per-tone pitch
+  cannot render. A file-loaded player or editor cannot participate. One pass
+  can differ from the previous loop on evolving players. A generated voice
+  closes at the boundary. A passed-through note can wrap to the next onset
+  of its pitch. A fully out-of-range arpeggio can print silence.
+- Brain, Punch In FX, locks and step components stay live. Pan is not printed.
+  Eligible instrument glide uses a static estimate of 45% of Arpeggio's Shift
+  control. Undo also restores the changed glide word.
+
+See [the 1.2.1 adapter](abi-1.2.1.md#player-editing) and the
+[controller tests](../tests/player_editor/controller.cpp).
+
 ## Change the SDK for an extension
 
 Reuse first: read the events table. Most needs are a subscriber that filters an

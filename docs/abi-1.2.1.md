@@ -579,6 +579,23 @@ after a successful insertion, on track/context changes and on a new playback
 start. Stop preserves the partial take. Host adapter tests use stock doubles;
 they do not establish device scheduling or timing.
 
+### Player editing
+
+Observed on OS 1.2.1. The queued dispatch at `8c092628` handles Player as key 22 and
+shows screen 8. A missed short entry can select that screen through `8c094178` once
+the original release has cleared the held state. The compositor finishes the four
+labels with a private stock strip (`8d56a790`, `8d56a758`). Input admission follows
+the live call through `8d595738` only. Forwarded aux keys retain their target track
+and transposed pitch. Recording subscribers keep their original admission flags.
+
+The adapter uses the pattern selected by `8d586014`. Its BAR length and quantize
+fields are at +4 and +9, player switch and type at +0x30 and +0x34, control words
+at +0x38 and the note list at +0x457c. The stock order bank admits 24 roots
+(`8d580458`). Maestro admits eight records (`8d57d9f0`) and reclaims released
+slots on the player clock. The dry pass uses independent storage. Commits run
+after the recorder returns at `8d590b0a` or synchronously when stopped.
+See [Player editor](extensions.md#player-editor) for the extension contract.
+
 ## Startup
 
 1. The synth initializer's exit registers every effect, then, on the audio

@@ -505,7 +505,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
 
     services = native.active_services(profile, native.service_users(machines))
     fallbacks = native.service_fallbacks(services | ({'l2_loader'} if l2 is not None else set()),
-                                         native.master_shared(machines))
+                                         native.master_shared(machines),
+                                         editor=extensions.has_player_editor(native.extensions_of(machines)))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
     switches = [c for c in extensions.switch_capabilities() if c in declared]

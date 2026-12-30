@@ -624,6 +624,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     split = HOT_CODE_DEFINE in defines
     if input_features is None:
         input_features = 'motion_runtime' in services
+    editor = extensions.has_player_editor(extensions_of(machines))
+    if editor:
+        defines = (*defines, '-DOPXY_PLAYER_EDITOR=1')
     overlay = input_features and 'input_overlay' in services
     extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
@@ -708,7 +711,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             if not input_features:
                 members = [e for e in members if supports_plain_extension(e)]
             return extension_cxx(extensions.generate_collection(folder, members, control='control' in services,
-                                                                 samples='samples' in services, input_features=input_features))
+                                                                 samples='samples' in services, input_features=input_features,
+                                                                 players=machines, editor_variant=editor))
         if step == 'screen_order':
             return cxx(generate_screen_order(folder, input_overlay=overlay))
         if step == 'registration_stock':

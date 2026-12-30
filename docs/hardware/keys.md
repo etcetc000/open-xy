@@ -13,6 +13,7 @@
 | ClickMidGray | 11 | verified | Encoder 2 press. | [evidence](../../docs/abi-1.2.1.md#synthesis-drum-transport) |
 | ClickLightGray | 12 | verified | Encoder 3 press. | [evidence](../../docs/abi-1.2.1.md#synthesis-drum-transport) |
 | ClickWhite | 13 | verified | Encoder 4 press. | [evidence](../../docs/abi-1.2.1.md#synthesis-drum-transport) |
+| Player | 22 | observed | Player editor button. | [evidence](../../docs/abi-1.2.1.md#player-editing) |
 | Sample | 23 | observed | Sample button. | [evidence](../../docs/abi-1.2.1.md#sample-engines) |
 | Record | 50 | verified | Record button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
 | Minus | 53 | verified | Minus button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
