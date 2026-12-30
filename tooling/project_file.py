@@ -20,6 +20,7 @@ SCHEMA_VERSION = 1
 PROJECT = 'project.xy'
 MANIFEST = 'openxy.json'
 KINDS = ('engine', 'effect', 'player')
+LEAST_NUMBER = {'engine': 0, 'effect': 0, 'player': 6}   # players below are stock's
 MOST_NUMBER = 0x7fffffff
 MOD_ID = re.compile(r'[a-z][a-z0-9_.-]{0,62}')
 TEXTS, TEXT_BYTES = ('name', 'version'), 64   # a mod's name and version, and the most each takes in UTF-8
@@ -148,7 +149,7 @@ def check_manifest(value):
         kinds = kinds_of(mod)
         require(len(kinds) <= 1, f"{mod['id']}: more than one of {', '.join(KINDS)}")
         for kind in kinds:
-            require(type(mod[kind]) is int and 0 <= mod[kind] <= MOST_NUMBER, f"{mod['id']}: invalid {kind}")
+            require(type(mod[kind]) is int and LEAST_NUMBER[kind] <= mod[kind] <= MOST_NUMBER, f"{mod['id']}: invalid {kind}")
             numbers[kind, mod[kind]] += 1
         ids[mod['id'], *kinds] += 1
     require(all(times == 1 for times in numbers.values()), f'{MANIFEST}: two mods with one number')

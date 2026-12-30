@@ -563,8 +563,11 @@ class Opening(Card):
         project = opened(self.path(SONG))
         manifest = project_file.document(project_file.contents(whole, project_file.directory(whole), 'openxy.json'), '')
         newer = project_file.pack([('project.xy', project.data), ('openxy.json', json.dumps({**manifest, 'schema_version': 2}).encode())])
+        stocks = project_file.pack([('project.xy', project.data),
+                                    ('openxy.json', json.dumps({**manifest, 'mods': [{'id': 'alpha', 'player': 5}]}).encode())])
         return {'empty': (b'', CANT_OPEN), 'cut short': (whole[:-9], CANT_OPEN), 'one byte': (whole[:42] + b'?' + whole[43:], CANT_OPEN),
-                "stock's data": (project.data, CANT_OPEN), 'newer': (newer, TOO_NEW)}
+                "stock's data": (project.data, CANT_OPEN), 'newer': (newer, TOO_NEW),
+                "stock's player": (stocks, CANT_OPEN)}
 
     def test_a_file_that_cant_be_opened_is_left_alone(self):
         for name, (raw, notice) in self.damaged().items():

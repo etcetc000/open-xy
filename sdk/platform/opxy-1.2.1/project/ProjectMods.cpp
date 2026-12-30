@@ -373,7 +373,8 @@ bool ProjectMods::readMod(project_json::Parser& p, bool& good)
         }
     }
     const u32 number = numbers[static_cast<u32>(kind)];
-    valid = valid && isModId(id.bytes, id.length);
+    valid = valid && isModId(id.bytes, id.length) &&
+            (kind != ModKind::Player || number >= kFirstPlayerType);
     for (const ProjectMod& other : *this) {
         valid = valid && !(other.kind == kind &&
                            (id.is(other.id) || (kind != ModKind::None && other.number == number)));

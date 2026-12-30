@@ -102,6 +102,7 @@ class Reference(unittest.TestCase):
                     manifest(mods=[{'id': 'karplus'}] * 2), manifest(mods=[{**mod, 'effect': 1}]),
                     manifest(mods=[mod, {**mod, 'engine': 1}]),
                     manifest(mods=[{**mod, 'engine': -1}]), manifest(mods=[{**mod, 'engine': '65540'}]),
+                    manifest(mods=[{'id': 'alpha', 'player': 5}]),
                     manifest(mods=[{**mod, 'id': 'Karplus'}]),
                     manifest(mods=[mod, {**mod, 'id': 'other'}])):
             with self.subTest(manifest=bad[:80]):

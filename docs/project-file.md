@@ -60,7 +60,7 @@ A mod has these fields:
 
 | Field | Contract |
 | --- | --- |
-| `engine`, `effect` or `player` | At most one: the number that stands for this mod in `project.xy`, 0 to 2147483647. The three count separately, and each lists a number once. A mod that no pattern uses has none; so may a kind of mod added later, and a reader ignores an entry it has no use for |
+| `engine`, `effect` or `player` | At most one: the number that stands for this mod in `project.xy`, 0 to 2147483647, for a player from 6: stock has those below. The three count separately, and each lists a number once. A mod that no pattern uses has none; so may a kind of mod added later, and a reader ignores an entry it has no use for |
 | `id` | The mod's ID: a lowercase letter, then lowercase letters, digits, `_`, `-` or `.`, at most 63 characters. A reader whose own IDs are shorter takes a longer one for a mod it doesn't have, and never cuts it. Listed once for each of the three, and once without |
 | `name` | Optional: what to call the mod when it is missing. A string of at most 64 bytes, as `version`. A reader cuts a longer one between two characters and ignores one that isn't a string |
 | `version` | Optional: the version of the mod that wrote this data. When a new version of a mod has to convert old data, this is how it knows |
