@@ -170,6 +170,15 @@ class Saving(Card):
             self.assertEqual(self.run_card('remember', SONG, folder + '/0000.openxy'), [said])
             self.assertEqual(self.files().get(folder + '/0000.openxy'), song if said == 'copied' else None)
 
+    def test_a_song_whose_path_leaves_no_room_for_a_new_file_stays(self):
+        self.saved_song()
+        path = '/fat32/projects/user/' + 'n' * 200 + '/'
+        path += 's' * (255 - len(path + '.openxy')) + '.openxy'
+        self.fill({path: self.path(SONG).read_bytes()})
+        before = self.files()
+        self.assertEqual(self.run_card('save', path, 'new'), ['failed', NOT_SAVED])
+        self.assertEqual(self.files(), before)
+
     def test_only_a_whole_file_takes_the_place_of_a_song(self):
         whole = self.saved_song()
         self.path(SONG).unlink()

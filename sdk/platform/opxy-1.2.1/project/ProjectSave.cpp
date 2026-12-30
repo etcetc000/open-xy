@@ -323,7 +323,7 @@ void* sdkProjectCreate(const char* path, const char* mode)
     second.put(file::kSecondPartial);
     // The second can have the project's own data too, when the power went in the middle of its
     // rename. Under the first's name it is left alone like the first.
-    if (!file::isThere(path) && file::isThere(second.text())) {
+    if (second.whole() && !file::isThere(path) && file::isThere(second.text())) {
         file::renameFile(second.text(), path);
     }
     if (file::isThere(path)) {
@@ -361,7 +361,7 @@ opxy::i32 sdkProjectRename(const char* from, const char* to)
     file::saving.done = whole && file::renameFile(partial, to);
     if (file::saving.done) {
         file::modMemory.swap();
-    } else if (!whole || file::isThere(to)) {
+    } else if (file::saving.file && (!whole || file::isThere(to))) {
         file::removeFile(partial);
     } // else the card stopped between its two steps of a rename, and this is all there is (recover)
     return 0;
