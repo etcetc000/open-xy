@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '47d8a1617457f7fce9834f5f9e52c7964db60f0c3c5e3620997dbfc226f8c566';
+export const PROFILE_SHA256 = '4f5406972eb27488f524edf6186a1068eedb21d0a5a59f7f79fb66cb4ca154e1';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -2244,6 +2244,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
       .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
+  // pattern_notes calls pattern_cc's API and queue (tooling.native.service_users).
+  if (services.has('pattern_notes')) services.add('pattern_cc');
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
   if (services.has('sample_studio') && !services.has('samples')) {
     const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');

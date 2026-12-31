@@ -39,6 +39,8 @@ DOMAINS = {
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
         'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp', 'UsbHost.cpp',
+        'PatternNotes.cpp', 'PatternNotes.hpp', 'pattern_notes_hooks.s',
+        'PatternCc.cpp', 'PatternCc.hpp', 'pattern_cc_hooks.s',
     ),
     'loadable': (
         'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',

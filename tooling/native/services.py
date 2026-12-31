@@ -58,7 +58,7 @@ def service_users(machines):
     settings extensions link none) or loads one from its file, the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
     machine or a drumline_page extension for the samples service), the registry
-    capabilities its extensions declare, and 'loadable' when it loads a machine from its file; a
+    capabilities its extensions declare (pattern_notes also selects pattern_cc for its queue), and 'loadable' when it loads a machine from its file; a
     loader base has every user a loaded machine can add (LOADER_BASE_USERS), so its services do
     not depend on which are named."""
     users = ([m.kind for m in machines] +
@@ -104,6 +104,8 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            (['pattern_cc'] if any('pattern_notes' in extensions.active_capabilities(e)
+                                   for e in extensions_of(machines)) else []) +
             [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
@@ -250,7 +252,20 @@ def service_fallbacks(services, shared=False):
             fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
-    if 'extensions' in services or 'aux_menu' in services:
+        # The extension grid asks pattern_cc for queued launches: none without it.
+        fallbacks.setdefault('pattern_cc', {})['sdk_pattern_cc_queued'] = 'kit_absent'
+    # The companion writes and applies open-xy.launchpad through pattern_cc;
+    # without it there is no key/scale section.
+    fallbacks.setdefault('pattern_cc', {}).update(dict.fromkeys(
+        ('sdk_pattern_cc_project_reset', 'sdk_pattern_cc_project_get', 'sdk_pattern_cc_project_set'),
+        'kit_absent'))
+    # The companion also reads and writes the launchpad settings and snapshot
+    # blob through pattern_notes; without it the section carries only key/scale.
+    fallbacks.setdefault('pattern_notes', {}).update(dict.fromkeys(
+        ('sdk_pattern_notes_project_size', 'sdk_pattern_notes_project_byte',
+         'sdk_pattern_notes_project_begin', 'sdk_pattern_notes_project_byte_in',
+         'sdk_pattern_notes_project_apply'), 'kit_absent'))
+    if 'extensions' in services or 'aux_menu' in services or 'pattern_notes' in services:
         fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
                                                 'sdk_live_input_rendered', 'sdk_live_input_turn',
                                                 'sdk_live_input_page', 'sdk_live_input_toggle_page',

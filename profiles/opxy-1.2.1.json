@@ -467,6 +467,12 @@
     "lfo_board": [
       "multi_lfo",
       "loadable"
+    ],
+    "pattern_cc": [
+      "pattern_cc"
+    ],
+    "pattern_notes": [
+      "pattern_notes"
     ]
   },
   "patches": [
@@ -6360,6 +6366,94 @@
       "symbol": "sdk_page_turn",
       "call": false,
       "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "A control change arrives: CC 108 to 123 queue a pattern launch",
+      "address": "0x8d58e712",
+      "file_offset": "0x1c596e",
+      "length": 8,
+      "before": "7a600998d1548998",
+      "symbol": "sdk_pattern_cc_control_change_hook",
+      "call": true,
+      "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "The controller update: paste a queued pattern launch",
+      "address": "0x8d5986c0",
+      "file_offset": "0x1cf91c",
+      "length": 8,
+      "before": "28323830866f4f32",
+      "symbol": "sdk_pattern_cc_controller_update_hook",
+      "call": true,
+      "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "A Launchpad pad note: launch its track's pattern and silence the note",
+      "address": "0x8d58e4b6",
+      "file_offset": "0x1c5712",
+      "length": 8,
+      "before": "81e411000ac63902",
+      "symbol": "sdk_pattern_notes_note_on_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "A MIDI note release arrives: Keys mode maps the pad note back on the selected track",
+      "address": "0x8d58e452",
+      "file_offset": "0x1c56ae",
+      "length": 4,
+      "before": "ffe354ff",
+      "symbol": "sdk_pattern_notes_note_off_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "A control change arrives: the Launchpad arrows select patterns 9 to 16 or 1 to 8",
+      "address": "0x8d58ec90",
+      "file_offset": "0x1c5eec",
+      "length": 4,
+      "before": "ffe33cfd",
+      "symbol": "sdk_pattern_notes_control_change_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "USB-MIDI bulk IN completion: drop cable 1 duplicates before stock parses them",
+      "address": "0x8c06a5a0",
+      "file_offset": "0xa17dc",
+      "length": 8,
+      "before": "00e80000c3041832",
+      "symbol": "sdk_pattern_notes_usb_midi_hook",
+      "call": false,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Brain note map on note start: drum-track sample notes stay chromatic",
+      "address": "0x8d595c26",
+      "file_offset": "0x1cce82",
+      "length": 4,
+      "before": "ffe315b3",
+      "symbol": "sdk_pattern_notes_brain_start_hook",
+      "call": true,
+      "service": "pattern_notes"
+    },
+    {
+      "kind": "hook",
+      "name": "Brain held-note remap: drum-track sample notes stay chromatic",
+      "address": "0x8d58c4fc",
+      "file_offset": "0x1c3758",
+      "length": 4,
+      "before": "ffe3aafe",
+      "symbol": "sdk_pattern_notes_brain_remap_hook",
+      "call": true,
+      "service": "pattern_notes"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

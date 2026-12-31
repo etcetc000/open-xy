@@ -439,6 +439,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
+             'pattern_cc', 'pattern_cc_hooks', 'pattern_notes', 'pattern_notes_hooks',
              rom_float.UNIT, 'loadable', 'tape_host',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
              'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
@@ -598,6 +599,10 @@ UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_frame', 'multi
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
 # machines loaded from files.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
+# The pattern_cc capability (docs/extensions.md#patterns-on-midi-cc): a CC selects a pattern on a track.
+UNIT_SERVICES.update(dict.fromkeys(('pattern_cc', 'pattern_cc_hooks'), 'pattern_cc'))
+# The pattern_notes capability: a Launchpad pad note queues a pattern_cc request and is silenced.
+UNIT_SERVICES.update(dict.fromkeys(('pattern_notes', 'pattern_notes_hooks'), 'pattern_notes'))
 # ROM float (SDK 1.34, rom_float.s): the entries into the boot ROM's float routines, linked only
 # with a machine declaring romFloat, whose own references the build renames to them, or in a loader base, for the
 # machines loaded from files.
