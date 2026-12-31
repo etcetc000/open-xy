@@ -912,7 +912,7 @@ class Glue(unittest.TestCase):
 
     def test_stock_edits_for_loading(self):
         # Every machine loads at start: the loadable service edits stock for the
-        # content it serves and for the processors' agreement: the board receiver's default case, which takes its
+        # content it serves, for drawing shapes faster and for the processors' agreement: the board receiver's default case, which takes its
         # message, and the audio role's background tick, which it shares with the audio transport
         # and the L2 loader, its handler running theirs too. Builds without a machine file are unchanged.
         from tooling import native
@@ -933,8 +933,11 @@ class Glue(unittest.TestCase):
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
             ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close'),
             # Stock's preset jobs: the preset's machine is loaded before the job ends.
-            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end')])
-        self.assertTrue(all(p['call'] for p in own))
+            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end'),
+            # Stock's shapes, faster (display/ShapeFill.cpp): entered by a jump, at the functions' entries.
+            ('0x8d5ecdfc', 'sdk_shape_reset'), ('0x8d5ed8a4', 'sdk_shape_line'), ('0x8d5ed96c', 'sdk_shape_move'),
+            ('0x8d5eda84', 'sdk_shape_sort'), ('0x8d5edb28', 'sdk_shape_sorted'), ('0x8d5ede3c', 'sdk_shape_fill')])
+        self.assertTrue(all(p['call'] != p['symbol'].startswith('sdk_shape_') for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
         self.assertIn('loadable', profile['services']['audio_tick'])
         for services, symbol in (({'loadable'}, 'sdk_loader_tick_hook'), ({'loadable', 'l2_loader'}, 'sdk_loader_tick_hook'),
