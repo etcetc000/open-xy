@@ -589,7 +589,9 @@ bool ready_kept;
 u32 ready_rows;
 /// @brief Keeps control_ready's findings until the end of the scope.
 struct ReadyScope {
+    /// @brief Start keeping findings, with none yet.
     ReadyScope() { ready_kept = true; ready_rows = 0; }
+    /// @brief Stop keeping them.
     ~ReadyScope() { ready_kept = false; }
 };
 }

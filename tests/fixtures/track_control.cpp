@@ -205,7 +205,8 @@ void notes(std::initializer_list<control::Note> list) {
 // 8d4d6f14: the GUI's selected track.
 u32 selected = 0;
 u32 stock_selected() { return selected; }
-int ready() { return 1; }
+int ready_now = 1, ready_checks;
+int ready() { ++ready_checks; return ready_now; }
 u32 page_checks;
 void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
@@ -766,6 +767,22 @@ int main() {
     require(runs == loading_runs + 1 && aux_ticks == loading_aux + 2, "Machines not back after the load");
     plan({});
     tick(1, "Overlay not released");
+
+    // One pass checks a machine's registration a few times at most, however many tracks ask; outside a pass every
+    // question is a check; and a machine whose registration went runs no more, from the next pass on.
+    ready_checks = 0;
+    tick(0, "Nothing to write");
+    require(ready_checks >= 1 && ready_checks <= 3, "Registration checked over and over in one pass");
+    ready_checks = 0;
+    require(opxy::platform::control_ready(sdk_control_machines[0]) && opxy::platform::control_ready(sdk_control_machines[0]) &&
+                ready_checks == 2, "A check kept outside the pass");
+    const u32 ready_runs = runs;
+    ready_now = 0;
+    tick(0, "A machine out of place wrote");
+    require(runs == ready_runs && !opxy::platform::control_ready(sdk_control_machines[0]), "A machine out of place ran");
+    ready_now = 1;
+    tick(0, "Nothing to write");
+    require(runs == ready_runs + 1, "Machine not back in place");
 
     // An aux machine's engine on tracks 1-8 runs nothing there and is no copy.
     aux_engines[11] = 0;

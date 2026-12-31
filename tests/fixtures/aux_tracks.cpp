@@ -57,6 +57,7 @@ const char* sdk_loader_dir_next(void*) { return nullptr; }
 int sdk_loader_dir_close(void*) { return 0; }
 u32 sdk_loader_content_read(const char*, void*, u32) { return ~0u; }
 }
+bool opxy::platform::control_ready(const ControlMachine& m) { return m.ready() == 1; }
 namespace opxy { namespace platform { namespace stock_browser { namespace detail {
 bool open(Session&, Row*, u32, const char*, const char* const*, u32, Callbacks, i32) { return false; }
 bool open_rows(Session&, Row*, u32, const char*, u32, Callbacks, i32, bool) { return false; }

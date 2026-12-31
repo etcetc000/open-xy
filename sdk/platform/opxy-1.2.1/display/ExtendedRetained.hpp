@@ -74,6 +74,9 @@ template <u32 N, u32 T, u32 P, u32 Paths> struct ExtendedObjectOf<N, T, P, Paths
 };
 /// Stock path_draw reads this byte of a path leaf before it draws the path.
 const u32 visibility_byte = 92;
+/// Set in a node's authored_visibility (a flag, 0 or 1) while the node is hidden, so that a frame passes over the
+/// hidden nodes without reading or writing their leaves.
+const u8 hidden_mark = 0x80;
 
 /// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <class Frame> struct ExtendedRetained {
@@ -166,9 +169,13 @@ template <class Frame> struct ExtendedRetained {
     /// @param i Zero-based iteration position.
     static void apply_node(Object* o, const Frame& frame, u32 i) {
         const typename Frame::node_type& node = frame.nodes[i];
+        u8& visibility = o->authored_visibility[i];
+        const bool hidden = node.paint == draw::Paint::hidden;
+        if (hidden && (visibility & hidden_mark)) return;
         if (!o->nodes[i]) return;
-        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = node.paint == draw::Paint::hidden ? 0 : o->authored_visibility[i];
-        if (node.paint == draw::Paint::hidden) return;
+        visibility = hidden ? visibility | hidden_mark : visibility & ~hidden_mark;
+        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = hidden ? 0 : visibility;
+        if (hidden) return;
         if (Frame::rgba && node.paint >= draw::Paint::rgba_stroke) apply_rgba(o, i, node.shade, node.paint);
         else if (node.paint != draw::Paint::keep) paint(o->nodes[i], o->palette[node.shade], node.paint == draw::Paint::fill_and_stroke);
         const draw::Matrix m = draw::matrix(node);
@@ -202,7 +209,7 @@ template <class Frame> struct ExtendedRetained {
     template <class Machine> static void bind(Object* o) {
         for (u32 i = 0; i < node_count; ++i) {
             o->nodes[i] = path_node(find(&o->base, Machine::ids[i]));
-            o->authored_visibility[i] = o->nodes[i] ? reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] : 0;
+            o->authored_visibility[i] = o->nodes[i] ? reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] & ~hidden_mark : 0;
         }
         for (u32 i = 0; i < text_count; ++i) {
             o->texts[i] = text_node(find(&o->base, Machine::ids[node_count + i]));
