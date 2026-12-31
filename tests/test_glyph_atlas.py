@@ -1,4 +1,5 @@
 # Owned immutable glyph atlas qualification.
+from tooling import platform_files
 import copy
 import json
 import os
@@ -66,7 +67,7 @@ class GlyphAtlas(unittest.TestCase):
     def test_native_binder_ownership_and_failure_atomicity(self):
         with tempfile.TemporaryDirectory() as t:
             out=Path(t)/'native.wasm'
-            self.command(['clang++',*preview.FLAGS,'-I'+str(ROOT/'sdk/include'),'-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),
+            self.command(['clang++',*preview.FLAGS,'-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,
                 ROOT/'tests/glyph_atlas_native.cpp',ROOT/'sdk/platform/blackfin/memory.cpp','-Wl,--no-entry','-Wl,--export=run','-o',out])
             self.command(['node','-e',"const fs=require('fs');const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));if(WebAssembly.Module.imports(m).length)throw Error('imports');const code=new WebAssembly.Instance(m).exports.run();if(code)throw Error('case '+code);",out])
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')

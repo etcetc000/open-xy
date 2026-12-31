@@ -1,4 +1,4 @@
-#include <checkpoint_control.hpp>
+#include <CheckpointControl.hpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

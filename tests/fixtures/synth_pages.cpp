@@ -1,10 +1,10 @@
-// Host boundary double for the real hidden-pages check in synth_pages.cpp:
+// Host boundary double for the real hidden-pages check in SynthPages.cpp:
 // stock's page words and setters (instrument and aux), the selected track,
 // track engines and the machines holding aux tracks.
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#include <synth_pages.cpp>
+#include <SynthPages.cpp>
 
 namespace {
 using opxy::u32;

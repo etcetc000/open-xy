@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {releaseJobs} from './browser_link_reference.mjs';
-import {openKit, graphicsKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, stepSettings, RECOVERABLE_MACHINES} from '../builder/core.mjs';
+import {openKit, graphicsKit, linkModule as linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, stepSettings, RECOVERABLE_MACHINES} from '../builder/core.mjs';
 // The settings recovery reports for a build: the image's own, and each unit capability's value
 // (fast_helpers) when a selected extension carries it, which no image site shows.
 // A step capability's (hot_code, with the kit's plan) too: recovery undoes the step and reports its value.

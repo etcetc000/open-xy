@@ -1,5 +1,11 @@
 # Your first machine
 
+The default starter requests `^2.0` in `machine.json` and uses schema 2 in
+`definition.json`. Edit that definition and rebuild to regenerate `Frame`,
+`params::Id` and `params::kTable`. Keep labels in one place. Look for a
+[public helper](api.md) first. If the SDK lacks a feature, use the
+[local experiment workflow](extensions.md#local-platform-extensions).
+
 Create a small C++ instrument, play it in the browser, then change its pitch by
 one octave. This path needs no firmware, Blackfin compiler or device. Run the
 commands from the SDK checkout. The starter lives in its own source repository
@@ -42,7 +48,7 @@ python tools/serve_harness.py --preview local/my-preview-001
 ```
 
 Add the same `--cxx` option from the doctor to the `preview` command if needed.
-The ID follows the [machine name rule](api.md#registration-boundary): a
+The ID follows the [machine name rule](rules.md#registration-boundary): a
 lowercase letter, then up to 14 lowercase letters, digits or underscores. It
 must differ from every [catalog](catalog.md) machine's.
 
@@ -131,13 +137,14 @@ a machine repository's CI does: its records and sources, a preview build and
 its `tests/*.cpp`, compiled with a host C++ compiler (`--host-cxx`, default
 `c++`). It also prints a [CPU estimate](api.md#cpu) next to the core
 machines'; keep it within their range. `--firmware` adds a native compile of
-the machines given.
+the machines given. With several folders, `--keep-going` checks every one
+even after one fails, and `--report <file>` writes each folder's result as JSON.
 
 Change labels and presets directly in `definition.json`; custom previews read it
 when building, with no separate JavaScript definition generator. Parameter
 order determines the C++ control indices. See the [engine API](api.md) for
 buffer ownership and the [display API](display.md#two-page-header) for the shared
-header. Keep parameter captions in real units and artwork below the header at
+header. Use the declared caption policy and artwork below the header at
 y=38. The [UX conventions](ux.md) and Macro Osc are the layout reference.
 
 Keep callbacks bounded: no allocation, blocking, logging, I/O, OS headers or

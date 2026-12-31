@@ -1,4 +1,4 @@
-#include <extension_controls.hpp>
+#include <ExtensionControls.hpp>
 #include <cstdio>
 #include <cstdlib>
 using namespace opxy;

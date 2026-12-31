@@ -1,13 +1,13 @@
-// The idle cut on the host: its arithmetic (idle_cut.hpp) and the real hook
-// (idle_cut.cpp) against stock-shaped voices, drum sampler objects and samples.
+// The idle cut on the host: its arithmetic (IdleCut.hpp) and the real hook
+// (IdleCut.cpp) against stock-shaped voices, drum sampler objects and samples.
 // Stock fields hold 32-bit addresses; host_stock_address maps them to host memory.
 // Prints "ok".
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-#include "idle_cut.hpp"
-#include "stock.hpp"
+#include "IdleCut.hpp"
+#include "Stock.hpp"
 
 using namespace opxy;
 using namespace opxy::platform;

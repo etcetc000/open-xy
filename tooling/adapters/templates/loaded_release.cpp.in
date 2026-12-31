@@ -1,0 +1,3 @@
+static void release(void* voice, void* shared, opxy::u32 owner) {
+    @NAMESPACE@::release(voice_of(voice), shared_of(shared), owner);
+}

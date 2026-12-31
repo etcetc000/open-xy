@@ -1,0 +1,28 @@
+{
+  "id": "mmpar",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-MNMD",
+  "tag": "v1.3.5",
+  "commit": "2b66fbfbecc6e7ef5c39da8ee2ffd19a60c41022",
+  "path": "machines/mmpar",
+  "keywords": [
+    "emulation",
+    "fm"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "b43e9071015c6c7ec2cafa9ff8a060e9f43a3486",
+    "firmware_sha256": "c772375cd2f00d23deed615f0f681469f318323eea21e3a59cebb811f2dd1bc5",
+    "runs": 1,
+    "block_percent": 3.224231,
+    "midpoint_percent": 2.380407,
+    "combined_percent": 1.780728,
+    "worst_setting": {
+      "control": 5,
+      "label": "3ENV",
+      "value": 536870911
+    }
+  }
+}

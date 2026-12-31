@@ -57,17 +57,17 @@ void display(DisplayState& s, const opxy::draw::TYPE& input, Frame& f) {
                 adapters.generate_display(folder, definition=d)
                 wasm = folder/(name+'.wasm')
                 self.run_command([CXX,*preview.FLAGS,'-I'+str(ROOT/'sdk/include'),'-I'+str(folder),
-                    folder/'display_binding.cpp',ROOT/'sdk/host/display_preview_extended.cpp',ROOT/'sdk/platform/blackfin/memory.cpp',
+                    folder/'display_binding.cpp',ROOT/'sdk/host/DisplayPreviewExtended.cpp',ROOT/'sdk/platform/blackfin/memory.cpp',
                     '-o',wasm,'-Wl,--no-entry','-Wl,--initial-memory=524288','-Wl,--max-memory=524288',
                     *('-Wl,--export='+n for n in preview.DISPLAY_EXPORTS + preview.EXTENDED_EXPORTS)])
                 self.run_command(['node',ROOT/'tools/check_encoder_activity.mjs',wasm,extension,size,words])
 
     def test_native_getter_read_only_and_frame_order(self):
-        source = (ROOT/'sdk/platform/opxy-1.2.1/encoder_activity.hpp').read_text()
-        self.assertIn('0x8d51f1beu', source)
+        source = (ROOT/'sdk/platform/opxy-1.2.1/telemetry/EncoderActivity.hpp').read_text()
+        self.assertIn('OPXY_STOCK(8d51f1be)', source)
         self.assertIn('getter(i, 0)', source)
         self.assertNotIn('0x0803be8c', source)
-        frame = (ROOT/'sdk/platform/opxy-1.2.1/extended_drawing.hpp').read_text()
+        frame = (ROOT/'sdk/platform/opxy-1.2.1/display/ExtendedDrawing.hpp').read_text()
         self.assertLess(frame.index('snapshot_encoders(extended_input)'),frame.index('display_render(&extended_state'))
 
 if __name__ == '__main__': unittest.main()

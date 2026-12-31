@@ -1,0 +1,35 @@
+{
+  "id": "txkit",
+  "kind": "drum",
+  "maintainer": "etcetc000",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-txkit",
+  "tag": "v1.1.0",
+  "commit": "ecf363a99376bd0d1cf90f9389b3ec3f3f8bd1ad",
+  "path": ".",
+  "keywords": [
+    "emulation",
+    "percussion"
+  ],
+  "cpu": {
+    "benchmark": "opxy-drum-callback-v3",
+    "commit": "ecf363a99376bd0d1cf90f9389b3ec3f3f8bd1ad",
+    "firmware_sha256": "3c3e1d184a6dabbc1c993d7b8bd01eb3200ba79ea023211c7d1b510e1e1e6363",
+    "runs": 3,
+    "block_percent": 1.959258,
+    "peak_percent": 32.568856,
+    "voice_peak_percent": 4.365606,
+    "midpoint_percent": 1.940948,
+    "kit_percent": 20.627146,
+    "choke_percent": 2.117952,
+    "ceiling_percent": 30.154879,
+    "worst_model": {
+      "run": "voice",
+      "voices": 1,
+      "model": 22,
+      "level": 127
+    },
+    "filter_percent": 39.176013,
+    "filter_peak_percent": 42.026398
+  }
+}

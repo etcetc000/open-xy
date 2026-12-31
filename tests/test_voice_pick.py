@@ -2,10 +2,11 @@
 it could free (none when every owned voice rendered since the last one and no note waits) and leaving a render that
 holds its voice the waiting steps, chooses what the full scan and sweep chose: every engine callback (which voice,
 which owner), the adapter's whole shared state after every call (voices, handles, block count) and every rendered
-word of the adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter
+word of the adapter (sdk/platform/opxy-1.2.1/audio/voice.cpp.in) equal those of the adapter
 without that step (tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and
 moving voice indices with releases, restarts, takes and clock pauses, and calls in any order
 (tests/fixtures/voice_pick.cpp). Capacities 1 to 256, with and without the release callback."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures'
@@ -64,6 +66,20 @@ def machine(capacity, release):
 def reference_expand(template, values, destination, **kwargs):
     """adapters.expand, with the synth adapter's template taken from the reference copy."""
     if template == 'voice.cpp.in':
+        # The reference keeps the adapter's release handling in its own text, as the template had it
+        # before the pool moved into VoicePool.hpp (static voices, machine `probe`).
+        release = values['RELEASE_METHOD'] == 'probe_release'
+        values = dict(values, VOICE_START_GUARD='', RELEASE_STATE=', released' if release else '',
+                      RELEASE_CLEAR='    handle->released = 0;' if release else '',
+                      RELEASE_PENDING='    if (handle->released) probe::release(slot.voice, shared, id);' if release else '',
+                      RELEASE_FUNCTION='''int probe_release(void* self) {
+    Handle* handle = static_cast<Handle*>(self);
+    if (Slot* slot = held(handle))
+        probe::release(slot->voice, shared, slot->owner);
+    handle->released = 1;
+    return 0;
+}
+''' if release else '')
         return EXPAND('voice_scan.cpp.in', values, destination, root=FIXTURES)
     return EXPAND(template, values, destination, **kwargs)
 
@@ -83,8 +99,9 @@ class VoicePick(unittest.TestCase):
         (folder / 'core.h').write_text(CORE, encoding='utf-8')
         (folder / 'engine.cpp').write_text(ENGINE.replace('@RELEASE@', RELEASE if release else ''), encoding='utf-8')
         binary = folder / ('pick.exe' if os.name == 'nt' else 'pick')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                   *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                   *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
+                   *(('-DOPXY_REFERENCE_POOL',) if reference else ()),
                    '-include', str(folder / 'core.h'), str(FIXTURES / 'voice_pick.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=180, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -127,11 +144,12 @@ class VoicePick(unittest.TestCase):
     def test_the_pool_s_shortcuts_are_in_the_template_only(self):
         # The new template takes the lowest free voice in one step, sweeps at a counted block only the voices it
         # could free, and leaves a render that holds its voice the waiting steps; the reference does none of these.
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/voice.cpp.in').read_text(encoding='utf-8')
+        # The pool every synth adapter shares (VoicePool.hpp), which the template includes.
+        text = (ROOT / 'sdk/platform/opxy-1.2.1/audio/VoicePool.hpp').read_text(encoding='utf-8')
         reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
-        for line in ('    if (const opxy::u32 free_bits = ~owned_bits & (0xffffffffu >> (32 - kVoices))) {\n',
-                     '        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);\n',
-                     '    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);\n'):
+        for line in ('    if (const u32 freeBits = ~ownedBits & (0xffffffffu >> (32 - count))) {\n',
+                     '        } else if (const u32 quiet = ownedBits & ~renderedBits) {\n',
+                     '    if (__builtin_expect(!slot && (handle->slot | handle->wants), 0)) {\n'):
             self.assertIn(line, text)
             self.assertNotIn(line, reference)
 

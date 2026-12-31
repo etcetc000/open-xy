@@ -1,6 +1,6 @@
 // Host contract checks for generated startup glue: two own-page synths
 // (first, second), two stock-page sample engines, one of them (drawn) with its
-// own screen, an own-page effect and a player, as their records (machine_record.hpp)
+// own screen, an own-page effect and a player, as their records (MachineRecord.hpp)
 // and the selection's list of them describe them. Both screen registries must
 // coexist after SDK integration.
 #include <startup.cpp>

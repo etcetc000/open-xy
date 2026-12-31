@@ -32,6 +32,8 @@ render(samples);
 assert.ok(samples.every(value => value === 0), 'Inactive voices are silent');
 assert.ok(!right || silent(right), 'Inactive right channel is silent');
 const peak = engine.api.opxy_output_peak_q31();
+// At full scale, signed Q31 has one extra negative value.
+const minimum = peak === 0x7fffffff ? -0x80000000 : -peak;
 for (let corner = 0; corner < 16; ++corner) {
   // Every slot at both extremes: the four controls, then their alternates inverted.
   // A Shift row's words follow the same pattern as the alternates.
@@ -46,7 +48,7 @@ for (let corner = 0; corner < 16; ++corner) {
     assert.deepEqual(Array.from(engine.parameters), controls, 'Read-only controls');
     for (const [i, voice] of engine.voices.entries()) {
       assert.deepEqual(Array.from(voice.pitch), pitches[i], 'Read-only pitch');
-      assert.ok(voice.output.every(value => Math.abs(value) <= peak), 'Declared output peak');
+      assert.ok(voice.output.every(value => value >= minimum && value <= peak), 'Declared output peak');
     }
     // Each position shows its own control, then its first alternate slot.
     const input = shownControls(controls.slice(0, 8), block & 1 ? [4, 5, 6, 7] : [0, 1, 2, 3]);

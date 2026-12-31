@@ -200,6 +200,12 @@ class CipherTests(unittest.TestCase):
 
 
 class SealTests(unittest.TestCase):
+    def test_controller_listing_preserves_the_sealed_record_kind(self):
+        machine = dict(id='auxprobe', name='Aux probe', kind='synth', features=['auxTrack'], description='')
+        self.assertEqual(site_bundle.listed(machine)['kind'], 'controller')
+        self.assertEqual(machine['kind'], 'synth')
+        self.assertEqual(site_bundle.listed(dict(machine, features=['hidePages']))['kind'], 'synth')
+
     def test_a_bundle_lists_its_machines_and_unseals_to_what_the_combined_kit_adds(self):
         site, combined = site_kit(), combined_kit()
         data = sealed(site, combined)

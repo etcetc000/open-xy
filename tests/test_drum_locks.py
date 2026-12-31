@@ -2,6 +2,7 @@
 and the neutral-base fixes (words 36..38) rely on, and the build wiring. Routing, per-key
 writes to the step-lock handles, the Shift row's display and the neutral base run in the
 drum GUI fixture (test_drum_services); the handles themselves in test_lock_handles."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from platform_fixture import copy_unit
 from unittest.mock import patch
 
 from tooling.adapters import default_preset, generate_synth_controls
@@ -19,6 +21,7 @@ from tooling import native
 from machine_fixtures import fixture
 import test_drum_preview
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -52,22 +55,22 @@ class DrumLocks(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='drum-locks-') as folder:
             folder = Path(folder)
             # Stock's addresses reach host doubles, as test_drum_services maps them.
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((PLATFORM / header).read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            for header in ('DrumValues.hpp', 'DrumLockStore.hpp', 'Drumline.hpp'):
+                copy_unit(folder, header)
             sources = []
-            for name in ('drum_locks.cpp', 'drum_machines.cpp'):
-                (folder / name).write_text((PLATFORM / name).read_text())
+            for name in ('DrumLocks.cpp', 'DrumMachines.cpp'):
+                copy_unit(folder, name)
                 sources.append(str(folder / name))
             binary = folder / ('drum_locks.exe' if os.name == 'nt' else 'drum_locks')
-            built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                         '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+            built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                         '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                          str(ROOT / 'tests/fixtures/drum_locks.cpp'), *sources, '-o', str(binary)], timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             result = run([str(binary)], timeout=60)
@@ -81,14 +84,14 @@ class DrumLocks(unittest.TestCase):
         hooks = {p['address']: p for p in PROFILE['patches']
                  if p.get('service') == 'drum_locks' and p['symbol'] != 'sdk_lock_step'}
         self.assertEqual(set(hooks), set(SITES))
-        source = (PLATFORM / 'drum_locks.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8')
         for address, (symbol, before, target) in SITES.items():
             patch = hooks[address]
             self.assertEqual((patch['kind'], patch['symbol'], patch['before'], patch['call'], patch['length']),
                              ('hook', symbol, before, True, 4))
             # Each hook is a C function in place of the CALL: it makes the call itself.
             self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
-            self.assertIn('(0x%08x)' % target, source)
+            self.assertIn('OPXY_STOCK(%08x)' % target, source)
             self.assertIn('__asm__("%s")' % symbol, source)
         self.assertEqual(native.UNIT_SERVICES['drum_locks'], 'drum_locks')
         with_mix, plain = kit(), kit(0)
@@ -97,7 +100,7 @@ class DrumLocks(unittest.TestCase):
         self.assertNotIn('drum_locks', active_services(PROFILE, native.service_users([plain])))
 
     def test_a_padmix_kit_shows_m3_and_may_hide_pages_itself(self):
-        # M3 is every kit's track filter (drum_filter.hpp): no kit hides it unless it says so.
+        # M3 is every kit's track filter (DrumFilter.hpp): no kit hides it unless it says so.
         self.assertEqual(hidden_pages(kit().definition), 0)
         self.assertEqual(hidden_pages(kit(0).definition), 0)
         self.assertEqual(hidden_pages(dict(kit().definition, hidePages=['envelope'])), 2)
@@ -127,7 +130,7 @@ class DrumLocks(unittest.TestCase):
         # 8d588ec8: R0 = [P1 + 0x18]; CC = R0 == R1 (88a1 0808), with the alias between.
         patch = next(p for p in PROFILE['patches'] if p.get('symbol') == 'extensions_drum_load_parameters')
         self.assertEqual((patch['address'], patch['before']), ('0x8d588ec8', '88a10808'))
-        stubs = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        stubs = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
         body = stubs[stubs.index('extensions_drum_load_parameters:\n'):]
         body = body[:body.index('.size')]
         self.assertTrue(body.startswith('extensions_drum_load_parameters:\n    R0 = [P1 + 0x18];\n    HOOK_SAVE\n'))
@@ -157,7 +160,7 @@ class DrumLocks(unittest.TestCase):
             self.assertEqual(w[0] & 0xff00, 0xda00, hex(address))
             return w[0] & 0xff, w[1] << 16 | w[2]
 
-        # The key a turn edits (stock.hpp drum_edit_key), which the Shift row shows and
+        # The key a turn edits (Stock.hpp drum_edit_key), which the Shift row shows and
         # locks: the controller's held key 0x8400dfc8 (read at 8c0b1344 and 8c0b1448,
         # latched from the last played key 8d4d6cb0 by the first turn, 8c0b167a..8c0b168a;
         # Shift and a pad set it, 8c0b29ce), handed to the per-key editor; not the track's
@@ -170,7 +173,7 @@ class DrumLocks(unittest.TestCase):
         self.assertEqual(at(0x8c0b29ce, 6).hex(), '00d80084c8df')
         self.assertEqual(load(0x8d4d6cb0), (1, 0x080379f0))
         self.assertEqual(load(0x8d4d6c98), (1, 0x08037a00))
-        self.assertIn('0x8400dfc8', (PLATFORM / 'stock.hpp').read_text(encoding='utf-8'))
+        self.assertIn('0x8400dfc8', (PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8'))
         # The turn reaches the last played key twice when none is held: to latch it
         # (8c0b1678..8c0b168a) and for the per-key editor (8c0b14b2..8c0b14bc, after the
         # check at 8c0b1450). Both calls are hooked for owned kits, so the SDK never
@@ -185,17 +188,17 @@ class DrumLocks(unittest.TestCase):
         self.assertEqual({a: (p['symbol'], p['before'], p['length'], p['call'], p['service']) for a, p in hooks.items()},
                          {'0x8c0b14b4': ('sdk_drum_unheld_key', call, 8, True, 'drums'),
                           '0x8c0b167a': ('sdk_drum_latch_key', call, 8, True, 'drums')})
-        values = (PLATFORM / 'drum_synthesis_stock.cpp').read_text(encoding='utf-8')   # the drums unit
+        values = (PLATFORM / 'drum/DrumSynthesisStock.cpp').read_text(encoding='utf-8')   # the drums unit
         self.assertIn('opxy::u32 sdk_drum_latch_key(opxy::u32 track) {', values)
         self.assertIn('opxy::u32 sdk_drum_unheld_key(opxy::u32 track) {', values)
-        self.assertNotIn('kDrumEditKey) =', (PLATFORM / 'stock.hpp').read_text(encoding='utf-8'))
+        self.assertNotIn('kDrumEditKey) =', (PLATFORM / 'runtime/Stock.hpp').read_text(encoding='utf-8'))
         # The turn event (8d5ad2e8): word 1 its detents ([P5 + 0x4], 8d5ad346), word 2 its
         # speed ([P5 + 0x8], 8d5ad31a); word 0, the continuous motion (8d5ad28e: R0 = [P1]),
         # is added to a Q31 word.
         self.assertEqual(at(0x8d5ad31a, 2).hex(), 'a8a0')
         self.assertEqual(at(0x8d5ad28e, 2).hex(), '0891')
 
-        # The builder's Drumline path, whose words drum_locks.hpp recomputes: the model
+        # The builder's Drumline path, whose words DrumLocks.hpp recomputes: the model
         # byte's bin (8d5ad6ee, 8d5ad6fa), pan (8d5ad71e, 8d5ad72a) into word 5 (+0x14,
         # 8d5ad736), the pad word into word 6 (+0x18, 8d5ad73e) and level into word 7
         # through 8d5ad604 (8d5ad744; +0x1c at 8d5ad74a), then the publication.
@@ -206,10 +209,10 @@ class DrumLocks(unittest.TestCase):
         self.assertEqual(at(0x8d5ad736, 2).hex(), '58b1')   # [P3 + 0x14] = R0
         self.assertEqual(at(0x8d5ad73e, 2).hex(), '98b1')   # [P3 + 0x18] = R0
         self.assertEqual(decode_branch(0x8d5ad744, at(0x8d5ad744, 4)), (0x8d5ad604, True))
-        source = (PLATFORM / 'drum_locks.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/DrumLocks.hpp').read_text(encoding='utf-8')
         for constant in ('0x01f07c1fu', '0x00f83e0fu', '0x00a3d70a', '0x40000000'):
             self.assertIn(constant, source)
-        self.assertIn('stock<i32(i32)>(0x8d5ad604)', (PLATFORM / 'drum_locks.cpp').read_text(encoding='utf-8'))
+        self.assertIn('stock<i32(i32)>(OPXY_STOCK(8d5ad604))', (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8'))
 
         # Scramble (8c0b52fc) writes 16..19 through stock's set: R6 = 16 (8c0b53ac) up to
         # 19 (8c0b53ca), each from its generator, before its last write, 13 (8c0b541c, hooked).
@@ -239,7 +242,7 @@ class DrumLocks(unittest.TestCase):
         self.assertEqual(at(0x8d5ad35a, 2).hex(), 'b84d')       # R0 >>>= 0x17: the bucket
         self.assertEqual(at(0x8d5ad384, 4).hex(), '82c6f805')   # R2 = R0 >>> 1: half a bucket
 
-        # Stock's editor writes a held step's lock, as the handles do (lock_handles.cpp)
+        # Stock's editor writes a held step's lock, as the handles do (LockHandles.cpp)
         # (8d5ad42c): the step is 8d5b7e4c() + 16 x 8d585fb4(track) (8d5ad438..8d5ad44a), the
         # value its stepped word's top half (8d5ad4be), through 8d586f40(track, step, index,
         # value) (8d5ad4ce), then asks for a redraw: 8d54b3b6(8d54b438()) (8d5ad4d2, 8d5ad4d6).
@@ -263,8 +266,8 @@ class DrumLocks(unittest.TestCase):
         # 8d5acb9c(project, track) (8d595242..8d59524e).
         self.assertEqual(decode_branch(0x8d59524e, at(0x8d59524e, 4)), (0x8d5acb9c, True))
         self.assertEqual(at(0x8d595242, 2).hex(), '0d30')       # R1 = R5, the track
-        source = (PLATFORM / 'drum_locks.cpp').read_text(encoding='utf-8')
-        self.assertIn('stock<void(u32, u32)>(0x8d5acb9c)(project, track);', source)
+        source = (PLATFORM / 'drum/DrumLocks.cpp').read_text(encoding='utf-8')
+        self.assertIn('stock<void(u32, u32)>(OPXY_STOCK(8d5acb9c))(project, track);', source)
 
 
 if __name__ == '__main__':

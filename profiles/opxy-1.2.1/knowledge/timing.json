@@ -1,0 +1,6 @@
+[
+  {"name": "TicksPerQuarter96", "value": 96, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Transport ticks per quarter note while playing.", "since": "1.2.1"},
+  {"name": "StockTicksPerQuarter", "value": 1920, "confidence": "inferred", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Stock sequencer ticks per quarter inferred from player code. Not timed on hardware.", "since": "1.2.1"},
+  {"name": "PlayerStepsPerQuarter", "value": 240, "confidence": "inferred", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "One player step every eight stock ticks. Derived from code, not timed on hardware.", "since": "1.2.1"},
+  {"name": "TempoScale", "value": 10, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#audio-and-sequencer-units", "description": "Tempo words use tenths of a BPM. Zero means unavailable.", "since": "1.2.1"}
+]
