@@ -312,20 +312,21 @@ bool readContract()
     const Timer timer{plan_cycles};
     const u32 room = contract::kJsonBytes + 4;
     unsigned char* const scratch = static_cast<unsigned char*>(
-        heapTake(sizeof(contract::Start) + room + contract::kTokens * sizeof(contract::Token) +
-                 kSlots * sizeof(contract::Planned)));
+        heapTake(sizeof(contract::Start) + room + room +
+                 contract::kTokens * sizeof(contract::Token) + kSlots * sizeof(contract::Planned)));
     if (!scratch) {
         emit(put(0, "contract no-room"));
         return false;
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
-    contract::Token* const tokens = reinterpret_cast<contract::Token*>(text + room);
+    unsigned char* const saved = text + room; // state.json, until it is written
+    contract::Token* const tokens = reinterpret_cast<contract::Token*>(saved + room);
     contract::Planned* const planned =
         reinterpret_cast<contract::Planned*>(tokens + contract::kTokens);
     contract::readSettings(o, text, readWhole(kSettings, text, contract::kJsonBytes), tokens);
     contract::readNextStart(o, text, readWhole(kNextStart, text, contract::kJsonBytes), tokens);
-    const bool restored = readSaved(o, text, tokens);
+    const bool restored = readSaved(o, saved, tokens);
     const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);
     if (damagedWaiting) {
         contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes),
@@ -399,7 +400,7 @@ bool readContract()
         s.pool = planned[k].pool;
         s.effect = s.pool == contract::Effects;
         s.kind = planned[k].kind;
-        s.page = planned[k].page;
+        s.page = s.pool == contract::Extensions ? 0 : opxy::platform::kFirstModPage + k;
         s.off = planned[k].outcome;
         if (s.pool == contract::Extensions) {
             s.number = row++;
@@ -441,7 +442,8 @@ bool readContract()
     if (audio_role &&
         (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&
         (o.given || skipsChanged || restored)) {
-        const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
+        const u32 bytes =
+            contract::writeState(o, reinterpret_cast<char*>(text), room, saved, tokens);
         emit(put(put(0, "state.json written bytes=", bytes),
                  bytes && writeWhole(kState, text, bytes) ? " ok" : " failed"));
     } else if (audio_role &&

@@ -6,6 +6,7 @@
 
 #include <opxy/parameters/Caption.hpp>
 
+#include "../tape/TapeHost.hpp"
 #include "../display/Screen.hpp"
 #include "../player/Players.hpp"
 #include "../runtime/L2Loader.hpp"
@@ -100,9 +101,6 @@ void sdkLoaderTick() __asm__("sdk_loader_tick");
 /// @param path The file stock asks for.
 /// @return The parsed document, which the caller owns; null without memory for it.
 const void* sdkLoaderSvg(const char* path) __asm__("sdk_loader_svg");
-/// Stock's artwork read for one page at a start, left out for a slot's page (showPage).
-/// @param o The page's object.
-void sdkLoaderPage(opxy::screen::Base*) __asm__("sdk_loader_page");
 /// Called with each frame's page number before the page is painted; the loader sets it to showPage.
 extern void (*sdk_screen_show)(u32) __asm__("sdk_screen_show");
 /// Stock's read of the engine chooser's list, with the loaded machines' entries added.
@@ -248,6 +246,9 @@ extern opxy::screen::Base* stock_screen_slots[] __asm__("__stock_screen_slots");
 /// @return 1.
 int sdkLoaderRegisterEngine(const opxy::platform::Record* record) __asm__(
     "sdk_loader_register_engine");
+/// The same for a tape machine's calls (tape/TapeHost.hpp), which it hands over as it registers.
+/// @param client The calls.
+void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client) __asm__("sdk_loader_tape_attach");
 /// Stock's effect records, 48 bytes each, by effect number.
 /// @return The first record.
 extern char stock_effect_records[] __asm__("__stock_effect_records");

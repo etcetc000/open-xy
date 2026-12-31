@@ -5,6 +5,7 @@
 // entry points; Registration.cpp holds the checks, registration_stock.cpp.in
 // binds them to the stock tables. Startup and menu paths only, never audio.
 #pragma once
+#include "ModPages.hpp"
 #include "Stock.hpp"
 
 namespace opxy { namespace platform {

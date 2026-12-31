@@ -8,6 +8,9 @@
 #include "Stock.hpp"
 #include "SynthControls.hpp"
 
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
@@ -24,6 +27,15 @@ void sdk_extensions_live_note_on(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opx
     __asm__("sdk_extensions_live_note_on");
 void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
     const void*) __asm__("sdk_extensions_live_note_off");
+/// @brief A keyboard key offered to the page (TrackControl.cpp); kit_absent, 0, in a build without track control.
+/// @return 0 for stock, 1 when the page took it, or where it plays (TrackControl.hpp).
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void*) __asm__("sdk_control_key_offer");
+/// @brief A queued key offered to a page that takes the track keys.
+/// @return 1 when it took it.
+opxy::u32 sdk_control_track_key(const opxy::u32*) __asm__("sdk_control_track_key");
+/// @brief A queued key offered to a page that takes Record or another key.
+/// @return 1 when it took it.
+opxy::u32 sdk_control_record_key(const opxy::u32*) __asm__("sdk_control_record_key");
 }
 
 namespace opxy { namespace platform {
@@ -133,7 +145,7 @@ i32 extension_position(u32 track) {
 /// @brief Resolve extension scaled delta for permission-checked extension events.
 /// @param track Zero-based stock track index.
 /// @param delta Signed change relative to the preceding update.
-/// @return The encoded result `stock<u32(u32, u32)>(0x8d5950e0)(track, delta << 8)`.
+/// @return The encoded result `stock<u32(u32, u32)>(OPXY_STOCK(8d5950e0))(track, delta << 8)`.
 u32 extension_scaled_delta(u32 track, u32 delta) {
     return stock<u32(u32, u32)>(OPXY_STOCK(8d5950e0))(track, delta << 8);
 }
@@ -199,6 +211,9 @@ using namespace opxy::platform;
 /// @param elapsed Time since the previous update.
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
+#ifdef OPXY_MULTI_LFO
+    multi_lfo::tick();
+#endif
     stock<void(u32, u32)>(OPXY_STOCK(8d5986b8))(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
@@ -222,6 +237,26 @@ void sdk_extensions_stop(u32 controller) {
     // Both stock playing flags are already clear at this call site.
     extensions_sync();
 }
+/// @brief The flags a key gets on the track it is routed to.
+///
+/// The flags stock's own keyboard gives a note for a track (8d594278, its release 8d5941ac), less bit 0, which
+/// records it: bit 1 hands it to the track's player while that is on (8d57f29c), bit 3 is a player's own routing
+/// (8d57f260), which a release doesn't carry.
+/// @param track Zero-based stock track index.
+/// @param pressed True for a press, false for its release.
+/// @return The flags for stock's note start or stop.
+static u32 redirected_flags(u32 track, bool pressed) {
+    const u32 player = stock<u32(u32)>(OPXY_STOCK(8d57f29c))(track) ? 2 : 0;
+    return pressed && stock<u32(u32)>(OPXY_STOCK(8d57f260))(track) ? player | 8 : player;
+}
+/// @brief The pitch a routed key plays.
+/// @param route sdk_control_key_offer's answer.
+/// @param note The key.
+/// @return The route's own pitch, or the key's.
+static u32 preview_note(u32 route, u32 note) {
+    const u32 pitch = route >> 16;
+    return pitch ? pitch - 1 : note;
+}
 /// @brief Offer incoming note data to subscribers before stock routing.
 /// @param controller Active controller borrowed from stock.
 /// @param track Zero-based stock track index.
@@ -234,6 +269,18 @@ void sdk_extensions_stop(u32 controller) {
 void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u32 a4,
                         u32 velocity, u32 a6, u32 a7, u32 low, u32 high, u32 flags,
                         const void* event) {
+    // A page that takes the keyboard (track control machines' own_keys): the key plays nothing; one whose
+    // keyboard plays an instrument track (play_keys_on): the note goes there.
+    const u32 route = sdk_control_key_offer(track, note, 1, event);
+    if (route == 1) return;
+    if (route & 0x100) {
+        // Played on that track through its player, without the recording flag and with no event, so neither
+        // stock nor the extensions record it into any pattern.
+        stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
+            (controller, route & 0xff, preview_note(route, note), a3, a4, velocity, a6, a7, low, high,
+             redirected_flags(route & 0xff, true), nullptr);
+        return;
+    }
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
     extensions_input_activity(track, note, velocity, true);
     const LiveNoteOn previous = live_note_on;
@@ -262,6 +309,13 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 /// @param event Incoming event borrowed until return.
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+    const u32 route = sdk_control_key_offer(track, note, 0, event);
+    if (route == 1) return;
+    if (route & 0x100) {
+        stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller, route & 0xff, preview_note(route, note), a3,
+                                                                                 redirected_flags(route & 0xff, false), nullptr);
+        return;
+    }
     if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
     extensions_selected_note_off(track, note);
     stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller,track,note,a3,flags,event);
@@ -305,6 +359,9 @@ bool normal_controls() {
 }
 /// @brief Dispatch queued input to extensions in collection order.
 void sdk_extensions_key(const u32* event) {
+    // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
+    // what it takes never reaches stock (nor the extensions' router).
+    if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }

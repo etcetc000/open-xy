@@ -27,4 +27,19 @@ i32 sdk_control_display(u32 index)
     return index < control::display_words ? testing::displayState().words[index] : 0;
 }
 #endif
+#ifndef OPXY_PROVIDES_sdk_control_project_name
+u32 sdk_control_project_name(char* out, u32 capacity)
+{
+    if (out && capacity) {
+        out[0] = 0;   // as while a project loads; a test that needs a name supplies this
+    }
+    return 0;
+}
+#endif
+#ifndef OPXY_PROVIDES_sdk_control_project_copied
+u32 sdk_control_project_copied()
+{
+    return 0;
+}
+#endif
 }

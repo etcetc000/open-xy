@@ -179,6 +179,7 @@ console.log(JSON.stringify(out));
                 self.assertEqual(sync_doc['modules']['gem'], {'enabled': True})
 
     def test_seeding_numbers_matches_contract_python(self):
+        from test_loadable import Contract
         from tooling import contract
         held = contract.write_state({'gem': (70, 71), 'mine': (41, 72)}, {'mine': (0x123abcd, 'crashed')})
         full = contract.write_state({f'm{i}': (i + 1, i + 1) for i in range(200)}, {})
@@ -191,21 +192,29 @@ console.log(JSON.stringify(out));
                  held.replace(b'"mine"', b'"gem"', 1), held.replace(b'41', b'70'), held.replace(b'0123abcd', b'0123ABCD'),
                  contract.seed(held, numbers), pools, pools.replace(b'"player"', b'"engine"'),
                  pools.replace(b'"player": 8', b'"player": 8, "engine": 9')]
+        # No page left: a mod in the file without one, and those seeded, have only their number.
+        filled = contract.write_state({f'p{i}': (i + 101, p, 'player' if i > 99 else 'engine') for i, p in enumerate(contract.own_pages())}
+                                      | {'bare': (43, None), 'bare_np': (90, None, 'player')}, {})
+        cases += [filled, contract.seed(filled, numbers), filled.replace(b'"engine": 43', b'"engine": 101')]
+        later = Contract.LATER  # what a later version adds is kept, and a value a field can't have is damage
+        cases += [later, contract.seed(later, numbers), later.replace(b'"page" :101', b'"page" :256'), later.replace(b'"page":95', b'"page":91'),
+                  later.replace(b'"00000001"', b'"0000001"'), later.replace(b'"schema_version":1', b'"schema_version":2').replace(b':95', b':1000')]
         script = '''
+import {readFileSync} from 'node:fs';
 import {ownPages, seedState, parseState} from './builder/core.mjs';
-const {cases, numbers, kit} = JSON.parse(process.argv[1]);
+const {cases, numbers, kit} = JSON.parse(readFileSync(0, 'utf8'));
 const enc = s => s === null ? null : Uint8Array.from(s, c => c.charCodeAt(0));
-console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('latin1'))(seedState(enc(c), numbers, ownPages(kit)))])));
+console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Buffer.from(b).toString('utf8'))(seedState(enc(c), numbers, ownPages(kit)))])));
 '''
         payload = dict(cases=[c if c is None else c.decode('latin1') for c in cases],
                        numbers={k: {n.pool: n.number, 'page': n.page} for k, n in numbers.items()},
                        kit=dict(profile=dict(identities=config()['identities']), fixed=FIXED_NUMBERS, reserved=site_reserved()))
-        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
-                                cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(['node', '--input-type=module', '-e', script], input=json.dumps(payload),
+                                cwd=ROOT, capture_output=True, text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for case, (how, seeded) in zip(cases, json.loads(result.stdout)):
             expected = contract.seed(case, numbers)
-            self.assertEqual((how, seeded), (contract.state(case)[2], expected and expected.decode('latin1')), case)
+            self.assertEqual((how, seeded), (contract.state(case)[2], expected and expected.decode('utf-8')), case)
 
     def test_the_builder_knows_each_kinds_head_code(self):
         text = (ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
@@ -223,15 +232,14 @@ console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Bu
             format=xymod.STANDARD, device=xymod.DEVICE, os=xymod.OS,
             slots=xymod.SLOTS, rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET, capabilities=list(xymod.CAPABILITIES),
-            exports=[dict(name=n, symbol=s,
-                          **({'service': xymod.EXPORTS['services'][n], 'absent': loader_source.absent_symbol(n)}
-                             if n in xymod.EXPORTS['services'] else {}))
+            exports=[loader_source.export_binding(n, s)
                      for n, s in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],
         )
         kit = dict(profile=profile, fixed=FIXED_NUMBERS, reserved=site_reserved(), loader=loader_meta)
         cases = [
             ('empty-no-l2', [], {}, ['audio_tick', 'loadable'], False),
             ('empty-with-l2', [], {}, ['audio_tick', 'l2_loader', 'loadable'], True),
+            ('file-buffers', [], {}, ['audio_tick', 'l2_loader', 'l2_wide', 'l2_data', 'loadable'], True),
             ('mixed-no-l2',
              [SimpleNamespace(id='probefx', prefix='probefx', kind='effect', identity={'effect': 25, 'page': 120}, loadable=False),
               SimpleNamespace(id='probepads', prefix='probepads', kind='player', identity={'player': 5, 'page': 121}, loadable=False)],

@@ -5,6 +5,9 @@
 // paths are inline, not PCM pointers. Keep their resident cache entries alive
 // until both the checkpoint and its recovery state release them.
 #include "Checkpoint.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+#endif
 #include "Benchmark.hpp"
 #include "NoteContainer.hpp"
 #include "Stock.hpp"
@@ -53,6 +56,12 @@ struct Record {
 };
 /// Coherent copy retained for comparison or restoration.
 struct Snapshot {
+#ifdef OPXY_MULTI_LFO
+    /// Stock stores the visible controls and locks. These follow the same pattern refs.
+    multi_lfo::Snapshot* lfo;
+    /// Bit set of pattern indices covered by the transaction on each track.
+    u32 lfoPatterns[kTracks];
+#endif
     u32 project, /**< Opaque stock identity. Do not retain across project changes. */
         generation, /**< Changes when the source is replaced so stale work can be discarded. */
         scene, /**< Scene owning the current pattern selection. */
@@ -249,6 +258,20 @@ bool capture(Snapshot& s, u32 start, const Snapshot* affected = nullptr) {
                 release(s);
                 return false;
             }
+#ifdef OPXY_MULTI_LFO
+    if (multi_lfo::enabled()) {
+        for (u32& mask : s.lfoPatterns) mask = 0;
+        for (u32 i = 0; i < s.count; ++i) {
+            const PatternRef& ref = s.records[i].ref;
+            s.lfoPatterns[ref.track] |= 1u << ref.index;
+        }
+        s.lfo = multi_lfo::checkpoint(static_cast<u32>(&s - snapshots));
+        if (!s.lfo || !multi_lfo::capture(*s.lfo)) {
+            release(s);
+            return false;
+        }
+    }
+#endif
     s.extra_bytes = 0;
     if (support().save) {
         PatternRef refs[kRecords];
@@ -302,6 +325,10 @@ CheckpointResult validate(const Snapshot& s, const Snapshot* baseline) {
     const u32 start = baseline ? extent(*baseline) : 0;
     if (start > kPoolWords || s.storage.words != pool + start || extent(s) > kPoolWords - start)
         return CheckpointResult::changed;
+#ifdef OPXY_MULTI_LFO
+    if (multi_lfo::enabled() && !multi_lfo::canRestore(*s.lfo, s.lfoPatterns))
+        return CheckpointResult::changed;
+#endif
     if (support().validate && !support().validate(extra(s), s.extra_bytes)) return CheckpointResult::changed;
     // Validate every destination and every currently selected pattern before
     // opening the transaction. A still-recording note cannot be overwritten.
@@ -330,6 +357,9 @@ bool matches_live(const Snapshot& s) {
             return (stored & mask) == (live[k] & mask);
         })) return false;
     }
+#ifdef OPXY_MULTI_LFO
+    if (multi_lfo::enabled() && !multi_lfo::compare(*s.lfo, s.lfoPatterns)) return false;
+#endif
     if (support().matches) {
         PatternRef refs[kRecords];
         for (u32 i = 0; i < s.count; ++i) refs[i] = s.records[i].ref;
@@ -355,6 +385,9 @@ void apply(const Snapshot& s, const Snapshot* baseline = nullptr) {
     // Stock's scene paste validates the assignments, marks the project dirty
     // and advances its edit revision, without touching transport or the clipboard.
     stock<void(const void*)>(OPXY_STOCK(8d585b90))(s.scene_data);
+#ifdef OPXY_MULTI_LFO
+    if (multi_lfo::enabled()) multi_lfo::recall(*s.lfo, s.lfoPatterns);
+#endif
     if (support().load) support().load(extra(s), s.extra_bytes);
     for (u32 t = 0; t < kTracks; ++t) {
         stock<void(u32)>(OPXY_STOCK(8d587668))(t);

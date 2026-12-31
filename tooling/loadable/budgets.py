@@ -33,7 +33,7 @@ HEAP_BUDGET_REASON = 28
 # under the stress routine, less a buffer (docs/loadable.md).
 # The loader keeps a mod's artwork only while its page shows (LoadGui.hpp showPage), so the budgets count none:
 # there is room for one at a time. A page over it would show the generic one, so it isn't packaged.
-ARTWORK_ROOM = 384 << 10
+ARTWORK_ROOM = 640 << 10
 GUI_BUDGET = 5_767_168 - ARTWORK_ROOM  # 5.5 MiB in all: leaves headroom for 8-track sample-heavy multisampler/drum projects (~12.3 MiB stock GUI peak of 18 MiB)
 # With full memory each processor's budget is this instead (kFullBudget): samples, the OS and loaded synths share
 # one heap there. The largest module a build accepts leaves that heap 128 MiB, less the OS's 21 MiB guarantee and
@@ -124,7 +124,7 @@ def counted_gui_bytes(data):
     """The GUI heap a package counts against the start's GUI budget (LoadFile.hpp placeFile, on both
     roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame; the
     manifest's memory.gui code + data + working + page. An extension's artwork counts too: stock keeps it, and a
-    player's big room (LoadRooms.hpp): the loader takes it for the slot."""
+    player's big room (LoadRooms.hpp) and Four LFOs' (LoadFile.hpp turnLfosOn): the loader takes it for the slot."""
     sections = section_bytes(data)
     if b'MACH' in sections:
         kept = [body for path, body in sorted(decode_cont(sections[b'CONT']).items()) if path.startswith('display/')] \
@@ -135,6 +135,10 @@ def counted_gui_bytes(data):
             from .eligible import room_block_bytes
             player = unpack(data)['manifest'].get('player')
             room = room_block_bytes(player['project_bytes']) if isinstance(player, dict) else 0
+        elif HEADER.unpack_from(data)[-1] == KINDS['extension'].code:
+            from ..extensions import room_bytes
+            from .container import unpack
+            room = room_bytes(unpack(data)['manifest'].get('uses', ()))
         return sum(PART.unpack_from(sections[b'MACH'])[:2]) + sum(map(artwork_bytes, kept[:1])) + room
     counted = len(sections[b'DESC'])
     if len(sections.get(b'GUIP', b'')) >= 8:

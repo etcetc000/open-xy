@@ -49,7 +49,7 @@ class LockHandles(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='lock-handles-') as folder:
             folder = Path(folder)
             host_stock(folder)
-            for name in ('ProjectCompanion.cpp', 'LockHandles.cpp'):
+            for name in ('ProjectCompanion.cpp', 'LockHandles.cpp', 'FileDelete.hpp'):
                 copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

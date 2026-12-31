@@ -175,3 +175,44 @@ export async function makeXymod({
     },
   };
 }
+
+// A package laid out as tooling/loadable/container.py packs one (SUMS first, the manifest as Python's json.dumps writes
+// it, each section on 16 bytes, load_overhead settled as packing.with_content settles it), from makeXymod's `bytes`.
+// Its manifest is given `memory` so the load overhead is stated.
+export function openXyPacked(bytes, memory = {audio: {code: 16, data: 0, working: 0}, gui: {code: 0, data: 0, working: 0, page: 100}}) {
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = d.getUint16(16, true);
+  const sections = [];
+  for (let k = 0; k < count; k++) {
+    const at = 32 + 16 * k, tag = String.fromCharCode(...bytes.subarray(at, at + 4));
+    const offset = d.getUint32(at + 4, true), length = d.getUint32(at + 8, true);
+    if (tag !== 'SUMS') sections.push({tag, data: bytes.slice(offset, offset + length), word: d.getUint32(at + 12, true)});
+  }
+  const json = value => typeof value === 'string' ? JSON.stringify(value) : Array.isArray(value) ? '[' + value.map(json).join(', ') + ']'
+    : value && typeof value === 'object' ? '{' + Object.entries(value).map(([k, v]) => JSON.stringify(k) + ': ' + json(v)).join(', ') + '}'
+    : String(value);
+  let manifest = JSON.parse(new TextDecoder().decode(bytes.subarray(d.getUint32(20, true), d.getUint32(20, true) + d.getUint32(24, true))));
+  const pack = () => {
+    const sums = new Uint8Array(4 + 8 * sections.length), sv = new DataView(sums.buffer);
+    sv.setUint32(0, sections.length, true);
+    sections.forEach(({tag, data}, i) => { sums.set(utf8.encode(tag), 4 + 8 * i); sv.setUint32(8 + 8 * i, crc32(data), true); });
+    const all = [{tag: 'SUMS', data: sums, word: 1 << 8}, ...sections], text = utf8.encode(json(manifest));
+    const align = n => Math.ceil(n / 16) * 16, manifestAt = align(32 + 16 * all.length);
+    let at = align(manifestAt + text.length);
+    const placed = all.map(s => { const offset = at; at += align(s.data.length); return {...s, offset}; });
+    const out = new Uint8Array(at), v = new DataView(out.buffer);
+    out.set(utf8.encode('XYMD')); v.setUint16(4, 4, true); v.setUint16(6, 32, true); v.setUint32(8, at, true);
+    v.setUint16(16, all.length, true); v.setUint16(18, d.getUint16(18, true), true); v.setUint32(20, manifestAt, true);
+    v.setUint32(24, text.length, true); v.setUint32(28, d.getUint32(28, true), true);
+    placed.forEach((s, k) => { out.set(utf8.encode(s.tag), 32 + 16 * k); v.setUint32(36 + 16 * k, s.offset, true);
+      v.setUint32(40 + 16 * k, s.data.length, true); v.setUint32(44 + 16 * k, s.word, true); out.set(s.data, s.offset); });
+    out.set(text, manifestAt); v.setUint32(12, crc32(out), true);
+    return out;
+  };
+  manifest = {...manifest, memory};
+  let out = pack();
+  for (let pass = 0; pass < 3; pass++) {
+    manifest = {...manifest, memory: Object.fromEntries(Object.entries(manifest.memory).map(([role, m]) => [role, {...m, load_overhead: out.length + 32768}]))};
+    out = pack();
+  }
+  return out;
+}

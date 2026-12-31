@@ -11,9 +11,10 @@ from .compile import compiler_paths
 from .jobs import in_folders
 from .layout import GRAYSCALE
 from .objects import normalize_object, selected_members
-from .settings import subset
+from .settings import extensions_of, subset
 from .units import (
-    base_plan, build_sdk_unit, built_in, has_loader, sdk_unit_defines, sdk_unit_source, shared_headers, unit_sources
+    base_plan, build_sdk_unit, built_in, fast_lfo, has_loader, sdk_unit_defines, sdk_unit_source, shared_headers,
+    unit_sources
 )
 
 
@@ -166,18 +167,41 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     with its assembly), or None: their verdicts come from links with those units (l2_loader_graphics). With
     `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
     under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
-    {'plans', 'left', 'verdicts'}, wide objects)."""
+    {'plans', 'left', 'verdicts'}, default replacements, objects by switch)."""
     from . import active_services, configuration, package_collection, package_loadable_base, service_users
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
-    services = (active_services(profile, service_users(machines)) - {l2_loader.WIDE_SERVICE}) | {l2_loader.SERVICE}
+    active = active_services(profile, service_users(machines))
+    services = (active - {l2_loader.WIDE_SERVICE, l2_loader.DATA_SERVICE}) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
                              shared_headers(machines), services, version,
                              unit_sources(machines, profile))
-    objects = {}
+    # Leave the package's loader in place for every proof link. Its benchmark and effects import it.
+    base = directory.parent / 'plain-sdk'
+    base.mkdir()
+    objects, plain, data_objects = {}, {}, {}
+    # Registration calls the warm-start hook only with the loader on. Preserve both input-overlay
+    # variants when the kit offers them, including for recovery of a build with the loader off.
+    startup = {}
+    for name, features in [('sdk/startup.o', None)] + (
+            [('sdk/plain/startup.o', False)] if 'input_overlay' in active else []):
+        startup[name] = read(directory / name)
+        without = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                  services - {l2_loader.SERVICE}, version, unit_sources(machines, profile),
+                                  input_features=features)
+        obj = base / name
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        build_sdk_unit(gcc, tools, without(obj.parent, 'startup'), obj)
+        plain[name] = normalize_object(read(obj))
+    if l2_loader.DATA_SERVICE in active:
+        for name in ('sdk/l2_loader.o', 'sdk/benchmark.o'):
+            data_objects[name] = read(directory / name)
+        benchmark = base / 'benchmark.o'
+        build_sdk_unit(gcc, tools, source(base, 'benchmark'), benchmark)
+        plain['sdk/benchmark.o'] = normalize_object(read(benchmark))
     for unit in ('l2_loader', 'l2_loader_hooks'):
-        obj = directory / 'sdk' / (unit + '.o')
+        obj = base / (unit + '.o')
         build_sdk_unit(gcc, tools, source(obj.parent, unit), obj)
         obj.write_bytes(normalize_object(read(obj)))
         objects['sdk/' + unit + '.o'] = read(obj)
@@ -204,6 +228,15 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         verdicts.update(l2_loader_graphics(directory, Path(graphics_dir), tools, profile, definitions, machines,
                                            [m for m in machines if m.id in report['linked']], core, runtime_members,
                                            plans))
+    if data_objects:
+        fx_dir = directory.parent / 'plain-fx'
+        effects = plain_effects(directory, fx_dir, machines, profile, active, gcc, tools, data_objects)
+        if effects:
+            plain.update(effects)
+            verdicts.update(l2_loader_replaced(
+                directory, fx_dir, tools, profile, definitions, machines,
+                [m for m in machines if m.id in report['linked']], core, runtime_members, plans,
+                'plainfx', 'its buffer lookup changes the code the on-chip loader moves'))
     wide_objects = {}
     if wide:
         # After every link above, which read the scratch folder's units: the wide unit is built where they were.
@@ -214,7 +247,54 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         obj.write_bytes(normalize_object(read(obj)))
         wide_objects['sdk/l2_loader.o'] = read(obj)
         require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
-    return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
+    # Never let a browser selection without CPU address the L1 restore
+    # intervals. Keep its normal-memory object as the default. The existing
+    # wide/data switches supply the fast unit only alongside fast_memory.
+    if wide and fast_lfo(machines, active):
+        name = 'sdk/multi_lfo_audio.o'
+        fast = data_objects if l2_loader.DATA_SERVICE in active else wide_objects
+        fast[name] = read(directory / name)
+        normal = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services, version, unit_sources(machines, profile))
+        obj = base / 'multi_lfo_audio.o'
+        build_sdk_unit(gcc, tools, normal(base, 'multi_lfo_audio'), obj)
+        plain[name] = normalize_object(read(obj))
+    switches = {l2_loader.SERVICE: startup, l2_loader.WIDE_SERVICE: wide_objects,
+                l2_loader.DATA_SERVICE: data_objects}
+    return objects, dict(plans=plans, left=left, verdicts=verdicts), plain, switches
+
+
+def plain_effects(directory, work, machines, profile, active, gcc, tools, data_objects):
+    """Keep the native buffered effects for the data switch and build the stock-scratch alternatives."""
+    from . import adapter_source, compile_machine_cxx, hot_code_offered, no_truncated_relocations, variant_inline
+    units = base_plan(machines, profile)
+    buffered = [(name, m) for name, m, step in units
+                if step == 'fx_object' and m.definition['resources'].get('bufferBytes')]
+    if not buffered:
+        return {}
+    original = {name: read(directory / name) for name, m, _ in units if m and (directory / name).is_file()}
+    finish = variant_inline(original, units)
+    offered = hot_code_offered(machines, profile)
+    plain = {}
+    for name, m in buffered:
+        data_objects[name] = original[name]
+        for enabled in (True, False):
+            obj = work / name
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            services = active if enabled else active - {l2_loader.DATA_SERVICE}
+            source = adapter_source(obj.parent, m, 'fx_object', False, services)
+            compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+            obj.write_bytes(finish(read(obj), name, m, 'fx_object', enabled))
+            no_truncated_relocations(tools, obj, name)
+            if enabled:
+                require(read(obj) == original[name], f'{name}: effect rebuild differs from the native object')
+        plain[name] = read(obj)
+    return plain
+
+
+def proof_extensions(machines):
+    """The native benchmark and effect units import the data loader even in a single-machine proof link."""
+    return tuple(e for e in extensions_of(machines) if l2_loader.DATA_SERVICE in e.capabilities)
 
 
 def l2_loader_alone(tools, profile, definitions, machines, core, runtime_members, folder, _index, m):
@@ -223,11 +303,12 @@ def l2_loader_alone(tools, profile, definitions, machines, core, runtime_members
     its l2_loader_plans."""
     from . import link
     chosen = core + [m]
-    if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+    required = proof_extensions(machines)
+    if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, required) is not None:
         chosen = [m]
-        overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+        overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, required)
         require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
-    return l2_loader_plans(folder, tools, profile, subset(machines, chosen, ()), runtime_members, 'l2alone')
+    return l2_loader_plans(folder, tools, profile, subset(machines, chosen, required), runtime_members, 'l2alone')
 
 
 def l2_loader_graphics(directory, graphics_dir, tools, profile, definitions, machines, linked, core, runtime_members,
@@ -262,9 +343,10 @@ def l2_loader_group(tools, larger, definitions, machines, runtime_members, plans
     units' sites, every owner's plan required to be its plan in `plans`."""
     from . import link
     name = f'l2{label}{n}'
-    overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+    required = proof_extensions(machines)
+    overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, required)
     require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
-    linked = subset(machines, chosen, ())
+    linked = subset(machines, chosen, required)
 
     def analysis():
         program, view, code, _symbols = l2_loader_view(folder, tools, larger, linked, runtime_members, name)

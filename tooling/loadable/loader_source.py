@@ -35,11 +35,21 @@ def absent_symbol(name):
     return 'kit_absent' if name in answers_none() else 'kit_missing'
 
 
+def export_binding(name, symbol):
+    """One file import, with its enabled and fallback targets in native and browser links."""
+    # Keep the scratch ordinal and calling convention for already published effect files.
+    if name == 'stock_8d50e048':
+        return dict(name=name, symbol='sdk_l2_file_buffer', service='l2_data', absent=symbol)
+    if name in EXPORTS['services']:
+        return dict(name=name, symbol=symbol, service=EXPORTS['services'][name], absent=absent_symbol(name))
+    return dict(name=name, symbol=symbol)
+
+
 def export_symbols(services):
     """The base symbol each export binds in a build linking `services`: absent_symbol for one whose service the base
     does not link."""
-    return tuple(absent_symbol(name) if EXPORTS['services'].get(name, '') not in ('', *services) else symbol
-                 for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS))
+    bindings = (export_binding(name, symbol) for name, symbol in zip(EXPORT_NAMES, EXPORT_SYMBOLS))
+    return tuple(e['absent'] if 'service' in e and e['service'] not in services else e['symbol'] for e in bindings)
 
 
 GENERIC_ASSET = 'xymod.svg'  # the generic page's artwork's name (generic_page), served from the base, never installed

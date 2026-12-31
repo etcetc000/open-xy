@@ -4,6 +4,7 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+from random import Random
 import re
 import shutil
 import struct
@@ -19,7 +20,7 @@ from tooling.language import PORTABLE_STD
 from tooling.loadable import (
     budgets, container, descriptors, eligible, interface, loader_source, packing, part_link, reference_loader, verifier, xymod
 )
-from tooling.pipeline import config
+from tooling.pipeline import ROOT, config
 import loadable_source
 from test_divide import blackfin_compiler
 
@@ -156,6 +157,14 @@ class File(unittest.TestCase):
         text = loadable_source.unit()
         self.assertIn('if (kExports[ordinal] == reinterpret_cast<const void*>(&kitMissing)) {', text)
         self.assertIn('kResting = 64, kLeaving = 65;', (loadable_source.FOLDER / 'LoadWanted.hpp').read_text(encoding='utf-8'))
+
+    def test_lfo_pool_waits_for_gui_verdict(self):
+        # The audio role may accept Four LFOs while the GUI cannot allocate its room.
+        loader = loadable_source.unit()
+        finish = 'multi_lfo::filesReady();'
+        self.assertEqual(loader.count(finish), 1)
+        compare = loader.split('void compare() {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(compare.index('giveBack(s);'), compare.index(finish))
 
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
@@ -515,6 +524,79 @@ class Contract(unittest.TestCase):
         self.assertEqual(C.salvage(state[:-9]), {'karplus': C.Numbers(191, 251)})
         self.assertEqual(C.salvage(b'nonsense'), {})
 
+    # A file of this version with what a later one may add: fields, forms of an entry, and names.
+    LATER = b'''{ "later" : {"a": [1, 2.50]}, "schema":"open-xy.state","schema_version":1,
+ "skipped":{"zeta":{"sha256":"77","reason":"crashed"}, "off":{"crc32":"00000001","reason":"crashed", "at":3},"fxb":"too-big"},
+ "numbers":{"zed": {"kit":100, "page" :101,"more":[{"b":120}]},"mine":{"engine":90,"page":91, "seen" : "\\u00e9\xc3\xa9 7","second":92},
+  "Its Name":5,"a":{"engine":93,"effect":8,"page":94},"off":{"effect":1,"page":95}},"next":null}'''
+
+    def test_what_a_later_version_adds_is_kept(self):
+        from tooling import contract as C
+        numbers, skipped, how = C.state(self.LATER)
+        self.assertEqual((numbers, skipped, how), ({'mine': C.Numbers(90, 91), 'off': C.Numbers(1, 95, 'effect')}, {'off': (1, 'crashed')}, C.OK))
+        kept = C.kept(self.LATER)
+        # Every number there may be a mod's; the 7 in a text, 2.50 and the 1 outside "numbers" are none.
+        self.assertEqual(kept, C.Kept(frozenset({'zed', 'a'}), frozenset({100, 101, 120, 92, 5, 93, 8, 94})))
+        pools = dict(self.POOLS[0], engine=[90, 92, 93, 100, 102], effect=[1, 8, 34], page=[91, 94, 101, 103, 104, 105])
+        given = C.assign(['a', 'fxa', 'fxb', 'new', 'zed'], numbers, pools, self.POOLS[1], {'fxa': 'effect', 'fxb': 'effect'}, kept=kept)
+        self.assertEqual({id: n.number for id, n in given.items()}, {'fxa': 34, 'new': 102})  # fxb: no effect number is left
+        # A fixed machine gets its own all the same: no other is ever given that.
+        own = C.assign(['new'], numbers, pools, self.POOLS[1], fixed={'new': C.Numbers(100, 101)}, kept=kept)
+        self.assertEqual(own, {'new': C.Numbers(100, 101)})
+        written = C.write_state({**numbers, 'new': (102, 103)}, {**skipped, 'zeta': (9, 'crashed')}, self.LATER)
+        self.assertEqual(written.decode(), '''{"schema": "open-xy.state", "schema_version": 1,
+"numbers": {
+  "mine": {"engine": 90, "page": 91, "seen" : "\\u00e9é 7", "second":92},
+  "new": {"engine": 102, "page": 103},
+  "off": {"effect": 1, "page": 95},
+  "zed": {"kit":100, "page" :101,"more":[{"b":120}]},
+  "Its Name":5,
+  "a":{"engine":93,"effect":8,"page":94}
+},
+"skipped": {
+  "off": {"crc32": "00000001", "reason": "crashed", "at":3},
+  "zeta": {"crc32": "00000009", "reason": "crashed", "sha256":"77"},
+  "fxb":"too-big"
+},
+"later" : {"a": [1, 2.50]},
+"next":null}
+''')
+        self.assertEqual(C.write_state(*C.state(written)[:2], written), written)
+        # A seed keeps it too, and gives none of its numbers.
+        seeded = C.seed(self.LATER, {'a': (110, 110), 'b': (100, 111), 'c': (93, 112), 'd': (113, 113)})
+        self.assertEqual(set(C.state(seeded)[0]), {'mine', 'off', 'd'})
+        self.assertEqual(C.kept(seeded), kept)
+
+    def test_a_mod_gets_a_number_when_no_page_is_free(self):
+        from tooling import contract as C
+        pools, taken = dict(self.POOLS[0], effect=[1, 8], page=[83, 84]), self.POOLS[1]
+        full = {'x': C.Numbers(90, 83), 'y': C.Numbers(1, 84, 'effect')}
+        new = C.assign(['new'], full, pools, taken)
+        self.assertEqual((list(new), new['new'].page), (['new'], None))
+        written = C.write_state({**full, **new}, {})
+        self.assertIn(f'  "new": {{"engine": {new["new"].number}}},\n'.encode(), written)
+        self.assertEqual(C.state(written), ({**full, **new}, {}, C.OK))
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {})
+        # It takes a page once one is free, and an effect the site's reserved number when no other is left.
+        del full['x']
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {'new': new['new']._replace(page=83)})
+        self.assertEqual(C.assign(['fx'], full, pools, taken, {'fx': 'effect'}, reserved={'effect': {8}})['fx'].number, 8)
+
+    def test_what_a_later_version_adds_is_not_mistaken_for_damage(self):
+        from tooling import contract as C
+        for old, new in ((b'"page" :101', b'"page" :256'), (b'"kit":100', b'"engine":"100"'), (b'"engine":93', b'"engine":0'),
+                         (b'"page":95', b'"page":91'), (b'"effect":1,', b'"effect":90,'), (b'"00000001"', b'"0000001"'),
+                         (b'"sha256":"77"', b'"crc32":77'), (b'"kit":100,', b'"kit":100,"kit":100,'), (b'"next":null}', b'"next":null'),
+                         (b'"numbers":', b'"numbers":[],"other":')):
+            with self.subTest(new=new):
+                damaged = self.LATER.replace(old, new)
+                self.assertNotEqual(damaged, self.LATER)
+                self.assertEqual(C.state(damaged), ({}, {}, C.INVALID))
+                self.assertIsNone(C.seed(damaged, {'d': (113, 113)}))
+        # A later schema_version may change what a field can have: what can be read counts, and the file isn't damaged.
+        newer = self.LATER.replace(b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')
+        self.assertEqual(C.state(newer), ({'mine': C.Numbers(90, 91)}, {'off': (1, 'crashed')}, C.TOO_NEW))
+
     def test_numbers_are_held_for_good(self):
         from tooling import contract as C
         given = C.assign(['karplus', 'zeta'], {}, *self.POOLS)
@@ -582,6 +664,10 @@ class Contract(unittest.TestCase):
                          {'mine': 100, 'other': 8, 'a': 61, 'b': 42, 'c': 101, 'e': 102})  # not d: its number is held
         self.assertEqual((seeded['mine'].page, seeded['e'].page), (90, 92))
         self.assertTrue({seeded[id].page for id in 'abc'} <= set(C.own_pages()))
+        # With no page free it has the number alone.
+        full = C.write_state({f'm{i}': (i + 103, p) for i, p in enumerate(C.own_pages())}, {})
+        self.assertEqual(C.state(C.seed(full, {'a': C.Numbers(61, None, 'effect'), 'c': C.Numbers(101, C.own_pages()[0])}))[0]['c'],
+                         C.Numbers(101, None))
 
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
@@ -833,12 +919,15 @@ class Glue(unittest.TestCase):
         from tooling.firmware import active_services, hook_symbol
         from tooling.pipeline import config
         profile = config()
-        own = [p for p in profile['patches'] if p.get('service') == 'loadable']
+        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board')]
+        board = next(p for p in own if p['address'] == '0x8d5b18c4')
+        self.assertEqual(hook_symbol(board, {'multi_lfo'}), 'sdk_lfo_board')
+        self.assertEqual(hook_symbol(board, {'loadable', 'multi_lfo'}), 'sdk_loader_board')
         self.assertEqual([(p['address'], p['symbol']) for p in own], [
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
             # entries, presets read through FileManager::read_file, samples the WAV reader opens, the preset scan's folders.
-            ('0x8d520d50', 'sdk_loader_page'), ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
+            ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
@@ -986,6 +1075,8 @@ class Glue(unittest.TestCase):
         self.assertIn('giveBack(s);\n            s.reason = v;', compare)
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
+        # A page's updates are sent for a tape machine alone too: it has no row of its own to count.
+        self.assertIn('if (sdk_audio_owner_count || sdkTapeNumber()) sdkTelemetryAudioService();', tick)
         self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
@@ -1001,11 +1092,11 @@ class Glue(unittest.TestCase):
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
         self.assertIn('o->base.page = slots[k].page;', show)
-        # Only the page that shows has its artwork: stock's pass leaves the slots' out, and showing another frees it.
-        self.assertIn('if (pageObject(k) == o) return;', body('void sdkLoaderPage(opxy::screen::Base* o) {'))
+        # Only the page that shows has its artwork and a place in stock's table: showing another frees them.
+        self.assertIn('stock_screen_slots[kShownPlace] = nullptr;', body('void leavePage(u32 k) {'))
         shown = body('void showPage(u32 page) {')
         # As stock starts a screen (8d520d34): artwork loaded, texts spaced by their size, then the page's init.
-        steps = [shown.index(s) for s in ('leavePage(art_slot);', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
+        steps = [shown.index(s) for s in ('leavePage(art_slot);', 'stock_screen_slots[kShownPlace] = o;', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
                                           '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
@@ -1052,9 +1143,29 @@ class Glue(unittest.TestCase):
     def test_a_part_that_names_a_stock_address_is_refused(self):
         from unittest import mock
         # One file serves both memory layouts because it reaches stock through the base's export table alone.
-        with mock.patch('tooling.runtime.symbols', return_value=(set(), {xymod.EXPORT_NAMES[0], 'stock_8c048788'})):
-            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c048788, outside the export table'):
+        names = {xymod.EXPORT_NAMES[0], 'stock_8c000000'}
+        with mock.patch('tooling.runtime.symbols', return_value=(set(), names)), \
+                mock.patch.object(part_link, 'referenced', return_value=names):
+            with self.assertRaisesRegex(ValueError, 'gem: its audio part imports stock_8c000000, outside the export table'):
                 part_link.check_imports(SimpleNamespace(id='gem'), [b''])
+
+    def test_a_helper_that_is_only_declared_is_no_import(self):
+        # GCC names ___umulsi3_highpart for a multiplication it then does in place: undefined, but nothing calls it.
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        with tempfile.TemporaryDirectory() as folder:
+            obj = Path(folder) / 'part.o'
+            for call, refused in (('', False), ('CALL ___umulsi3_highpart;\n', True)):
+                source = Path(folder) / 'part.s'
+                source.write_text(f'.text\n.global _f\n_f:\n{call}RTS;\n.global ___umulsi3_highpart;\n', encoding='ascii')
+                subprocess.run([compiler.with_name('bfin-elf-as' + compiler.suffix), '-mcpu=bf707', source, '-o', obj], check=True, timeout=30)
+                with self.subTest(refused=refused):
+                    if refused:
+                        with self.assertRaisesRegex(part_link.OutsideExports, '___umulsi3_highpart'):
+                            part_link.check_imports(SimpleNamespace(id='gem'), [obj.read_bytes()])
+                    else:
+                        part_link.check_imports(SimpleNamespace(id='gem'), [obj.read_bytes()])
 
     def test_a_gui_parts_sizes_count_only_once_its_head_is_checked(self):
         # Unchecked sizes could wrap the sum, so a file would fit any budget.
@@ -1144,7 +1255,16 @@ class Glue(unittest.TestCase):
                                     'trackControl': {'stateBytes': 6, 'stateAlignment': 4, 'aux': [12]}})
         self.assertEqual(packing.gui_requests(shared)[1:], [(xymod.CONTROL_STATE, 16 * 8, 4)])
         bare = loader_source.export_symbols(())
+        scratch = xymod.EXPORT_NAMES.index('stock_8d50e048')
+        self.assertEqual(bare[scratch], 'stock_8d50e048')
+        self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide'})[scratch], bare[scratch])
+        self.assertEqual(loader_source.export_symbols({'l2_loader', 'l2_wide', 'l2_data'})[scratch],
+                         'sdk_l2_file_buffer')
         self.assertEqual(bare[xymod.EXPORT_NAMES.index('_sdk_control_display')], 'kit_missing')
+        # A file-only Four LFOs build has no controller to supply the page keys.
+        keys = xymod.EXPORT_NAMES.index('sdk_control_page_keys')
+        self.assertEqual(bare[keys], 'kit_missing')
+        self.assertEqual(loader_source.export_symbols({'control'})[keys], 'sdk_control_page_keys')
         self.assertEqual(loader_source.export_symbols({'control'})[xymod.EXPORT_NAMES.index('_sdk_control_display')], '_sdk_control_display')
         services = {name: service for name, service in xymod.EXPORTS['services'].items() if name != 'comment'}
         # Left out: kit_absent for an export whose 0 means none (a kit's tone offset without a player giving one), else
@@ -1241,7 +1361,7 @@ def toolchain():
 
 def blackfin_tools():
     home = Path(os.environ.get('OPXY_TEST_COMPILER') or Path(__file__).parents[1] / 'local/toolchain') / 'bin'
-    tools = {name: home / f'bfin-elf-{name}' for name in ('as', 'ld')}
+    tools = {name: home / f'bfin-elf-{name}{".exe" if os.name == "nt" else ""}' for name in ('as', 'ld')}
     return tools if all(p.is_file() for p in tools.values()) else None
 
 
@@ -1281,11 +1401,11 @@ static const Kind* package(const char* id, void*) {
 int main(int argc, char** argv) {
     if (argc != 4) return 1;
     static Start s;
-    static unsigned char text[kJsonBytes + 1];
+    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(s, text, read_all(argv[1], text, sizeof text), tokens);
     readNextStart(s, text, ~0u, tokens);
-    readState(s, text, read_all(argv[2], text, sizeof text), tokens);
+    readState(s, saved, read_all(argv[2], saved, sizeof saved), tokens);
 @NUMBERS@
     assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
     Planned slots[32];
@@ -1294,7 +1414,7 @@ int main(int argc, char** argv) {
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
     if ((s.state == Ok || s.state == Missing) && s.given) {
-        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text);
+        const u32 n = writeState(s, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
         FILE* out = std::fopen(argv[3], "wb");
         if (!out || std::fwrite(text, 1, n, out) != n) return 2;
         std::fclose(out);
@@ -1400,11 +1520,11 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
-    static unsigned char text[kJsonBytes + 1];
+    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(start, text, read(argv[1], text, sizeof text), tokens);
     readNextStart(start, text, read(argv[2], text, sizeof text), tokens);
-    readState(start, text, read(argv[3], text, sizeof text), tokens);
+    readState(start, saved, read(argv[3], saved, sizeof saved), tokens);
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
     for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
 
@@ -1436,7 +1556,7 @@ int main(int argc, char** argv) {
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
     }
     if (start.state == Ok || (start.state == Missing && start.given)) {
-        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text);
+        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
         std::fwrite(text, 1, n, stdout);
     }
 }
@@ -1560,17 +1680,39 @@ class RuntimeContractTests(unittest.TestCase):
             'a damaged state of fixed machines': (fixed, None, C.write_state(
                 {'enfix': (34, 83), 'fxa': (1, 90, 'effect'), 'zeta': (91, 92)}, {}) + b'}'),
             'reserved numbers that are held': (enabled, None, C.write_state({'a': (100, 101), 'zeta': (97, 98)}, {})),
-            'reserved numbers are not given': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'reserved numbers are given last': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'no page is left': (enabled, None, C.write_state({f'm{i:03d}': (66 + i, 83 + i) for i in range(172)}, {})),
+            'the reserved page is the last one left': (enabled, None, C.write_state(
+                {f'm{i:03d}': (66 + i, 84 + i) for i in range(171) if 84 + i != 101}, {})),
+            'held numbers without a page': (enabled, None, C.write_state({'a': (90, None), 'off': (95, None), 'zeta': (97, 98)}, {})),
+            'a damaged state without a page': (enabled, None, C.write_state({'a': (90, None), 'zeta': (97, 98)}, {}) + b'}'),
             'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
             'extensions with no state': (extensions, None, None),
             'extensions with a damaged state': (extensions, None, b'{not json'),
             'extensions this start without modules': (extensions, no_modules, None),
             'an extension installed under a held id': (extensions, None, C.write_state(
                 {'xta': (90, 90), 'xtz': (91, 91)}, {})),
+            'what a later version adds': (enabled, None, Contract.LATER),
+            'what a later version adds, by kind': (kinds, None, Contract.LATER),
+            'a number given back that an addition may hold': (kinds, None, Contract.LATER.replace(b'"mine"', b'"fxa"').replace(b'"second":92', b'"second":90')),
+            'a fixed number that an addition may hold': (fixed, None, Contract.LATER.replace(b'"second":92', b'"second":34')),
+            'a later version with another range': (enabled, None, Contract.LATER.replace(
+                b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')),
+            'more entries of another form than mods': (enabled, None, document('state', numbers={f'k{i}': i for i in range(257)})),
+            'an addition that fills the file': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
         }
         # What the harness's base has of these; enbase it has itself.
         numbers_of_base = dict(fixed={'enfix': C.Numbers(34, 83), 'fxfix': C.Numbers(1, None, 'effect'),
                                       'enbase': C.Numbers(35, 82)}, reserved={'engine': {100}, 'page': {101}})
+        # The same with a byte lost, doubled or changed, or a piece moved: Python and the firmware agree on each.
+        random, whole = Random(1), Contract.LATER
+        for i in range(200):
+            at, end = sorted(random.sample(range(len(whole)), 2))
+            to = random.randrange(len(whole))
+            cases[f'mutated {i}'] = (enabled, None, (
+                whole[:at] + whole[at + 1:], whole[:at] + whole[at:at + 1] + whole[at:],
+                whole[:at] + random.choice(b'{}[]",:0129eaz\\ -.').to_bytes(1, 'big') + whole[at + 1:],
+                whole[:to] + whole[at:min(end, at + 30)] + whole[to:])[i % 4])
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             program = self.build_contract(root)
@@ -1582,7 +1724,7 @@ class RuntimeContractTests(unittest.TestCase):
                             path.unlink(missing_ok=True)
                         else:
                             path.write_bytes(data)
-                    out = subprocess.run([str(program), *map(str, paths)], check=True, capture_output=True, text=True,
+                    out = subprocess.run([str(program), *map(str, paths)], check=True, capture_output=True, text=True, encoding='utf-8',
                                          timeout=10).stdout
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
@@ -1596,8 +1738,10 @@ class RuntimeContractTests(unittest.TestCase):
                         numbers = {id: n for id, n in C.salvage(state).items()
                                    if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
                                    not n.slots() & others(id) and kinds.get(id) != 'extension'}
-                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, **numbers_of_base) if C.can_assign(state_how) else {}
-                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
+                    assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, kept=C.kept(state), **numbers_of_base) if C.can_assign(state_how) else {}
+                    # One that only gets the page it lacked has not moved.
+                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None and
+                             assigned[id] != numbers[id]._replace(page=numbers[id].page or assigned[id].page)]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {**dict.fromkeys([*kinds, 'off'], 0), 'crashy': 0x9F3A12BC}, no_mods,
@@ -1610,7 +1754,8 @@ class RuntimeContractTests(unittest.TestCase):
                               for id, number, page, outcome in slots]
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
-                        expected += C.write_state(numbers, skipped).decode('utf-8')
+                        after = C.write_state(numbers, skipped, state)
+                        expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
                     self.assertEqual(out, expected)
 
     def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
@@ -1873,7 +2018,8 @@ class RuntimeMultiplyTests(unittest.TestCase):
                                'sdk_effect_ready': 'sdk_loader_effect_ready',
                                'sdk_screen_ready': 'sdk_loader_screen_ready',
                                '__ZN4opxy8platform17descriptorCaptionERKNS_10parameters19ParameterDescriptorElPc':
-                                   'sdk_loader_descriptor_caption'})
+                                   'sdk_loader_descriptor_caption',
+                               'sdk_tape_attach': 'sdk_loader_tape_attach'})
 
 
 CAPTION_HARNESS = r'''#include <cstdio>
@@ -2079,6 +2225,11 @@ class StandalonePackaging(unittest.TestCase):
         self.assertEqual(budgets.artwork_bytes(svg), 5328)
         self.assertEqual(budgets.artwork_bytes(b''), budgets.ARTWORK)
 
+    def test_the_builder_has_the_same_artwork_limit_and_it_comes_out_of_the_gui_budget(self):
+        builder = (ROOT / 'builder/core.mjs').read_text(encoding='utf-8')
+        self.assertIn(f'const ARTWORK_ROOM = {budgets.ARTWORK_ROOM >> 10} << 10;', builder)
+        self.assertEqual(budgets.ARTWORK_ROOM + budgets.GUI_BUDGET, 5_767_168)
+
     def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
         from tooling import contract, l2_hot
         with tempfile.TemporaryDirectory() as folder:
@@ -2217,7 +2368,7 @@ class StandalonePackaging(unittest.TestCase):
                                   b'' if m.id == bad.id else compile_unit(work, gcc, tools, name, m, step)):
             refused = {}
             index = native.package_machines(Path(temp) / 'out', *toolchain(), [good, bad], refused=refused)
-            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual([(p['id'], p['name'], p['title']) for p in index['packages']], [('probesynth', 'probesynth', 'Probe Synth')])
             self.assertEqual(refused, {'probeother': 'its GUI part imports native_latest, outside the export table'})
             with self.assertRaisesRegex(ValueError, 'native_latest, outside the export table'):
                 native.package_machines(Path(temp) / 'again', *toolchain(), [good, bad])
@@ -2236,7 +2387,7 @@ class StandalonePackaging(unittest.TestCase):
                                 f'{words}}};\n', 1).replace('voice.phase += pitch[i];', 'voice.phase += pitch[i] + squares[i & 511];')
             engine.write_text(text, encoding='utf-8')
             index = native.package_machines(root / 'out', *toolchain(), [machine_at(root / 'probesynth')])
-            self.assertEqual([p['id'] for p in index['packages']], ['probesynth'])
+            self.assertEqual([(p['id'], p['name'], p['title']) for p in index['packages']], [('probesynth', 'probesynth', 'Probe Synth')])
             sections = {t: b for t, b, _w in container.unpack((root / 'out/probesynth.xymod').read_bytes())['sections']}
             self.assertEqual(xymod.PART.unpack_from(sections[b'AUDP'])[2], 2048)
 
@@ -2297,6 +2448,9 @@ class StandalonePackaging(unittest.TestCase):
             'tag': 'v1.0.0',
             'commit': 'a' * 40,
             'path': '.',
+            'updated': '2026-03-04',
+            'cpu': {'peak_percent': 9.5},
+            'keywords': ['bass'],
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -2311,6 +2465,14 @@ class StandalonePackaging(unittest.TestCase):
                              (m.id, 4, '1.0', 'v1.0.0'))
             self.assertEqual(idx1['interface'], f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}')
             self.assertEqual(pkg['source'], {k: entry[k] for k in ('repository', 'tag', 'commit', 'path', 'maintainer')})
+            # What the builder shows and sorts by, as a linked machine's kit entry has it.
+            self.assertEqual({k: pkg[k] for k in ('origin', 'updated', 'cpu', 'keywords')},
+                             {'origin': 'catalog', **{k: entry[k] for k in ('updated', 'cpu', 'keywords')}})
+            from tooling.native.loaded import package_record
+            verified = {k: pkg[k] for k in ('bytes', 'sha256', 'crc32', 'format', 'interface', 'has_gui_part', 'has_l2')}
+            own = package_record(m, (out1 / f'{m.id}.xymod').read_bytes(), verified, {**entry, 'id': 'karplus'})
+            self.assertEqual(own['origin'], 'official')   # catalog.OFFICIAL
+            self.assertNotIn('origin', package_record(m, (out1 / f'{m.id}.xymod').read_bytes(), verified, None))
             self.assertTrue(pkg['has_gui_part'])
             self.assertIn(f'display/{m.native_name}.svg', [c['path'] for c in pkg['content']])
             self.assertIn(f'presets/{m.id}/default.json', [c['path'] for c in pkg['content']])
@@ -2413,16 +2575,18 @@ int main(int argc, char** argv) {
 
 READY_HARNESS = r'''
 #include <cstdio>
-typedef unsigned u32;
+#include "ModPages.hpp"
+using opxy::u32;
 namespace opxy { namespace screen { struct Base { const void* svg; }; } namespace platform {
 struct Record { const char* page; }; struct Screen { char* state; };
 } }
 using opxy::platform::Record;
 u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
-struct Slot { u32 page; int record; };
-opxy::screen::Base base = {nullptr}, other, *stock_screen_slots[3] = {nullptr, &base, nullptr};  // hidden: no artwork
+struct Slot { int record; };
+opxy::screen::Base base = {nullptr}, other;
+char* page_objects[3] = {reinterpret_cast<char*>(&base), reinterpret_cast<char*>(&base), nullptr};  // hidden: no artwork
 // A machine or player, one without its record, and one whose page is missing.
-Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
+Slot slots[3] = {{1}, {0}, {1}};
 const u32 slot_count = 3;
 bool audio_role;
 int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
@@ -2437,7 +2601,7 @@ int main() {
         std::printf("\n");
     }
     // What a part's own page_ready asks: its page in its place, another there, and none.
-    const Record first = {reinterpret_cast<const char*>(1)}, second = {reinterpret_cast<const char*>(2)};
+    const Record first = {reinterpret_cast<const char*>(0x10000)}, second = {reinterpret_cast<const char*>(0x10002)};
     const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
     std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
                 sdkLoaderScreenReady(&second, &own));
@@ -2475,7 +2639,8 @@ class RuntimeReadyTests(unittest.TestCase):
             root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
             (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
             (root / 'ready.cpp').write_text(READY_HARNESS, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-o', str(program), str(root / 'ready.cpp')],
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}', '-o',
+                            str(program), str(root / 'ready.cpp')],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
         # By role, GUI first: only a missing record or page counts.
@@ -2541,6 +2706,9 @@ class RuntimeStartTests(unittest.TestCase):
             'saved 5: restored=1 held=1 missing=0 invalid=0',  # state.json cut short
             'saved 6: restored=0 held=0 missing=0 invalid=1',
             'saved 7: restored=0 held=1 missing=0 invalid=0',  # a newer Open-XY's copy is read, not written
+            'kept: {"schema": "open-xy.state", "schema_version": 1, "numbers": {   "b":{"kit":9} }, "skipped": {   '
+            '"b": {"crc32": "00000101", "reason": "crashed", "sha256":"77"},   "a":{"sha256":"78"} }, "later":[1]} ',
+            'no room: 0',
             'row: 0 row=1 1 row=0 0 row=1 11',
             'row: 0 row=1 1 row=1 0 row=2 00',  # 3 s clear the marker, not the row
             'row: 0 row=1 1 row=1 0 row=2 00',

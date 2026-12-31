@@ -3,7 +3,7 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
-from .. import full_memory, l2_loader, object_cache, records, rom_float, runtime
+from .. import extensions, full_memory, l2_loader, object_cache, records, rom_float, runtime
 from ..firmware import active_services
 from ..formats import require
 from ..loadable import eligible, loader_source, xymod
@@ -158,14 +158,17 @@ FIT = 'fit'
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
     """The machines the module links: all of them when they fit. Otherwise, a collection
     holding Open-XY's own machines links those and every extension; each other machine
-    must fit on its own, and each extension beside those machines. People choose which
-    machines they install, and the builder refuses a selection that does not fit."""
+    must fit on its own, and each extension beside those machines. When all of these are too much together,
+    the extensions a file brings the memory for (extensions.ROOMS) are left out, since built in they take it from the module.
+    People choose which machines they install, and the builder refuses a selection that does not fit."""
     from . import link
     from ..catalog import OFFICIAL
     overflow = link(directory, tools, profile, definitions, machines, machines, runtime_members=runtime_members)
     if overflow is None:
         return machines
     # A loadable machine is linked apart, never dropped.
+    from .loader import proof_extensions
+    required = proof_extensions(machines)
     core = [m for m in machines if m.id in OFFICIAL or eligible.loaded(m)]
     require(core and (len(core) < len(machines) or extensions_of(machines)),
             'Machines exceed the shared module memory, ' + overflow)
@@ -173,16 +176,23 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
         if m not in core:
             # Beside the loaded machines: shared units (startup's included) call their runtime.
             alone = link(directory, tools, profile, definitions, machines,
-                         [x for x in machines if x is m or eligible.loaded(x)], FIT, runtime_members, ())
+                         [x for x in machines if x is m or eligible.loaded(x)], FIT, runtime_members, required)
             require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
         beside_machines = core
         if e.sample_studio and not any(m.kind in ('sample', 'drum') for m in core):
             beside_machines = core + [m for m in machines if m.kind in ('sample', 'drum')][:1]
-        beside = link(directory, tools, profile, definitions, machines, beside_machines, FIT, runtime_members, (e,))
+        chosen = tuple(ext for ext in extensions_of(machines) if ext is e or ext in required)
+        beside = link(directory, tools, profile, definitions, machines, beside_machines, FIT, runtime_members, chosen)
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)
+    kept = extensions_of(machines)
     overflow = link(directory, tools, profile, definitions, machines, core, runtime_members=runtime_members)
+    without_rooms = tuple(e for e in kept if not extensions.ROOMS.keys() & set(e.capabilities))
+    if overflow is not None and len(without_rooms) < len(kept):
+        kept = without_rooms
+        overflow = link(directory, tools, profile, definitions, machines, core, runtime_members=runtime_members,
+                        chosen_extensions=kept)
     require(overflow is None, 'The official machines and the extensions exceed the shared module memory, ' + str(overflow))
-    return subset(machines, core)
+    return subset(machines, core, kept)

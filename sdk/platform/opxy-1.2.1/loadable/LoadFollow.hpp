@@ -213,7 +213,8 @@ void followUse()
                 continue;
             }
             if (!(numbers[s.pool][s.number / 32] >> s.number % 32 & 1)) {
-                const bool held = s.pool == contract::Players && s.active && playerHeld(s);
+                const bool held =
+                    s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
                 if (held || s.used) {
                     s.usedAt = now;
                 }

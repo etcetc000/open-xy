@@ -4,6 +4,17 @@
 // Stock state is single-threaded on these paths. Stock calls may allocate, log
 // or fail without rolling back, so each result is checked again afterwards.
 #include "Registration.hpp"
+#include <opxy/detail/abi/Companion.hpp>
+
+// The native link treats writable definitions in different units as distinct.
+// Keep one owner here so either client can also be built on its own.
+/// @param channel Zero-based channel number.
+/// @param protocol Nonzero identifier shared by both clients.
+/// @return Board-local storage or null when unavailable.
+extern "C" opxy::u32* opxy_companion_words(opxy::u32 channel, opxy::u32 protocol) {
+    static opxy::detail::CompanionSlot slots[3]{};
+    return channel < 3 ? opxy::detail::bindCompanion(slots[channel], protocol) : nullptr;
+}
 
 namespace opxy { namespace platform { namespace registry {
 namespace {
@@ -25,14 +36,22 @@ u32 name_length(const char* name) {
     return 0;
 }
 
+/// @brief Whether a page number is one of stock's table or a mod's (ModPages.hpp).
+/// @param pages Read-only pages borrowed for this call.
+/// @param page Assigned firmware screen number.
+/// @return True when it is.
+bool page_valid(const Pages& pages, u32 page) {
+    return page >= kFirstModPage ? page - kFirstModPage < sdk_mod_page_count : page >= 1 && page < pages.limit;
+}
+
 /// @brief Check the ids valid condition for binding machine IDs to firmware layout slots.
 /// @param registry Read-only registry borrowed for this call.
 /// @param pages Read-only pages borrowed for this call.
 /// @param id Identifier used to resolve the registered entry.
 /// @param page Assigned firmware screen number.
-/// @return True when `id < registry.limit && page >= 1 && page < pages.limit`.
+/// @return True when `id < registry.limit && page_valid(pages, page)`.
 bool ids_valid(const Registry& registry, const Pages& pages, u32 id, u32 page) {
-    return id < registry.limit && page >= 1 && page < pages.limit;
+    return id < registry.limit && page_valid(pages, page);
 }
 
 /// @brief Record at during binding machine IDs to firmware layout slots.
@@ -124,8 +143,11 @@ int add(const Registry& registry, const Pages& pages, const Record& r) {
 /// @return Add screen with an explicit zero fallback.
 int add_screen(const Pages& pages, const Record& r, const Screen& screen) {
     const u32 page = value(r.page);
-    if (page < 1 || page >= pages.limit) return 0;
-    char* volatile* slot = at<char* volatile*()>(pages.slots)() + page;
+    if (!page_valid(pages, page)) return 0;
+    const bool mod = page >= kFirstModPage;
+    if (mod && !sdk_mod_pages) return 0;
+    char* volatile* const table = at<char* volatile*()>(pages.slots)();
+    char* volatile* const slot = mod ? sdk_mod_pages + (page - kFirstModPage) : table + page;
     if (*slot != screen.state) {
         // An empty slot does not authorize reusing a live object: the whole
         // object must be unused. A prior construction, another ID or partial
@@ -134,7 +156,20 @@ int add_screen(const Pages& pages, const Record& r, const Screen& screen) {
         const volatile u32* object = reinterpret_cast<const volatile u32*>(screen.state);
         for (u32 i = 0; i < screen.bytes / 4; ++i)
             if (object[i]) return 0;
-        if (screen.construct(screen.state, page) != screen.state || *slot != screen.state) return 0;
+        // Stock's constructor puts the object in its table. A mod's is built in the last place there, whose page
+        // stays, and then has its own number.
+        const u32 place = mod ? pages.limit - 1 : page;
+        char* const there = table[place];
+        table[place] = nullptr;
+        const bool made = screen.construct(screen.state, place) == screen.state && table[place] == screen.state;
+        if (mod) {
+            table[place] = there;
+            if (made) {
+                reinterpret_cast<volatile u32*>(screen.state)[3] = page;
+                *slot = screen.state;
+            }
+        }
+        if (!made) return 0;
     }
     return identity(screen, page);
 }
@@ -147,9 +182,10 @@ int add_screen(const Pages& pages, const Record& r, const Screen& screen) {
 /// @return Whether the selected entry can be dispatched.
 int screen_ready(const Pages& pages, const Record& r, const Screen& screen) {
     const u32 page = value(r.page);
-    if (page < 1 || page >= pages.limit) return 0;
-    if (!*at<const volatile unsigned char>(pages.initialized) || at<char* volatile>(pages.table)[page] != screen.state)
-        return 0;
+    if (!page_valid(pages, page) || !*at<const volatile unsigned char>(pages.initialized)) return 0;
+    const bool mod = page >= kFirstModPage;
+    if (mod && !sdk_mod_pages) return 0;
+    if ((mod ? sdk_mod_pages[page - kFirstModPage] : at<char* volatile>(pages.table)[page]) != screen.state) return 0;
     const volatile u32* object = reinterpret_cast<const volatile u32*>(screen.state);
     return identity(screen, page) && object[2] != 0;
 }
@@ -163,11 +199,7 @@ int screen_ready(const Pages& pages, const Record& r, const Screen& screen) {
 int ready(const Registry& registry, const Pages& pages, const Record& r, const Screen* screen) {
     const u32 id = value(r.id), page = value(r.page);
     if (!ids_valid(registry, pages, id, page) || !owned(record_at(registry, id), r, page)) return 0;
-    if (!screen) return 1;  // The engine shows a stock page.
-    if (!*at<const volatile unsigned char>(pages.initialized) || at<char* volatile>(pages.table)[page] != screen->state)
-        return 0;
-    const volatile u32* object = reinterpret_cast<const volatile u32*>(screen->state);
-    return identity(*screen, page) && object[2] != 0;
+    return !screen || screen_ready(pages, r, *screen);  // Without one the engine shows a stock page.
 }
 
 /// @brief A trusted value has been received.

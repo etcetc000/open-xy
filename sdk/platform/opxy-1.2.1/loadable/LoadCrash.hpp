@@ -263,7 +263,7 @@ void endCrashRow()
 /// damaged one set aside, the copy a manager keeps while it replaces the file (an interrupted copy,
 /// then a start).
 /// @param o Receives them.
-/// @param text Room for the file, contract::kJsonBytes.
+/// @param text Room for the file, contract::kJsonBytes. writeState needs it as this leaves it.
 /// @param tokens Room for its tokens.
 /// @return True when they come from the copy, so state.json is still to be written.
 bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
@@ -287,17 +287,20 @@ bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
 void persistSkip(const char* id, u32 crc)
 {
     const u32 room = contract::kJsonBytes + 4;
-    unsigned char* const scratch = static_cast<unsigned char*>(
-        heapTake(sizeof(contract::Start) + room + contract::kTokens * sizeof(contract::Token)));
+    unsigned char* const scratch = static_cast<unsigned char*>(heapTake(
+        sizeof(contract::Start) + room + room + contract::kTokens * sizeof(contract::Token)));
     if (!scratch) {
         return;
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
-    readSaved(o, text, reinterpret_cast<contract::Token*>(text + room));
+    unsigned char* const saved = text + room;
+    contract::Token* const tokens = reinterpret_cast<contract::Token*>(saved + room);
+    readSaved(o, saved, tokens);
     if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
         addSkip(o, id, crc);
-        const u32 bytes = contract::writeState(o, reinterpret_cast<char*>(text), room);
+        const u32 bytes =
+            contract::writeState(o, reinterpret_cast<char*>(text), room, saved, tokens);
         emit(put(put(put(0, "gui crash: "), id), bytes && writeWhole(kState, text, bytes)
                                                      ? " skipped in state.json"
                                                      : " skip not written"));

@@ -40,6 +40,17 @@ test('the index keeps stock screens and the public role without exposing kit int
   assert.doesNotMatch(files.get('showcase.json'), /private/);
 });
 
+test('the index carries what the filters read, and a preview file does not', () => {
+  const files = showcaseFiles({machines:[
+    {id:'own', name:'Own', kind:'synth', artwork:'<g/>', origin:'official', updated:'2026-10-25', keywords:['fm']},
+    {id:'plain', name:'Plain', kind:'effect'},
+  ]});
+  const [own, plain] = JSON.parse(files.get('showcase.json')).machines;
+  assert.deepEqual([own.origin, own.updated, own.keywords], ['official', '2026-10-25', ['fm']]);
+  assert.deepEqual(Object.keys(plain).filter(key => ['origin', 'updated', 'keywords'].includes(key)), []);
+  assert.doesNotMatch(files.get('showcase/own.json'), /keywords|updated|origin/);
+});
+
 test('loadable synths are listed beside the built-in machines, with the screen from their package', async () => {
   const gem = await makeXymod({id:'gem', name:'Gem'}), plain = await makeXymod({id:'plain', name:'Plain'});
   const screens = await packageScreens([{fileName:'packages/index.json', source:new Uint8Array(2)},
@@ -50,7 +61,7 @@ test('loadable synths are listed beside the built-in machines, with the screen f
     packages:{packages:[{...gem.pkg, source}, plain.pkg, {...plain.pkg, id:'capture', kind:'extension'}]}}, {...screens, capture:'<svg/>'});
   const {machines} = JSON.parse(files.get('showcase.json'));
   assert.deepEqual(machines.map(m => m.id), ['fx','gem','plain']);  // no extension: they are not machines
-  assert.deepEqual(machines[1], {id:'gem', name:'Gem', description:'Synth Gem', kind:'synth', source, artwork:true, playable:false});
+  assert.deepEqual(machines[1], {id:'gem', name:'Gem', description:'Synth Gem', kind:'synth', source, origin:'catalog', artwork:true, playable:false});
   assert.equal(machines[2].artwork, false);
   const {artwork, sha256, file} = JSON.parse(files.get('showcase/gem.json'));
   assert.deepEqual([artwork, sha256, file], [screens.gem, undefined, undefined]);

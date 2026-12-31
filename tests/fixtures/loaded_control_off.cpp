@@ -22,15 +22,18 @@ using opxy::platform::ControlMachine;
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const ControlMachine&) {}
 opxy::platform::AuxService sdk_aux;
+extern "C" { const char* sdk_project_saving; }
 namespace opxy { namespace platform { void barrier() {} } }
 
 namespace {
 u32 write_file(const void* data, u32 size, u32 count, void* file) {
     return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
+void no_path(unsigned char* to) { for (u32 i = 0; i < 24; ++i) to[i] = 0; }   // stock's string: no project is open
 }
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8fed0780) return reinterpret_cast<Address>(&write_file);
+    if (address == 0x8d4e1980) return reinterpret_cast<Address>(&no_path);
     if (const Address at = host_heap::at(address)) return at;
     std::abort();
 }
@@ -41,7 +44,7 @@ namespace contract { using namespace opxy::platform::contract; }
 const u32 kSlots = 2, kControlBytes = 52;
 #define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
-struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; const void* player; void* own; const Extension* extension; const char* need; bool active, running, placed, leaving, away, gone; u32 left, refused, counted, countedGui; };
+struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; const void* player; void* own; const void* tape; const Extension* extension; const char* need; bool active, running, placed, leaving, away, gone; u32 left, refused, counted, countedGui; };
 struct Gui { Address entries[8]; };
 struct Placed { u32 display; Gui gui; Address controlState; u32 controlBytes; };
 struct Display { const void* record; };

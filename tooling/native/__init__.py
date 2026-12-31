@@ -70,7 +70,7 @@ from .units import (
 )
 from .layout import (
     CALL_RELOCATIONS, GRAYSCALE, PLACED_SCRIPT, PUBLIC_TEXT, WORD_RELOCATION, audio_entries,
-    audio_sections, audio_slots, graphics_objects, layout_objects, link_objects, machine_copy,
+    audio_sections, audio_slots, graphics_objects, grayscale_machine, layout_objects, link_objects, machine_copy,
     map_input_sections, object_tables, place_audio_code, placed_script
 )
 from .compile import (
@@ -85,7 +85,7 @@ from .jobs import (
 )
 from .services import (
     COMPANION_FIXED_BYTES, COMPANION_MACHINE_BYTES, COMPANION_PARTS_BYTES, KIT_CONTROLS_CALLS,
-    LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MIXER_SENDS, MIXER_STUDIO,
+    LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOCKS_SECTION_MOST, MASTER_PROCESSOR_BUS, MASTER_STUDIO_BUS, MASTER_TAPE_BUS, MIXER_SENDS, MIXER_STUDIO,
     PLAYER_MACHINE, PLAYER_PROJECT_FALLBACKS, STOCK_SYMBOL, absent_extension_symbols, absent_numbers, check_companion_room,
     data_symbols, number_suffixes, object_services, plain_extension_variants, project_state_sizes,
     selected_services, selection_variants, service_fallbacks, service_users, stock_symbols,

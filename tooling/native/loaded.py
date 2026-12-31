@@ -1,5 +1,6 @@
 """Open-XY native / loaded: a machine kept in its own file (docs/loadable.md), compiled and linked apart from the base."""
 import dataclasses
+import subprocess
 import json
 import tempfile
 import threading
@@ -7,7 +8,8 @@ from pathlib import Path
 from .. import (benchmark, contract, extensions, l2_escape, l2_hot, l2_loader, machine_modules, rom_float, runtime,
                 screen, stock_content, track_stage)
 from ..adapters import aux_preset_files, preset_files, track_control
-from ..formats import elf32, require
+from ..catalog import official
+from ..formats import elf32, require, sha
 from ..loadable import container, eligible, packing, part_link, verifier, xymod
 from ..machines import sample_path
 from ..pipeline import ROOT, config, fresh_output, read, save_json, tool_paths
@@ -16,6 +18,7 @@ from .compile import (
     adapter_source, check_sources, compile_cxx, compile_machine_cxx, compiler_paths, finish_machine_object
 )
 from .jobs import in_parallel
+from .layout import grayscale_machine
 from .objects import (
     audio_stack_bounds, check_native_object, native_entries, no_truncated_relocations, normalize_object, object_memory,
     runtime_objects
@@ -298,12 +301,31 @@ def package_record(m, data, verified, entry):
                   imports=head['imports'], version=head['version'], sdk=head['sdk'], own_page=head['own_page'],
                   has_gui_part=verified['has_gui_part'], has_l2=verified['has_l2'],
                   **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')},
-                  **({'title': head['title']} if 'title' in head else {}),
+                  # The file's name is a machine's ID; people see its title, else the name its definition gives.
+                  **({'title': m.title} if m.title and m.title != head['name'] else {}),
                   **({'player': head['player']} if 'player' in head else {}))
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):
         record['source'] = {key: entry[key] for key in source}
+        # What the builder shows and sorts by, as for a linked machine (browser_kit.machine_entry): Open-XY's own are
+        # Core and selected at first.
+        record['origin'] = 'official' if official(entry) else 'catalog'
+        record.update({key: entry[key] for key in ('updated', 'cpu', 'keywords') if key in entry})
     return record
+
+
+# What a machine's file in its grayscale design shares with its own file: the page installs either under the same row.
+SHARED_FIELDS = ('id', 'name', 'kind', 'imports', 'needs', 'version', 'sdk', 'own_page', 'player', 'licence')
+
+
+def grayscale_record(m, data, verified, own):
+    """The `grayscale` listing of a machine's index row: the file of its grayscale design with its own display headers
+    (layout.grayscale_machine), whose code a page cannot make from the machine's own file `own`."""
+    head, base = (container.unpack(d)['manifest'] for d in (data, own))
+    for key in SHARED_FIELDS:
+        require(head.get(key) == base.get(key), f"{m.id}: its grayscale design's file has another {key} than its own")
+    return dict(file=m.id + xymod.GRAYSCALE, **{key: verified[key] for key in ('bytes', 'sha256', 'crc32')},
+                memory=head['memory'])
 
 
 def package_refusal(m):
@@ -316,12 +338,57 @@ def package_refusal(m):
     return reason
 
 
+def seal_places(directory, m, data):
+    """What sealing the package `data` of machine `m` into a site bundle with generated content needs
+    (tooling/site_bundle.py leave_out_packages), from its link in `directory`: each part's data symbols
+    (part_link.data_places), where its artwork's fragment sits in its display file and its own presets' names. It
+    names content, so it stays with the sealer and is never published."""
+    address, sections = part_link.SYNTHETIC_LINK_ADDRESS, container.section_bytes(data)
+    symbols = {tag: part_link.data_places(Path(directory) / f'{m.id}.{part}.{address:x}.elf', address,
+                                          xymod.PART.unpack_from(sections[tag.encode()])[0])
+               for tag, part in (('MACH', 'loadable'), ('AUDP', 'loadable'), ('GUIP', 'gui')) if tag.encode() in sections}
+    out = dict(id=m.id, sha256=sha(data), symbols=symbols)
+    if m.display != 'stock':  # machine_content's display file: the fragment before the template's end
+        canvas = m.definition['resources'].get('display', {}).get('fullCanvas')
+        artwork = page_artwork(m)
+        out['artwork'] = dict(path=f'display/{m.native_name}.svg', size=len(artwork),
+                              offset=(screen.CANVAS if canvas else screen.template()).index(b'</svg>'))
+        # Its browser preview's digest of the artwork file (preview.graphics_metadata) is of the artwork without a
+        # paged player's header: the bytes cut out of the artwork to get it.
+        fragment = (m.root / 'panel.svg.fragment').read_bytes()
+        if fragment != artwork:
+            cut = artwork_cut(artwork, fragment)
+            if cut is not None:
+                out['artwork']['digest_cut'] = cut
+    if m.presets and preset_files(m):
+        out['presets'] = sorted(m.presets)
+        out['made_default'] = 'default' not in m.presets  # preset_files adds the init preset as default.json
+    return out
+
+
+def artwork_cut(artwork, fragment):
+    """[start, length] such that `artwork` without those bytes is `fragment`, or None."""
+    length = len(artwork) - len(fragment)
+    if length <= 0:
+        return None
+    start = next((i for i, (a, b) in enumerate(zip(artwork, fragment)) if a != b), len(fragment))
+    for at in range(start, -1, -1):
+        if artwork[:at] + artwork[at + length:] == fragment:
+            return [at, length]
+    return None
+
+
 def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None,
-                     refused=None):
+                     refused=None, preview_cxx=None, no_preview=None, places=False):
     """Build standalone format-4 `.xymod` packages for `machines` (any number,
     without `--stock-os`, a base `module.elf`, or the loader's slot limit) into `out`, verify
     each on the current runtime interface, and write `out/index.json`. One whose parts need a routine the export
-    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID."""
+    table doesn't have stops it, or, with `refused` (a dict), is left out and its reason noted there by ID.
+    With `preview_cxx` (Clang++ with wasm32), each machine's browser preview file is written beside its package and
+    listed in its row (tooling/package_preview.py); one without is listed without, and why noted in `no_preview` (a
+    dict) by ID. A machine whose grayscale design has its own display headers gets a second file, built with them,
+    listed in its row's `grayscale`, with a preview file of its own. With `places`, each file's seal_places is written
+    beside it as `<id>.places.json` (`<id>.grayscale.places.json`), the file unchanged."""
     from . import execute
     machines = [dataclasses.replace(m, loadable=1) for m in machines]
     require(machines, 'At least one machine is required to package')
@@ -347,9 +414,9 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
         scratch = Path(temporary).resolve()
         exports_elf, exports = part_link.write_exports_object(scratch, tools, execute)
 
-        def build_one(m):
-            work = scratch / m.id
-            work.mkdir()
+        def build_file(m, work):
+            """One file of machine `m` built in `work`: its bytes and what verifying it says."""
+            work.mkdir(parents=True)
             units = (extension_units(m) if m.kind == 'extension' else
                      [unit for unit in plan([m], profile) if unit[1] is m])
             compiled = {name: compile_unit(work, gcc, tools, name, m, step) for name, _m, step in units}
@@ -360,20 +427,55 @@ def package_machines(out, toolchain, compiler, machines, *, catalog_entries=None
                 licence=packing.machine_licence(m),
                 description=m.description,
             )
+            parts = machine_parts(work, gcc, tools, units, m, compiled)
+            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
+            data = packing.with_content(data, machine_content(m, profile))
+            return data, verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
+
+        def build_one(m):
+            work, grey, built = scratch / m.id, None, {}
             try:
-                parts = machine_parts(work, gcc, tools, units, m, compiled)
+                built[m.id] = (m, work, *build_file(m, work))
+                if getattr(m, 'grayscale_include', None) and m.display != 'stock':
+                    grey = grayscale_machine(m, scratch / 'grayscale-machines' / m.id)
+                    validate_panel(grey)
+                    grey_work = scratch / 'grayscale' / m.id
+                    try:
+                        built[m.id + '.grayscale'] = (grey, grey_work, *build_file(grey, grey_work))
+                    except part_link.OutsideExports as error:
+                        reason = str(error).replace(f'{m.id}: ', '')
+                        raise part_link.OutsideExports(f'{m.id}: its grayscale design: {reason}') from error
             except part_link.OutsideExports as error:
                 if refused is None:
                     raise
                 with lock:
                     refused[m.id] = str(error).replace(f'{m.id}: ', '')
                 return
-            data, _summary = link_file(work, tools, m, parts, exports_elf, exports, metadata=metadata)
-            data = packing.with_content(data, machine_content(m, profile))
-            verified = verifier.verify_package(data, m.id, exports=exports, address=part_link.SYNTHETIC_LINK_ADDRESS)
-            (output / (m.id + xymod.EXTENSION)).write_bytes(data)
+            for stem, (of, folder, data, _verified) in built.items():
+                (output / (stem + xymod.EXTENSION)).write_bytes(data)
+                if places and m.kind != 'extension':
+                    save_json(output / f'{stem}.places.json', seal_places(folder, of, data))
+            _m, _work, data, verified = built[m.id]
+            record = package_record(m, data, verified, catalog_by_id.get(m.id))
+            if grey is not None:
+                record['grayscale'] = grayscale_record(m, *built[m.id + '.grayscale'][2:], data)
+            if preview_cxx is not None:
+                from .. import package_preview
+                try:
+                    fields = package_preview.write(output, m, preview_cxx)
+                    if grey is not None and 'preview' in fields:  # both or neither: the page shows what it installs
+                        record['grayscale']['preview'] = package_preview.write_grayscale(output, grey, preview_cxx)
+                    record.update(fields)
+                    reason = None if 'preview' in record else package_preview.why_none(m)
+                except (ValueError, OSError, subprocess.SubprocessError) as error:  # never refused for want of a preview
+                    package_preview.discard(output, m.id)
+                    record.update(package_preview.list_fields(m))
+                    reason = str(error)
+                if reason is not None and no_preview is not None:
+                    with lock:
+                        no_preview[m.id] = reason
             with lock:
-                results[m.id] = package_record(m, data, verified, entry)
+                results[m.id] = record
 
         in_parallel([[m] for m in machines], build_one)
 

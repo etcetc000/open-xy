@@ -69,6 +69,16 @@ typedef unsigned u32;
 /// Local name for `unsigned short` in residency of relocated machine code in L2.
 typedef unsigned short u16;
 
+#ifdef OPXY_L2_WIDE
+/// @brief Select unused banks for a single startup initialization after a controller reset.
+/// @return Zero for a cold boot, partial status, or inaccessible wide banks. Never includes stock banks.
+inline u32 startup_banks(u32 status, u32 power, u32 access, bool upper) {
+    const u32 unavailable = power | (power >> 16) | access;
+    if ((status & 0xffu) || (unavailable & 0x0cu)) return 0;
+    return upper && !(unavailable & 0xf0u) ? 0xfcu : 0x0cu;
+}
+#endif
+
 // The generated records (tooling/l2_loader.py records_text).
 // DDR code or a constant table, its length and its offset in the blob (32-bit: a blob may be larger than 64 KiB in
 // l2_wide's 256 KiB range; one larger than the largest range has no record, tooling/l2_loader.py).
@@ -887,10 +897,8 @@ inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) 
 
 #ifdef OPXY_L2_DATA
 // ------------------------------------------------------------------------------------------------ l2_data (L2Data.hpp)
-// The fixed split: code only in the loader's ranges (the 63 KiB arena inside stock's 256 KB and the wide range's code
-// part, 0x08040000-0x0806FFFF), data only in [kFloor, kTop) (0x08070000-0x080FFFFF, 576 KiB). The ranges do
-// not meet, so data placement never reads the code's records and code placement never reads data's: neither waits
-// for the other, and no machine's size moves the boundary.
+// The 63 KiB arena and wide page are for code. Sends use [buffer_floor, kTop) in the data pages.
+// Neither planner reads the other planner's records.
 //
 // One send, one object: stock keeps one effect object per send and builds a newly selected effect in that slot only
 // once the old one has faded out, so the new object's init (the only thing that takes the send's new region) runs after
@@ -905,11 +913,15 @@ inline u32 remove(State& s, Live& live, u32 number, u32 cls, const Platform& p) 
 // overlaps the other send's regions, offered, taken or leaving. So switching a send from one large buffer to another
 // gets L2 at once, the old region's fade notwithstanding.
 //
-// The highest place of `bytes` in [kFloor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
+// The highest place of `bytes` in [buffer_floor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
 // every region of another track; 0: none. Region `self` is the one being placed (its track names its send).
 inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
     const u32 mine = s.data.region[self].track;
+#ifdef OPXY_MULTI_LFO_FAST
+    const u32 floor = data::buffer_floor(s.data);
+#else
     const u32 floor = data::kFloor;
+#endif
     if (!bytes || bytes > data::kTop - floor) return 0;
     u32 end = data::kTop;
     for (;;) {
@@ -1068,6 +1080,45 @@ inline u32 data_take(State& s, u32 track, u32 number) {
     return 0;
 }
 
+/// Claim a file effect's buffer at init. The file supplies its size only here.
+/// Stock has already installed the new method table but may still report the old effect number.
+/// Runs on the audio task with interrupts masked. Checks only the four fixed records, without
+/// moving another send, touching buffer contents or requesting memory from the heap.
+/// @param s Loader state for this processor.
+/// @param track Send 14 or 15.
+/// @param owner Current send object's method table.
+/// @param bytes Requested buffer size in whole words, expressed in bytes.
+/// @return Buffer address or zero to use stock scratch.
+inline u32 data_file_take(State& s, u32 track, u32 owner, u32 bytes) {
+    data::Data& d = s.data;
+    if (d.ready != 1 || (track != 14 && track != 15) || !owner ||
+        !bytes || (bytes & 3) || bytes > data::kTop - data::kFloor) return 0;
+#ifdef OPXY_MULTI_LFO_FAST
+    if (bytes > data::kTop - data::buffer_floor(d)) return 0;
+#endif
+    u32 slot = kNone;
+    for (u32 k = 0; k < data::kRegions; ++k) {
+        data::Region& r = d.region[k];
+        if (r.state == data::kFile && r.track == track) {
+            // Re-init or replacement in the same physical send slot. Its last process call is over.
+            if (r.number == owner && r.bytes == bytes) { r.seen = 0; return r.base; }
+            r.state = data::kFree;
+            slot = k;
+            break;
+        }
+        if (slot == kNone && r.state == data::kFree) slot = k;
+    }
+    if (slot == kNone) { ++d.count.full; return 0; }
+    data::Region& r = d.region[slot];
+    r = data::Region{};
+    r.track = track; r.number = owner; r.bytes = bytes;
+    const u32 at = data_put(s, slot);
+    if (!at) { ++d.count.misses; r.bytes = 0; return 0; }
+    r.base = at; r.taken = 1; r.state = data::kFile;
+    ++d.count.placed; ++d.count.taken;
+    return at;
+}
+
 // The tick (interrupts masked): each leaving region is freed once `alive` (stock's words: the effect requested or
 // current on its track) has been false on two calls with a block boundary between them (the audio task's block flag
 // changed, or `settle` cycles passed: a block takes far less), so no process call that read its address still runs.
@@ -1076,13 +1127,17 @@ inline u32 data_take(State& s, u32 track, u32 number) {
 // without it (on scratch: an init that ran before the offer), so nothing will take it and it would only keep the
 // other send out. Returns how many it freed.
 inline u32 data_release(State& s, bool (*alive)(u32 track, u32 number), bool (*built)(u32 track, u32 number), u32 flag,
-                        u32 now, u32 settle) {
+                        u32 now, u32 settle, bool (*owns_file)(u32, u32) = nullptr) {
     u32 freed = 0;
     for (u32 k = 0; k < data::kRegions; ++k) {
         data::Region& r = s.data.region[k];
         const bool orphan = r.state == data::kOffered && !r.taken;
-        if (r.state != data::kLeaving && !orphan) continue;
-        if (orphan ? !built(r.track, r.number) : alive(r.track, r.number)) { r.seen = 0; continue; }
+        if (r.state == data::kFile) {
+            if (!owns_file || owns_file(r.track, r.number)) { r.seen = 0; continue; }
+        } else {
+            if (r.state != data::kLeaving && !orphan) continue;
+            if (orphan ? !built(r.track, r.number) : alive(r.track, r.number)) { r.seen = 0; continue; }
+        }
         if (!r.seen) { r.seen = 1; r.flag = flag; r.since = now; continue; }
         if (r.flag == flag && now - r.since < settle) continue;
         r.state = data::kFree; r.base = 0; r.bytes = 0; r.taken = 0; r.seen = 0;

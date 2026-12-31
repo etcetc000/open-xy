@@ -123,6 +123,8 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
+    elif kind == 'synth' and definition['resources'].get('transport'):
+        exports += ('opxy_audio_frame',)
     link_machine(compiler, out, units, paths, exports, machine)
     # A drum kit's model count, for the contract to read every key and model the builder shows.
     models = (definition['resources']['modelCount'],) if kind == 'drum' else ()
@@ -265,7 +267,7 @@ def manifest_text(manifest):
 
 def build(compiler, m, out, overwrite=False):
     """The browser audition of a collection synth, drum or send effect, or the page of a note
-    player that draws its own (a Machine)."""
+    player that draws its own (a Machine). Return the output directory verified below."""
     from .native import check_sources, validate_panel
     require(workbench_previewed(m), "Browser previews audition synths, drums and effects and show drawing players' pages")
     require(not m.contains(out), 'Keep preview output outside the machine folder')
@@ -314,6 +316,7 @@ def build(compiler, m, out, overwrite=False):
     # The harness auditions sound; a player's page shows in the builder.
     if m.kind != 'player':
         print(run_hint(m, out))
+    return out
 
 
 def preview_facts(m, compiler, version, compiler_sha):

@@ -6,8 +6,10 @@ import {Device} from '../builder/mtp.mjs';
 import {createWizard} from '../builder/wizard.mjs';
 import {createBuilder} from '../builder/app.mjs';
 import * as Visuals from '../builder/visuals.mjs';
+import * as Client from '../builder/xy-forever.mjs';
+import {installPlan} from '../builder/connect.mjs';
 import {fakeDevice} from './fixtures/mtp.mjs';
-import {makeXymod} from './fixtures/xymod.mjs';
+import {makeXymod, openXyPacked} from './fixtures/xymod.mjs';
 
 const utf8 = new TextEncoder();
 const dec = new TextDecoder('utf-8', {fatal: true});
@@ -524,8 +526,29 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   const steps = [1, 2, 3, 4].map(s => Object.assign(new Element(), {dataset: {step: String(s)}}));
   const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
 
-  const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
+  // Additive is packed as Open-XY packs a file, with its preview file, so it can be installed in grayscale.
+  const additiveArt = '<g id="additive_art"><rect width="9" height="9" fill="#ff0000"/></g>';
+  const additiveParams = [11, 22, 33, 44, 55, 66, 77, 88];
+  const additiveRaw = await makeXymod({id: 'additive', name: 'Additive', content: {
+    'display/additive.svg': utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`),
+    'presets/additive/default.json': utf8.encode(JSON.stringify({type: 'Additive', version: 4, engine: {params: additiveParams}}, null, 2) + '\n'),
+  }});
+  const additiveBytes = openXyPacked(additiveRaw.bytes);
+  const additivePreview = utf8.encode(JSON.stringify({schema: 'open-xy.package-preview', schema_version: 1, id: 'additive',
+    artwork: additiveArt, positions: [0, 1, 2, 3], pages: false}));
+  const additive = {bytes: additiveBytes, preview: additivePreview, pkg: {...additiveRaw.pkg, bytes: additiveBytes.length,
+    sha256: await Core.sha256(additiveBytes), crc32: Core.xymodCrc32(additiveBytes), controls: ['A', 'B', 'C', 'D'],
+    preview: {file: 'additive.preview.json', bytes: additivePreview.length, sha256: await Core.sha256(additivePreview)}}};
   const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['content.someday']});
+  // Dim and Dusk list a preview file the site doesn't have (published with a warning, tools/site_packages.mjs).
+  const unpreviewed = async (id, name) => {
+    const raw = await makeXymod({id, name, content: {[`display/${id}.svg`]: utf8.encode(`<svg xmlns="http://www.w3.org/2000/svg">${additiveArt}</svg>`)}});
+    const bytes = openXyPacked(raw.bytes);
+    return {bytes, pkg: {...raw.pkg, bytes: bytes.length, sha256: await Core.sha256(bytes), crc32: Core.xymodCrc32(bytes),
+      controls: ['A', 'B', 'C', 'D'], preview: {file: `${id}.preview.json`, bytes: 10, sha256: '0'.repeat(64)},
+      source: {repository: 'https://github.com/example/machines', tag: 'v1', commit: 'b'.repeat(40), maintainer: 'someone'}}};
+  };
+  const dim = await unpreviewed('dim', 'Dim'), dusk = await unpreviewed('dusk', 'Dusk');
   // Any package will do: the page reads its kind from the index alone.
   const capture = await makeXymod({id: 'capture', name: 'capture'});
   const capturePkg = {...capture.pkg, kind: 'extension', title: 'Retrospective capture', description: 'Keeps what you played.',
@@ -557,7 +580,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     packages: {
       schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',
       imports: {'open-xy': '1.0'},
-      packages: [additive.pkg, capturePkg, nexus.pkg],
+      packages: [additive.pkg, capturePkg, nexus.pkg, dim.pkg, dusk.pkg],
     },
   };
   $('kit-data').textContent = JSON.stringify(kitData);
@@ -612,11 +635,14 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   let wizardInst;
   const wrapWizard = {createWizard: opts => (wizardInst = stubWizard.createWizard(opts))};
 
+  let page;  // what Connect mode gets of the page (connect.mjs); without it here nothing is said of an OP–XY
   const builderPromise = createBuilder({
     core: stubCore, wizardApi: wrapWizard, visuals: Visuals, supportsBrowser: () => true,
+    connect: builder => { page = builder; return {supported: false, stop() {}, start() {}, leave() {}}; },
     fetchPackage: async url => {
       fetchedUrls.push(url);
-      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture}[url];
+      if (url === 'packages/additive.preview.json') return {ok: true, status: 200, arrayBuffer: async () => additive.preview.slice().buffer};
+      const pkg = {'packages/additive.xymod': additive, 'packages/capture.xymod': capture, 'packages/dim.xymod': dim, 'packages/dusk.xymod': dusk}[url];
       if (pkg) {
         const body = serveCorrupt ? new Uint8Array(pkg.bytes.length) : pkg.bytes;
         return {ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)};
@@ -657,18 +683,25 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal(lastWizardFiles, null);
 
-  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
-  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
+  // So does the file of a mod that is on the OP–XY and not chosen; it is fetched once.
+  await assert.rejects(page.modFiles(['capture']), /SHA-256 mismatch/);
   serveCorrupt = false;
   fetchedUrls = [];
+  for (let i = 0; i < 2; i++) assert.deepEqual([...await page.modFiles(['capture', 'mine'])], [['capture', capture.bytes]]);
+  assert.deepEqual(fetchedUrls, ['packages/capture.xymod']); fetchedUrls = [];
+
+  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
+  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
   await $('build').onclick();
   assert.deepEqual(fetchedUrls, ['packages/additive.xymod']);
   wizardInst.capture();
   assert.equal($('status').textContent, '');
   assert.ok(lastWizardFiles['os.ldr']);
+  const {channel, interface: offers} = JSON.parse(dec.decode(lastWizardFiles['build.json']));
+  assert.deepEqual([channel, offers], ['stable', kitData.loader.interface]);
   assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
-  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus'],
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true, numberRules: kitData.profile.identities, numberPages: Core.ownPages(kitData), packagedIds: ['additive', 'capture', 'nexus', 'dim', 'dusk'],
     numbers: {probefx: {effect: 25, page: 120}}});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
@@ -684,6 +717,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual(texts($('extensions')).filter(text => /someone|KiB|Community/.test(text)),
     ['someone', (capture.pkg.bytes / 1024).toFixed(1) + ' KiB', 'Community']);
   assert.equal($('extension-name').textContent, 'Retrospective capture');
+  assert.equal($('extension-tag').hidden, false);
   assert.ok(texts($('extension-source')).includes('@someone'));
 
   // Chosen, it counts as an extension; a preset of the machines leaves it on.
@@ -710,6 +744,33 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   extension().checked = false; extension().onchange();
   assert.deepEqual([$('build').disabled, $('build-reason').textContent, $('choose-extensions').disabled], [true, 'Choose at least one machine.', false]);
 
+  // What is on a connected OP–XY says so, on or off; ticking turns it on or off, Remove has the next Install delete it.
+  const tags = () => ['machines', 'extensions'].map(id => texts($(id)).filter(text => /^(Installed|Will be)/.test(text)));
+  const click = name => { const check = findChecks($('machines')).find(c => c['aria-label'] === 'Include ' + name); check.checked = !check.checked; check.onchange(); };
+  const buttons = () => ['inspect-select', 'inspect-remove'].map(id => $(id).hidden ? null : $(id).textContent);
+  const findFace = (el, id) => el.className === 'card-open' && el.dataset.id === id ? el : (el.children ?? []).map(c => findFace(c, id)).find(Boolean);
+  await findFace($('machines'), 'additive').onclick();
+  assert.deepEqual([tags(), buttons()], [[[], []], ['Add to selection', null]]);
+  page.present(['additive', 'capture', 'mine']);
+  assert.deepEqual([tags(), buttons()], [[['Installed, off'], ['Installed, off']], ['Turn on', 'Remove']]);
+  assert.equal($('build').disabled, false);  // turning the last one off is a change to install
+  click('Additive');
+  assert.deepEqual([tags()[0], buttons()], [['Installed'], ['Turn off', 'Remove']]);
+  $('inspect-remove').onclick();
+  assert.deepEqual([tags()[0], buttons(), page.removing(), page.loadable()], [['Will be removed'], [null, 'Don’t remove'], ['additive'], []]);
+  $('inspect-remove').onclick();  // on again, as before
+  assert.deepEqual([tags()[0], page.removing(), page.loadable()], [['Installed'], [], ['additive']]);
+  $('inspect-remove').onclick(); click('Additive');  // ticking keeps it
+  assert.deepEqual([tags()[0], page.removing()], [['Installed'], []]);
+  $('extension-remove').onclick();
+  assert.deepEqual([tags()[1], page.removing(), $('extension-remove').textContent], [['Will be removed'], ['capture'], 'Don’t remove']);
+  $('extension-remove').onclick();
+  assert.deepEqual([tags()[1], extension().checked], [['Installed, off'], false]);
+  $('extension-remove').onclick(); page.present(['additive']);  // gone from the OP–XY
+  assert.deepEqual([tags(), page.removing(), $('extension-remove').hidden], [[['Installed'], []], [], true]);
+  page.present([]);
+  assert.deepEqual([tags(), buttons()], [[[], []], ['Remove from selection', null]]);
+
   // A preset saved while capture was a machine chooses its file again, says so, and then matches the selection.
   const old = () => $('presets-list').children.find(item => item.children[0].children[0].textContent === 'Old');
   old().children[0].onclick();
@@ -725,6 +786,99 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     arrayBuffer: async () => numbersOnly.buffer.slice(numbersOnly.byteOffset, numbersOnly.byteOffset + numbersOnly.byteLength)}]}});
   assert.match($('status').textContent, /^Layout loaded/);
   assert.equal(extension().checked, true);
+
+  // Grayscale for all installs Additive's file in grayscale: its artwork recoloured, the rest as published. Connect
+  // counts that file as installed, and the published one as old; back in colour the published bytes are installed.
+  const published = additive.bytes;
+  const grey = await Core.lookedXymod(published, {...Core.packageMachine(additive.pkg), artwork: additiveArt}, 'grayscale');
+  assert.ok(grey);
+  if (!byLabel('Additive').checked) click('Additive');
+  assert.ok(page.loadable().includes('additive'));
+  const none = new Map();
+  assert.equal(page.prepare(none, page.loadable()), null);  // in colour there is nothing to work out
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), published);
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.equal($('grayscale-graphics').checked, true);
+  const progress = [];
+  await page.prepare(none, page.loadable(), (done, total) => progress.push([done, total]));
+  assert.deepEqual(progress, [[0, 1], [1, 1]]);  // Connect says how far it is
+  assert.equal(page.prepare(none, page.loadable()), null);  // worked out once
+  const row = () => page.kit().packages.packages.find(p => p.id === 'additive');
+  assert.deepEqual([row().crc32, row().sha256], [Core.xymodCrc32(grey), await Core.sha256(grey)]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], grey);
+  const hashes = JSON.parse(dec.decode(lastWizardFiles['build.json'])).files;
+  assert.equal(hashes['open-xy/modules/additive.xymod'], await Core.sha256(grey));
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+  assert.deepEqual([row().crc32, row().sha256], [additive.pkg.crc32, additive.pkg.sha256]);
+  await $('build').onclick(); wizardInst.capture();
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], published);
+  // It doesn't say the file keeps its colours: it is recoloured.
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  assert.ok(texts($('build-selection')).includes('Grayscale'));
+  assert.doesNotMatch($('graphics-note').textContent, /colour/);
+  $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange();
+
+  // A look difference alone updates only a chosen machine; one not chosen only for a newer release, and a copy in either
+  // look of this one is up to date for it.
+  const greyCrc = Core.xymodCrc32(grey), oldCrc = '0badf00d';
+  const updates = (crc32, chosen = page.loadable()) => installPlan(Client, page.kit(), {library: [], openXy: {loader: 'yes'},
+    known: [additive.pkg.crc32, greyCrc, oldCrc], mods: {files: [{id: 'additive', name: 'Additive', crc32}], settings: {state: 'ok', on: new Set()}}},
+  chosen, '1.0').notes.filter(note => note.startsWith('Updates'));
+  const holding = crc32 => new Map([['additive', crc32]]);
+  // Grayscale ticked and only a machine without a screen chosen (capture): the colour file on the OP–XY stays, unfetched.
+  // (Grayscale is ticked while Additive is selected: with only capture, there is no screen to tick it for.)
+  $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange();
+  click('Additive');
+  assert.deepEqual([extension().checked, page.loadable()], [true, ['capture']]);
+  fetchedUrls = [];
+  assert.equal(page.prepare(holding(additive.pkg.crc32), page.loadable()), null);
+  assert.deepEqual([updates(additive.pkg.crc32), updates(greyCrc), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  assert.deepEqual((await page.modFiles(['additive'])).get('additive'), grey);  // a newer release goes in the look chosen
+  // A next visit defaulting to colour, with the gray file on the OP–XY: up to date while Additive isn't chosen; chosen,
+  // it is updated to colour.
+  click('Additive'); $('grayscale-graphics').checked = false; $('grayscale-graphics').onchange(); click('Additive');
+  assert.equal(page.loadable().includes('additive'), false);
+  await page.prepare(holding(greyCrc), page.loadable());
+  assert.deepEqual(page.kit().packages.packages.find(p => p.id === 'additive').looks, [additive.pkg.crc32, greyCrc]);
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32), updates(oldCrc)], [[], [], ['Updates Additive']]);
+  click('Additive');
+  assert.deepEqual([updates(greyCrc), updates(additive.pkg.crc32)], [['Updates Additive'], []]);
+
+  // A preview the site doesn't have keeps its machine in colour for good: the build installs its published file and
+  // goes on, and the note, summary and download page say it isn't grayscale.
+  click('Dim'); $('grayscale-graphics').checked = true; $('grayscale-graphics').onchange(); click('Additive');
+  assert.deepEqual(page.loadable().sort(), ['capture', 'dim']);
+  // Its side panel finds the preview missing first: the note says so at once.
+  assert.doesNotMatch($('graphics-note').textContent, /Dim/);
+  await findFace($('machines'), 'dim').onclick();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match($('graphics-note').textContent, /Dim stay in colour/);
+  // Two found together while building (Dusk's not seen before) redraw the machine list once.
+  click('Dusk');
+  let redraws = 0;
+  const machinesList = $('machines'), draw = machinesList.replaceChildren;
+  machinesList.replaceChildren = function (...c) { redraws++; return draw.apply(this, c); };
+  // Hold the redraw timer until both file checks settle. Real digest timings
+  // can put the two results in different timer turns on a busy host.
+  t.mock.timers.enable({apis: ['setTimeout']});
+  try {
+    await $('build').onclick(); wizardInst.capture();
+    assert.equal(redraws, 0);
+    t.mock.timers.tick(0);
+  } finally {
+    t.mock.timers.reset();
+    machinesList.replaceChildren = draw;
+  }
+  assert.equal(redraws, 1);
+  assert.match($('graphics-note').textContent, /Dim, Dusk stay in colour/);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/dusk.xymod'], dusk.bytes);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/dim.xymod'], dim.bytes);
+  assert.match($('graphics-note').textContent, /Dim, Dusk stay in colour: their files can’t be recoloured here, so they install as published\./);
+  assert.ok(texts($('build-selection')).includes('Original designs'));
+  assert.doesNotMatch($('download-summary').textContent, /Grayscale/);
+  assert.equal(page.prepare(new Map(), page.loadable()), null);  // nothing left to fetch for it
 });
 
 test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {

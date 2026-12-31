@@ -36,7 +36,7 @@ sdk_track_call:
 .Lprocess:
     [--SP] = RETS;
     [--SP] = (R7:5);
-    SP += -12;
+    SP += -16;
     R5 = R0;
     R6 = R1;
     R7 = R2;
@@ -52,14 +52,23 @@ sdk_track_call:
     CALL (P0);
     P0.H = sdk_track_stage_count; P0.L = sdk_track_stage_count;
     R1 = [P0];
+.ifdef OPXY_TAPE_HOST
+    /* A tape machine plays and records tracks without a stage of its own. */
+    P0.H = sdk_tape_client; P0.L = sdk_tape_client;
+    R2 = [P0];
+    R1 = R1 | R2;
+.endif
     CC = R1 == 0;
     IF CC JUMP .Lno_stage;
+    /* Fourth argument: the caller's mixer frame (FP is still its: this makes none).
+     * Only Tape reads the current block's Aux Out pointer, while this frame is live. */
+    [SP + 12] = FP;
     R2 = R0;
     R0 = R6;
     R1 = R7;
     CALL sdk_track_stage;
 .Lno_stage:
-    SP += 12;
+    SP += 16;
     (R7:5) = [SP++];
     RETS = [SP++];
     RTS;

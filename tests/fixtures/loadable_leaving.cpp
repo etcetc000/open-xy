@@ -40,6 +40,7 @@ struct Slot {
     u32 number, pool, reason, refused, l2, l2Entry;
     int* machine;
     const Made* made;
+    const void* tape;
     const Extension* extension;
     bool active, running;
     volatile bool placed, asked, leaving, coming;
@@ -342,6 +343,10 @@ void gui()
     for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 200;
     forget(), run(3 * kMs), CHECK(!wants.wanted[0]);
     for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 0;
+    // A tape machine stays, although no track uses it: its disk task runs in its part.
+    engine(0, 0) = 200, run(400), forget(), s.tape = &s;
+    engine(0, 0) = 0, run(3 * kMs), CHECK(wants.wanted[0] && !s.away && !stops);
+    s.tape = nullptr, run(3 * kMs), CHECK(!wants.wanted[0]);
     // On its way: held while stock's worker or the project's load goes on, and kRest after.
     forget(), s.coming = true, worker = 1, run(5 * kMs), CHECK(wants.wanted[0]);
     worker = 0, loading_project = 1, run(5 * kMs), CHECK(wants.wanted[0]);

@@ -38,7 +38,7 @@ def selected_collection(args):
 COMMANDS = {
     'compile': 'Compile and link the collection into the native module alone; needs no stock files.',
     'build': 'Build firmware: link the collection into stock OP-XY 1.2.1 and check the result.',
-    'verify': 'Rebuild an existing package independently and compare it (release host only).',
+    'verify': 'Rebuild an existing package independently and compare it (on the original release platform).',
 }
 
 
@@ -125,7 +125,7 @@ def main(argv=None, command=None):
             mix = (args.mix or args.profiling) == 'on'
             require(args.profiling == 'on' or not mix, 'The mixed workload needs --profiling on')
         if command == 'verify':
-            require_release_host()  # only its tools reproduce published package bytes
+            require_release_host()
         if command != 'compile':
             require((args.stock_content / 'op1_factory.json').is_file(),
                     f'--stock-content must be the folder holding op1_factory.json '
@@ -172,7 +172,7 @@ def main(argv=None, command=None):
                 print('Heap voices, reserved from the stock heap at boot: ' + ', '.join(
                     f'{name} {size / 1024:.1f} KiB' for name, size in report['heap_voices'].items()))
             if len(report['linked']) < len(machines):
-                print('Not every machine fits at once: linked the official machines and the extensions; '
+                print('Not every machine fits at once: linked the official machines and the extensions that fit with them; '
                       'each other machine fits on its own, and each extension beside the official machines.')
             print('Non-bootable development module; not an OS image.')
         elif command == 'verify':

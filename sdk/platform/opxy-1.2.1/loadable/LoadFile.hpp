@@ -292,6 +292,8 @@ bool findArtwork(Slot& s, unsigned char* f, u32 size, const char* path)
 // be freed.
 /// The stock record the part being placed has just registered (sdkLoaderRegisterEngine).
 Record* offered_record;
+/// The calls it handed over, a tape machine alone (sdkLoaderTapeAttach).
+const opxy::platform::TapeClient* offered_tape;
 // A part's record, and each table the base reads that the record points to, grows only at its end,
 // with a new minor version of the interface; a file that states an older one has the shorter one. The
 // base reads a copy as long as its own, the fields the file is too old for zero (placedTable). When
@@ -311,13 +313,13 @@ namespace op = opxy::platform; // the records and tables below
 /// The sizes a MachineRecord has had, oldest first.
 constexpr RecordSize kMachineSizes[] = {{0, sizeof(op::MachineRecord)}};
 /// The sizes an ExtensionRecord has had, oldest first.
-constexpr RecordSize kExtensionSizes[] = {{0, sizeof(op::ExtensionRecord)}};
+constexpr RecordSize kExtensionSizes[] = {{0, 56}, {7, sizeof(op::ExtensionRecord)}};
 /// The sizes each table a MachineRecord points to has had.
 constexpr RecordSize kSynthControlsSizes[] = {{0, sizeof(op::SynthControls)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
 /// The sizes this table a MachineRecord points to has had.
-constexpr RecordSize kSampleMachineSizes[] = {{0, sizeof(op::SampleMachine)}};
+constexpr RecordSize kSampleMachineSizes[] = {{0, 52}, {5, sizeof(op::SampleMachine)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kDrumMachineSizes[] = {{0, sizeof(op::DrumMachine)}};
 /// The sizes this table a MachineRecord points to has had.
@@ -528,6 +530,33 @@ const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
     }
     return r.bad ? nullptr : e;
 }
+/// Turn Four LFOs on for an extension that asks (extension/MultiLfo.hpp), before stock reads the first
+/// project, as long samples are. Its memory is a block of the slot's on the GUI processor, counted.
+/// @param s The slot, whose record is held.
+/// @return 0, or the reason it is refused.
+u32 turnLfosOn(Slot& s)
+{
+#ifdef OPXY_MULTI_LFO
+    if (op::multi_lfo::enabled()) {
+        return contract::kConflict;
+    }
+    u32 memory = 0;
+    if (!audio_role) {
+        if (!counts(s, s.counted, s.countedGui + op::lfo_room_bytes)) {
+            return kOverBudget;
+        }
+        memory = take(s, op::lfo_room_bytes, 4);
+        if (!memory) {
+            return 17;
+        }
+        clear(memory, memory + op::lfo_room_bytes);
+    }
+    return op::multi_lfo::turnOn(s.extension, atAddress(memory)) ? 0 : contract::kConflict;
+#else
+    (void)s;
+    return contract::kConflict;
+#endif
+}
 /// Place a whole machine's, player's or extension's part and take its record from it.
 /// @param s The slot.
 /// @param f The file's copy.
@@ -577,8 +606,16 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
             s.number, s.id, record, o.audio.at, o.audio.at + o.audio.image, o.audio.blockAt[0],
             tables.at, sizeFor(kEditorSizes, o.minor) / sizeof(void*),
             sizeFor(kStudioPlayerSizes, o.minor) / sizeof(void*), s.extension, o.need);
-        if (reason || !s.extension->sites) {
+        if (reason) {
             return reason;
+        }
+        if (s.extension->lfos) {
+            if (const u32 refused = turnLfosOn(s)) {
+                return refused;
+            }
+        }
+        if (!s.extension->sites) {
+            return 0;
         }
         if (!contract::sitesReady(sites, sizeof sites / sizeof *sites, s.extension->sites)) {
             return contract::kSiteDiffers;
@@ -610,6 +647,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return 13;
     }
     offered_record = nullptr;
+    offered_tape = nullptr;
     made->register_machine();
     Record* const own = offered_record;
     if (!own) {
@@ -617,6 +655,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
     }
     s.made = made;
     s.own = own;
+    s.tape = offered_tape;
     s.ownFactory = function<Factory>(own->factory);
     s.ownPage = own->page;
     o.flag = own->flag;

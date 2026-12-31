@@ -34,6 +34,9 @@ extern const char __stock_effect_records[] __asm__("__stock_effect_records");
 extern const char __stock_screen_slots[] __asm__("__stock_screen_slots");
 }
 
+char** sdk_mod_pages = nullptr;
+u32 sdk_mod_page_count = 0;
+
 namespace {
 
 void add_engine(const Record& r, u32 id, u32 page) {

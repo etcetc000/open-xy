@@ -99,7 +99,7 @@ struct Part {
 /// Heap blocks a slot may hold: on the audio role its audio part, voice pool and L2 blob; on the
 /// GUI role its descriptor, GUI part and renderer, and with --loadable-preload the audio role's
 /// three too.
-const u32 kTaken = 6;
+const u32 kTaken = 7;
 /// What one processor knows of one planned mod. Each processor has its own; the plan sets the ID,
 /// numbers and kind.
 struct Slot {
@@ -113,7 +113,7 @@ struct Slot {
     /// @var Slot::number
     /// Its engine, effect or player number, or an extension's row in the extension table.
     /// @var Slot::page
-    /// Its screen page number; 0 for an extension.
+    /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 reason; // why it can't run this session: found at the start, or by both processors'
@@ -148,6 +148,8 @@ struct Slot {
     /// The stock record inside its part, given the slot's numbers, name and factory when its rows
     /// appear (showRows).
     Record* own;
+    /// A tape machine's calls, in its part, which then never leaves memory once active; else null.
+    const opxy::platform::TapeClient* tape;
     /// The factory its own record came with, which the slot's factory calls while it is active.
     Factory ownFactory;
     /// The page its own record came with: one of stock's for a machine without a screen of its own.

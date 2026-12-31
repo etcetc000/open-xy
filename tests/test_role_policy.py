@@ -31,7 +31,7 @@ class RolePolicy(unittest.TestCase):
             drum='outputGainDb modelGroups chokeSameKey padMix padControls parameterEdit modelEdit '
                  'padVolume padRandom ampEnvelope trackEnvelope tonePitch',
             sample='outputGainDb sampleAnalysis chokeSameKey padSettings drumControls stereoOutput '
-                   'sliceTiming display stockShift',
+                   'sliceTiming extraShiftPresses padReleaseMask display stockShift',
             effect='bufferBytes transport display busShift tailFrames',
             player='display trackInstrument controlUpdates lifecycle saveShift shiftButtons projectState '
                    'patternLoop globalState runAfterReset encoderTurns projectStateBytes stateExtraBytes '
@@ -53,6 +53,8 @@ class RolePolicy(unittest.TestCase):
                 allowed = set(optional[role].split()) | {'deviceIdentity', 'romFloat'}
                 if major == 2:
                     allowed.add('deviceSeed')
+                    if role == 'synth':
+                        allowed.add('transport')
                 elif role == 'synth':
                     allowed.add('trackControl')
                 for name in names:
