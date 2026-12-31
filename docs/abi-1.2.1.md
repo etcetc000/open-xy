@@ -997,6 +997,28 @@ as audio does. Changing from a larger machine therefore keeps a valid name
 and icon until the user edits the destination.
 The [API guide](parameters.md#alternate-controls) describes saved-selector compatibility.
 
+### Drawn shapes
+
+Stock draws every visible shape again each frame. A path's outline is a 64-byte object of its Anti-Grain
+rasterizer, in 1/32 pixels: a reset (`8d5ecdfc`), a start (`8d5ed96c`), lines (`8d5ed8a4`), and for a painter
+its cells in order (`8d5edb28`, which closes the outline and sorts it with `8d5eda84`). A cell is one pixel that a
+line crosses, 8 bytes, and the solid fill (`8d5ede3c`) walks them all. The screen's memory rows are its columns
+([Developer tools](#developer-tools)), so a bar along the screen has two cells for every pixel of its length.
+
+A build with the machine loader hooks those six entries
+([`ShapeFill.cpp`](../sdk/platform/opxy-1.2.1/display/ShapeFill.cpp)):
+
+- While every line of an outline runs along a row or a column, it keeps the corners in the outline's first
+  block instead of making cells (state bit 8 at +56). The solid fill reads them as rectangles and draws those
+  from the corners, with the opacity the cells would give. Rectangles that share a pixel, any other polygon,
+  more than 60 corners, or another painter get their cells: the corners go through stock's own functions,
+  and the outline keeps cells until its next reset (bit 9).
+- An outline with cells is sorted by rows: its cells are counted by row, placed, and each row put in order.
+  One over 2,048 rows tall is sorted by comparing.
+
+Every pixel is stock's: `tests/test_shape_fill.py` compares both with stock's way, done pixel by pixel, on
+random outlines. A build without the loader has stock's bytes there.
+
 ### Hidden pages
 
 [`SynthPages.cpp`](../sdk/platform/opxy-1.2.1/synth/SynthPages.cpp) runs once per
