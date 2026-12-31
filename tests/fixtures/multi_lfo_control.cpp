@@ -190,7 +190,19 @@ int main() {
     shift = 1;
     ml::pageTick();
     CHECK(ml::drawPage(0, {}) && last.menu && last.shift);
-    CHECK(!gesture && stamp == now);
+    CHECK(!gesture && stamp == now && !last.retained);
+    {
+        const ml::Turn held(ml::Turn::Never);
+        CHECK(held);
+        const u32 reads = ml::stockReads;
+        ml::pageTick();
+        CHECK(last.visible && !last.track && !gesture && last.retained == lastWord);
+        CHECK(ml::stockReads == reads);
+        selected = 1;
+        ml::pageTick();
+        CHECK(!last.visible && last.track == 1 && !ml::page::published);
+        selected = 0;
+    }
     request = {A::Choose, 2, 6, true, {0,22937,16384,16384,32767}};
     ml::stockReads = 0;
     sdkPageTurn(&top, 6, event);

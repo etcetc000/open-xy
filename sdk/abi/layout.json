@@ -289,7 +289,7 @@
  "sdk/include/opxy/extension/Extension.hpp using OnSelectedNoteOff": "void ( * ) ( const Context & , const NoteOff & )",
  "sdk/include/opxy/extension/Extension.hpp using OnUsbHostReady": "usb :: OnUsbHostReady",
  "sdk/include/opxy/extension/Extension.hpp using Time": "__UINT64_TYPE__",
- "sdk/include/opxy/extension/LfoPage.hpp LfoBank": "u32 selected = { } ; u32 assigned = { } ; u32 enabled = { } ; u32 type [ 4 ] = { } ; bool aux = { } ; bool menu = { } ; bool visible = { } ; bool shift = { } ; u32 track = { } ; u32 pattern = { } ;",
+ "sdk/include/opxy/extension/LfoPage.hpp LfoBank": "u32 selected = { } ; u32 assigned = { } ; u32 enabled = { } ; u32 type [ 4 ] = { } ; bool aux = { } ; bool menu = { } ; bool visible = { } ; bool shift = { } ; u32 track = { } ; u32 pattern = { } ; u32 retained = { } ;",
  "sdk/include/opxy/extension/LfoPage.hpp LfoCanvas": "void * context = nullptr ; void ( * fill ) ( void * context , u32 x , u32 y , u32 width , u32 height , u8 brightness ) = nullptr ; void ( * caption ) ( u8 brightness ) = nullptr ;",
  "sdk/include/opxy/extension/LfoPage.hpp LfoEdit": "LfoAction action = LfoAction :: Stay ; u32 slot = 4 ; u32 type = 0 ; bool enabled = true ; u16 values [ kLfoValues ] = { } ;",
  "sdk/include/opxy/extension/LfoPage.hpp LfoInput": "u32 position ; i32 steps ; bool shift ;",

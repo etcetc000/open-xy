@@ -331,6 +331,13 @@ void pageTick()
             page::menuTrack = tracks;
         }
         page::publish(bank);
+    } else if (const u32 prior = page::published) {
+        // A file or sequencer task owns the rows. The controller can still advance timers.
+        extensions::LfoBank held{};
+        held.track = t;
+        held.visible = (prior & 15) == t;
+        held.retained = prior >> 4;
+        page::publish(held);
     }
 }
 

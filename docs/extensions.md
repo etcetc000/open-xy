@@ -493,8 +493,10 @@ the ordinary hooks. An empty Hooks table is enough.
   from an empty slot, even across project and preset recall.
 - **frame** runs on the controller after an edit and on visible GUI ticks.
   It receives the current track, pattern, selection, types, masks, menu and
-  Shift state. A null gesture denotes a tick. On exit a final inactive
-  snapshot clears a published frame. Read the wrapping microsecond clock
+  Shift state. A null gesture denotes a tick. On a busy tick, a nonzero
+  `retained` supplies the previous frame for timer updates. Only track and
+  visibility are current. An inactive snapshot clears the overlay on exit
+  or a track change during contention. Read the wrapping microsecond clock
   only inside this callback. The host passes the low 28 bits of the result
   to the display in one aligned word with the track. Zero hides the overlay.
 - **draw** receives that track, the 28 bits and a clipped grayscale canvas

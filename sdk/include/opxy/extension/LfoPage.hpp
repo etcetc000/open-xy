@@ -16,6 +16,7 @@ struct LfoBank {
     bool shift = {};   ///< Current Shift state inside the selector.
     u32 track = {};    ///< Track index, 0 to 15.
     u32 pattern = {};  ///< Current pattern index on this track.
+    u32 retained = {}; ///< During contention, the previous frame. Only track and visible are valid.
 };
 
 /// A single controller gesture.
