@@ -1,15 +1,8 @@
 /// @file
 /// @brief Stereo recorder worker, board messages and GUI transport.
 #pragma once
+#include "../../common/extension/ExtensionRecord.hpp"
 #include "RecorderPlayer.hpp"
-/// @param key Physical transport key.
-/// @return Operation selected by the owner.
-opxy::recorder::Operation sdkRecorderKey(opxy::u32 key);
-/// @param position Zero-based encoder index.
-/// @return Operation selected by the owner.
-opxy::recorder::Operation sdkRecorderTurn(opxy::u32 position);
-/// @param panel Borrowed GUI surface and status.
-void sdkRecorderPanel(const opxy::recorder::Panel& panel);
 namespace recorder_io {
 
 /// One-way publish of producer status. Only the loader worker advances the file.
@@ -286,7 +279,8 @@ void sdkRecorderHold(bool down)
 bool sdkRecorderExpanded()
 {
     using namespace recorder_io;
-    return held && !chord && sdk_voice_ticks() - pressedAt >= kTicksPerSecond * 3 / 10;
+    return sdk_extension_parts.recorder && held && !chord &&
+           sdk_voice_ticks() - pressedAt >= kTicksPerSecond * 3 / 10;
 }
 /// @param seconds Receives elapsed whole seconds.
 /// @param track Receives the take number.
@@ -328,7 +322,7 @@ void sdkRecorderTransport(u32 key)
     if (shown == Recording || shown == Finishing || shown == Opening) {
         return;
     }
-    const Operation op = sdkRecorderKey(key);
+    const Operation op = sdk_extension_parts.recorder->key(key);
     if (op == Operation::PlayPause) {
         enqueue(PlayPause);
     }
@@ -352,7 +346,7 @@ bool sdkRecorderTurn(u32 position, const opxy::i32* event)
     if (event && event[1] && shown != Recording && shown != Opening && shown != Finishing) {
         const bool right = event[1] > 0;
         const u32 steps = right ? u32(event[1]) : 0u - u32(event[1]);
-        const Operation op = sdkRecorderTurn(position);
+        const Operation op = sdk_extension_parts.recorder->turn(position);
         if (op == Operation::Level) {
             const u32 delta = steps > 100 ? 100 : steps;
             percent = right ? (percent + delta > 100 ? 100 : percent + delta)
@@ -412,6 +406,9 @@ static void recorderFill(void* context, u32 x, u32 y, u32 w, u32 h, unsigned sho
 // NOLINTNEXTLINE(misc-definitions-in-headers) Included by the single loader translation unit.
 void sdkRecorderDraw(unsigned short* fb)
 {
+    if (!sdk_extension_parts.recorder) {
+        return;
+    }
     u32 seconds = 0;
     u32 id = 0;
     const auto state = static_cast<opxy::recorder::Phase>(sdkRecorderDisplay(seconds, id));
@@ -419,6 +416,7 @@ void sdkRecorderDraw(unsigned short* fb)
     if (!full && state == opxy::recorder::Ready) {
         return;
     }
-    sdkRecorderPanel({state, full, id, seconds, sdkRecorderDuration(), sdkRecorderVolume(),
-                      sdkRecorderLevels(), fb, recorderFill});
+    sdk_extension_parts.recorder->panel({state, full, id, seconds, sdkRecorderDuration(),
+                                         sdkRecorderVolume(), sdkRecorderLevels(), fb,
+                                         recorderFill});
 }

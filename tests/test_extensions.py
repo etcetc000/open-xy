@@ -50,9 +50,10 @@ class Extensions(unittest.TestCase):
         from tooling.loadable.eligible import disqualified_extension
         with Folder() as folder, tempfile.TemporaryDirectory() as output:
             owner = extensions.extension_at(folder.declare(claims=['mix_recorder'], actions=[]))
-            self.assertIn('linked native recorder', disqualified_extension(owner))
+            self.assertIsNone(disqualified_extension(owner))
             source = extensions.generate_extension(Path(output), owner).read_text()
-            self.assertIn('sdkRecorderPanel', source)
+            self.assertIn('&recorder_hooks.events', source)
+            self.assertIn('::recorderPanel', source)
             self.assertNotIn('&sdk_drumline_page_table', source)
 
     def test_extension_only_link_has_an_empty_machine_record_table(self):

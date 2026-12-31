@@ -150,13 +150,21 @@ void step()
         if (!(ok))                                                                                 \
             return __LINE__;                                                                       \
     } while (false)
+opxy::platform::ExtensionParts sdk_extension_parts{};
 int main()
 {
     static unsigned short pixels[480 * 256];
     u32 tx[256] = {0x12345600};
     tx[128] = 0xabcdef00;
     sdkRecorderAudio(tx);
+    static const opxy::platform::RecorderHooks callbacks{
+        {}, sdkRecorderKey, sdkRecorderTurn, sdkRecorderPanel};
     sdkRecorderHold(true);
+    now = 320;
+    require(!sdkRecorderExpanded());
+    sdkRecorderDraw(pixels);
+    require(!pixels[256 * (479 - 112) + 128]);
+    sdk_extension_parts.recorder = &callbacks;
     now = 350;
     require(sdkRecorderExpanded());
     sdkRecorderDraw(pixels);

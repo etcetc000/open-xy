@@ -10,7 +10,7 @@ from ..formats import require
 from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE_BYTES, built_in_gui_bytes
 from .eligible import loaded
 from .xymod import (
-    ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
+    ABI_MAJOR, ABI_MINOR, offered_capabilities, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
     KINDS, MESSAGES, OS, ROOT, SLOTS, WHY, head_kinds
 )
 
@@ -173,7 +173,8 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, reserved=No
     built_gui = built_in_gui_bytes(machines)
     _pools, taken = base_numbers(machines, rules=rules)
     exports = export_symbols(services)
-    for cap in CAPABILITIES:
+    capabilities = offered_capabilities(services)
+    for cap in capabilities:
         require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
                 f'Invalid capability name: {cap!r}')
     lines = [
@@ -198,7 +199,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, reserved=No
         f'    .long {space}',
         '.global sdk_loader_capability_count',
         'sdk_loader_capability_count:',
-        f'    .long {len(CAPABILITIES)}',
+        f'    .long {len(capabilities)}',
         '.global sdk_loader_built_in_gui_bytes',
         'sdk_loader_built_in_gui_bytes:',
         f'    .long {built_gui}',
@@ -207,9 +208,9 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, reserved=No
         *(f'    .long {symbol}' for symbol in exports),
         '.global sdk_loader_capabilities',
         'sdk_loader_capabilities:',
-        *(f'    .long .Lcap_{i}' for i in range(len(CAPABILITIES))),
+        *(f'    .long .Lcap_{i}' for i in range(len(capabilities))),
     ]
-    for i, cap in enumerate(CAPABILITIES):
+    for i, cap in enumerate(capabilities):
         lines.append(f'.Lcap_{i}:')
         lines.append(f'    .asciz "{cap}"')
     lines.append('')

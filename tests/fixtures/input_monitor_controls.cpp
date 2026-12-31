@@ -9,7 +9,7 @@ using namespace opxy;
 using namespace opxy::platform;
 namespace {
 bool capable = true, file_exists, file_failure, close_failure, browser_failure;
-u32 shifted, aux_tab, selected_aux, project_id = 1, loading, input_enabled = 1, recorder, source, feedback, active, live_word, io_calls;
+u32 shifted, aux_tab, selected_aux, project_id = 1, loading, input_enabled = 1, stock_recorder, source, feedback, active, live_word, io_calls;
 extensions::Time now = 10000;
 u8 saved[8];
 char notification[32];
@@ -54,7 +54,7 @@ Address host_stock_address(Address address) {
     case 0x840a0524:return reinterpret_cast<Address>(&project_id);
     case 0x840a0528:return reinterpret_cast<Address>(&loading);
     case 0x08023c48:return reinterpret_cast<Address>(&input_enabled);
-    case 0x860c072c:case 0x860c072d:return reinterpret_cast<Address>(&recorder);
+    case 0x860c072c:case 0x860c072d:return reinterpret_cast<Address>(&stock_recorder);
     case 0x86bd027c + 0x4080 + (12*58+57)*4:return reinterpret_cast<Address>(&live_word);
     case 0x8fed0348:return reinterpret_cast<Address>(&open_file);
     case 0x8fed05bc:return reinterpret_cast<Address>(&read_file);

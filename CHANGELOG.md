@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Experimental linked extensions can claim MIX to record the stereo output
+- Experimental built-in and loadable extensions can claim MIX to record the stereo output
   and play finished takes after master dynamics on a native loader build.
 
 ## 0.9.5 beta

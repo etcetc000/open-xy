@@ -6,6 +6,7 @@
 // has it as its part's entry (docs/loadable.md), so its layout is the same in every build.
 #pragma once
 #include <opxy/extension.hpp>
+#include <opxy/extension/Recorder.hpp>
 #include <opxy/live_input.hpp>
 #include <opxy/master_processor.hpp>
 
@@ -60,6 +61,17 @@ struct Registration {
 };
 } // namespace master_processor
 
+/// Third stable claim in profiles/extensions.json. Its owner supplies RecorderHooks.
+constexpr u32 recorder_claim = 1u << 2;
+/// Only a recorder.stereo owner uses this table. It stays resident while active.
+/// The GUI calls these handlers, never the audio callback or disk worker.
+struct RecorderHooks {
+    extensions::Hooks events; ///< Standard hooks at offset zero, including queued_control.
+    recorder::Operation (*key)(u32); ///< Held MIX transport key number to action.
+    recorder::Operation (*turn)(u32); ///< Zero-based encoder index to action.
+    void (*panel)(const recorder::Panel&); ///< Draw into the current frame only.
+};
+
 /// One extension's subscriptions and permissions. Claims and actions are bits in
 /// profiles/extensions.json registry order; a null pointer is a part the extension lacks.
 struct ExtensionRecord {
@@ -87,6 +99,7 @@ struct ExtensionParts {
     const DrumlinePage* page;     ///< ExtensionRecord::page.
     const studio::Editor* editor; ///< ExtensionRecord::editor.
     const studio::Player* player; ///< ExtensionRecord::player.
+    const RecorderHooks* recorder; ///< Active MIX panel or null until supplied.
 };
 } // namespace platform
 } // namespace opxy

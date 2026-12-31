@@ -46,7 +46,8 @@ MACHINE_RECORDS = {
 }
 # What an extension's part holds: its ExtensionRecord, its subscriptions and what each callback is given.
 EXTENSION_RECORDS = {
-    'sdk/platform/common/extension/ExtensionRecord.hpp': ('LiveInput', 'Parameter', 'Display', 'Registration', 'ExtensionRecord'),
+    'sdk/platform/common/extension/ExtensionRecord.hpp': ('LiveInput', 'Parameter', 'Display', 'Registration', 'ExtensionRecord', 'RecorderHooks'),
+    PUBLIC + 'extension/Recorder.hpp': ('Panel',),
     PLATFORM + 'drum/DrumlinePage.hpp': ('DrumlinePageParameter', 'DrumlinePage'),
     PUBLIC + 'extension/DrumlinePage.hpp': ('Choices', 'Voice', 'Processor'),
     PUBLIC + 'extension/MasterProcessor.hpp': ('Processor',),
@@ -77,6 +78,7 @@ SIZES = {
     PLATFORM + 'player/Players.hpp Player': 'kPlayerSizes',
     PLATFORM + 'player/Players.hpp PlayerShift': 'kPlayerShiftSizes',
     PLATFORM + 'player/Players.hpp PlayerGlobal': 'kPlayerGlobalSizes',
+    'sdk/platform/common/extension/ExtensionRecord.hpp RecorderHooks': 'kRecorderHooksSizes',
     PUBLIC + 'extension/Extension.hpp Hooks': 'kHooksSizes',
     PUBLIC + 'extension/Extension.hpp MotionHooks': 'kMotionHooksSizes',
     'sdk/platform/common/extension/ExtensionRecord.hpp LiveInput': 'kLiveInputSizes',
@@ -89,6 +91,7 @@ SIZES = {
 # {name: where the base keeps it}. A mod that holds an older, shorter one and passes it to an export is safe only while
 # the export leaves the fields added after it alone (for the reviewer).
 BASE_FILLED = {
+    PUBLIC + 'extension/Recorder.hpp Panel': 'loadable/RecorderIO.hpp sdkRecorderDraw, borrowed for the frame',
     'ui/ScreenInput.hpp Input': 'loadable/LoadPages.hpp display_input, display/ScreenDrawing.hpp display_input',
     'track_control/TrackControl.hpp Input': 'track/TrackControl.cpp input, filled before each call',
     'track_control/TrackControl.hpp Overlay': 'track/TrackControl.cpp overlay, whose outputs it clears before each call',
@@ -98,6 +101,7 @@ ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
 # The enumerations that may get enumerators at their end. A mod writes these and the base reads them, so an older mod
 # never writes the new ones:
 WRITTEN_ENUMS = {
+    PUBLIC + 'extension/Recorder.hpp enum Operation',
     PUBLIC + 'parameters/ParameterDescriptor.hpp enum Caption', PUBLIC + 'parameters/ParameterDescriptor.hpp enum Mapping',
     PUBLIC + 'ui/Frame.hpp enum Paint', PUBLIC + 'ui/ExtendedFrame.hpp enum PathVerb',
     PLATFORM + 'synth/SynthControls.hpp enum LegacyStyle', PLATFORM + 'telemetry/Protocol.hpp enum Mode',
@@ -106,6 +110,7 @@ WRITTEN_ENUMS = {
 # The base hands these to a mod, which an older mod meets values it doesn't know of: each may grow only while its
 # declaration says, just before it, what a mod reads an unknown value as (UNKNOWN_NOTE, docs/loadable-standard.md).
 HANDED_ENUMS = {
+    PUBLIC + 'extension/Recorder.hpp enum Phase',
     PUBLIC + 'player/Player.hpp enum NoteSource', PUBLIC + 'player/Player.hpp enum InstrumentKind',
     PUBLIC + 'extension/Extension.hpp enum CheckpointResult',
 }

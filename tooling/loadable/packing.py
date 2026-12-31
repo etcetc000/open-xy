@@ -210,7 +210,10 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         room, uses = player_room(m), unseen_services(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
                 **({'player': room} if room else {}), **({'uses': uses} if uses else {})}
-    head = manifest(m.id, m.native_name, m.kind, needs=needs(part), own_page=own_page, memory=memory,
+    required = needs(part)
+    if m.kind == 'extension' and 'mix_recorder' in getattr(m, 'claims', ()):
+        required.append('recorder.stereo')
+    head = manifest(m.id, m.native_name, m.kind, needs=required, own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
     return pack(stated(head, sections), sections)

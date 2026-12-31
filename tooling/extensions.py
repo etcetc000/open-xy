@@ -651,10 +651,14 @@ def generate_extension(folder, extension):
         master = '#include "' + generate_processor_panel(folder / ('panel_' + extension.id), extension).as_posix() + '"\n'
     page = generate_drumline_page(extension) if extension.drumline_page is not None else ''
     if 'mix_recorder' in extension.claims:
-        extra += ('#include <opxy/extension/Recorder.hpp>\n'
-                 f'opxy::recorder::Operation sdkRecorderKey(opxy::u32 key) {{ return {namespace}::recorderKey(key); }}\n'
-                 f'opxy::recorder::Operation sdkRecorderTurn(opxy::u32 position) {{ return {namespace}::recorderTurn(position); }}\n'
-                 f'void sdkRecorderPanel(const opxy::recorder::Panel& panel) {{ {namespace}::recorderPanel(panel); }}\n')
+        # Only the recorder owner has this longer table. The usual hooks remain its prefix.
+        extra += (f'static_assert({table}.queued_control != nullptr, "mix_recorder needs queued_control");\n'
+                  f'static_assert(opxy::platform::recorder_claim == {1 << list(registry()[0]).index("mix_recorder")}u, '
+                  '"mix_recorder claim order");\n'
+                  'namespace { constexpr opxy::platform::RecorderHooks recorder_hooks = {'
+                  f'{table}, &{namespace}::recorderKey, &{namespace}::recorderTurn, &{namespace}::recorderPanel'
+                  '}; }\n')
+        table = 'recorder_hooks.events'
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),

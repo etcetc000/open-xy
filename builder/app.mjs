@@ -1602,6 +1602,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const message = node('p', 'Uses ' + core.claimLabel([conflict, extension], claim) + ', like ' + conflict.name +
           '. Deselect it first.', 'extension-conflict');
         message.id = 'conflict-' + extension.id; input.setAttribute('aria-describedby', message.id); button.append(message);
+      } else if (extension.claims?.includes('mix_recorder')) {
+        const compatible = kit.loader?.capabilities?.includes('recorder.stereo');
+        const ready = entries.some(e => extensionChosen(e) && e.capabilities?.includes('output_slack'));
+        input.disabled = !input.checked && (!compatible || !ready);
+        const message = node('p', compatible ? 'Requires CPU for stereo recording.' :
+          'Update the loader for stereo recording.', 'extension-conflict');
+        message.id = 'requires-' + extension.id; input.setAttribute('aria-describedby', message.id); button.append(message);
       }
       input.onchange = () => {
         const chosen = extension.loadable ? selected : selectedExtensions;

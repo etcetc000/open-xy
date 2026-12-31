@@ -342,6 +342,8 @@ constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
 constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
 /// The sizes each table an ExtensionRecord points to has had.
 constexpr RecordSize kHooksSizes[] = {{0, sizeof(opxy::extensions::Hooks)}};
+/// The recorder capability selects this table in place of ordinary hooks.
+constexpr RecordSize kRecorderHooksSizes[] = {{0, sizeof(op::RecorderHooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
@@ -385,6 +387,7 @@ static_assert(sizesKept<op::ControlMachine>(kControlMachineSizes), "kControlMach
 static_assert(sizesKept<op::Player>(kPlayerSizes), "kPlayerSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::PlayerShift>(kPlayerShiftSizes), "kPlayerShiftSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::PlayerGlobal>(kPlayerGlobalSizes), "kPlayerGlobalSizes: rising, in words, ending at this base's size");
+static_assert(sizesKept<op::RecorderHooks>(kRecorderHooksSizes), "kRecorderHooksSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<opxy::extensions::Hooks>(kHooksSizes), "kHooksSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<opxy::extensions::MotionHooks>(kMotionHooksSizes), "kMotionHooksSizes: rising, in words, ending at this base's size");
 static_assert(sizesKept<op::LiveInput>(kLiveInputSizes), "kLiveInputSizes: rising, in words, ending at this base's size");
@@ -400,7 +403,7 @@ constexpr u32 kMachineRoom =
     sizeof(op::Player) + sizeof(op::PlayerShift) + sizeof(op::PlayerGlobal) + 14 * 3;
 /// The room the copies of an extension's record and tables take, at most.
 constexpr u32 kExtensionRoom =
-    sizeof(op::ExtensionRecord) + sizeof(opxy::extensions::Hooks) + sizeof(opxy::extensions::MotionHooks) +
+    sizeof(op::ExtensionRecord) + sizeof(op::RecorderHooks) + sizeof(opxy::extensions::MotionHooks) +
     sizeof(op::LiveInput) + sizeof(op::master_processor::Registration) + sizeof(op::DrumlinePage) +
     sizeof(opxy::studio::Editor) + sizeof(opxy::studio::Player) + 8 * 3;
 // BEGIN placed record
@@ -520,7 +523,20 @@ const op::ExtensionRecord* placedExtension(TableRoom& r, u32 entry)
     op::ExtensionRecord* const e =
         placedTable(r, kExtensionSizes, reinterpret_cast<const op::ExtensionRecord*>(static_cast<__UINTPTR_TYPE__>(entry)));
     if (e) {
-        e->hooks = placedTable(r, kHooksSizes, e->hooks);
+        if (e->claims & op::recorder_claim) {
+#ifdef OPXY_RECORDER
+            constexpr unsigned char need[] = "recorder.stereo";
+            if (!contract::offers(sdk_loader_capabilities, sdk_loader_capability_count, need, sizeof need - 1)) {
+                return nullptr;
+            }
+            const auto* panel = placedTable(r, kRecorderHooksSizes, reinterpret_cast<const op::RecorderHooks*>(e->hooks));
+            e->hooks = panel ? &panel->events : nullptr;
+#else
+            return nullptr;
+#endif
+        } else {
+            e->hooks = placedTable(r, kHooksSizes, e->hooks);
+        }
         e->motion = placedTable(r, kMotionHooksSizes, e->motion);
         e->live = placedTable(r, kLiveInputSizes, e->live);
         e->master = placedTable(r, kRegistrationSizes, e->master);
@@ -588,7 +604,7 @@ u32 placeMachine(Slot& s, unsigned char* f, u32 size, const unsigned char* const
         return kOverBudget;
     }
     // One block after the part, for the copies of its record and tables (placedTable). The heap budget
-    // doesn't count it: 598 bytes for a machine, 212 for an extension, in this base.
+    // doesn't count it: 598 bytes for a machine, 224 for an extension, in this base.
     const u32 room = s.pool == contract::Extensions ? kExtensionRoom : kMachineRoom;
     const u32 roomAlign = 4;
     const u32 purpose = 0;

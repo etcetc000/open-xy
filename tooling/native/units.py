@@ -89,12 +89,14 @@ def sdk_unit_defines(profile, machines):
     native build's are."""
     # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
     from . import active_services, service_users
-    kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
+    services = active_services(profile, service_users(machines))
+    kit = 'kit_controls' in services or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
-    if any('mix_recorder' in getattr(e, 'claims', ()) for e in linked_extensions(machines)):
-        needs = active_services(profile, service_users(machines))
-        require(all(name in needs for name in ('output_slack', 'loadable', 'multi_lfo', 'aux')),
-                'The stereo recorder requires the loader base, output slack, aux output and shared screen callback')
+    owners = (*linked_extensions(machines), *getattr(machines, 'loaded_extensions', ()))
+    if any('mix_recorder' in getattr(e, 'claims', ()) for e in owners):
+        require({'output_slack', 'loadable', 'multi_lfo', 'aux'} <= set(services),
+                'The stereo recorder needs a loader base with output slack (enable CPU)')
+    if {'loadable', 'multi_lfo', 'aux'} <= set(services):
         defines += ('-DOPXY_RECORDER',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))

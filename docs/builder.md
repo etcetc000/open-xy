@@ -10,6 +10,11 @@ single `opxy-builder.html` file, including offline from `file://`. A site with
 [loadable synths](#loadable-synths) needs HTTP: it downloads their packages. Firmware never
 leaves the browser.
 
+For stereo recording, select CPU under Extensions, then select the recorder
+extension. Its `.xymod` provides the MIX controls and display. The loader
+base supplies audio and disk access. A base without `recorder.stereo` needs
+a firmware update first. Choose only one recorder, including built-in ones.
+
 ## Just browsing
 
 To look through the machines without an OS file, choose **Just browsing**, either

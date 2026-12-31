@@ -673,6 +673,10 @@ An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, 
 use, its `hooks`, and its motion callback, live input processor, master processor, Drumline page and Sample Studio editor and player when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
+- **Stereo recorder.** A file claiming `mix_recorder` declares `recorder.stereo` and requires interface 1.9 or later.
+  Its hooks table has the eight standard callback slots followed by key, turn and panel
+  pointers. The loader checks these three and the required queued control callback
+  before activation. The base offers this capability with output slack, Aux and Multi LFO.
 - **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
   in ID order, which is also the order they are called in. An extension beyond the last is refused (19).
 - **No numbers.** It has no engine number, page or menu entry, so `state.json` holds none for it, and one its ID held from

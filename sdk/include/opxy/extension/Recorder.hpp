@@ -1,5 +1,5 @@
 /// @file
-/// Experimental stereo recorder panel. Only a linked mix_recorder owner uses this API.
+/// Experimental stereo recorder panel. Only a mix_recorder owner uses this API.
 #pragma once
 #include <opxy/types.hpp>
 
@@ -15,6 +15,7 @@ enum class Operation : u32 {
 };
 
 /// State reported by the audio processor after a worker or transport change.
+/// A mod reads a value it doesn't know as Underrun.
 enum Phase : u32 {
     Ready,       ///< Idle on a normal page.
     Opening,     ///< Preparing a new take.

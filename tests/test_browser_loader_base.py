@@ -380,8 +380,10 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertEqual(mod_full, (native_full / 'analysis/module.bin').read_bytes())
         self.assertEqual(ldr_full, (native_full / 'candidate/os.ldr').read_bytes())
         self.assertEqual((info_empty['recovered_memory'], info_full['recovered_memory']), ('standard', 'full'))
-        # What a file's `needs` may name; the services behind the exports are not among it.
-        self.assertEqual(info_empty['loader']['capabilities'], list(xymod.CAPABILITIES))
+        # Without output slack the base cannot supply recorder files.
+        self.assertEqual(info_empty['loader']['capabilities'], empty_report['capabilities'])
+        self.assertNotIn('recorder.stereo', empty_report['capabilities'])
+        self.assertEqual(empty_report['capabilities'], [c for c in xymod.CAPABILITIES if c != 'recorder.stereo'])
         # Single-file kit without packages keeps connect-src 'none'.
         self.assertIn("connect-src 'none'", (kit_empty / 'opxy-builder.html').read_text(encoding='utf-8'))
 

@@ -182,7 +182,7 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   before its next key. Shift, extra held controls and modal screens keep stock
   dispatch. With no owner selected, there is no deferral. The
   `metronome_checkpoint` claim owns Metronome + plus/minus/Record.
-  The experimental linked `mix_recorder` claim reserves MIX + Record for stereo
+  The experimental `mix_recorder` claim reserves MIX + Record for stereo
   capture. Hold MIX for 300 ms for the full view. A shorter unused tap
   replays MIX. The service requires the loader worker, output slack,
   the Aux output callback and the Multi LFO frame callback. Playback reads
@@ -192,7 +192,8 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   the two main output planes. The worker writes a 24-bit 44.1 kHz WAV to
   `/fat32/album/takeNNNN/mix.part`, then closes and renames it to `mix.wav`.
   Wait for SAVED before restarting. A disk error or overrun can leave a
-  partial file. This service is unavailable to standalone loadable modules.
+  partial file. The owner must supply a `queued_control` callback. Its
+  `.xymod` requires `recorder.stereo`. Older loaders refuse the file.
   Include `<opxy/extension/Recorder.hpp>` and define three callbacks in the
   extension namespace. Return a `recorder::Operation` from `recorderKey(u32 key)`
   for transport keys 51 through 54 and `recorderTurn(u32 position)` for a

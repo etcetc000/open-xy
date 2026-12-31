@@ -1100,7 +1100,8 @@ class Services(unittest.TestCase):
     def test_only_a_build_with_such_a_kit_compiles_the_shared_units_with_the_define(self):
         source = (ROOT / 'tooling/native/units.py').read_text(encoding='utf-8')
         source += (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
-        self.assertIn("kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()", source)
+        self.assertIn("services = active_services(profile, service_users(machines))", source)
+        self.assertIn("kit = 'kit_controls' in services or 'kit_controls' in site_features()", source)
         self.assertIn('defines = (KIT_CONTROLS_DEFINE,) if kit else ()', source)
         self.assertIn('paths = includes(m)', source)
         self.assertIn("source, obj, paths, own_unit_defines(m),", source)

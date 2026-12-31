@@ -766,6 +766,33 @@ class MachinePackages(unittest.TestCase):
 
 
 class ExtensionPackages(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler')
+    def test_recorder_file_requires_the_service_and_relocates_its_callbacks(self):
+        with Folder() as folder, tempfile.TemporaryDirectory() as temporary:
+            source = extensions.extension_at(folder.declare(claims=['mix_recorder'], actions=[]))
+            with (folder.root / 'extension.cpp').open('a') as cpp:
+                cpp.write('''
+#include <opxy/extension/Recorder.hpp>
+namespace opxy::extensions::probe {
+recorder::Operation recorderKey(u32) { return recorder::Operation::Ignore; }
+recorder::Operation recorderTurn(u32) { return recorder::Operation::Ignore; }
+void recorderPanel(const recorder::Panel&) {}
+}
+''')
+            out = Path(temporary) / 'out'
+            tools = resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1])
+            index = native.package_machines(out, *tools, [source])
+            self.assertEqual(index['packages'][0]['needs'], ['recorder.stereo'])
+            self.assertEqual(index['packages'][0]['interface'], '1.9')
+            data = (out / 'probe.xymod').read_bytes()
+        placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
+        def word(address):
+            return struct.unpack_from('<I', placed['image'], address - placed['at'])[0]
+        hooks = word(placed['entries'][0] + 20)
+        for slot in (6, 8, 9, 10):
+            pointer = word(hooks + 4 * slot)
+            self.assertTrue(placed['at'] <= pointer < placed['at'] + len(placed['image']) and not pointer % 2)
+
     """An extension's file: the kinds' whole part, whose entry is its ExtensionRecord."""
     PROBE = xymod.ROOT / 'tests/fixtures/extension_probe'
 

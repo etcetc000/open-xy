@@ -119,6 +119,17 @@ static u32 holdExtension(u32 row, const char* id, const ExtensionRecord* record,
         (record->artwork && !named(record->artwork)) || !named(record->id)) {
         return 13;
     }
+    if (record->claims & recorder_claim) {
+        const auto* panel = reinterpret_cast<const RecorderHooks*>(record->hooks);
+        const auto code = [first, end](auto callback) {
+            const auto address = reinterpret_cast<__UINTPTR_TYPE__>(callback);
+            return callback && !(address & 1u) && address >= first && address < end;
+        };
+        if (!copied(panel, sizeof *panel) || !code(panel->events.queued_control) ||
+            !code(panel->key) || !code(panel->turn) || !code(panel->panel)) {
+            return 13;
+        }
+    }
     for (u32 i = 0; record->id[i] || id[i]; ++i) {
         if (record->id[i] != id[i]) {
             return 13;

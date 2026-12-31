@@ -196,5 +196,26 @@
   {
     "exports": 288,
     "detectable": true
+  },
+  {
+    "exports": 288,
+    "detectable": true,
+    "package": [
+      "need recorder.stereo"
+    ],
+    "shown": {
+      "sdk/include/opxy/extension/Recorder.hpp Panel": [
+        "need recorder.stereo"
+      ],
+      "sdk/include/opxy/extension/Recorder.hpp enum Operation": [
+        "need recorder.stereo"
+      ],
+      "sdk/include/opxy/extension/Recorder.hpp enum Phase": [
+        "need recorder.stereo"
+      ],
+      "sdk/platform/common/extension/ExtensionRecord.hpp RecorderHooks": [
+        "need recorder.stereo"
+      ]
+    }
   }
 ]
