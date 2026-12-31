@@ -230,6 +230,7 @@ inline int destroy(void* self)
 }
 /// @brief Stock's start method.
 /// @param self The handle.
+/// @param velocity Raw strike, clamped to 1..127 for synths that request it.
 /// @return 0.
 inline int start(void* self, u32 /*key*/, u32 velocity)
 {
