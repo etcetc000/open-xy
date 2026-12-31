@@ -218,7 +218,7 @@ u32 current_pattern(u32 track) { return (current_block(track) - pattern_block(tr
 const ControlMachine* machine_for(u32 track, u32 engine) {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine && (m.aux >> track & 1) && m.page && m.ready() == 1) return &m;
+        if (m.engine() == engine && (m.aux >> track & 1) && m.page && opxy::platform::control_ready(m)) return &m;
     }
     return nullptr;
 }

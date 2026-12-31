@@ -55,6 +55,13 @@ struct ControlMachine {
 /// @param track Zero-based stock track index.
 /// @return Layout identifier for this selection.
 u32 control_engine(u32 track);
+/// @brief Whether a control machine's registration is in place. Within one stretch of the GUI tick that runs no
+///     machine and changes no assignment, a machine found in place is not checked again.
+/// @param m Its row of sdk_control_machines.
+/// @return True when it can run.
+bool control_ready(const ControlMachine& m);
+/// @brief Forget what control_ready found: called before anything that can change a registration.
+void control_ready_forget();
 // A machine that keeps data with projects, before control_load gives it a project's
 // (TrackControlProject.cpp): reset now, as it never is on arrival. GUI only.
 /// @brief A machine that keeps data with projects, before control_load gives it a project's

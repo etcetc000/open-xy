@@ -582,6 +582,27 @@ opxy::platform::AuxService sdk_aux;
 // A machine that takes over aux tracks runs there only: on tracks 1-8 (from a
 // project or preset that names its engine) it is not a control machine and does
 // not count as a copy.
+namespace {
+/// Whether control_ready may keep what it finds: only inside sdk_gui_tick.
+bool ready_kept;
+/// The machines (by row, the first 32) found in place since the last control_ready_forget().
+u32 ready_rows;
+/// @brief Keeps control_ready's findings until the end of the scope.
+struct ReadyScope {
+    ReadyScope() { ready_kept = true; ready_rows = 0; }
+    ~ReadyScope() { ready_kept = false; }
+};
+}
+// The check compares the whole registered record, and the tick asks for the same few machines many times over.
+bool opxy::platform::control_ready(const ControlMachine& m) {
+    const u32 row = static_cast<u32>(&m - sdk_control_machines);
+    if (!ready_kept || row >= 32) return m.ready() == 1;
+    if (ready_rows >> row & 1) return true;
+    if (m.ready() != 1) return false;
+    ready_rows |= 1u << row;
+    return true;
+}
+void opxy::platform::control_ready_forget() { ready_rows = 0; }
 u32 opxy::platform::control_engine(u32 track) {
     if (track >= control::tracks) return sdk_aux.engine ? sdk_aux.engine(track) : 0;
     const u32 engine = track_engine(track);
@@ -600,7 +621,7 @@ const ControlMachine* owner(u32 track) {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
         if (m.engine() == engine) {
-            if (m.ready() != 1 || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
+            if (!control_ready(m) || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
             return &m;
         }
     }
@@ -1363,11 +1384,19 @@ extern "C" void sdk_control_forget() {
 /// @param cycles Core cycles.
 /// @return Microseconds.
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
+/// @brief Copy every track's live values, one run of words in stock's memory and in the input.
+/// @param to The first of all_tracks * track_parameters words.
+__attribute__((noinline, optimize("O2"))) static void copy_live(i32* to) {
+    static_assert(sizeof(control::Input::values) == 4 * control::all_tracks * control::track_parameters, "Input values");
+    const i32* from = &live(0, 0);
+    for (u32 n = control::all_tracks * control::track_parameters; n; --n) *to++ = *from++;
+}
 /// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
+    const ReadyScope ready_scope;
 #ifdef OPXY_TAPE_HOST
     sdkTapeLiftTick();
 #endif
@@ -1467,7 +1496,10 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             timed[t] = false;
             const u32 index = m ? static_cast<u32>(m - sdk_control_machines) : 32;
             const bool started = m && m->load && index < 32 && (started_machines >> index & 1);
-            if (m && !started) m->reset(copy);
+            if (m && !started) {
+                m->reset(copy);
+                control_ready_forget();
+            }
             if (m && m->load && index < 32) started_machines |= 1u << index;
         }
 #ifdef OPXY_TAPE_HOST
@@ -1478,8 +1510,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
         if (!m) { release_routed(t); input_routes[t] = 0; continue; }
         if (!loaded) {
-            for (u32 u = 0; u < control::all_tracks; ++u)
-                for (u32 p = 0; p < control::track_parameters; ++p) input.values[u][p] = live(u, p);
+            copy_live(&input.values[0][0]);
             for (u32 u = 0; u < control::all_tracks; ++u) {
                 i32& last = input.values[u][control::track_parameters - 1];
                 if (last == kAuxMark || last == kAuxRelease) last = base(u, control::track_parameters - 1);
@@ -1567,6 +1598,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         overlay.return_on_instrument = overlay.take_record_play = 0;
         overlay.own_steps = overlay.step_lights = overlay.step_focus = overlay.step_red = 0;
         m->control(copy, &input, &overlay);
+        control_ready_forget();
         input.read_stored = nullptr;
         if (t < control::tracks) return_on_instrument[t] = overlay.return_on_instrument != 0;
         take_record_play[t] = overlay.take_record_play != 0;
