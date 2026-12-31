@@ -664,6 +664,10 @@ class Contract(unittest.TestCase):
                          {'mine': 100, 'other': 8, 'a': 61, 'b': 42, 'c': 101, 'e': 102})  # not d: its number is held
         self.assertEqual((seeded['mine'].page, seeded['e'].page), (90, 92))
         self.assertTrue({seeded[id].page for id in 'abc'} <= set(C.own_pages()))
+        # With no page free it has the number alone.
+        full = C.write_state({f'm{i}': (i + 103, p) for i, p in enumerate(C.own_pages())}, {})
+        self.assertEqual(C.state(C.seed(full, {'a': C.Numbers(61, None, 'effect'), 'c': C.Numbers(101, C.own_pages()[0])}))[0]['c'],
+                         C.Numbers(101, None))
 
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
