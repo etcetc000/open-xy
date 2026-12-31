@@ -103,7 +103,6 @@ void sdkLoaderTick() __asm__("sdk_loader_tick");
 const void* sdkLoaderSvg(const char* path) __asm__("sdk_loader_svg");
 /// Stock's artwork read for one page at a start, left out for a slot's page (showPage).
 /// @param o The page's object.
-void sdkLoaderPage(opxy::screen::Base*) __asm__("sdk_loader_page");
 /// Called with each frame's page number before the page is painted; the loader sets it to showPage.
 extern void (*sdk_screen_show)(u32) __asm__("sdk_screen_show");
 /// Stock's read of the engine chooser's list, with the loaded machines' entries added.

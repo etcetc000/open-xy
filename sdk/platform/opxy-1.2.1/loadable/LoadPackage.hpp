@@ -284,18 +284,6 @@ const void* parseSvg(u32 k)
 }
 } // namespace
 
-/// Stock's pass over every page's artwork at a start (8d520d34, its call at 8d520d50): see
-/// showPage.
-// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
-void sdkLoaderPage(opxy::screen::Base* o)
-{
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (pageObject(k) == o) {
-            return;
-        }
-    }
-    stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(o);
-}
 /// The SVG reader's call in svg_loader (8d56d6b6): see parseSvg.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 const void* sdkLoaderSvg(const char* path)

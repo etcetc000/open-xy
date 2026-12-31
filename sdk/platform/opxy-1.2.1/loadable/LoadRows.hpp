@@ -470,7 +470,7 @@ template <u32 K> void controlLoadAt(const unsigned char* data, u32 bytes)
 // END control entries
 
 // The GUI role's view of a slot: its descriptor (in this role's area) and its page.
-/// A slot's screen object, which stock's page table points to. GUI only.
+/// A slot's own screen object. GUI only.
 struct Page {
     /// Stock's base object; there is nothing after it.
     opxy::screen::Base base;
@@ -491,6 +491,8 @@ struct GenericText {
 const unsigned char** descs;
 /// Each slot's screen object. GUI only.
 Page* pages;
+/// The object that each slot's page number stands for (ModPages.hpp), null until it registers. GUI only.
+char** page_objects;
 /// What registers each slot's page: its object, size, method table, artwork and constructor. GUI
 /// only.
 opxy::platform::Screen* screens;
@@ -564,12 +566,12 @@ int recordReady(const Slot& s, const opxy::platform::Screen* screen)
 {
     return kRegistrars[s.pool].ready ? kRegistrars[s.pool].ready(&s.record, screen) : 0;
 }
-/// The object stock's page table holds for a slot's page.
+/// The object of a slot's page: the slot's own or its machine's.
 /// @param k The slot.
-/// @return The object, or null.
+/// @return The object, or null: none for an extension.
 opxy::screen::Base* pageObject(u32 k)
-{ // none for an extension
-    return slots[k].page ? stock_screen_slots[slots[k].page] : nullptr;
+{
+    return reinterpret_cast<opxy::screen::Base*>(page_objects[k]);
 }
 /// Whether a slot's record and page are in place. A page's artwork is there only while it shows
 /// (showPage), so it is no part of this.

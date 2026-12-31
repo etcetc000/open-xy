@@ -1,5 +1,13 @@
 # SDK changelog
 
+## 0.9.5 beta
+
+- Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and
+  once 143 were given a further machine stayed off, even as the only one on ("Open-XY's mod numbers are damaged"). Pages
+  are now given for one start and need no room in stock's table.
+- When every engine, effect or player number is given out, a machine file gets one that the site reserves for its own
+  machines.
+
 ## 0.9.4 beta
 
 - On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and

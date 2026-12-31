@@ -129,7 +129,7 @@ struct Pool {
     u32 size;
     /// The numbers the base itself uses, a bit each.
     const u32* taken;
-    /// The numbers the site reserves, a bit each: never given, but a mod that holds one keeps it.
+    /// The numbers the site reserves, a bit each: given only when no other is free.
     const u32* reserved;
 }; // taken, reserved: 8 words, a bit a number
 /// A machine whose numbers are the same in every firmware (tooling/machines/layout.py
@@ -178,7 +178,7 @@ struct Held {
     /// @var Held::number
     /// Its engine, effect or player number, 1-255.
     /// @var Held::page
-    /// Its page number, 1-255.
+    /// The page number an Open-XY before 0.9.5 shows it on, 1-255, or 0 when none was free.
     /// @var Held::pool
     /// The Pools value the number is from.
     u32 number, page, pool;
@@ -455,7 +455,7 @@ inline constexpr const char* kStateFields[] = {"schema", "schema_version", "numb
 /// Reads an entry of "numbers".
 /// @param j The parsed file, or as much as holds the entry.
 /// @param key The entry's ID token.
-/// @param value Its value: a number from one pool, and a page.
+/// @param value Its value: a number from one pool, and a page when one was free.
 /// @param h All zeros; receives the numbers when the entry is Known.
 /// @return How it reads.
 static Entry readEntry(const Json& j, u32 key, u32 value, Held& h)
@@ -476,7 +476,7 @@ static Entry readEntry(const Json& j, u32 key, u32 value, Held& h)
             h.number = n, h.pool = pool, ++pools;
         }
     }
-    return modId(j, key, h.id) && pools == 1 && h.page ? Known : Kept;
+    return modId(j, key, h.id) && pools == 1 ? Known : Kept;
 }
 /// Reads an entry of "skipped".
 /// @param j The parsed file.
@@ -501,7 +501,7 @@ static bool addHeld(Start& o, const Held& h)
 {
     bool ok = o.heldCount < kMaxHeld;
     for (u32 k = 0; ok && k < o.heldCount; ++k) {
-        ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
+        ok = compare(o.held[k].id, h.id) && (!h.page || o.held[k].page != h.page) &&
              (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
     }
     if (ok) {
@@ -754,10 +754,10 @@ static const Fixed* fixedOf(const Numbering& g, const char* id, u32 pool)
 /// @param own The mod's own fixed numbers, or null.
 /// @param which The number's pool.
 /// @param n The number.
-/// @return True when the mod may not have it.
+/// @return True when the mod may not have it; no page, 0, is nobody's.
 static bool foreign(const Numbering& g, const Fixed* own, u32 which, u32 n)
 {
-    if (own && n == (which == Pages ? own->page : own->number)) {
+    if (!n || (own && n == (which == Pages ? own->page : own->number))) {
         return false;
     }
     bool is = bit(g.pools[which].taken, n);
@@ -785,7 +785,8 @@ static bool isHeld(const Start& o, u32 which, u32 n, const char* except)
     return false;
 }
 /// The number of a pool that a mod is to have (contract.assign): its fixed one, else the one it
-/// holds where that may stay, else the first free one from its ID's place. Only the last heeds the
+/// holds where that may stay, else the first free one from its ID's place, one the site reserves
+/// only when no other is. Only the last heeds the
 /// kept numbers: no other mod is ever given a fixed one, so an addition can't hold it.
 /// @param o The start, whose held and kept numbers are not free.
 /// @param g What numbers are given from.
@@ -806,10 +807,10 @@ static u32 numberFor(const Start& o, const Numbering& g, const Fixed* own, const
     }
     const Pool& pool = g.pools[which];
     const u32 start = fnv1a(id) % pool.size;
-    for (u32 i = 0; i < pool.size; ++i) {
+    for (u32 i = 0; i < 2 * pool.size; ++i) { // the reserved ones once no other is free
         const u32 n = pool.numbers[(start + i) % pool.size];
-        if (!bit(pool.reserved, n) && !bit(o.keptNumbers, n) && !foreign(g, nullptr, which, n) &&
-            !isHeld(o, which, n, nullptr)) {
+        if (bit(pool.reserved, n) == (i >= pool.size) && !bit(o.keptNumbers, n) &&
+            !foreign(g, nullptr, which, n) && !isHeld(o, which, n, nullptr)) {
             return n;
         }
     }
@@ -869,9 +870,10 @@ static void assign(Start& o, const Numbering& g,
             h.pool = pool;
         }
         const u32 p = numberFor(o, g, own, h.id, Pages, h.page);
-        if (p && p != h.page) {
+        if (p && p != h.page) { // one that had none finds no project changed
+            changed |= h.page != 0;
+            o.given += !h.page && !changed;
             h.page = p;
-            changed = true;
         }
         if (changed) {
             h.moved = true;
@@ -891,7 +893,7 @@ static void assign(Start& o, const Numbering& g,
         const Fixed* const own = fixedOf(g, o.enabled[k], pool);
         const u32 n = numberFor(o, g, own, o.enabled[k], pool, 0);
         const u32 p = numberFor(o, g, own, o.enabled[k], Pages, 0);
-        if (!n || !p) {
+        if (!n) { // it needs no page: that is its slot's (ModPages.hpp)
             continue;
         }
         Held h{{}, n, p, pool, kind, false};
@@ -1097,7 +1099,10 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
     for (u32 k = 0; k < o.heldCount; ++k) {
         const Held& h = o.held[k];
         w << (k ? ",\n  \"" : "  \"") << h.id << "\": {\"" << kPoolNames[h.pool]
-          << "\": " << h.number << ", \"page\": " << h.page;
+          << "\": " << h.number;
+        if (h.page) {
+            w << ", \"page\": " << h.page;
+        }
         closeEntry(w, j, numbers, h.id, kPoolNames, kNumberFields);
     }
     copyEntries(w, j, numbers, o.held, o.heldCount);
