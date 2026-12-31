@@ -120,6 +120,12 @@
       "kind": "extension",
       "maintainer": "erhenius",
       "status": "reserved"
+    },
+    {
+      "id": "drumsynth",
+      "kind": "extension",
+      "maintainer": "johnnywagner",
+      "status": "reserved"
     }
   ]
 }
