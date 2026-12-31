@@ -175,7 +175,7 @@ SDK 2.1 adds an experimental strike callback for synths. Set
 `"sdk": "^2.1"` and include `"synthVelocity"` in the `experimental` list in
 `machine.json`. This enables the callback for built-in synths, [machine
 files](../loadable.md#a-machines-part) and [previews](../preview.md#local-automation).
-A synth file requests the `synth.velocity` capability so older bases reject
+A split synth file requests the `synth.velocity` capability so older bases reject
 it. Existing synths with a helper named `note` keep their original behaviour
 unless they opt in. Drum kits keep their existing callbacks.
 
