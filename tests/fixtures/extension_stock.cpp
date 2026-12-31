@@ -3,6 +3,7 @@
 #include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
+#define OPXY_MULTI_LFO 1
 #include <ExtensionStock.cpp>
 #include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
@@ -20,6 +21,15 @@ void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 opxy::u32 stock_gui_role() { return 1; }
 using namespace opxy;
 using namespace opxy::platform;
+namespace opxy::platform::multi_lfo {
+void tick() {}
+void pageTick() {}
+bool offered;
+bool pageKey(const u32*, bool allow) {
+    offered = allow;
+    return false; // Observe the ordinary router too.
+}
+}
 namespace {
 u32 project_id = 1, selected = 0, input_enabled = 1, screen = 0;
 u32 project_loading, input_source, monitor_active, monitor_writes, monitoring_disabled;
@@ -285,6 +295,23 @@ int main() {
     consume_record=true; key(50,true); CHECK(!seen.control.accepted); key(50,false); consume_record=false;
     input_enabled=0; key(10,true); CHECK(!seen.control.accepted); input_enabled=1;
     CHECK(!writes && !undos && !popups);
+
+    // Playing notes must not turn an editor's M4 press into stock bypass.
+    // The ordinary router still sees every held key, including the keyboard.
+    const extensions::LfoPage page{};
+    sdk_extension_parts.lfoPage = &page;
+    const u32 m4 = u32(hardware::Key::M4);
+    for (other_held = 1; other_held < 56; ++other_held) {
+        key(m4, true);
+        CHECK(multi_lfo::offered == (other_held == m4 || (other_held >= 26 && other_held <= 49)));
+        CHECK(seen.control.unmodified == (other_held == m4));
+        key(m4, false);
+    }
+    other_held = 26;
+    shift = 1; key(m4, true); CHECK(multi_lfo::offered); key(m4, false); shift = 0;
+    input_enabled = 0; key(m4, true); CHECK(!multi_lfo::offered); key(m4, false); input_enabled = 1;
+    other_held = 0;
+    sdk_extension_parts.lfoPage = nullptr;
 
     // A write replaces the sequence in one undo transaction and publishes once.
     fill_pattern(120);

@@ -646,10 +646,13 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const struct Done {
         ~Done() { multi_lfo::saveDone(); }
     } done;
-    const u32 saved = copies ? multi_lfo::save(copies) : 0;
+    multi_lfo::Pool assignments = {};
+    const u32 saved = copies ? multi_lfo::save(copies, &assignments) : 0;
     // Preserve the v3 share of the original 64 KiB. Extra pattern rows
     // have dedicated space and never displace drum locks or player data.
-    static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 <= 80 * 1024,
+    // Older readers skip this optional field. The copies and locks stay byte-compatible.
+    static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 +
+                      ((sizeof(assignments.masks) + 2) / 3) * 4 + 32 <= 80 * 1024,
                   "pattern companion allowance");
     const u32 charged = saved < multi_lfo::v3_bytes ? saved : multi_lfo::v3_bytes;
     const u32 lfoBytes = saved ? ((charged + 2) / 3) * 4 + 96 : 0;
@@ -687,6 +690,10 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     if (lfoBytes) {
         w.put("    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
         w.base64(copies, saved);
+        if (assignments.any()) {
+            w.put("\",\n      \"assigned\": \"");
+            w.base64(assignments.masks, sizeof(assignments.masks));
+        }
         w.put("\",\n      \"version\": ");
         w.number(multi_lfo::sectionVersion(copies, saved));
         w.put("\n    },\n");
@@ -1553,15 +1560,32 @@ master_processor::Saved master_saved;
 // which version it is.
 bool lfo_ok, lfo_applies;
 u32 lfo_version;
+/// Optional four-bit masks for all-zero slots, staged independently of copies field order.
+multi_lfo::Pool lfo_assignments;
 bool lfo_section(Parser& p, bool& ok) {
     ok = lfo_ok = false;
     lfo_version = 0;
+    lfo_assignments = {};
     multi_lfo::loadBegin();
     if (p.peek() != '{') return p.skip();
     bool version_ok = false, copies_ok = false;
     u32 version = 0;
     const bool read = p.object([&](const Text& key) {
         if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("assigned")) {
+            lfo_assignments = {};
+            if (p.peek() != '"') return p.skip();
+            u32 n = 0;
+            bool valid = false;
+            const bool result = p.base64([&](u32 byte) {
+                if (n < sizeof(lfo_assignments.masks)) {
+                    lfo_assignments.masks[n] = static_cast<unsigned char>(byte);
+                }
+                ++n;
+            }, valid);
+            if (!valid || n != sizeof(lfo_assignments.masks)) lfo_assignments = {};
+            return result;
+        }
         if (!key.is("copies")) return p.skip();
         multi_lfo::loadBegin();
         copies_ok = false;
@@ -2422,7 +2446,7 @@ u32 sdk_project_load(void* project, const char* path) {
         sdk_project_loaded(path);
     }
 #ifdef OPXY_MULTI_LFO
-    multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path, project);
+    multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path, project, &lfo_assignments);
 #endif
     return loaded;
 }

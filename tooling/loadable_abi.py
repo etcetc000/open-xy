@@ -98,6 +98,7 @@ ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
 # The enumerations that may get enumerators at their end. A mod writes these and the base reads them, so an older mod
 # never writes the new ones:
 WRITTEN_ENUMS = {
+    PUBLIC + 'extension/LfoPage.hpp enum LfoAction',
     PUBLIC + 'parameters/ParameterDescriptor.hpp enum Caption', PUBLIC + 'parameters/ParameterDescriptor.hpp enum Mapping',
     PUBLIC + 'ui/Frame.hpp enum Paint', PUBLIC + 'ui/ExtendedFrame.hpp enum PathVerb',
     PLATFORM + 'synth/SynthControls.hpp enum LegacyStyle', PLATFORM + 'telemetry/Protocol.hpp enum Mode',

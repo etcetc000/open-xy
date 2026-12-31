@@ -507,12 +507,42 @@ static int linkedLocks() {
     return 0;
 }
 
+static int presetAssignments() {
+    ml::clear();
+    publish();
+    unsigned char row[ml::track_bytes] = {};
+    for (u32 front = 0; front < ml::lfos; ++front) {
+        ml::resetTrack(0);
+        stock_gui[0] = {};
+        CHECK(ml::show(0, front));
+        for (u32 mask = 0; mask < 16; ++mask) {
+            ml::assignedZero[0] = static_cast<unsigned char>(mask);
+            const u32 saved = ml::exportSound(0, row);
+            CHECK(saved == mask);
+            ml::importSound(1, row, saved);
+            CHECK(ml::shown(1) == front && ml::assignedZero[1] == mask);
+        }
+    }
+    ml::importSound(1, row);
+    CHECK(!ml::assignedZero[1]);
+    row[3] = 255; // Reject the first copy's type and its assignment together.
+    ml::importSound(1, row, 15);
+    CHECK(ml::assignedZero[1] == (15u ^ (1u << row[1])));
+    row[1] = row[0]; // Duplicate logical slot invalidates the row.
+    ml::importSound(1, row, 15);
+    CHECK(!ml::assignedZero[1] && !ml::shown(1));
+    ml::clear();
+    publish();
+    return 0;
+}
+
 static int clipboardLimits() {
     ml::clear();
     publish();
     const ml::Field source[] = {{1,11},{9,12}};
     const ml::Field destination[] = {{17,13}};
     CHECK(ml::set(0, 0, lfo(1, 1, 31, 0)));
+    ml::assignedZero[0] = 5; // Explicit assignments for LFOs 1 and 3.
     CHECK(ml::room->automation.replace(0, source, 2));
     CHECK(ml::patternClipboard(0,0,false));
     ml::soundClipboard(0,0,false);
@@ -522,6 +552,7 @@ static int clipboardLimits() {
     CHECK(ml::patternClipboard(1,0,true));
     CHECK(ml::room->automation.count(16) == 2 && ml::get(1,0).words[1] == 31);
     ml::soundClipboard(2,0,true);
+    CHECK(ml::assignedZero[2] == 5);
     CHECK(ml::get(2,0).words[1] == 31 && !ml::room->automation.count(32));
     CHECK(ml::set(3,0,lfo(1,1,99,0)));
     CHECK(ml::room->automation.replace(48, destination, 1));
@@ -540,10 +571,17 @@ static int clipboardLimits() {
     CHECK(ml::get(3,0).words[1] == 99 && ml::room->automation.count(48) == 1);
     CHECK(ml::room->automation.fields[ml::room->automation.base[48]].value == 13);
     CHECK(!ml::show(4,0));
+    unsigned char row[ml::track_bytes] = {};
+    ml::exportSound(2, row);
+    // The full lock pool keeps LFO 2 in front. Swap the bits for LFOs 1 and 2 only.
+    ml::importSound(4, row, 5);
+    CHECK(ml::shown(4) == 1 && ml::assignedZero[4] == 6);
     ml::importSound(4,nullptr);
+    CHECK(!ml::assignedZero[4]);
     CHECK(ml::shown(4) == 1 && ml::room->automation.size() == ml::lock_limit);
     for (u32 c = 0; c < 3; ++c) CHECK(!ml::get(4,c).on);
     ml::soundClipboard(4,0,true);
+    CHECK(ml::assignedZero[4] == 6);
     CHECK(ml::shown(4) == 1 && ml::get(4,0).words[1] == 31);
     CHECK(ml::half(ml::lockWord(p,0,1)) == 77 && ml::lockMask(p,0) == 2);
     ml::lockMask(p,0) = p[0x305b] = 0;
@@ -1163,5 +1201,6 @@ int main() {
     if (const int failure = patternCases()) return failure;
     if (const int failure = automationCases()) return failure;
     if (const int failure = linkedLocks()) return failure;
+    if (const int failure = presetAssignments()) return failure;
     return clipboardLimits();
 }

@@ -10,6 +10,8 @@ namespace multi_lfo {
 namespace {
 /// Additional optional ASCII string, named independently of stock controls.
 constexpr char kProperty[] = "open-xy.lfo-v1";
+/// One hex digit beside the fixed-length row, so older readers still accept the sound.
+constexpr char kAssigned[] = "open-xy.lfo-assigned-v1";
 /// Hex digits used in the companion row embedded in a preset.
 constexpr char kDigits[] = "0123456789abcdef";
 /// @param c Next ASCII character.
@@ -52,6 +54,42 @@ void* property(void* object, const char* name)
 {
     return stock<void*(void*, const char*)>(OPXY_STOCK(8c05589c))(object, name);
 }
+
+/// @param object Preset root.
+/// @param name Property to query without creating it.
+/// @return Whether stock already has the named property.
+bool hasProperty(void* object, const char* name)
+{
+    return stock<u32(void*, const char*)>(OPXY_STOCK(8c054d48))(object, name) != 0;
+}
+
+/// @param object Preset root.
+/// @param name Property to borrow from stock.
+/// @return NUL-terminated string while the object is unchanged, or null for absent/non-string.
+const char* readText(void* object, const char* name)
+{
+    if (!hasProperty(object, name)) {
+        return nullptr;
+    }
+    void* value = property(object, name);
+    if (!value || !stock<u32(void*)>(OPXY_STOCK(8c05358c))(value)) {
+        return nullptr;
+    }
+    // Json::Value type 4 stores the string pointer in its first word.
+    return *static_cast<const char* const*>(value);
+}
+
+/// @param object Preset root.
+/// @param name Property to replace or create.
+/// @param text NUL-terminated string copied by stock before the temporary is released.
+void writeText(void* object, const char* name, const char* text)
+{
+    u32 value[4] = {};
+    void* field = property(object, name);
+    stock<void(void*, const char*)>(OPXY_STOCK(8c053f30))(value, text);
+    stock<void*(void*, const void*)>(OPXY_STOCK(8c054098))(field, value);
+    stock<void(void*)>(OPXY_STOCK(8c053fc0))(value);
+}
 } // namespace
 
 extern "C" void* sdkLfoExport(void*, const char*, u32) __asm__("sdk_lfo_export");
@@ -64,12 +102,13 @@ extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
 {
     if (enabled() && object && track < tracks) {
         unsigned char row[track_bytes] = {};
+        u32 assigned = 0;
         {
             const Turn turn(Turn::Short);
             if (!turn) {
                 return property(object, name); // a plain preset, rather than one that clears LFOs
             }
-            exportSound(track, row);
+            assigned = exportSound(track, row);
         }
         char text[track_bytes * 2 + 1];
         for (u32 i = 0; i < track_bytes; ++i) {
@@ -77,13 +116,12 @@ extern "C" void* sdkLfoExport(void* object, const char* name, u32 track)
             text[2 * i + 1] = kDigits[row[i] & 15];
         }
         text[sizeof(text) - 1] = 0;
-        // The writer constructs a temporary JSON string, assigns it, then
-        // releases it. No pointer to the text survives the call.
-        u32 value[4] = {};
-        void* field = property(object, kProperty);
-        stock<void(void*, const char*)>(OPXY_STOCK(8c053f30))(value, text);
-        stock<void*(void*, const void*)>(OPXY_STOCK(8c054098))(field, value);
-        stock<void(void*)>(OPXY_STOCK(8c053fc0))(value);
+        writeText(object, kProperty, text);
+        // A reused preset object must not retain the previous sound's assignments.
+        if (assigned || hasProperty(object, kAssigned)) {
+            const char mask[] = {kDigits[assigned], 0};
+            writeText(object, kAssigned, mask);
+        }
     }
     return property(object, name);
 }
@@ -98,17 +136,13 @@ extern "C" u32 sdkLfoImport(unsigned char* preset)
     if (enabled() && track < tracks) {
         void* object = preset + 8;
         unsigned char row[track_bytes];
-        bool ok = false;
-        if (stock<u32(void*, const char*)>(OPXY_STOCK(8c054d48))(object, kProperty)) {
-            void* value = property(object, kProperty);
-            if (value && stock<u32(void*)>(OPXY_STOCK(8c05358c))(value)) {
-                // Json::Value type 4 stores the NUL-terminated string in its first word.
-                ok = presetRow(*static_cast<const char* const*>(value), row);
-            }
-        }
+        const bool ok = presetRow(readText(object, kProperty), row);
+        const char* mask = ok ? readText(object, kAssigned) : nullptr;
+        const u32 digit = mask ? nibble(*mask) : 16;
+        const u32 assigned = digit < 16 && !mask[1] ? digit : 0;
         const Turn turn(Turn::Short);
         if (turn) {
-            importSound(track, ok ? row : nullptr);
+            importSound(track, ok ? row : nullptr, assigned);
         }
     }
     return track;

@@ -242,6 +242,7 @@ int main(int argc, char** argv) {
     if (std::getenv("LFO")) {
         opxy::platform::multi_lfo::Settings copy = {1, 6, {100, -200, 300, 0, 5, 6, 7, -8}};
         if (!opxy::platform::multi_lfo::set(2, 1, copy) || !opxy::platform::multi_lfo::show(2, 1)) return 3;
+        if (std::getenv("LFO_ZERO")) opxy::platform::multi_lfo::assignedZero[2] = 8;
     }
 #endif
     if (argc == 3 || master) return sdk_project_save(nullptr, saving) == save_result ? 0 : 1;

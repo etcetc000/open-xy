@@ -6,6 +6,7 @@
 // has it as its part's entry (docs/loadable.md), so its layout is the same in every build.
 #pragma once
 #include <opxy/extension.hpp>
+#include <opxy/extension/LfoPage.hpp>
 #include <opxy/live_input.hpp>
 #include <opxy/master_processor.hpp>
 
@@ -79,10 +80,13 @@ struct ExtensionRecord {
     const studio::Editor* editor = nullptr; ///< Sample Studio's editor in stock's library, or null.
     const studio::Player* player = nullptr; ///< Its player on the audio processor, with an editor.
     u32 lfos = 0; ///< Not 0: it turns Four LFOs on, which every loader base has.
+    const extensions::LfoPage* lfoPage = nullptr; ///< Optional editor owned by the extension.
+    u32 lfoReserved = 0; ///< Reject the earlier experimental pair of inline callbacks.
 };
 
 /// What a start has one of, from the active extension that supplies it: null while none does.
 struct ExtensionParts {
+    const extensions::LfoPage* lfoPage; ///< Active M4 editor or null for the standard controls.
     const LiveInput* live;        ///< ExtensionRecord::live.
     const DrumlinePage* page;     ///< ExtensionRecord::page.
     const studio::Editor* editor; ///< ExtensionRecord::editor.

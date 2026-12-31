@@ -1289,6 +1289,48 @@ flag. The other three use their GUI enable flags. The display task caches
 four shapes for the on/off and selected/unselected combinations. Knob
 animation continues to use the modulation reports independently.
 
+Bar can keep drawing after the controller returns to M4. Stock registers
+Bar in slot 73 (8d547048) and tests its release countdown at 8d546dd4.
+After each stock paint the display task reads the screen table through
+8d52077c and checks the visibility byte at Bar +0x14 set by 8d5214be.
+While that byte is set the entire stock frame is preserved. The LFO
+overlay resumes on the first frame without Bar.
+
+The editor supplies a fixed caption and its position in the page record.
+The first display request signals the GUI to validate it and prepare one
+private transparent SVG using the stock parser (8d5f2160) and letter
+spacing pass (8d521028). The display task paints the retained document
+with the stock base painter (8d51fe1c). The label uses 10 px Univers Next
+Pro Light and the grey3 fallback (#4B4B4B). The GUI binds the private
+heading by ID (8d520308) and checks its text vtable (840c5158). For each
+request the display task writes the supplied shade to its three RGB bytes
+at +0x68, as the Value label loop does at 8d5435ee. The alpha and stock
+page nodes stay unchanged.
+
+An optional M4 editor uses the same validated frame. The key queue offers
+M4 (9) and menu encoder clicks (10–13) after track ownership checks.
+On the shared M4 editor the key and turn hooks also offer shifted clicks
+and turns on encoder 1 (key 10, turn index 0 or 4) to control power on
+the displayed assignment. Other editor encoder gestures stay with stock.
+Held keyboard notes (26–49) do not block M4 on this path. The ordinary
+router still checks the entire held-key list for competing controls.
+The controller takes both edges of accepted presses, including repeats,
+and passes other events to the ordinary router. The instrument setter
+`8c0b19c4(3)` and Aux setter `8c08f74c(controller, 3)` open the tab after
+the top controller and Aux ownership checks. The existing page turn hooks
+supply the menu's detents. The GUI stores the extension's 28-bit frame above
+the four-bit track ID in one aligned word. The display reads that word
+once, checks the track and clips all fills before conversion to reversed
+RGB565 columns. The controller offers the stock microsecond clock
+(8d5be3a0). The extension owns the frame encoding and the timers.
+
+For version 4 and 5 `open-xy.lfo-copies` sections the optional `assigned`
+field encodes 128 bytes in base64. Each pattern has four bits in logical
+slot order, even patterns in the low nibble, tracks in the same order as
+the pattern bitmap. They preserve explicit type-zero assignments when
+all controls and the on flag are zero. Missing or malformed masks keep
+the legacy empty-slot interpretation. The `copies` payload is unchanged.
+
 Four LFOs reads the sound link mask at +0xc and source pattern indices
 at +0xe before consulting the scene. Its two full-pattern clipboard hooks
 replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
@@ -1297,7 +1339,14 @@ Partial paste across track groups leaves the destination LFOs in place.
 Sound copy and paste at 8d581d7c and 8d581f02 retain destination automation.
 Synth presets carry the optional open-xy.lfo-v1 hex row through the stock
 writer and apply calls at 8d4e5918 and 8d4e35bc. The selected oscillator
-remains in the ordinary preset. The step handlers at 8d5939b0 and 8d593b2c
+remains in the ordinary preset. The optional sibling `open-xy.lfo-assigned-v1`
+is one lowercase hex digit. Its four bits mark explicit type-zero assignments
+from LFO 1 (low bit) to LFO 4. This preserves an off Tremolo with all controls
+at zero without changing the 106-byte row. Older readers ignore the extra key.
+An absent or malformed digit leaves the legacy interpretation intact. A digit
+without a valid row and slot order has no effect.
+
+The step handlers at 8d5939b0 and 8d593b2c
 follow both native lock paths. The pattern refresh at 8d597682 sends the
 settings for all four oscillators in one processor-link message (type 0xe1). The dispatcher
 at 8d5b18c4 validates a complete row before publishing it to the renderer.

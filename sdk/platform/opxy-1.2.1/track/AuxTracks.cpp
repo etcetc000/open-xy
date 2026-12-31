@@ -88,6 +88,8 @@ int sdk_engine_waiting(opxy::u32 engine) __asm__("sdk_engine_waiting");
 /// @return One if the preset chooser opened.
 opxy::u32 sdk_aux_shift_track(opxy::u32 controller, opxy::u32 track) __asm__("sdk_aux_shift_track");
 opxy::i32 sdk_aux_page() __asm__("sdk_aux_page");
+/// @return Whether a replacement Aux controller keeps M4 for itself.
+opxy::u32 sdkAuxOwnsM4(opxy::u32) __asm__("sdk_aux_owns_m4");
 /// @brief Offer the incoming key to the active auxiliary controller.
 /// @return Key selected for this operation.
 opxy::u32 sdk_aux_key(opxy::u32, const opxy::u32*) __asm__("sdk_aux_key");
@@ -825,6 +827,13 @@ i32 sdk_aux_page() {
     const u32 track = byte(kSelectedTrack);
     const ControlMachine* m = waiting(track) ? named(track) : holder(track);  // a waiting one's page says why
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
+}
+
+/// @param track Selected Aux track, before changing tabs.
+/// @return Nonzero if a replacement keeps M4 for itself.
+u32 sdkAuxOwnsM4(u32 track) {
+    const ControlMachine* m = waiting(track) ? named(track) : holder(track);
+    return m && !m->shared_lfo;
 }
 
 // Before stock's aux key dispatch: CV's M2 may otherwise ignore the key and

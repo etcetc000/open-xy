@@ -16,6 +16,10 @@
 #include <opxy/types.hpp>
 
 namespace opxy {
+namespace extensions {
+struct LfoCanvas;
+struct LfoPage;
+}
 namespace platform {
 namespace multi_lfo {
 const u32 instruments = 8, tracks = 16, copies = 3, words = 8, lfos = copies + 1;
@@ -58,6 +62,15 @@ const u32 swap_begin = 234, swap_slot_flags = 235, swap_slot_word = 236, swap_st
           swap_stock_word = 245, swap_commit = 253;
 
 // GUI role.
+/// Queue filter and controller tick share the existing extension service.
+bool pageKey(const u32* event, bool allow) __asm__("sdk_multi_lfo_page_key");
+/// Publish the optional page state after synchronizing the selected pattern.
+void pageTick() __asm__("sdk_multi_lfo_page_tick");
+/// Ask the page owner to draw on a validated M4 frame.
+bool drawPage(u32 t, const extensions::LfoCanvas& canvas);
+/// Prepare the fixed label once after the display requests it.
+/// @param page Active extension's immutable caption descriptor.
+void prepareCaption(const extensions::LfoPage& page);
 // Which LFO (0-3) stock's storage holds, and which LFO copy slot `slot` holds.
 u32 shown(u32 track);
 u32 holder(u32 track, u32 slot);
@@ -72,13 +85,14 @@ bool set(u32 track, u32 slot, const Settings& settings);
 bool show(u32 track, u32 lfo);
 // Every copy off and cleared, LFO 1 shown, and each copy to be published.
 void clear() __asm__("sdk_multi_lfo_clear");
+struct Pool;
 // A project load's companion section (open-xy.lfo-copies), byte by byte:
 // begin, then each byte, then the end: the section's version when it was read
 // whole (0 when not) and whether stock loaded the project. A load that failed
 // changes nothing.
 void loadBegin() __asm__("sdk_multi_lfo_load_begin");
 void loadByte(u32 byte) __asm__("sdk_multi_lfo_load_byte");
-void loadEnd(u32 version, bool loaded, const void* project = nullptr) __asm__("sdk_multi_lfo_load_end");
+void loadEnd(u32 version, bool loaded, const void* project = nullptr, const Pool* pool = nullptr) __asm__("sdk_multi_lfo_load_end");
 // The GUI tick: after a project load, take its copies (or clear them: one saved
 // without them). Send pattern changes by track and isolated edits in pairs. Every
 // four idle ticks revisit one slot (all 48 in turn). Retry slots used
@@ -105,12 +119,37 @@ inline u32 bankVersion(const unsigned char* data, u32 size)
         for (u32 bits = data[i]; bits; bits &= bits - 1) ++rows;
     return size == mask_bytes + rows * track_bytes ? 4 : save_version;
 }
+/// Explicit assignments whose off settings can equal the legacy empty slot.
+/// One four-bit mask per track and pattern, in the same order as the pattern bitmap.
+struct Pool {
+    unsigned char masks[tracks * patterns / 2]; ///< Even pattern in the low nibble.
+    /// @param id Flat pattern index in [0, tracks * patterns).
+    /// @return Low four bits representing explicit assignments.
+    u32 get(u32 id) const { return (masks[id / 2] >> ((id & 1) * 4)) & 15; }
+    /// @param id Flat pattern index in [0, tracks * patterns).
+    /// @param mask Low four bits in logical slot order.
+    void set(u32 id, u32 mask)
+    {
+        const u32 shift = (id & 1) * 4;
+        masks[id / 2] = static_cast<unsigned char>((masks[id / 2] & ~(15u << shift)) |
+                                                  ((mask & 15) << shift));
+    }
+    /// @return True if any assignments require the optional companion field.
+    bool any() const
+    {
+        for (unsigned char bits : masks) {
+            if (bits) return true;
+        }
+        return false;
+    }
+};
 /// Project row plus hidden locks. Checkpoints keep only affected patterns.
 struct Snapshot {
     /// Number of serialized bytes.
     u32 size;
     /// One complete, bounded bank.
     unsigned char data[save_bytes];
+    Pool pool; ///< Match assignments with the checkpoint's settings.
 };
 /// The checkpoint service's snapshot `index` of three, or null while off.
 Snapshot* checkpoint(u32 index) __asm__("sdk_multi_lfo_checkpoint");
@@ -130,8 +169,8 @@ bool stepAllowed(u32 t, u32 index);
 bool playing();
 // GUI time for aging the animation display independently of controller speed.
 u32 displayMillis();
-void exportSound(u32 track, unsigned char* row);
-void importSound(u32 track, const unsigned char* row);
+u32 exportSound(u32 track, unsigned char* row);
+void importSound(u32 track, const unsigned char* row, u32 assigned = 0);
 void soundClipboard(u32 t, u32 index, bool paste);
 /// Snapshot of the pattern in use on each track, including temporary overrides.
 struct PatternView {
@@ -215,7 +254,7 @@ u32 sectionVersion(const unsigned char* data, u32 size) __asm__("sdk_multi_lfo_s
 unsigned char* saveBuffer(const void* project) __asm__("sdk_multi_lfo_save_buffer");
 void saveDone() __asm__("sdk_multi_lfo_save_done");
 bool any() __asm__("sdk_multi_lfo_any");
-u32 save(unsigned char* out) __asm__("sdk_multi_lfo_save");
+u32 save(unsigned char* out, Pool* pool = nullptr) __asm__("sdk_multi_lfo_save");
 // The stock boundary: one B3 virtual parameter to the audio role, and stock's
 // own LFO storage on the track's current pattern: read it, and load it through
 // stock's setters (MultiLfoSend.cpp, or a test's doubles).

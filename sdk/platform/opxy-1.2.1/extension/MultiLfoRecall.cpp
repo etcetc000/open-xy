@@ -15,7 +15,7 @@ bool capture(Snapshot& out)
     if (!turn || !synchronize()) {
         return false;
     }
-    out.size = encodeBank(out.data);
+    out.size = encodeBank(out.data, &out.pool);
     if (!out.size) {
         out.size = mask_bytes;
     }
@@ -64,7 +64,7 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
             if (action == Action::Check) {
                 budget = budget - room->automation.count(id) + n;
             } else if (action == Action::Compare) {
-                if (room->automation.count(id) != n) {
+                if (target.zero != saved.pool.get(id) || room->automation.count(id) != n) {
                     return false;
                 }
                 for (u32 k = 0; k < track_bytes; ++k) {
@@ -83,12 +83,13 @@ bool checkpointRows(const Snapshot& saved, const u32* masks, Action action)
                 for (u32 k = 0; k < track_bytes; ++k) {
                     target.data[k] = present ? row[k] : 0;
                 }
+                target.zero = present ? static_cast<unsigned char>(saved.pool.get(id)) : 0;
                 if (n) {
                     decodeFields(entry + 3, n);
                     room->automation.replace(id, room->scratch, n);
                 }
                 if (i == view.current[t]) {
-                    restore(t, target.data);
+                    restore(t, target.data, target.zero);
                 }
             }
         }
@@ -133,22 +134,28 @@ void recall(const Snapshot& saved, const u32* masks)
 
 /// @param track Track being exported.
 /// @param row Selection and three background slots accompanying stock's own preset.
-void exportSound(u32 track, unsigned char* row)
+/// @return The four explicit type-zero assignments from the same turn, or zero on failure.
+u32 exportSound(u32 track, unsigned char* row)
 {
     if (track < tracks && synchronize()) {
         encodeRow(track, row);
+        return assignedZero[track] & 15u;
     }
+    return 0;
 }
 
 /// @param t Destination track.
 /// @param row Controls accompanying the incoming stock sound, or null for a stock preset.
-void importSound(u32 t, const unsigned char* row)
+/// @param assigned Optional low four bits in the incoming sound's logical slot order.
+void importSound(u32 t, const unsigned char* row, u32 assigned)
 {
     if (t >= tracks || !synchronize() || !view.count[t]) {
         return;
     }
     const u32 index = view.current[t];
-    const u32 next = row && validOrder(row) ? row[0] : 0;
+    const bool valid = row && validOrder(row);
+    const u32 next = valid ? row[0] : 0;
+    assigned = valid ? assigned & 15u : 0;
     // Sound changes keep the destination's automation on the same logical LFOs.
     if (next != visible[t]) {
         for (u32 c = 0; c < copies; ++c) {
@@ -163,7 +170,7 @@ void importSound(u32 t, const unsigned char* row)
         }
     }
     Settings incoming[lfos] = {};
-    if (row && validOrder(row)) {
+    if (valid) {
         const unsigned char* p = row + 1;
         for (u32 c = 0; c < copies; ++c) {
             Settings s = {};
@@ -171,6 +178,9 @@ void importSound(u32 t, const unsigned char* row)
             p = readSettings(p, s);
             if (validSettings(t, s)) {
                 incoming[lfo] = s;
+            } else {
+                // A rejected copy must not become a silent, assigned Tremolo.
+                assigned &= ~(1u << lfo);
             }
         }
     }
@@ -179,7 +189,11 @@ void importSound(u32 t, const unsigned char* row)
     // current page and exchange the two affected identities in the import.
     if (visible[t] != next) {
         incoming[next] = incoming[visible[t]];
+        if (((assigned >> next) ^ (assigned >> visible[t])) & 1u) {
+            assigned ^= (1u << next) | (1u << visible[t]);
+        }
     }
+    assignedZero[t] = static_cast<unsigned char>(assigned);
     for (u32 c = 0; c < copies; ++c) {
         set(t, c, incoming[holders[t][c]]);
     }
@@ -202,7 +216,7 @@ void soundClipboard(u32 t, u32 index, bool paste)
     }
     if (paste) {
         if (soundSource < tracks && (soundSource < instruments) == (t < instruments)) {
-            importSound(t, sound.data);
+            importSound(t, sound.data, sound.zero);
         }
     } else if (index < view.count[t]) {
         remember(t);

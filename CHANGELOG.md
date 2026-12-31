@@ -1,5 +1,12 @@
 # SDK changelog
 
+## Unreleased
+
+- Interface 1.9 adds an optional controller and display for the shared Four LFOs
+  page. Choose one bank owner. Existing Four LFOs files retain their controls and dots.
+- Synth presets preserve an assigned Tremolo when it is off and all its controls
+  are zero. Older readers can still load the same preset.
+
 ## 0.9.4 beta
 
 - On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and

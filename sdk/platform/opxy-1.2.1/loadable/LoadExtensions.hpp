@@ -113,6 +113,11 @@ static u32 holdExtension(u32 row, const char* id, const ExtensionRecord* record,
         (record->live && (!copied(record->live, sizeof *record->live) ||
                           (record->live->controls &&
                            !inside(record->live->controls, sizeof *record->live->controls)))) ||
+        record->lfoReserved ||
+        (record->lfoPage && (!inside(record->lfoPage, sizeof *record->lfoPage) ||
+                             !inside(reinterpret_cast<const void*>(record->lfoPage->control), 1) ||
+                             !inside(reinterpret_cast<const void*>(record->lfoPage->frame), 1) ||
+                             !inside(reinterpret_cast<const void*>(record->lfoPage->draw), 1))) ||
         (record->master && !placedMaster(record->master)) ||
         (record->page && !placedPage(record->page)) ||
         ((record->editor || record->player) && !placedStudio(record->editor, record->player)) ||

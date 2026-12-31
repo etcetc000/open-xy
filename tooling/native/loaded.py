@@ -304,6 +304,9 @@ def package_record(m, data, verified, entry):
                   # The file's name is a machine's ID; people see its title, else the name its definition gives.
                   **({'title': m.title} if m.title and m.title != head['name'] else {}),
                   **({'player': head['player']} if 'player' in head else {}))
+    # The builder checks exclusive controls before install, including packaged LFO providers.
+    if head['kind'] == 'extension' and 'multi_lfo' in head.get('uses', ()):
+        record['capabilities'] = ['multi_lfo']
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):
         record['source'] = {key: entry[key] for key in source}

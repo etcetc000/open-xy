@@ -981,7 +981,7 @@ def main(argv=None):
                          '--cxx', args.cxx, '--host-cxx', args.host_cxx, '--jobs', str(args.jobs),
                          *(['--no-cpu'] if args.no_cpu else []),
                          *(['--keep-going'] if args.keep_going else []),
-                         *(['--report', str(args.report)] if args.report else [])], fetch_failures=failures)
+                         *(['--report', str(args.report)] if args.report else [])], fetch_failures=failures, catalog=True)
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('FAIL: ' + str(error), file=sys.stderr)

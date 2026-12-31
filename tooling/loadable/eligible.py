@@ -108,7 +108,7 @@ def unseen_services(m):
     from ..adapters import player_buttons, player_pattern_loop
     from ..extensions import ROOMS
     if m.kind == 'extension':
-        return [name for name in ROOMS if name in m.capabilities]
+        return [name for name in ROOMS if name in m.capabilities] + (['lfoPage'] if m.lfo_page else [])
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
 
 

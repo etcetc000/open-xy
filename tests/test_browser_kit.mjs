@@ -7,7 +7,7 @@ import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, recoverySteps, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {allMachines, loadableExtensions, partitionSelection, RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, BOOT_IMAGE_LIMIT, bootImageBytes, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
-import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
+import {LOADER_RECORDS_OBJECT, loaderRecordsObject, checkLoadableSelection, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
 import {makeXymod} from './fixtures/xymod.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -768,6 +768,17 @@ test('extension selections preserve collection order, empty choices and exclusiv
   assert.deepEqual(extensionSelection({}), []);
 });
 
+test('only one extension can own the Four LFOs bank', () => {
+  const kit = {extensions:[
+    {id:'original', claims:[], capabilities:['multi_lfo'], linked:false},
+    {id:'alternate', claims:[], capabilities:['multi_lfo']},
+    {id:'other', claims:[]},
+  ]};
+  assert.equal(sharedClaim(kit.extensions), 'multi_lfo');
+  assert.throws(() => extensionSelection(kit, ['original','alternate']), /both use Four LFOs/);
+  assert.deepEqual(extensionSelection(kit, ['alternate','other']), ['alternate','other']);
+});
+
 test('one selected extension owns stock Drumline\'s second page, as a claim', () => {
   // tooling.extensions.metadata marks a drumline_page extension; check_collection allows one per build.
   const k = {extensions:[{id:'filters', claims:[], drumline_page:true}, {id:'observer', claims:[]},
@@ -1465,6 +1476,18 @@ test('saved selections retain empty choices and available entries after catalog 
   assert.deepEqual(readSelection(kit,{...saved,selected:[],extensions:[]}), {selected:[],extensions:[]});
   for (const invalid of [null, {...saved,profile:'other'}, {...saved,selected:'a'}, {...saved,extensions:[null]}])
     assert.throws(() => readSelection(kit,invalid), /Invalid saved selection/);
+});
+
+test('LFO ownership survives the package index and conflicts before install', () => {
+  const pkg = id => ({id, name:id, kind:'extension', format:4, interface:'1.9', capabilities:['multi_lfo']});
+  const kit = {loader:{interface:'1.9', format:4}, extensions:[{id:'linked', capabilities:['multi_lfo']}],
+    packages:{packages:[pkg('first'), pkg('second')]}};
+  const linked = {services:new Set(['loadable']), extensions:[]};
+  assert.equal(sharedClaim(loadableExtensions(kit)), 'multi_lfo');
+  for (const id of ['first', 'second'])
+    assert.deepEqual(checkLoadableSelection(kit, linked, [id]).packages.map(p => p.id), [id]);
+  assert.throws(() => checkLoadableSelection(kit, linked, ['first', 'second']), /Four LFOs/);
+  assert.throws(() => checkLoadableSelection(kit, {...linked, extensions:['linked']}, ['first']), /Four LFOs/);
 });
 
 test('packaged extensions are listed apart from the machines and chosen with the files', () => {

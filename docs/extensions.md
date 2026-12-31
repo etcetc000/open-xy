@@ -470,8 +470,44 @@ See the [hardware test collection](multi-lfo-hardware.json) and the test
 instructions in the core machines repository under `extensions/multi_lfo`.
 The builder lists it on the Extensions page, off by default. In a native build
 or a [personal kit](builder.md#export-a-kit) with at least one machine, use
-`--extension ../open-xy-core-machines/extensions/multi_lfo`. It cannot load from
-a file: its stock hooks and project storage are part of the firmware.
+`--extension ../open-xy-core-machines/extensions/multi_lfo`. The hooks and project storage live
+in the base. A file can enable them on a compatible loader.
+
+### Alternate M4 editor
+
+One extension per build can replace the gesture and dots. In a linked
+extension declare `"sdk": "^2.0"`, `"capabilities": ["multi_lfo"]` and
+`"lfoPage": true`. Include [LfoPage.hpp](../sdk/include/opxy/extension/LfoPage.hpp)
+and export `extern constexpr LfoPage lfoPage{control, frame, draw}` beside
+the ordinary hooks. An empty Hooks table is enough.
+
+- **control** receives a snapshot and a gesture. Position 4 is M4. Positions
+  0–3 are menu encoders. In the editor, only Shift with encoder 1 is offered,
+  and only Stay or Toggle on the displayed assignment can take that shortcut.
+  A page owner on Aux keeps priority. Menu may request a preferred slot
+  before stock enters an empty bank from another tab. Show requires an
+  assignment and a successful lock exchange. Only a menu can Clear or Choose.
+  Choose supplies power and up to five instrument values in 15-bit units.
+  Aux accepts type zero and copies the four front controls. Clear leaves
+  locks intact. The assigned mask keeps an all-zero bypassed slot distinct
+  from an empty slot, even across project and preset recall.
+- **frame** runs on the controller after an edit and on visible GUI ticks.
+  It receives the current track, pattern, selection, types, masks, menu and
+  Shift state. A null gesture denotes a tick. On a busy tick, a nonzero
+  `retained` supplies the previous frame for timer updates. Only track and
+  visibility are current. An inactive snapshot clears the overlay on exit
+  or a track change during contention. Read the wrapping microsecond clock
+  only inside this callback. The host passes the low 28 bits of the result
+  to the display in one aligned word with the track. Zero hides the overlay.
+- **draw** receives that track, the 28 bits and a clipped grayscale canvas
+  over the finished stock image. To use a fixed native caption, append
+  x, baseline and up to eight lowercase ASCII letters to the page initializer.
+  Call `canvas.caption(brightness)` on frames that need it. The first request
+  starts preparation on the GUI task. Omit the call to hide it.
+
+The display can interrupt the controller. Only the published word crosses
+between the two callbacks. Keep all work bounded and allocation-free. Borrow
+arguments only for each call. These callbacks never run on the audio processor.
 
 ## Aux Brain
 
