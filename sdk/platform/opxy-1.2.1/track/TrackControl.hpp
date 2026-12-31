@@ -60,8 +60,18 @@ u32 control_engine(u32 track);
 /// @param m Its row of sdk_control_machines.
 /// @return True when it can run.
 bool control_ready(const ControlMachine& m);
-/// @brief Forget what control_ready found: called before anything that can change a registration.
+/// @brief Forget what control_ready, instrument_engine and track_block found: called before anything that can change a
+///     registration or a track's engine or pattern.
 void control_ready_forget();
+/// @brief Stock's engine on an instrument track, looked up once in such a stretch: stock's lookup is slow, and one
+///     tick asks for the same tracks many times.
+/// @param track Zero-based instrument track index.
+/// @return Stock's engine number.
+u32 instrument_engine(u32 track);
+/// @brief A track's current pattern, looked up as instrument_engine is.
+/// @param track Zero-based stock track index.
+/// @return Its address in the open project.
+u32 track_block(u32 track);
 // A machine that keeps data with projects, before control_load gives it a project's
 // (TrackControlProject.cpp): reset now, as it never is on arrival. GUI only.
 /// @brief A machine that keeps data with projects, before control_load gives it a project's

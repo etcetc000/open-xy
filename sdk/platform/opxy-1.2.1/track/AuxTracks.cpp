@@ -206,7 +206,7 @@ u32 pattern_count(u32 track) {
 /// @brief The current pattern's block, and its index.
 /// @param track Zero-based stock track index.
 /// @return Current block in the representation used by auxiliary track selection and retained assignments.
-u32 current_block(u32 track) { return stock<u32(u32)>(OPXY_STOCK(8d587708))(track); }
+u32 current_block(u32 track) { return opxy::platform::track_block(track); }
 /// @brief Resolve current pattern for auxiliary track selection and retained assignments.
 /// @param track Zero-based stock track index.
 /// @return The encoded result `(current_block(track) - pattern_block(track, 0)) / 0x53f4`.
@@ -266,7 +266,7 @@ bool waiting(u32 track) {
 /// @param index Zero-based position in the selected table.
 /// @return Base in the representation used by auxiliary track selection and retained assignments.
 i32 base(u32 track, u32 index) {
-    return static_cast<i32>(word(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x3864 + index * 4));
+    return static_cast<i32>(word(opxy::platform::track_block(track) + 0x3864 + index * 4));
 }
 /// @brief A held track control as its pattern's first step sets it (seen_block, above).
 /// @param track Zero-based stock track index.

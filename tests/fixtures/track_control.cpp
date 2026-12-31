@@ -131,7 +131,8 @@ i32& value(u32 track, u32 index) { return table[track * control::track_parameter
 void stock_tick() { ++ticks; }
 u32 led_calls;
 void stock_led_tick(u32, opxy::u16*) { ++led_calls; }
-u32 stock_engine(u32 track) { return track < 16 ? engines[track] : 0; }
+u32 engine_looks[16];
+u32 stock_engine(u32 track) { if (track < 16) ++engine_looks[track]; return track < 16 ? engines[track] : 0; }
 u32 telemetry25, lfo_publishes;
 unsigned char cv_lfo_on;
 void stock_lfo_publish(u32, u32, i32, i32) { ++lfo_publishes; }
@@ -773,6 +774,17 @@ int main() {
     ready_checks = 0;
     tick(0, "Nothing to write");
     require(ready_checks >= 1 && ready_checks <= 3, "Registration checked over and over in one pass");
+    // Nor does it look up a track's engine more than that; outside a pass every question is a look, so that a track
+    // whose engine changed is seen at once.
+    for (u32& looks : engine_looks) looks = 0;
+    tick(0, "Nothing to write");
+    for (u32 track = 0; track < 8; ++track)
+        require(engine_looks[track] >= 1 && engine_looks[track] <= 2, "A track's engine looked up over and over in one pass");
+    const u32 engine_was = engines[3];
+    require(opxy::platform::instrument_engine(3) == engine_was, "Wrong engine");
+    engines[3] = 77;
+    require(opxy::platform::instrument_engine(3) == 77, "A look kept outside the pass");
+    engines[3] = engine_was;
     ready_checks = 0;
     require(opxy::platform::control_ready(sdk_control_machines[0]) && opxy::platform::control_ready(sdk_control_machines[0]) &&
                 ready_checks == 2, "A check kept outside the pass");

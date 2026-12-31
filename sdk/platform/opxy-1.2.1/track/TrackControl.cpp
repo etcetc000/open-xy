@@ -149,7 +149,7 @@ i32 stored_word(u32 block, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @return Base in the representation used by auxiliary controller overlays and note routing.
 i32 base(u32 track, u32 index) {
-    return stored_word(stock<u32(u32)>(OPXY_STOCK(8d587708))(track), index);
+    return stored_word(opxy::platform::track_block(track), index);
 }
 
 /// One overlaid parameter: the value written, stock's own value beneath it, and the track of the machine
@@ -541,6 +541,7 @@ void stock_key_unshifted(u32 key, bool pressed) {
     if (shifted) stock<void(u32)>(kShiftSet)(0);
     stock_key(key, pressed);
     if (shifted) stock<void(u32)>(kShiftSet)(1);
+    opxy::platform::control_ready_forget();   // a key can change a track's pattern
 }
 /// @brief Whether the sequencer plays or is about to.
 /// @return True while it does.
@@ -588,10 +589,12 @@ namespace {
 bool ready_kept;
 /// The machines (by row, the first 32) found in place since the last control_ready_forget().
 u32 ready_rows;
+/// Each track's engine and pattern as last looked up, and one bit per track that has one: kept as ready_rows is.
+u32 seen_engines[control::tracks], seen_blocks[control::all_tracks], engines_seen, blocks_seen;
 /// @brief Keeps control_ready's findings until the end of the scope.
 struct ReadyScope {
     /// @brief Start keeping findings, with none yet.
-    ReadyScope() { ready_kept = true; ready_rows = 0; }
+    ReadyScope() { ready_kept = true; ready_rows = engines_seen = blocks_seen = 0; }
     /// @brief Stop keeping them.
     ~ReadyScope() { ready_kept = false; }
 };
@@ -605,10 +608,27 @@ bool opxy::platform::control_ready(const ControlMachine& m) {
     ready_rows |= 1u << row;
     return true;
 }
-void opxy::platform::control_ready_forget() { ready_rows = 0; }
+void opxy::platform::control_ready_forget() { ready_rows = engines_seen = blocks_seen = 0; }
+u32 opxy::platform::instrument_engine(u32 track) {
+    if (!ready_kept || track >= control::tracks) return track_engine(track);
+    if (!(engines_seen >> track & 1)) {
+        seen_engines[track] = track_engine(track);
+        engines_seen |= 1u << track;
+    }
+    return seen_engines[track];
+}
+u32 opxy::platform::track_block(u32 track) {
+    const auto look = stock<u32(u32)>(OPXY_STOCK(8d587708));
+    if (!ready_kept || track >= control::all_tracks) return look(track);
+    if (!(blocks_seen >> track & 1)) {
+        seen_blocks[track] = look(track);
+        blocks_seen |= 1u << track;
+    }
+    return seen_blocks[track];
+}
 u32 opxy::platform::control_engine(u32 track) {
     if (track >= control::tracks) return sdk_aux.engine ? sdk_aux.engine(track) : 0;
-    const u32 engine = track_engine(track);
+    const u32 engine = instrument_engine(track);
     for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
         if (sdk_control_machines[i].aux && sdk_control_machines[i].engine() == engine) return 0;
     return engine;
@@ -1444,7 +1464,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     u32 retained = 0;
     for (u32 i = 0; i < applied_count; ++i) {
         Applied a = applied[i];
-        if (a.block != stock<u32(u32)>(OPXY_STOCK(8d587708))(a.track)) {
+        if (a.block != opxy::platform::track_block(a.track)) {
             if (live(a.track, a.index) == a.written && !lock_holds(a.track, a.index))
                 live_set(a.track, a.index, base(a.track, a.index));
             continue;
@@ -1640,6 +1660,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         if (t == 11 && (overlay.own_page_keys & 8) && m->engine() == sdkTapeNumber() &&
             byte(kSelectedTrack) == t && page_shown(t))
             show_filter_menu(overlay.own_page_keys >> 4);
+        control_ready_forget();
 #endif
         if (input.page_shown && t < control::tracks && (overlay.own_page_keys & 5) == 5 &&
             byte(kSelectedTrack) == t && !word(kProjectLoading) && !word(kScreen)) {
@@ -1782,7 +1803,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             a = &applied[applied_count++];
             a->track = w.track;
             a->index = w.index;
-            a->block = stock<u32(u32)>(OPXY_STOCK(8d587708))(w.track);
+            a->block = opxy::platform::track_block(w.track);
             a->underlying = live(w.track, w.index);
         }
         a->wanted = 1;
