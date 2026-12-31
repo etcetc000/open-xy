@@ -3004,6 +3004,19 @@
       ]
     },
     {
+      "id": "chance",
+      "kind": "player",
+      "maintainer": "wSzki",
+      "status": "published",
+      "repository": "https://github.com/wSzki/op-xy-chance",
+      "tag": "v1.0.1",
+      "commit": "fca9c41f0bb0fce5be71043c2082e62ac3b60769",
+      "path": ".",
+      "keywords": [
+        "experimental"
+      ]
+    },
+    {
       "id": "afterlight",
       "kind": "effect",
       "maintainer": "kristapskristaps",
