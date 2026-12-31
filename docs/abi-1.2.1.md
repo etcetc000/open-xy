@@ -620,7 +620,7 @@ and then completes the stock epilogue it replaced.
 | Table | Size | Never use | Notes |
 | --- | --- | --- | --- |
 | Engines | 256 (relocated) | 33 (stock "none"), IDs stock registers | IDs above 32 exist only with the relocated tables |
-| Screen pages | 256 (relocated) | 81 (stock "none") | Sample engines show stock page 2 or 7 instead |
+| Screen pages | 256 (relocated) | 81 (stock "none"), 255 (the shown mod's page) | Sample engines show stock page 2 or 7 instead |
 | Effects | 63 (relocated) | 19 (stock "none"), IDs stock registers, stock engine IDs (2–4, 6, 7, 20, 22, 29–33) | Free IDs: 1, 8, 11, 21, 23–28, 34–62; all effects use page 21 |
 
 Presets store the engine **name**. Projects store the engine **number**.
@@ -861,7 +861,9 @@ Stock paints the screen slots in ascending page order each frame, so page
 numbers are layers. The compositor's loop advance is hooked: when the selected
 page is an owned synth's, it is painted right after slot 0, beneath stock
 overlays such as the octave indicator. Every other slot keeps its order and
-page IDs are unchanged.
+page IDs are unchanged. The last slot is for the mod's page that shows, whose
+number is past the table ([pages](loadable.md#pages)): it is painted only
+out of order, never in its turn.
 
 The stock SVG parser **asserts (halts) on a number with five or more decimal
 places**, and parses exponents on a separate, unverified path. Every authored
@@ -3478,7 +3480,9 @@ bit, read from stock:
 | A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
 
 Previews, stock machines' own notes and the SDK's track-control notes pass flags
-without bit 1 and never reach a player. Note start never writes its source
+without bit 1 and never reach a player. A key an aux page plays on another track
+(`play_keys_on`) gets the bits stock's key path sets for that track, less bit 0: bit 1
+while its player is on (`8d57f29c`) and bit 3 for a player with its own routing (`8d57f260`). Note start never writes its source
 (`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
 passes both through. So the service's stub, entered by the hooked call in note
 start's frame, writes `sdk_player_note_source` (one byte): source 0 is

@@ -567,6 +567,21 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(C.state(seeded)[0]), {'mine', 'off', 'd'})
         self.assertEqual(C.kept(seeded), kept)
 
+    def test_a_mod_gets_a_number_when_no_page_is_free(self):
+        from tooling import contract as C
+        pools, taken = dict(self.POOLS[0], effect=[1, 8], page=[83, 84]), self.POOLS[1]
+        full = {'x': C.Numbers(90, 83), 'y': C.Numbers(1, 84, 'effect')}
+        new = C.assign(['new'], full, pools, taken)
+        self.assertEqual((list(new), new['new'].page), (['new'], None))
+        written = C.write_state({**full, **new}, {})
+        self.assertIn(f'  "new": {{"engine": {new["new"].number}}},\n'.encode(), written)
+        self.assertEqual(C.state(written), ({**full, **new}, {}, C.OK))
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {})
+        # It takes a page once one is free, and an effect the site's reserved number when no other is left.
+        del full['x']
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {'new': new['new']._replace(page=83)})
+        self.assertEqual(C.assign(['fx'], full, pools, taken, {'fx': 'effect'}, reserved={'effect': {8}})['fx'].number, 8)
+
     def test_what_a_later_version_adds_is_not_mistaken_for_damage(self):
         from tooling import contract as C
         for old, new in ((b'"page" :101', b'"page" :256'), (b'"kit":100', b'"engine":"100"'), (b'"engine":93', b'"engine":0'),
@@ -649,6 +664,10 @@ class Contract(unittest.TestCase):
                          {'mine': 100, 'other': 8, 'a': 61, 'b': 42, 'c': 101, 'e': 102})  # not d: its number is held
         self.assertEqual((seeded['mine'].page, seeded['e'].page), (90, 92))
         self.assertTrue({seeded[id].page for id in 'abc'} <= set(C.own_pages()))
+        # With no page free it has the number alone.
+        full = C.write_state({f'm{i}': (i + 103, p) for i, p in enumerate(C.own_pages())}, {})
+        self.assertEqual(C.state(C.seed(full, {'a': C.Numbers(61, None, 'effect'), 'c': C.Numbers(101, C.own_pages()[0])}))[0]['c'],
+                         C.Numbers(101, None))
 
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
@@ -908,7 +927,7 @@ class Glue(unittest.TestCase):
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
             # entries, presets read through FileManager::read_file, samples the WAV reader opens, the preset scan's folders.
-            ('0x8d520d50', 'sdk_loader_page'), ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
+            ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
@@ -1073,11 +1092,11 @@ class Glue(unittest.TestCase):
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
         self.assertIn('o->base.page = slots[k].page;', show)
-        # Only the page that shows has its artwork: stock's pass leaves the slots' out, and showing another frees it.
-        self.assertIn('if (pageObject(k) == o) return;', body('void sdkLoaderPage(opxy::screen::Base* o) {'))
+        # Only the page that shows has its artwork and a place in stock's table: showing another frees them.
+        self.assertIn('stock_screen_slots[kShownPlace] = nullptr;', body('void leavePage(u32 k) {'))
         shown = body('void showPage(u32 page) {')
         # As stock starts a screen (8d520d34): artwork loaded, texts spaced by their size, then the page's init.
-        steps = [shown.index(s) for s in ('leavePage(art_slot);', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
+        steps = [shown.index(s) for s in ('leavePage(art_slot);', 'stock_screen_slots[kShownPlace] = o;', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
                                           '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
@@ -1661,7 +1680,12 @@ class RuntimeContractTests(unittest.TestCase):
             'a damaged state of fixed machines': (fixed, None, C.write_state(
                 {'enfix': (34, 83), 'fxa': (1, 90, 'effect'), 'zeta': (91, 92)}, {}) + b'}'),
             'reserved numbers that are held': (enabled, None, C.write_state({'a': (100, 101), 'zeta': (97, 98)}, {})),
-            'reserved numbers are not given': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'reserved numbers are given last': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'no page is left': (enabled, None, C.write_state({f'm{i:03d}': (66 + i, 83 + i) for i in range(172)}, {})),
+            'the reserved page is the last one left': (enabled, None, C.write_state(
+                {f'm{i:03d}': (66 + i, 84 + i) for i in range(171) if 84 + i != 101}, {})),
+            'held numbers without a page': (enabled, None, C.write_state({'a': (90, None), 'off': (95, None), 'zeta': (97, 98)}, {})),
+            'a damaged state without a page': (enabled, None, C.write_state({'a': (90, None), 'zeta': (97, 98)}, {}) + b'}'),
             'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
             'extensions with no state': (extensions, None, None),
             'extensions with a damaged state': (extensions, None, b'{not json'),
@@ -1715,7 +1739,9 @@ class RuntimeContractTests(unittest.TestCase):
                                    if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
                                    not n.slots() & others(id) and kinds.get(id) != 'extension'}
                     assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, kept=C.kept(state), **numbers_of_base) if C.can_assign(state_how) else {}
-                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
+                    # One that only gets the page it lacked has not moved.
+                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None and
+                             assigned[id] != numbers[id]._replace(page=numbers[id].page or assigned[id].page)]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {**dict.fromkeys([*kinds, 'off'], 0), 'crashy': 0x9F3A12BC}, no_mods,
@@ -2549,16 +2575,18 @@ int main(int argc, char** argv) {
 
 READY_HARNESS = r'''
 #include <cstdio>
-typedef unsigned u32;
+#include "ModPages.hpp"
+using opxy::u32;
 namespace opxy { namespace screen { struct Base { const void* svg; }; } namespace platform {
 struct Record { const char* page; }; struct Screen { char* state; };
 } }
 using opxy::platform::Record;
 u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
-struct Slot { u32 page; int record; };
-opxy::screen::Base base = {nullptr}, other, *stock_screen_slots[3] = {nullptr, &base, nullptr};  // hidden: no artwork
+struct Slot { int record; };
+opxy::screen::Base base = {nullptr}, other;
+char* page_objects[3] = {reinterpret_cast<char*>(&base), reinterpret_cast<char*>(&base), nullptr};  // hidden: no artwork
 // A machine or player, one without its record, and one whose page is missing.
-Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
+Slot slots[3] = {{1}, {0}, {1}};
 const u32 slot_count = 3;
 bool audio_role;
 int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
@@ -2573,7 +2601,7 @@ int main() {
         std::printf("\n");
     }
     // What a part's own page_ready asks: its page in its place, another there, and none.
-    const Record first = {reinterpret_cast<const char*>(1)}, second = {reinterpret_cast<const char*>(2)};
+    const Record first = {reinterpret_cast<const char*>(0x10000)}, second = {reinterpret_cast<const char*>(0x10002)};
     const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
     std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
                 sdkLoaderScreenReady(&second, &own));
@@ -2611,7 +2639,8 @@ class RuntimeReadyTests(unittest.TestCase):
             root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
             (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
             (root / 'ready.cpp').write_text(READY_HARNESS, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-o', str(program), str(root / 'ready.cpp')],
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}', '-o',
+                            str(program), str(root / 'ready.cpp')],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
         # By role, GUI first: only a missing record or page counts.

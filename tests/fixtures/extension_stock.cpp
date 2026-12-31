@@ -87,6 +87,10 @@ void forward_on(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,u32 a5,u32 a6,u32 a7,u32 a8,u
     if (!reject_note) sdk_extensions_note_accepted(a1,a2);
 }
 void accepted_note(u32, u32) {}
+// Whether track 4 has a player on, and one that routes its notes itself.
+u32 player_on, player_routes;
+u32 has_player(u32 track) { failed |= track != 3; return player_on; }
+u32 routes_player(u32 track) { failed |= track != 3; return player_routes; }
 u32 steps_held() { return step_entry; }
 void forward_off(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,const void* e) {
     args[0]=a0; args[1]=a1; args[2]=a2; args[3]=a3; args[4]=a4;
@@ -180,6 +184,8 @@ Address host_stock_address(Address address) {
         case 0x8d591964: return reinterpret_cast<Address>(&forward_stop);
         case 0x8c0b5d58: return reinterpret_cast<Address>(&forward_event);
         case 0x8d595738: return reinterpret_cast<Address>(&forward_on);
+        case 0x8d57f29c: return reinterpret_cast<Address>(&has_player);
+        case 0x8d57f260: return reinterpret_cast<Address>(&routes_player);
         case 0x8d5b7d54: return reinterpret_cast<Address>(&accepted_note);
         case 0x8d5b7e34: return reinterpret_cast<Address>(&steps_held);
         case 0x8d595420: return reinterpret_cast<Address>(&forward_off);
@@ -233,6 +239,10 @@ int main() {
     release(64);
     CHECK(args[1]==3 && args[2]==76 && args[4]==0 && !last_event);
     CHECK(seen.notes_on==0 && seen.notes_off==1);
+    // With a player on, the redirected key goes through it, still not recordable.
+    player_on=1; note(64,98); CHECK(args[1]==3 && args[10]==2); release(64); CHECK(args[4]==2);
+    player_routes=1; note(64,98); CHECK(args[10]==10); release(64); CHECK(args[4]==2);
+    player_on=player_routes=0; CHECK(seen.notes_on==0);
     preview_route=0x103u | (1u << 16);
     note(12,90); CHECK(args[2]==0);
     release(12); CHECK(args[2]==0);

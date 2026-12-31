@@ -1,10 +1,26 @@
 # SDK changelog
 
-## 0.9.3 beta
+## 0.9.6 beta
 
 - Add FX chain (`fx_chain`), an opt-in, experimental extension capability: two effects in series on each FX send, kept with
   each pattern. Hold key 7 or 8 to select, empty or swap them. The second effect stays the same machine when a project opens
   in a build with different machine numbers.
+
+## 0.9.5 beta
+
+- Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and
+  once 143 were given a further machine stayed off, even as the only one on ("Open-XY's mod numbers are damaged"). Pages
+  are now given for one start and need no room in stock's table.
+- When every engine, effect or player number is given out, a machine file gets one that the site reserves for its own
+  machines.
+
+## 0.9.4 beta
+
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
+
+## 0.9.3 beta
+
 - Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
@@ -15,6 +31,8 @@
   it keeps outside the project.
 - On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
   first. Before, there was no way to the other aux tracks from there.
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.
