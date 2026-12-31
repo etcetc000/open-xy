@@ -1386,12 +1386,21 @@ extern "C" void sdk_control_forget() {
 /// @param cycles Core cycles.
 /// @return Microseconds.
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
-/// @brief Copy every track's live values, one run of words in stock's memory and in the input.
-/// @param to The first of all_tracks * track_parameters words.
-__attribute__((noinline, optimize("O2"))) static void copy_live(i32* to) {
-    static_assert(sizeof(control::Input::values) == 4 * control::all_tracks * control::track_parameters, "Input values");
-    const i32* from = &live(0, 0);
-    for (u32 n = control::all_tracks * control::track_parameters; n; --n) *to++ = *from++;
+/// Every track's live values are wanted at the next tick: the first after a load, or a machine's first.
+static bool copy_all = true;
+/// Ticks in which every track's live values are copied once, a share of the tracks in each.
+const u32 kCopyTicks = 4;
+/// @brief Copy tracks' live values into the input, runs of words in stock's memory and there.
+/// @param all Copy every track, not only those with a machine and this tick's share of the others.
+__attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
+    for (u32 t = 0; t < control::all_tracks; ++t) {
+        if (!all && !hosts[t] && (t ^ gui_ticks) % kCopyTicks) continue;
+        const i32* from = &live(t, 0);
+        i32* to = input.values[t];
+        for (u32 n = control::track_parameters; n; --n) *to++ = *from++;
+        i32& last = input.values[t][control::track_parameters - 1];
+        if (last == kAuxMark || last == kAuxRelease) last = base(t, control::track_parameters - 1);
+    }
 }
 /// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
@@ -1423,6 +1432,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         publish_tape_host(0);
 #endif
         clear_input_notes();
+        copy_all = true;
         return;
     }
 
@@ -1495,6 +1505,8 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             if (t < control::tracks) return_on_instrument[t] = false;
             own_steps[t] = step_cancel[t] = take_record_play[t] = false;
             hosts[t] = m;
+            copy_all = true;
+            loaded = false;
             timed[t] = false;
             const u32 index = m ? static_cast<u32>(m - sdk_control_machines) : 32;
             const bool started = m && m->load && index < 32 && (started_machines >> index & 1);
@@ -1512,11 +1524,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
         if (!m) { release_routed(t); input_routes[t] = 0; continue; }
         if (!loaded) {
-            copy_live(&input.values[0][0]);
-            for (u32 u = 0; u < control::all_tracks; ++u) {
-                i32& last = input.values[u][control::track_parameters - 1];
-                if (last == kAuxMark || last == kAuxRelease) last = base(u, control::track_parameters - 1);
-            }
+            // A parameter a machine overlays is its underlying value, below, at every tick.
+            copy_live(copy_all);
+            copy_all = false;
             for (u32 i = 0; i < applied_count; ++i)
                 input.values[applied[i].track][applied[i].index] = applied[i].underlying;
             input.transport = opxy::Transport{project_bpm_x10(), word(kTicks96), playing};
