@@ -47,8 +47,8 @@ int slot_of(const void* voice) {
         if (voice == &voices[i].voice) return static_cast<int>(i);
     return -1;
 }
-// Every byte of a handle after its method table (seen, asked, slot, wants and,
-// with the release callback, released); the table's address differs by build.
+// Every byte after the method table, including both flags, velocity and machine.
+// The table's address differs by build.
 void handle_state(const Handle& h) {
     const unsigned char* bytes = reinterpret_cast<const unsigned char*>(&h);
     for (unsigned k = sizeof(void*); k < sizeof(Handle); ++k) mix(bytes[k]);
