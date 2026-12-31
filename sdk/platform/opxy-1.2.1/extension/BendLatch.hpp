@@ -8,12 +8,16 @@ namespace opxy {
 namespace platform {
 namespace bend {
 
-// The two keys stock reports in a queued control for the octave buttons
-// (opxy/extension/Extension.hpp keys::minus and keys::plus; PlayerButtons.cpp uses the
-// same), and their place in this unit's per-key state.
+/// @brief The two keys stock reports in a queued control for the octave buttons, and their
+/// place in this unit's per-key state.
+/// These are opxy/extension/Extension.hpp keys::minus and keys::plus; PlayerButtons.cpp uses
+/// the same codes.
 enum Key : u8 {
+    /// The - key.
     Minus = 0,
+    /// The + key.
     Plus = 1,
+    /// Number of keys in this unit's per-key state.
     Keys = 2,
 };
 

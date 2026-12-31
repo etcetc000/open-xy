@@ -36,10 +36,12 @@ opxy::u32 sdk_control_track_key(const opxy::u32*) __asm__("sdk_control_track_key
 /// @brief A queued key offered to a page that takes Record or another key.
 /// @return 1 when it took it.
 opxy::u32 sdk_control_record_key(const opxy::u32*) __asm__("sdk_control_record_key");
-// Bend mode's keys and its Shift tick (extension/BendLatch.cpp): units of the bend_keys
-// capability alone. In a build without it, tooling.native.service_fallbacks resolves both
-// symbols to kit_absent, which answers 0: not taken, no tick.
+/// @brief Take a queued -/+ event for bend mode, for extension/BendLatch.cpp.
+/// @return 1 when taken, 0 when stock keeps it. kit_absent answers 0 in a build without
+///     the bend_keys capability.
 int sdk_bend_latch_take(const opxy::u32*) __asm__("sdk_bend_latch_take");
+/// @brief Run one controller update tick for bend mode, for extension/BendLatch.cpp.
+/// @return Always 0. kit_absent answers 0 in a build without the bend_keys capability.
 int sdk_bend_latch_tick() __asm__("sdk_bend_latch_tick");
 }
 
