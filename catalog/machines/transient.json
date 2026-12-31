@@ -1,0 +1,22 @@
+{
+  "id": "transient",
+  "kind": "effect",
+  "maintainer": "galfaroth",
+  "status": "published",
+  "repository": "https://github.com/galfaroth/open-xy-transient-shaper",
+  "tag": "v1.0.0",
+  "commit": "ef4cab1b74b8050aa6790130e5b7fd134140fd29",
+  "path": ".",
+  "keywords": [
+    "percussion",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v1",
+    "commit": "ef4cab1b74b8050aa6790130e5b7fd134140fd29",
+    "firmware_sha256": "24108c38e840986166798bf5f53462b75f2f7cabc911bef67cf0a639d4f58d02",
+    "runs": 1,
+    "block_percent": 3.039597,
+    "peak_percent": 4.971389
+  }
+}

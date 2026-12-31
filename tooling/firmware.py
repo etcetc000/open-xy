@@ -10,6 +10,8 @@ def active_services(profile, uses):
     features machines declare (tooling.native.service_users), or 'extension' for selected
     extensions, that use it."""
     uses = set(uses)
+    if profile.get('full_memory'):
+        uses.add('full_memory')
     return {name for name, users in profile.get('services', {}).items() if uses & set(users)}
 
 
@@ -127,12 +129,15 @@ def assemble(stock, module, profile, original_profile, edits, services, profilin
     first, final = blocks[0], blocks[-1]
     require(first['code'] & 0xffff == 0x5004 and first['count'] == 0 and
             final['code'] & 0xffff == 0x8004 and final['count'] == 0, 'Unsupported FIRST/FINAL')
-    low, high = original_profile['module_base'], original_profile['module_base'] + original_profile['reserved_bytes']
+    fm = original_profile.get('full_memory')
+    low = original_profile['module_base']
+    high = fm['pool_base'] if fm and 'pool_base' in fm else low + original_profile['reserved_bytes']
     overlapping = [b for b in blocks if b['target'] < high and low < b['target'] + b['count']]
     require(len(overlapping) == 1, 'Unexpected writes to shared reservation')
     fill = overlapping[0]
     require(fill['fill'] and fill['argument'] == 0 and fill['target'] == original_profile['heap_fill_base'] and
-            fill['count'] == original_profile['heap_fill_bytes'] and fill['target'] <= low and high <= fill['target'] + fill['count'],
+            fill['count'] == original_profile['heap_fill_bytes'] and fill['target'] <= low and
+            (fm is not None or high <= fill['target'] + fill['count']),
             'Shared state not zero-filled by unchanged stock loader record')
     patched = bytearray(stock)
     for patch in profile['patches']:

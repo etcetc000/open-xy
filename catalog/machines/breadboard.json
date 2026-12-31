@@ -1,0 +1,31 @@
+{
+  "id": "breadboard",
+  "kind": "synth",
+  "maintainer": "lowlevelgamedev",
+  "status": "published",
+  "repository": "https://github.com/meemknight/OPXY-breadboard",
+  "tag": "v1.2.0",
+  "commit": "b17f1b57eaebf11e582f06c6aeefab9c8c40d4fb",
+  "path": ".",
+  "keywords": [
+    "lofi",
+    "noise",
+    "emulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "b17f1b57eaebf11e582f06c6aeefab9c8c40d4fb",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
+    "runs": 3,
+    "block_percent": 3.5523,
+    "peak_percent": 9.768826,
+    "midpoint_percent": 2.279698,
+    "combined_percent": 3.5523,
+    "worst_setting": {
+      "control": 2,
+      "label": "DetuneRM",
+      "value": 0
+    },
+    "report": "https://github.com/meemknight/OPXY-breadboard/blob/8c9e2e1fbd19b667ae82c236c8ab95e93882104e/CPU_PROFILE.md"
+  }
+}

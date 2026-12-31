@@ -1,5 +1,10 @@
 # Build your own firmware
 
+Compile machine units as freestanding C++17. The native compiler uses the
+GNU dialect. The linker includes requested SDK library units once per build.
+Use [machine modules](api.md#sharing-a-machine-module) for code shared within
+a family. Follow the [one-definition rule](toolchain.md) in every unit.
+
 `sdk.py build` statically links every machine in the collection into exact
 stock OS 1.2.1, using the [firmware ABI](abi-1.2.1.md), and checks the result.
 It runs on Windows x86_64, Apple-silicon macOS and Linux x86_64. To choose among the curated
@@ -19,9 +24,13 @@ python sdk.py toolchain fetch
 
 It downloads the pinned [toolchain](toolchain.md) for this computer, checks it
 and installs it in `local/toolchain`, which every native command uses when
-`--toolchain` and `--compiler` are omitted. If you downloaded the zip from the
-`toolchain-1` release yourself, install it with
+`--toolchain` and `--compiler` are omitted. To install the matching
+[release archive](toolchain.md#release-downloads) from disk, run
 `python sdk.py toolchain fetch --archive <zip>`.
+
+If your macOS or Linux compiler predates the arithmetic runtime, move the old
+`local/toolchain` directory aside first. On macOS, fetch the updated bundle.
+On Linux, use a fresh output directory for the rebuild below.
 
 ### On Linux
 
@@ -90,9 +99,9 @@ your own copy.
 
 Start from [your first machine](first-machine.md); `sdk.py new` needs no
 preview tools. A machine is a folder that can live anywhere, such as its own
-repository. Its `machine.json` names the SDK version it targets (`"sdk": "1.5"`)
+repository. Its `machine.json` names the SDK version it targets (`"sdk": "^2.0"`)
 and, for a sample engine, the stock sampler it forks; the build gives its
-numbers ([identity](api.md#identity), [fields](api.md#registration-boundary)).
+numbers ([identity](rules.md#identity), [fields](rules.md#registration-boundary)).
 Names are saved in presets and never change once published.
 
 Projects save machine numbers, which a build takes from a layout: every package
@@ -109,7 +118,7 @@ Every build command takes the collection:
 
 A build needs at least one machine; the SDK holds none of its own.
 
-All selected machines share 2032 KiB ([memory and limits](api.md#memory-and-limits));
+All selected machines share 2032 KiB ([memory and limits](rules.md#memory-and-limits));
 `compile` shows each machine's share. To make room, list fewer machines in your
 own collection file, or pass `--memory expanded` to `compile` or `build`: the
 builder's experimental 3.84 MiB option (3920 KiB for machines), which takes 1888 KiB
@@ -119,8 +128,16 @@ build without it is unchanged. The package's `manifest.json` and `layout.json`
 record it as the builder does, so a later build with that `--layout` keeps it
 unless `--memory standard` says otherwise; its OS equals the builder's for the
 same selection, heap voices included (they go to module memory with this option,
-[heap voices](api.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
+[heap voices](rules.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
 profiling packages.
+
+`--memory full` is a second experimental option, for OS 1.2.1 only, and replaces
+`expanded` rather than adding to it. It moves the stock OS to low memory, so the module and
+one heap for samples, the OS and the C library share about 220 MiB on each processor. The
+module takes what it needs and the heap gets the rest
+([full memory](abi-1.2.1.md#full-memory)). It is off by default too, except in a base with the
+[startup loader](loadable.md), which takes `full` or `standard`; `layout.json` keeps it the same way, and `verification.json` lists the heap's address and size (`pool_base`,
+`pool_bytes`).
 
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check
@@ -153,20 +170,41 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
 
 ## 5. Install
 
+### With XY Forever
+
+On an OP-XY that runs [XY Forever](https://github.com/trappar/xy-forever), use its `xyf` command, which copies the
+build and starts it:
+
+```sh
+python -m pip install xy-forever
+xyf stock-os
+xyf dev ../builds/mine-001
+```
+
+`xyf stock-os` copies the stock OS from your OP-XY; `xyf dev` checks builds against it, so run it once first.
+`xyf dev` starts the build once, and the next normal start goes back to the OS that was set to start. `--persist` makes the
+build the one that starts. [Its guide](https://github.com/trappar/xy-forever/blob/main/clients/python/README.md) has the rest.
+
+Do not use te-boot's "5. write os to boot partition" there: XY Forever is what the boot partition holds, so writing a
+build replaces it, and it has to be installed again. `device push` alone only copies files and installs no OS.
+
+### Without XY Forever
+
 | File under `candidate/` | Device path |
 | --- | --- |
 | `os.ldr` | `/os.ldr` |
 | `content/op1_factory.json` | `/content/op1_factory.json` |
 | `content/display/<machine>.svg`, one per synth | `/content/display/<machine>.svg` |
-| `content/presets/<machine>/`, one per instrument (not effect): an init preset and the machine's [own](api.md#presets) | `/content/presets/<machine>/` |
-| `content/samples/<machine>/`, for a sample engine shipping [its own samples](api.md#own-samples) | `/content/samples/<machine>/` |
+| `content/presets/<machine>/`, one per instrument (not effect): an init preset and the machine's [own](rules.md#presets) | `/content/presets/<machine>/` |
+| `content/samples/<machine>/`, for a sample engine shipping [its own samples](rules.md#own-samples) | `/content/samples/<machine>/` |
+| `open-xy/`, in a build with [machine files](loadable.md) | `/open-xy/` |
 
 1. Open file transfer as in step 2 and copy the files to the paths above,
    replacing existing files. Keep the device's other content, and never replace
    one of stock's own files other than `os.ldr` and `content/op1_factory.json`:
    stock looks up elements in its own screens and halts at boot when one is
    missing. The build refuses a machine named after stock content
-   ([Registration boundary](api.md#registration-boundary)), so none of its files
+   ([Registration boundary](rules.md#registration-boundary)), so none of its files
    lands on one of stock's.
    `python sdk.py device push <out>/candidate` does this instead:
    it backs up each file it replaces, reads
@@ -192,7 +230,7 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
 The firmware writer reads `/os.ldr`, not the upgrade directory. The browser
 builder's packages also add each instrument's presets
 (`content/presets/<machine>/`: an init preset and the machine's
-[own](api.md#presets)).
+[own](rules.md#presets)).
 `module.elf` and `module.bin` are development artifacts, not installable
 images. Build commands never write to a device; hardware profiling sends
 explicit diagnostic commands but does not install firmware. To select machines and
@@ -207,7 +245,7 @@ Each of these cost someone a round of installing:
   the OP-XY is running, which a builder install leaves at the device's root,
   not one from another build. Otherwise machines get other numbers, and
   projects saved without a [companion](projects.md) open the wrong machines.
-- **Write the OS from a fresh boot menu.** A plain restart keeps the old OS,
+- **Write the OS from a fresh boot menu** ([not with XY Forever](#with-xy-forever)). A plain restart keeps the old OS,
   and writing straight from file transfer can fail once soundpacks are
   installed. After copying, switch off, hold COM while switching on,
   then press track 3 and track 5, and switch off and on after "firmware written ok!".
@@ -219,7 +257,7 @@ Each of these cost someone a round of installing:
   a build leaves out stay too; the firmware hides them
   ([presets](abi-1.2.1.md#presets)).
 - **Effects get a quiet send.** An effect receives a much quieter signal than
-  a synth's output ([effects](api.md#effects)): one tuned on the host blew out
+  a synth's output ([effects](machines/effect.md#effects)): one tuned on the host blew out
   at a 1 to 2% send on the device. Test effects on the device at low send
   settings.
 - **The stock LFO needs voices or a selected track.** It moves a machine that
@@ -240,10 +278,8 @@ or recovery, and do not guarantee a recoverable device.
 
 ## Release verification
 
-Published packages and browser kits come from the release host named in
-[`profiles/toolchains.json`](../profiles/toolchains.json), whose compiler
-reproduces the reference bytes ([hosts](toolchain.md#hosts)). There, the
-maintainer runs:
+Build and verify a published package on the same [release platform](toolchain.md#hosts),
+either Windows x86_64 or Apple-silicon macOS. To check an existing package, run
 
 ```sh
 python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/os.ldr --stock-content profiles/opxy-1.2.1/content
@@ -251,8 +287,11 @@ python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/
 
 It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
-fail. The sample-service fixtures
-need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
+fail. Qualification uses the pinned Blackfin tools, host fixtures and browser parity tests.
+It requires no vendor simulator. The native Python suite has a six-hour limit on macOS
+to accommodate repeated browser kit exports. Other steps keep the two-hour limit.
+The sample-service fixtures
+need a host C++17 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
@@ -304,8 +343,7 @@ only when none of these changed since the check:
   `node_modules`);
 - the `clang++`, `g++` and `node` found on PATH (only the `--host-cxx` name is
   recorded) and the DLLs the Blackfin tools load from PATH;
-- `OPXY_WASM_CXX`, which the checks pass through;
-- CCES at its default path.
+- `OPXY_WASM_CXX`, which the checks pass through.
 
 ### Rerunning a release after a fix
 
@@ -356,8 +394,7 @@ A module is reused only when all of these match:
   compilers and other programs PATH finds (a compiler driver also by its `-v`
   report and the assembler, linker and runtime library it resolves, so a
   binutils or runtime update behind an unchanged driver counts; a report that
-  cannot be read in full turns reuse and recording off for the run), and the
-  simulator install;
+  cannot be read in full turns reuse and recording off for the run);
 - the name of every file and folder in the checkout, ignored ones too (a test
   may only ask whether a file exists), outside `.git`, `__pycache__`,
   `local/checks` and `node_modules` (its lock file stands for it);

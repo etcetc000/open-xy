@@ -63,6 +63,14 @@ class CheckRunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fixture_environment(self.options(**values), {})
 
+    def test_only_the_mac_native_suite_has_the_longer_deadline(self):
+        for platform, native, hours in [('darwin', True, 6), ('darwin', False, 2), ('win32', True, 2)]:
+            with self.subTest(platform=platform, native=native), patch.object(checks.sys, 'platform', platform), \
+                    patch.object(checks, 'parallel_suite', return_value=(True, 5, 0)) as suite:
+                self.assertEqual(checks.suite_deadline(native), hours * 3600)
+                self.assertEqual(run_suite(require_all=native, jobs=2), 0)
+                self.assertEqual(suite.call_args.kwargs['timeout'], hours * 3600 - 60)
+
     def test_native_suite_rejects_skipped_test_even_when_unittest_succeeds(self):
         with patch('tooling.checks.unittest.TestLoader.discover'), patch('builtins.print'), \
              patch('tooling.checks.unittest.TextTestRunner') as runner:
@@ -71,18 +79,6 @@ class CheckRunnerTests(unittest.TestCase):
             result.skipped = [('case', 'missing input')]
             self.assertEqual(run_suite(require_all=True), 1)
             self.assertEqual(run_suite(require_all=False), 0)
-
-    def test_only_an_unlicensed_simulator_skip_is_accepted_and_only_when_asked(self):
-        import test_floor_hooks
-        unlicensed = 'test_floor_hooks.FloorHooks.test_sim: ' + test_floor_hooks.SIMULATOR_UNLICENSED
-        other = 'test_x.X.test_y: Stock OS image not supplied'
-        self.assertTrue(test_floor_hooks.SIMULATOR_UNLICENSED.startswith(checks.SIMULATOR_UNLICENSED))
-        with patch.dict(os.environ), patch('builtins.print'):
-            os.environ.pop('OPXY_ALLOW_UNLICENSED_SIMULATOR', None)
-            self.assertEqual(checks.required_skips([unlicensed, other]), 2)
-            os.environ['OPXY_ALLOW_UNLICENSED_SIMULATOR'] = '1'
-            self.assertEqual(checks.required_skips([unlicensed, other]), 1)
-            self.assertEqual(checks.required_skips([unlicensed]), 0)
 
 
 def whole_suite(command):

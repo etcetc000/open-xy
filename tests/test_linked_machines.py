@@ -1,13 +1,44 @@
 """Which machines a native module links when the collection doesn't fit at once."""
 from pathlib import Path
 from types import SimpleNamespace
+import shlex
+import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from tooling import native
+from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False, capabilities=()) for i in ('page', 'master'))
+
+
+class LinkerArguments(unittest.TestCase):
+    def test_small_link_keeps_direct_arguments(self):
+        command = ['ld', '-T', 'a script.ld', '-Map=module.map', '-o', 'module.elf', 'one.o']
+        with patch.object(subprocess, 'check_output') as invoke:
+            run_linker('.', command)
+        self.assertEqual(invoke.call_args.args[0], command)
+
+    def test_large_link_preserves_arguments_and_cleans_up_after_failure(self):
+        prefix = ['ld', '-T', 'a script.ld', '-Map=module.map', '-o', 'module.elf']
+        inputs = [f'--defsym=machine_{i}=0x1' for i in range(1800)]
+        inputs += ['a folder/one.o', r'sdk\two.o', 'a"b.o', 'one.o', 'one.o']
+        with tempfile.TemporaryDirectory(prefix='link test ') as folder:
+            def inspect(args, **options):
+                self.assertEqual(options['cwd'], folder)
+                self.assertEqual(args[:-1], prefix)
+                self.assertTrue(args[-1].startswith('@'))
+                contents = Path(args[-1][1:]).read_text(encoding='utf-8')
+                self.assertEqual(shlex.split(contents), inputs)
+                raise subprocess.CalledProcessError(1, args, output='overflow')
+
+            with patch.object(subprocess, 'check_output', side_effect=inspect):
+                with self.assertRaises(subprocess.CalledProcessError) as result:
+                    run_linker(folder, prefix + inputs)
+            self.assertEqual(result.exception.output, 'overflow')
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 def linked(machines, too_big, extensions=()):
@@ -56,6 +87,15 @@ class LinkedMachines(unittest.TestCase):
                                      (['fm2op', 'macroosc', 'extension:master'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page', 'extension:master'], 'module')])
 
+    def test_buffered_units_keep_their_loader_in_each_fit_link(self):
+        cpu = SimpleNamespace(id='cpu', sample_studio=False, capabilities=('l2_loader', 'l2_wide', 'l2_data'))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, cpu])
+        self.assertEqual(list(result), [FM, MACRO])
+        self.assertEqual(calls[1:], [(['big', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'module')])
+
     def test_an_extension_too_big_beside_the_official_ones_fails_by_name(self):
         with self.assertRaisesRegex(ValueError, 'The page extension does not fit beside the official machines'):
             linked([FM, MACRO, SMALL], lambda ids: 'extension:page' in ids, [PAGE])
@@ -63,6 +103,20 @@ class LinkedMachines(unittest.TestCase):
     def test_official_machines_alone_with_extensions_may_still_overflow_together(self):
         with self.assertRaisesRegex(ValueError, 'The official machines and the extensions exceed'):
             linked([FM, MACRO], lambda ids: len(ids) == 4, [PAGE, MASTER])
+
+    def test_an_extension_whose_file_brings_its_memory_is_left_out_when_all_are_too_much(self):
+        lfos = SimpleNamespace(id='lfos', sample_studio=False, capabilities=('multi_lfo',))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, MASTER, lfos])
+        self.assertEqual((list(result), list(result.extensions)), ([FM, MACRO], [PAGE, MASTER]))
+        # It fits beside the official machines, as each extension must.
+        self.assertIn((['fm2op', 'macroosc', 'extension:lfos'], 'fit'), calls)
+        with self.assertRaisesRegex(ValueError, 'The lfos extension does not fit beside the official machines'):
+            linked([FM, MACRO, BIG], lambda ids: 'extension:lfos' in ids, [PAGE, lfos])
+        # Kept while there is room, and the others are never left out.
+        result, _calls = linked([FM, MACRO, BIG], lambda ids: 'big' in ids and len(ids) > 1, [PAGE, lfos])
+        self.assertEqual(list(result.extensions), [PAGE, lfos])
+        with self.assertRaisesRegex(ValueError, 'The official machines and the extensions exceed'):
+            linked([FM, MACRO], lambda ids: len(ids) > 3, [PAGE, MASTER, lfos])
 
     def test_a_collection_without_official_machines_must_fit_at_once(self):
         with self.assertRaisesRegex(ValueError, 'Machines exceed the shared module memory, 2100.0 of 2032 KiB'):
@@ -73,12 +127,10 @@ class AbsentExtensions(unittest.TestCase):
     def test_an_unchosen_extensions_accessors_resolve_to_kit_absent_as_in_the_builder(self):
         page = SimpleNamespace(id='page', master_processor=None, motion=False)
         master = SimpleNamespace(id='master', master_processor={'artwork': 'a.svg'}, motion=False)
-        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_hooks': 'kit_absent'})
-        self.assertEqual(native.absent_extension_symbols(master), dict.fromkeys(
-            ('sdk_extension_master_hooks', 'sdk_extension_master_processor', 'sdk_extension_master_panel'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
+        self.assertEqual(native.absent_extension_symbols(master), {'sdk_extension_master_entry': 'kit_absent'})
         page.motion = True
-        self.assertEqual(native.absent_extension_symbols(page), dict.fromkeys(
-            ('sdk_extension_page_hooks', 'sdk_extension_page_motion'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
 
     def test_a_subset_keeps_every_extension_unless_told_which(self):
         collection = native.Collection([FM, BIG], [PAGE, MASTER])

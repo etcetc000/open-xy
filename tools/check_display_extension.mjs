@@ -13,8 +13,13 @@ const snapshot = engine.takeAudio();
 assert.deepEqual({count:snapshot.count, words:snapshot.words}, {count:1, words:[0x01000001, ...Array(15).fill(0)]});
 // audioMode 0 keeps the words: a second take sees them again.
 assert.equal(engine.takeAudio().words[0], 0x01000001);
-engine.api.opxy_audio_track(1); engine.render(new Float32Array(64));
-assert.equal(engine.takeAudio(1).words[0], 0x01000001);
+engine.api.opxy_audio_track(1);
+engine.noteOn(64);
+engine.render(new Float32Array(17));
+engine.render(new Float32Array(47));
+assert.equal(engine.takeAudio(1).words[0], 2 * 0x01000002, 'Two voices share one block ID');
+engine.render(new Float32Array(1));
+assert.equal(engine.takeAudio(1).words[0], 2 * (0x01000002 + 0x01000003));
 assert.equal(engine.takeAudio(2).words[0], 0, 'Each track has its own words');
 const input = shownControls(Array(8).fill(0), [0,1,2,3]);
 const frame = display.tick(input, 17, 0, 0, false, null, 0, 0, [0, 0, 0, 0], null, {pan: 0, level: 0}, 0, null, null, null, 0, snapshot);

@@ -14,6 +14,8 @@ export class PreviewEngine {
     if (api.opxy_preview_abi() !== 1) throw new Error('Unsupported preview ABI');
     this.sampleRate = bounded(api.opxy_sample_rate(), 8000, 192000, 'kernel sample rate');
     if (sampleRate !== this.sampleRate) throw new Error(`Kernel requires ${this.sampleRate} Hz`);
+    this.frameId = 0;
+    this.frameOffset = 0;
     this.blockFrames = bounded(api.opxy_block_frames(), 1, 256, 'block length');
     // Older ABI-1 modules are mono. Stereo output is opt-in per module.
     this.outputChannels = bounded(api.opxy_output_channels?.() ?? 1, 1, 2, 'output channels');
@@ -138,6 +140,12 @@ export class PreviewEngine {
     // No typed-array creation, memory growth, transcendental functions or messages
     // here. Each voice retains its partial block across arbitrary host quanta.
     for (let i = 0; i < output.length; ++i) {
+      // A block belongs to the track. All voices share its ID, even across partial renders.
+      if (this.api.opxy_audio_frame && this.frameOffset === 0) this.api.opxy_audio_frame(this.frameId);
+      if (++this.frameOffset === this.blockFrames) {
+        this.frameId = (this.frameId + 1) >>> 0;
+        this.frameOffset = 0;
+      }
       let sample = 0, sampleRight = 0;
       for (let j = 0; j < this.voices.length; ++j) {
         const voice = this.voices[j];

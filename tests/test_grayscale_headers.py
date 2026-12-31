@@ -23,12 +23,12 @@ def scaffold(folder, include=True):
     """A synth whose display code places its nodes at a row a header of its own holds, with a grey design that moves
     them (its own header) when `include`."""
     with redirect_stdout(io.StringIO()):
-        custom_preview.scaffold(folder, 'grayprobe', 'Gray Probe', repository=True)
+        custom_preview.scaffold(folder, 'grayprobe', 'Gray Probe', repository=True, schema=1)
     original = (folder / 'panel.svg.fragment').read_bytes()
     (folder / 'panel.svg.fragment').write_bytes(original.replace(b'#ffffff', b'#ff0000'))
     (folder / 'row.h').write_text(OFFSET % 120)
     display_h = (folder / 'display.h').read_text()
-    (folder / 'display.h').write_text(display_h.replace('#include <opxy/draw.hpp>\n', '#include <opxy/draw.hpp>\n#include "row.h"\n'))
+    (folder / 'display.h').write_text(display_h.replace('#include <opxy/ui/Drawing.hpp>\n', '#include <opxy/ui/Drawing.hpp>\n#include "row.h"\n'))
     display = (folder / 'display.cpp').read_text()
     (folder / 'display.cpp').write_text(display.replace('120 * unit', 'row * unit'))
     (folder / 'grayscale/include').mkdir(parents=True)

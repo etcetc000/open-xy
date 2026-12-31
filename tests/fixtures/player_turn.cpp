@@ -61,7 +61,7 @@ const void* stock_address(u32 address) {
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
 // Stock's table of each track's player object (read here, not at its OS 1.2.1 address, by
-// the test's copy of players.cpp): track 0 holds the slot.
+// the test's copy of Players.cpp): track 0 holds the slot.
 void* fixture_player_object(u32 track) { return track==0 ? static_cast<void*>(slot) : nullptr; }
 int main() {
     const volatile platform::PlayerTurns* counted=platform::player_turns(slot);
@@ -151,6 +151,6 @@ int main() {
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 
-// players.cpp calls the device-wide state service once a GUI frame (player_global.cpp).
+// Players.cpp calls the device-wide state service once a GUI frame (PlayerGlobal.cpp).
 extern "C" void sdk_player_global_frame() {}
 extern "C" void sdk_project_notice_frame() {}

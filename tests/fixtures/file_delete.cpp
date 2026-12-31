@@ -1,9 +1,9 @@
-// Host test of the card delete (sdk/platform/opxy-1.2.1/file_delete.hpp): stock's unlink is a host double that
+// Host test of the card delete (sdk/platform/opxy-1.2.1/project/FileDelete.hpp): stock's unlink is a host double that
 // records the path and answers as told; the existence check beside it must never be reached.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "file_delete.hpp"
+#include "FileDelete.hpp"
 
 using opxy::platform::Address;
 

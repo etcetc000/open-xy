@@ -1,9 +1,9 @@
-// Host test of the output slack's pure parts (output_slack.hpp): the quiet
+// Host test of the output slack's pure parts (OutputSlack.hpp): the quiet
 // check, the half index, arming, and one wrapper call's delivery against two
 // fake transmit halves and a queue.
 #include <cstdio>
 #include <cstdlib>
-#include "output_slack.hpp"
+#include "OutputSlack.hpp"
 
 using namespace opxy;
 namespace os = opxy::platform::output_slack;

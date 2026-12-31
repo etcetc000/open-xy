@@ -1,0 +1,29 @@
+{
+  "id": "moth",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Hexagon",
+  "tag": "v1.7.3",
+  "commit": "ed47d088d3ba8b8ebaf531e1cd03e91db07d7387",
+  "path": "moth",
+  "keywords": [
+    "emulation",
+    "fm",
+    "pluck"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "3e74b0184d5ba667ea8d6ec9d4660557b802fe36",
+    "firmware_sha256": "b5078ac29039b40c2b8138f7b77bfa125893c3abac83e2aa7bbd5b34eeb1806b",
+    "runs": 1,
+    "block_percent": 3.901732,
+    "midpoint_percent": 3.40734,
+    "combined_percent": 2.891585,
+    "worst_setting": {
+      "control": 1,
+      "label": "FM",
+      "value": 268435455
+    }
+  }
+}

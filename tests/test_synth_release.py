@@ -1,4 +1,5 @@
 """Opt-in release delivery: real native adapter, host ABI and browser WASM."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from tooling.definitions import validate_definition
 from tooling.preview import VOICE_EXPORTS, FLAGS, MEMORY
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -44,20 +46,20 @@ int main() {
     auto off=reinterpret_cast<int(*)(void*)>(const_cast<void*>(table[7]));
     off(h); if (shared.releases) return 1;
     probe_start(h); off(h);
-    if (shared.releases!=1 || shared.last_owner!=1 || held(static_cast<Handle*>(h))->voice.releases!=1) return 2;
+    if (shared.releases!=1 || shared.last_owner!=1 || sdk_pool.held(static_cast<Handle*>(h))->voice.releases!=1) return 2;
     reinterpret_cast<void(*)()>(const_cast<void*>(table[5]))();
     if (shared.releases!=1) return 3;
-    probe_start(h); if (held(static_cast<Handle*>(h))->voice.starts!=2 || shared.destroys) return 4;
+    probe_start(h); if (sdk_pool.held(static_cast<Handle*>(h))->voice.starts!=2 || shared.destroys) return 4;
     off(h); if (shared.releases!=2) return 5;
     probe_start(other);
     opxy::i32 output[64], parameters[8]={};
     probe_render(h,output,parameters); probe_render(other,output,parameters);
     void* waiting=probe_factory(2); probe_start(waiting);
-    Slot* taken=pending(static_cast<Handle*>(waiting)); if (!taken) return 6;
-    void* previous=&handles[taken->owner-1];
+    Slot* taken=sdk_pool.pending(static_cast<Handle*>(waiting)); if (!taken) return 6;
+    void* previous=&sdk_pool.handles[taken->owner-1];
     off(waiting); if (shared.releases!=2) return 7;
     probe_render(previous,output,parameters);
-    Slot* started=held(static_cast<Handle*>(waiting));
+    Slot* started=sdk_pool.held(static_cast<Handle*>(waiting));
     if (!started || started->voice.starts!=1 || started->voice.releases!=1 || shared.last_owner!=3) return 8;
     off(previous); if (shared.releases!=3) return 9;
     probe_destroy(waiting); off(waiting);
@@ -116,8 +118,8 @@ class SynthRelease(unittest.TestCase):
             for name,source in [('native',NATIVE),('host',HOST)]:
                 (p/(name+'.cpp')).write_text(source)
                 binary=p/(name+('.exe' if os.name=='nt' else ''))
-                self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-Wno-unused',
-                    '-I'+str(ROOT/'sdk/include'),'-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),p/(name+'.cpp'),'-o',binary])
+                self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-Wno-unused',
+                    '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,p/(name+'.cpp'),'-o',binary])
                 self.run_command([binary])
 
     @unittest.skipUnless(shutil.which(WASM_CXX) and shutil.which('node'),'WASM compiler and Node required')

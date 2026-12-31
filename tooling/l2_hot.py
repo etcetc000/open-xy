@@ -26,6 +26,7 @@ import threading
 import struct
 from pathlib import Path
 
+from . import runtime
 from .formats import elf_sections, require
 
 # The largest constant table a plan takes (tooling/l2_loader.py finalize copies one over TABLE_CAP only with l2_wide).
@@ -35,6 +36,10 @@ TABLE_LIMIT = 49152
 AUDIO_VTABLES = {'effect': ('_{}_fx_vtable', (0x10,)), 'player': ('_{}_player_vtable', (0x14, 0x18, 0x1c, 0x28, 0x34)),
                  'drum': ('_{}_vtable', (12,))}
 DEFAULT_VTABLE = ('_{}_vtable', (8,))
+# LoadedVoices.hpp Methods: one 11-word row for each release/stereo/gain combination.
+# All eight render words point to the same function in the shared pool blob.
+POOL_VTABLES = ('sdk_loaded_vtables', tuple(4 * (11 * k + 2) for k in range(8)))
+AUDIO_VTABLES['pool'] = POOL_VTABLES
 CALLS = (9, 10, 13, 14)        # R_BFIN_PCREL24_JUMP_X, PCREL24, PCREL24_JUMP_L, PCREL24_CALL_X
 SHORT = (1, 3, 4, 8, 19)       # PCREL5M2, PCREL10, PCREL12_JUMP, PCREL12_JUMP_S, PCREL11: never across sections
 ADDRESS = (6, 7, 18)           # LUIMM16, HUIMM16, BYTE4_DATA
@@ -71,8 +76,14 @@ ENDS = ('rts', 'rti', 'jump', 'jump.l', 'jump.s', 'jump.x', 'raise')
 
 
 
-def audio_vtable(kind):
-    return AUDIO_VTABLES.get(kind, DEFAULT_VTABLE)
+# The audio part of a loaded synth in parts holds no method table: the base's voice pool calls
+# its callback table (loaded_voice.cpp.in), whose render word (+12) stock's every block reaches.
+LOADED_VTABLE = ('{}_audio', (12,))
+
+
+def audio_vtable(m):
+    from .loadable.eligible import in_parts
+    return LOADED_VTABLE if in_parts(m) else AUDIO_VTABLES.get(m.kind, DEFAULT_VTABLE)
 
 
 # ---------------------------------------------------------------------------------------------- the objects
@@ -500,7 +511,7 @@ def entries(program, machines):
     location ((unit, name), {slot offset: target name})."""
     found, where = {}, {}
     for m in machines:
-        name, slots = audio_vtable(m.kind)
+        name, slots = audio_vtable(m)
         name = name.format(m.prefix)
         units = [u for u in program.units.values() if name in u.blocks]
         if len(units) != 1:
@@ -539,7 +550,20 @@ def entries(program, machines):
 
 def hot_set(program, roots):
     """The nodes reached from roots by calls (and the tables they address), and the calls that leave the set
-    unresolved or to a node that cannot be copied: [(node, line, instruction, target)]."""
+    unresolved or to a node that cannot be copied: [(node, line, instruction, target)]. A compiler arithmetic helper
+    (runtime.PREFIX) that calls out itself, as a file's 64-bit division calls the base's 32-bit one, can have no
+    veneer: it stays in DDR, and its callers reach it as any other routine there."""
+    stay = set()
+    while True:
+        seen, out = _reached(program, roots, stay)
+        stranded = {n for n, _line, _instruction, _target in out if n[0] == 'O' and runtime.PREFIX in n[1]}
+        if not stranded:
+            return seen, out
+        stay |= stranded
+
+
+def _reached(program, roots, stay):
+    """hot_set, without the nodes in `stay`."""
     seen, todo, out = set(), list(roots), []
     while todo:
         n = todo.pop()
@@ -548,7 +572,7 @@ def hot_set(program, roots):
         seen.add(n)
         calls, tables = program.edges(n)
         for line, instruction, target, to in calls:
-            if to is None or program.problem(to) is not None:
+            if to is None or to in stay or program.problem(to) is not None:
                 out.append((n, line, instruction, target))
             else:
                 todo.append(to)

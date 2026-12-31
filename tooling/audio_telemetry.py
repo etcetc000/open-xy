@@ -11,12 +11,13 @@ kinds never share a key.
 from pathlib import Path
 
 from .definitions import ROOT
+from .roles import ROLES
 from .formats import require
 
-# Set in an effect's wire key (audio_transport_native.hpp effect_key); synth engine and
+# Set in an effect's wire key (AudioTransportNative.hpp effect_key); synth engine and
 # effect numbers are both below it.
 EFFECT_KEY = 0x8000
-KINDS = ('synth', 'effect')
+KINDS = tuple(name for name, role in ROLES.items() if role.audio)
 
 
 def display(definition):
@@ -73,7 +74,7 @@ def bank_symbol(m):
 
 
 def owner_row(m):
-    """A declaring synth's or effect's row in the audio snapshot registry (audio_owner.hpp Owner),
+    """A declaring synth's or effect's row in the audio snapshot registry (AudioOwner.hpp Owner),
     as adapters.Row, which its record names (tooling/records.py); None for any other machine. Its
     number is named by link-time symbol, so the row is the same whatever else a build holds."""
     from .adapters import Row
@@ -88,12 +89,12 @@ def owner_row(m):
 
 def generate_registry(directory, machines):
     """For host checks: the registry these machines' records build (owner_row) and its lookup
-    (telemetry_registry.cpp), as one telemetry_registry.cpp in `directory`."""
+    (TelemetryRegistry.cpp), as one TelemetryRegistry.cpp in `directory`."""
     from .adapters import host_tables
     require(users(machines), 'An audio snapshot registry needs a machine that declares audioTransport')
-    path = host_tables(Path(directory) / 'telemetry_registry.cpp', ('audio_transport_native.hpp',),
+    path = host_tables(Path(directory) / 'TelemetryRegistry.cpp', ('AudioTransportNative.hpp',),
                        [('opxy::platform::telemetry::Owner', 'sdk_audio_owners', 'sdk_audio_owner_count', owner_row)],
                        machines)
-    lookup = (ROOT / 'sdk/platform/opxy-1.2.1/telemetry_registry.cpp').read_text(encoding='utf-8')
+    lookup = (ROOT / 'sdk/platform/opxy-1.2.1/telemetry/TelemetryRegistry.cpp').read_text(encoding='utf-8')
     path.write_text(path.read_text(encoding='utf-8') + lookup, encoding='utf-8', newline='\n')
     return path

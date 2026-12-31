@@ -8,7 +8,7 @@ static_assert(sizeof(State) <= @STATE_LIMIT@, "Effect state exceeds the stock FX
 static_assert(alignof(State) <= opxy::effect_state_alignment, "Effect state alignment exceeds the FX object header");
 State fx_state;
 opxy::i32 fx_left[64], fx_right[64];
-// Eight parameter words; with a shift row four more, already encoded by the host (shift_row.hpp midpoint).
+// Eight parameter words; with a shift row four more, already encoded by the host (ShiftRow.hpp midpoint).
 opxy::i32 fx_parameters[12];
 @BUFFER_STORAGE@@TRANSPORT_STORAGE@}
 extern "C" {

@@ -1,4 +1,4 @@
-"""The synth voice adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) played as stock plays chords: overlapping
+"""The synth voice adapter (sdk/platform/opxy-1.2.1/audio/voice.cpp.in) played as stock plays chords: overlapping
 chords during release tails, stock's steals at the track limit, retriggers of notes still sounding. Every block
 stock renders a sounding or releasing note must carry the machine's audio (tests/fixtures/voice_chords.cpp).
 
@@ -7,6 +7,7 @@ sounds: an audio stall that runs the clock past its 60-tick pause before a note-
 one block. Before the fix such a note rendered silence until its index's next note, whole chords at a time; now
 its next render takes a free voice again, and gets the note's release if stock released it already. A note the
 adapter takes itself (a pool smaller than the notes sounding) still fades and stays silent."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures'
@@ -68,8 +70,8 @@ class VoiceChords(unittest.TestCase):
         (folder / 'core.h').write_text(CORE, encoding='utf-8')
         (folder / 'engine.cpp').write_text(ENGINE.replace('@RELEASE@', RELEASE if release else ''), encoding='utf-8')
         binary = folder / ('chords.exe' if os.name == 'nt' else 'chords')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                   *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                   *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                    '-include', str(folder / 'core.h'), str(FIXTURES / 'voice_chords.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=180, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

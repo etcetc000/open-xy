@@ -20,6 +20,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tooling.adapters import send_hold  # noqa: E402
+from tooling.language import PORTABLE_STD  # noqa: E402
 
 FLOOR = 64
 HARNESS = r'''
@@ -85,7 +86,7 @@ def study(folder, cxx, work):
             .replace('@CALL@', ('Buffer buffer{words, %d}; ' % words if 'buffer' in args else '') + call))
     source, binary = work / f'{ns}.cpp', work / f'{ns}.exe'
     source.write_text(text, encoding='utf-8')
-    subprocess.run([cxx, '-std=c++11', '-O2', '-w', '-I' + str(ROOT / 'sdk/include'), '-I' + str(folder),
+    subprocess.run([cxx, PORTABLE_STD, '-O2', '-w', '-I' + str(ROOT / 'sdk/include'), '-I' + str(folder),
                     str(source), '-o', str(binary)], check=True, capture_output=True, text=True)
     count = len(definition['parameters'])
     defaults = [round(p['default'] * 0x7fffffff) for p in definition['parameters']] + [0] * (8 - count)

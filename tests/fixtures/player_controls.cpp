@@ -1,6 +1,6 @@
 #include <cstdio>
 #include <cstdlib>
-#include "player_controls.hpp"
+#include "PlayerControls.hpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
 u32 bucket(i32 value, u32 choices) { return ((static_cast<u32>(value) >> 16) * choices) >> 15; }

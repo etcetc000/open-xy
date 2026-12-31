@@ -1,0 +1,28 @@
+{
+  "id": "notepractice",
+  "kind": "controller",
+  "maintainer": "lowlevelgamedev",
+  "status": "published",
+  "repository": "https://github.com/meemknight/OPXY-notePractice",
+  "tag": "v0.3.0",
+  "commit": "0c69b4660114748e376f905b8d3e9eb7c42ad299",
+  "path": ".",
+  "keywords": [
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "0c69b4660114748e376f905b8d3e9eb7c42ad299",
+    "firmware_sha256": "9144c46352678c452a79a664e167bac51e044a708b0eaecc1c1ab0ce9d566491",
+    "runs": 1,
+    "block_percent": 0.758373,
+    "peak_percent": 0.862135,
+    "midpoint_percent": 0.740063,
+    "combined_percent": 0.746166,
+    "worst_setting": {
+      "control": 0,
+      "label": "Tempo",
+      "value": 268435455
+    }
+  }
+}
