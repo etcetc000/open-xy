@@ -1415,13 +1415,15 @@ extern "C" void sdk_control_forget() {
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
 /// Every track's live values are wanted at the next tick: the first after a load, or a machine's first.
 static bool copy_all = true;
-/// Ticks in which every track's live values are copied once, a share of the tracks in each.
-const u32 kCopyTicks = 4;
+/// Passes in which every track's live values are copied once, a share of the tracks in each.
+const u32 kCopyPasses = 4;
+/// Passes so far. Not the ticks: with a fixed number of those between two passes, some tracks' turn would never come.
+static u32 passes;
 /// @brief Copy tracks' live values into the input, runs of words in stock's memory and there.
-/// @param all Copy every track, not only those with a machine and this tick's share of the others.
+/// @param all Copy every track, not only those with a machine and this pass's share of the others.
 __attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
     for (u32 t = 0; t < control::all_tracks; ++t) {
-        if (!all && !hosts[t] && (t ^ gui_ticks) % kCopyTicks) continue;
+        if (!all && !hosts[t] && (t ^ passes) % kCopyPasses) continue;
         const i32* from = &live(t, 0);
         i32* to = input.values[t];
         for (u32 n = control::track_parameters; n; --n) *to++ = *from++;
@@ -1484,6 +1486,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     const bool playing = byte(kPlaying) || byte(kPlaying + 1);
     if (us < kPassUs && !pass_due(playing)) return;
     pass_selected = byte(kSelectedTrack);
+    ++passes;
 
     // A value that differs from the one written is stock's: an edit, a lock or a step.
     // A track now on another pattern drops its overlays; one stock left playing

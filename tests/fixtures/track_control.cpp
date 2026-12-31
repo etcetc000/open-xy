@@ -830,6 +830,17 @@ int main() {
     cycles += 400 * 2500;
     tick(1, "Overlay not released");
 
+    // Every track's values reach the machines within four passes, however many of stock's ticks lie between two.
+    for (u32 between = 0; between < 8; ++between) {
+        for (u32 track = 0; track < control::all_tracks; ++track) value(track, 5) = static_cast<i32>(3000 + between * 100 + track);
+        for (u32 n = 0; n < 4; ++n) {
+            for (u32 idle = 0; idle < between; ++idle) sdk_gui_tick();
+            pass();
+        }
+        for (u32 track = 0; track < control::all_tracks; ++track)
+            require(input.values[track][5] == static_cast<i32>(3000 + between * 100 + track), "A track's values never reached the machines");
+    }
+
     // An aux machine's engine on tracks 1-8 runs nothing there and is no copy.
     aux_engines[11] = 0;
     engines[1] = 42;
