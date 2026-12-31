@@ -61,7 +61,7 @@ class Extensions(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Four LFOs has multiple owners'):
                 extensions.check_collection([plain, editor])
             source = extensions.generate_extension(folder.root.parent, editor).read_text(encoding='utf-8')
-            self.assertIn('1, opxy::extensions::probe::lfoPage}', source)
+            self.assertIn('1, &opxy::extensions::probe::lfoPage}', source)
 
     def test_catalog_checks_each_lfo_owner_without_relaxing_device_selection(self):
         plain = extensions.extension_at(PROBE)

@@ -44,81 +44,14 @@ u32 generation;
 u32 held;
 /// One aligned store publishes a complete frame to the display task.
 volatile u32 published;
-/// Outside the menu, Shift is unused. Mark even an all-zero editor as valid.
-constexpr u32 kEditor = 1u << 7;
-/// A six-bit slot holds a three-bit stock type (7 means empty) and a state.
-/// State 0 is on, 1 is off (or an empty-slot warning), 2 to 7 are the six reveal levels.
-constexpr u32 kEmpty = 7;
-constexpr u32 kOff = 8;     ///< State bit for an off slot or the temporary empty-slot mark.
-constexpr u32 kBrowse = 16; ///< First state used to reveal the type of a bypassed slot.
 
-/// Controller-only times. The display receives the current level of each slot together.
-struct MenuFeedback {
-    u32 active;        ///< Slots with pending feedback, one bit per encoder.
-    u32 browsing;      ///< Set for a bypassed turn and clear for a rejected empty-slot gesture.
-    u32 pattern;       ///< Pattern owning the pending gestures.
-    bool shifted;      ///< Shift mode that owns these timers.
-    u32 started[lfos]; ///< Most recent gesture times in wrapping stock microseconds.
-
-    /// @return Active mask for temporary feedback on this pattern.
-    /// @param t Visible track, from 0 to 15.
-    /// @param bank Current controller snapshot after the edit.
-    /// @param input Null for a GUI tick, otherwise the just-completed input.
-    /// @param steps Zero-initialized return steps per slot, from 0 to 5.
-    u32 update(u32 t, const LfoBank& bank, const LfoInput* input, u8 (&steps)[lfos])
-    {
-        if (!bank.menu || pattern != view.current[t] || shifted != bank.shift ||
-            (input && input->position == lfos)) {
-            active = browsing = 0;
-            pattern = view.current[t];
-            shifted = bank.shift;
-        }
-        if (!bank.menu) {
-            return 0;
-        }
-        // Never convert a type reveal into an empty-slot warning or vice versa.
-        const u32 bypassed = bank.assigned & ~bank.enabled;
-        active &= (~bank.assigned & ~browsing) | (bypassed & browsing);
-        u32 restart = 0;
-        if (input && input->position < lfos && input->shift == bank.shift) {
-            const u32 bit = 1u << input->position;
-            if (input->steps && !bank.shift && (bypassed & bit)) {
-                restart = bit;
-                browsing |= bit;
-            } else if (!(bank.assigned & bit) && (!input->steps || bank.shift)) {
-                // Clicks and power gestures are blocked. Plain turns just reach the list boundary.
-                restart = bit;
-                browsing &= ~bit;
-            }
-        }
-        active |= restart;
-        if (active) {
-            u32 clock[2] = {};
-            stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(clock);
-            // Unsigned subtraction is safe across the microsecond counter wrap.
-            for (u32 i = 0; i < lfos; ++i) {
-                const u32 bit = 1u << i;
-                if (!(active & bit)) {
-                    continue;
-                }
-                if (restart & bit) {
-                    started[i] = clock[0];
-                }
-                const u32 elapsed = clock[0] - started[i];
-                constexpr u32 kHoldUs = 200000;
-                constexpr u32 kStepUs = 50000;
-                constexpr u32 kBrowseUs = kHoldUs + 6 * kStepUs;
-                if (elapsed >= ((browsing & bit) ? kBrowseUs : 440000u)) {
-                    active &= ~bit;
-                } else if ((browsing & bit) && elapsed >= kHoldUs) {
-                    steps[i] = u8((elapsed - kHoldUs) / kStepUs);
-                }
-            }
-        }
-        return active;
-    }
-};
-MenuFeedback feedback; ///< Controller-only timers for the visible selector.
+/// @return Wrapping microseconds. Only the controller may read this clock.
+u32 micros()
+{
+    u32 clock[2] = {};
+    stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(clock);
+    return clock[0];
+}
 
 /// @param t Selected track.
 /// @return True if the stock controller is on the fourth tab.
@@ -167,14 +100,21 @@ u32 physical(u32 t, u32 slot)
 LfoBank snapshot(u32 t, const Settings& front)
 {
     LfoBank bank = {};
+    bank.track = t;
+    bank.pattern = view.current[t];
     bank.aux = t >= instruments;
     bank.selected = visible[t];
     bank.assigned = assignedZero[t];
     bank.visible = fourth(t);
     bank.menu = bank.visible && menuTrack == t && generation == word(OPXY_STOCK(840a0538));
     bank.shift = bank.menu && shift_held();
-    for (u32 i = 0; i < lfos; ++i) {
-        const Settings& s = i == bank.selected ? front : get(t, physical(t, i));
+    // The holder map is already in copy order. Visit each physical slot once.
+    for (u32 c = 0; c <= copies; ++c) {
+        const u32 i = c == copies ? bank.selected : holder(t, c);
+        if (i >= lfos) {
+            continue;
+        }
+        const Settings& s = c == copies ? front : get(t, c);
         bank.type[i] = s.type;
         bank.enabled |= (s.on ? 1u : 0u) << i;
         if (!pristine(s)) {
@@ -184,55 +124,13 @@ LfoBank snapshot(u32 t, const Settings& front)
     return bank;
 }
 
-/// @param t Visible track.
-/// @param bank Snapshot with no pointers to pattern storage.
-/// @param input Optional menu input just consumed by the controller.
-void publish(u32 t, const LfoBank& bank, const LfoInput* input = nullptr)
+/// Publish one aligned word. The host retains the low four bits for track ownership.
+/// @param bank Current state after the edit, or an inactive page on exit.
+/// @param input Consumed gesture or null for a controller tick.
+void publish(const LfoBank& bank, const LfoInput* input = nullptr)
 {
-    u8 steps[lfos] = {};
-    const u32 recent = feedback.update(t, bank, input, steps);
-    const u32 mode = bank.menu ? 64u | (u32(bank.shift) << 7) : kEditor;
-    u32 frame = mode | t | (bank.selected << 4);
-    for (u32 i = 0; i < lfos; ++i) {
-        const u32 bit = 1u << i;
-        u32 cell = bank.type[i] & 7u;
-        if (!(bank.assigned & bit)) {
-            cell = kEmpty | ((recent & bit) ? kOff : 0u);
-        } else if (recent & bit) {
-            cell |= kBrowse + (u32(steps[i]) << 3);
-        } else if (!(bank.enabled & bit)) {
-            cell |= kOff;
-        }
-        frame |= cell << (8 + i * 6);
-    }
-    published = frame;
-}
-
-/// @param t Track number.
-/// @param edit Validated type assignment.
-/// @param front The previous front supplies the Aux rate, depth and routing.
-/// @return Enabled initial controls in stock track-word units.
-Settings initial(u32 t, const LfoEdit& edit, const Settings& front)
-{
-    Settings s = {};
-    s.on = 1;
-    s.type = edit.type;
-    if (t >= instruments) {
-        for (u32 i = 0; i < settingWords(t); ++i) {
-            s.words[i] = front.words[i];
-        }
-        return s;
-    }
-    // op1_factory.json lfo_types, in ID order with Duck (6) last.
-    constexpr unsigned short kDefaults[][5] = {
-        {14848, 16384, 19000, 16384, 0}, {8704, 19000, 2000, 2000, 0},
-        {9168, 5024, 2000, 24000, 0}, {19024, 19000, 2000, 0, 0},
-        {0, 22937, 16384, 16384, 32767},
-    };
-    for (u32 i = 0; i < 5; ++i) {
-        s.words[i] = i32(kDefaults[s.type == 6 ? 4 : s.type][i]) << 16;
-    }
-    return s;
+    const u32 frame = sdk_extension_parts.lfoPage->frame(bank, input, micros) << 4;
+    published = bank.visible && frame ? frame | bank.track : 0;
 }
 
 /// @brief Preserve a type-zero assignment even if its last control is zeroed while off.
@@ -255,15 +153,16 @@ void markAssignment(u32 t, u32 slot, u32 type, bool present)
 /// @param bank Logical snapshot to update only after the edit succeeds.
 /// @param front Current stock settings.
 /// @param edit Requested slot operation.
-void write(u32 t, LfoBank& bank, const Settings& front, LfoEdit edit)
+void write(u32 t, LfoBank& bank, const Settings& front, const LfoEdit& edit)
 {
     if (edit.slot >= lfos) {
         return;
     }
+    const u32 bit = 1u << edit.slot;
     const u32 c = physical(t, edit.slot);
     Settings s = {};
     if (edit.action == LfoAction::Toggle) {
-        if (!(bank.assigned & (1u << edit.slot))) {
+        if (!(bank.assigned & bit)) {
             return;
         }
         s = c == copies ? front : get(t, c);
@@ -272,15 +171,27 @@ void write(u32 t, LfoBank& bank, const Settings& front, LfoEdit edit)
         if (!validType(edit.type) || (bank.aux && edit.type)) {
             return;
         }
-        s = initial(t, edit, front);
-        const u32 bit = 1u << edit.slot;
-        if ((bank.assigned & bit) && !(bank.enabled & bit)) {
-            s.on = 0;
+        s.on = edit.enabled;
+        s.type = edit.type;
+        if (bank.aux) {
+            for (u32 i = 0; i < settingWords(t); ++i) {
+                s.words[i] = front.words[i];
+            }
+        } else {
+            for (u32 i = 0; i < kLfoValues; ++i) {
+                if (edit.values[i] > 32767) {
+                    return;
+                }
+                s.words[i] = i32(edit.values[i]) << 16;
+            }
         }
     } else if (edit.action != LfoAction::Clear) {
         return;
     }
     if (c == copies) {
+        if (edit.slot != bank.selected) {
+            return;
+        }
         loadStock(t, s);
     } else if (!set(t, c, s)) {
         return;
@@ -289,7 +200,6 @@ void write(u32 t, LfoBank& bank, const Settings& front, LfoEdit edit)
     markAssignment(t, edit.slot, s.type, present);
     // A menu edit touches one slot and never swaps the front. Use the values
     // just written for this frame. The next GUI tick still samples stock.
-    const u32 bit = 1u << edit.slot;
     bank.type[edit.slot] = s.type;
     bank.assigned = present ? bank.assigned | bit : bank.assigned & ~bit;
     bank.enabled = s.on ? bank.enabled | bit : bank.enabled & ~bit;
@@ -309,13 +219,6 @@ bool handle(u32 t, const u32* top, const LfoInput& input)
     readStock(t, front);
     LfoBank bank = snapshot(t, front);
     const LfoEdit edit = sdk_extension_parts.lfoPage->control(bank, input);
-    const bool cycle = input.position == lfos && !input.shift && bank.visible && !bank.menu &&
-                       edit.action == LfoAction::Show && edit.slot != bank.selected &&
-                       (bank.assigned & (1u << bank.selected));
-    if (input.position == lfos && !cycle) {
-        // Clear a previous highlight even if we left and returned between GUI ticks.
-        captionActivity(tracks, false);
-    }
     const bool shortcut = !bank.menu && input.position != lfos;
     if (shortcut) {
         if (!bank.visible || !input.shift || input.position || !(bank.assigned & (1u << bank.selected))) {
@@ -336,21 +239,17 @@ bool handle(u32 t, const u32* top, const LfoInput& input)
         return bank.menu;
     }
     if (edit.action == LfoAction::Menu || edit.action == LfoAction::Show) {
-        if (edit.action == LfoAction::Show &&
-            (edit.slot >= lfos || !(bank.assigned & (1u << edit.slot)) || !show(t, edit.slot))) {
-            return true;
-        }
         if (edit.action == LfoAction::Show) {
-            markAssignment(t, edit.slot, bank.type[edit.slot], true);
-            if (cycle) {
-                captionActivity(t, true);
+            if (edit.slot >= lfos || !(bank.assigned & (1u << edit.slot)) || !show(t, edit.slot)) {
+                return true;
             }
+            markAssignment(t, edit.slot, bank.type[edit.slot], true);
         }
         if (!bank.visible) {
-            // Stock can initialize the front slot on tab entry. Prefer LFO 1 only
-            // for an empty menu. If lock exchange fails, keep the existing front.
-            if (edit.action == LfoAction::Menu && !bank.assigned && bank.selected) {
-                show(t, 0);
+            // On empty entry the editor may request a front before stock initializes it.
+            if (edit.action == LfoAction::Menu && !bank.assigned && edit.slot < lfos &&
+                edit.slot != bank.selected) {
+                show(t, edit.slot);
             }
             if (bank.aux) {
                 stock<void(const u32*, u32)>(OPXY_STOCK(8c08f74c))(top, 3);
@@ -364,13 +263,12 @@ bool handle(u32 t, const u32* top, const LfoInput& input)
         menuTrack = tracks;
     } else if (bank.menu || shortcut) {
         write(t, bank, front, edit);
-        // Turning onto the dash is a successful edit, not a blocked gesture.
-        publish(t, bank, edit.action == LfoAction::Clear ? nullptr : &input);
+        publish(bank, &input);
         return true;
     }
     if (fourth(t)) {
         readStock(t, front);
-        publish(t, snapshot(t, front), &input);
+        publish(snapshot(t, front), &input);
     }
     return true;
 }
@@ -418,12 +316,12 @@ void pageTick()
     const u32 t = byte(kSelectedTrack);
     if (!page::fourth(t) || !page::owner(t)) {
         page::menuTrack = tracks;
-        page::published = 0;
-        captionActivity(tracks, false);
+        if (page::published) {
+            page::publish({});
+        }
         return;
     }
-    captionActivity(t, false);
-    prepareCaption();
+    prepareCaption(*sdk_extension_parts.lfoPage);
     const Turn turn(Turn::Never);
     if (turn && view.count[t]) {
         Settings front = {};
@@ -432,7 +330,7 @@ void pageTick()
         if (!bank.menu) {
             page::menuTrack = tracks;
         }
-        page::publish(t, bank);
+        page::publish(bank);
     }
 }
 
@@ -486,39 +384,8 @@ bool drawPage(u32 t, const extensions::LfoCanvas& canvas)
         return false;
     }
     const u32 frame = page::published;
-    if (frame && (frame & 15) == t) {
-        extensions::LfoBank bank = {};
-        bank.selected = (frame >> 4) & 3;
-        bank.menu = frame & 64;
-        bank.shift = bank.menu && (frame & 128);
-        bank.aux = t >= instruments;
-        bank.visible = true;
-        for (u32 i = 0; i < lfos; ++i) {
-            const u32 bit = 1u << i;
-            const u32 cell = (frame >> (8 + i * 6)) & 63u;
-            const u32 type = cell & 7u;
-            if (type == page::kEmpty) {
-                if (cell & page::kOff) {
-                    bank.feedback |= bit;
-                }
-                continue;
-            }
-            bank.type[i] = type;
-            bank.assigned |= bit;
-            if (cell < page::kOff) {
-                bank.enabled |= bit;
-            } else if (cell >= page::kBrowse) {
-                const u32 step = (cell - page::kBrowse) >> 3;
-                bank.feedback |= bit | (step << (4 + i * 3));
-            }
-        }
-        if (!bank.menu && canvas.fill) {
-            const extensions::LfoEditorCanvas surface{canvas, drawCaption};
-            bank.feedback |= extensions::kLfoEditorCaption;
-            editor->draw(bank, surface);
-        } else {
-            editor->draw(bank, canvas);
-        }
+    if ((frame >> 4) && (frame & 15) == t) {
+        editor->draw(t, frame >> 4, canvas);
     }
     return true;
 }

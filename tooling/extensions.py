@@ -676,7 +676,7 @@ def generate_extension(folder, extension):
                         '&sdk_drumline_page_table' if page else 'nullptr',
                         *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
                         *(('1',) if 'multi_lfo' in extension.capabilities else ()),
-                        *((f'{namespace}::lfoPage',) if extension.lfo_page else ())])
+                        *((f'&{namespace}::lfoPage',) if extension.lfo_page else ())])
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'

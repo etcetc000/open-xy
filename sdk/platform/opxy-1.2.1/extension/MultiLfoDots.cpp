@@ -12,11 +12,6 @@ namespace multi_lfo {
 namespace caption {
 /// Stock text leaf, as in display/Screen.hpp. Only the private caption is writable.
 OPXY_STOCK_AT(kTextLeaf, 840c5158);
-constexpr u32 kRest = 75; ///< Resting parameter label, grey3.
-constexpr u32 kBright = 205; ///< Active parameter label, grey8.
-u32 owner = tracks; ///< Controller-only track with pending M4 feedback.
-u32 started; ///< Controller-only start time in wrapping microseconds.
-volatile u32 intensity = kRest; ///< A single aligned store publishes the shade for the display.
 /// Private overlay for the stock base painter. It reads only the parsed document at offset 8.
 struct Page {
     const void* vtable; ///< Unused. The painter is called directly.
@@ -27,19 +22,16 @@ struct Page {
 static_assert(sizeof(void*) != 4 || (sizeof(Page) == 76 && __builtin_offsetof(Page, svg) == 8),
               "Stock screen base layout");
 
-/// Display publishes a bounded request once. Only the GUI calls the parser.
+/// Display signals first use once. Only the GUI calls the parser.
 enum State : u32 {
     Idle,      ///< Waiting for the first valid request.
     Requested, ///< The display published a request for the GUI to parse.
     Ready,     ///< The display may paint the retained document.
     Failed,    ///< Parsing failed. Leave the caption hidden until restart.
 };
-/// One immutable text and position shared by all six editors after the first request.
+/// Native caption state shared by all six editors.
 struct Label {
     volatile State state; ///< Request and completion flags shared between the GUI and display.
-    u32 x; ///< Left edge in pixels, 0 to 479.
-    u32 baseline; ///< Baseline in pixels, 10 to 217.
-    char text[9]; ///< Up to eight lowercase ASCII letters and a terminator.
     u8* ink; ///< RGB bytes in the private text leaf, null if unavailable.
     Page page; ///< Overlay for the stock base painter.
 };
@@ -55,13 +47,20 @@ void coordinate(char*& out, u32 value)
     *out++ = char('0' + value % 10);
 }
 
-/// @param label One immutable caption shared by all six LFO pages until restart.
-void prepare(Label& label)
+} // namespace caption
+
+void prepareCaption(const extensions::LfoPage& page)
 {
+    using namespace caption;
+    auto& label = retained;
     if (label.state != Requested) return;
-    barrier();
     // Same kernel reserve and one text mutex as the loadable artwork reader.
     if (word(0x11800044) < (64u << 10) + 96) return;
+    label.state = Failed;
+    if (!page.text[0] || page.text[extensions::kLfoText - 1] || page.x >= 480 || page.baseline < 10 || page.baseline > 217) return;
+    for (const char* c = page.text; *c; ++c) {
+        if (*c < 'a' || *c > 'z') return;
+    }
     constexpr char start[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"480\" height=\"220\" "
                              "viewBox=\"0 0 480 220\"><text id=\"heading\" transform=\"matrix(1 0 0 1 ";
     // The resting fill also serves as a fallback if the text node cannot be bound.
@@ -69,22 +68,19 @@ void prepare(Label& label)
     constexpr char end[] = "</text></svg>";
     // The stock parser modifies its input. Only digits and verified letters
     // from the request can reach this private, temporary document.
-    char markup[sizeof start + sizeof style + sizeof end + 7 + 8];
+    char markup[sizeof start + sizeof style + sizeof end + 6 + extensions::kLfoText];
     char* out = markup;
     const auto append = [&](const char* s) { while (*s) *out++ = *s++; };
     append(start);
-    coordinate(out, label.x);
+    coordinate(out, page.x);
     *out++ = ' ';
-    coordinate(out, label.baseline);
+    coordinate(out, page.baseline);
     append(style);
-    append(label.text);
+    append(page.text);
     append(end);
     *out = 0;
     const void* doc = stock<const void*(char*)>(OPXY_STOCK(8d5f2160))(markup);
-    if (!doc) {
-        label.state = Failed;
-        return;
-    }
+    if (!doc) return;
     stock<void(const void*)>(OPXY_STOCK(8d521028))(doc); // stock letter spacing by size
     label.page.svg = doc;
     // Same text color field as the stock Value label loop at 8d54365c.
@@ -96,68 +92,19 @@ void prepare(Label& label)
     barrier();
     label.state = Ready;
 }
-} // namespace caption
-
-void captionActivity(u32 track, bool press)
+/// @param shade Per-frame grayscale requested by the display callback.
+void drawCaption(u8 shade)
 {
     using namespace caption;
-    if (track >= tracks || (!press && track != owner)) {
-        if (owner != tracks) {
-            owner = tracks;
-            intensity = kRest;
-        }
-        return;
-    }
-    u32 clock[2] = {};
-    stock<void(u32*)>(OPXY_STOCK(8d5be3a0))(clock);
-    if (press) {
-        owner = track;
-        started = clock[0];
-    }
-    // Stock starts at 3.0 in Q10, subtracts twice elapsed seconds and clamps at 1.0.
-    constexpr u32 kHoldUs = 1000000, kFadeUs = 500000;
-    const u32 elapsed = clock[0] - started;
-    if (elapsed >= kHoldUs + kFadeUs) {
-        owner = tracks;
-        intensity = kRest;
-    } else if (elapsed <= kHoldUs) {
-        intensity = kBright;
-    } else {
-        intensity = kRest + (kBright - kRest) * (kHoldUs + kFadeUs - elapsed) / kFadeUs;
-    }
-}
-
-void prepareCaption()
-{
-    caption::prepare(caption::retained);
-}
-
-void drawCaption(u32 x, u32 baseline, const char* text)
-{
-    if (!text || !*text || x >= 480 || baseline < 10 || baseline > 217) return;
-    auto& label = caption::retained;
-    const auto state = label.state;
-    if (state != caption::Idle && state != caption::Ready) return;
-    u32 i = 0;
-    for (; i < 8 && text[i]; ++i) {
-        if (text[i] < 'a' || text[i] > 'z') return;
-        if (state == caption::Idle) label.text[i] = text[i];
-        else if (text[i] != label.text[i]) return;
-    }
-    if (text[i]) return;
-    if (state == caption::Idle) {
-        label.text[i] = 0;
-        label.x = x;
-        label.baseline = baseline;
-        barrier();
-        label.state = caption::Requested;
-    } else if (!label.text[i] && label.x == x && label.baseline == baseline) {
+    auto& label = retained;
+    if (label.state == Idle) {
+        label.state = Requested;
+    } else if (label.state == Ready) {
         barrier();
         if (label.ink) {
-            const u8 shade = static_cast<u8>(caption::intensity);
             label.ink[0] = label.ink[1] = label.ink[2] = shade;
         }
-        stock<void(caption::Page*, u32)>(OPXY_STOCK(8d51fe1c))(&label.page, 0);
+        stock<void(Page*, u32)>(OPXY_STOCK(8d51fe1c))(&label.page, 0);
     }
 }
 
@@ -405,7 +352,7 @@ bool draw(u32 buffer)
         return false;
     }
     auto* pixels = at<Pixel>(buffer);
-    if (!drawPage(t, {pixels, fill})) {
+    if (!drawPage(t, {pixels, fill, drawCaption})) {
         paint(pixels, t, byte(pattern + 0x24) != 0);
     }
     return true;

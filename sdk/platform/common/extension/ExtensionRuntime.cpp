@@ -98,7 +98,8 @@ bool valid(const ExtensionRecord& record) {
     if (record.kind != extension_kind || !record.id || !*record.id || !record.hooks ||
         (record.claims & ~bits(registry->claim_count)) || (record.actions & ~bits(registry->action_count)) ||
         (record.editClaims & ~record.claims) || (record.claims && !record.hooks->queued_control) ||
-        (!record.lfoPage.control != !record.lfoPage.draw) || (record.lfoPage.control && !record.lfos) ||
+        record.lfoReserved || (record.lfoPage && (!record.lfos || !record.lfoPage->control ||
+            !record.lfoPage->frame || !record.lfoPage->draw)) ||
         (record.live && (!record.live->reset || !record.live->process ||
                          !record.live->controls != !record.live->prepare))) return false;
     for (u32 a = 0; a < registry->action_count; ++a) {
@@ -142,7 +143,7 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
 /// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
 /// @param record The extension's record.
 void supply(const ExtensionRecord& record) {
-    if (record.lfoPage.control) sdk_extension_parts.lfoPage = &record.lfoPage;
+    if (record.lfoPage) sdk_extension_parts.lfoPage = record.lfoPage;
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;
     if (record.editor) {

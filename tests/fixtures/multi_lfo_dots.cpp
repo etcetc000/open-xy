@@ -17,8 +17,7 @@ const u32* screenSlots() { return screens; }
 u8 barPainted;
 bool paintBar;
 u32 freeKernel = 128 << 10, parses, spaces, labels;
-u32 clockUs, bindings;
-void clockMicros(u32* out) { out[0] = clockUs; out[1] = 0; }
+u32 bindings;
 struct TextLeaf {
     u32 vtable;
     u8 padding[0x64];
@@ -74,7 +73,6 @@ const ml::Settings& ml::get(u32, u32 c) { return controls[c]; }
 Address opxy::platform::host_stock_address(Address id) {
     switch (id) {
     case 0x8d520308: return reinterpret_cast<Address>(&findHeading);
-    case 0x8d5be3a0: return reinterpret_cast<Address>(&clockMicros);
     case 0x11800044: return reinterpret_cast<Address>(&freeKernel);
     case 0x8d5f2160: return reinterpret_cast<Address>(&parse);
     case 0x8d521028: return reinterpret_cast<Address>(&spacing);
@@ -99,47 +97,37 @@ Address opxy::platform::host_stock_address(Address id) {
     }
 }
 int main() {
-    ml::drawCaption(437,45,"bad<");
-    ml::drawCaption(437,45,"excessive");
-    ml::drawCaption(480,45,"lfo");
-    ml::prepareCaption();
+    const extensions::LfoPage title{nullptr, nullptr, nullptr, 437, 45, "lfo"};
+    // Invalid text or position never reaches the parser. A new test owner starts from Idle.
+    for (u32 bad = 0; bad < 5; ++bad) {
+        auto invalid = title;
+        if (bad == 0) invalid.text[1] = '<';
+        if (bad == 1) std::memset(invalid.text, 'a', sizeof invalid.text);
+        if (bad == 2) invalid.x = 480;
+        if (bad == 3) invalid.baseline = 218;
+        if (bad == 4) invalid.text[0] = 0;
+        ml::drawCaption(75);
+        ml::prepareCaption(invalid);
+        CHECK(!parses && !labels && ml::caption::retained.state == ml::caption::Failed);
+        ml::caption::retained.state = ml::caption::Idle;
+    }
+    ml::prepareCaption(title);
     CHECK(!parses && !labels);
-    // Even a first visit on Duck uses the common resting gray. Switching
-    // pages must never reparse the label or skip the first frame on a new page.
-    page = 30;
-    ml::drawCaption(437,45,"lfo");
+    ml::drawCaption(75);
     freeKernel = 64 << 10;
-    ml::prepareCaption();
+    ml::prepareCaption(title);
     CHECK(!parses && !labels);
     freeKernel *= 2;
-    ml::prepareCaption();
     for (page = 26; page <= 31; ++page) {
-        const u32 before = labels;
-        ml::prepareCaption();
-        ml::drawCaption(438,45,"lfo");
-        ml::drawCaption(437,45,"lf");
-        CHECK(parses == 1 && spaces == 1 && labels == before);
-        ml::drawCaption(437,45,"lfo");
-        ml::drawCaption(437,45,"lfo");
-        CHECK(labels == before + 2);
+        ml::prepareCaption(title);
+        const u8 levels[] = {75,140,205};
+        for (u8 shade : levels) {
+            ml::drawCaption(shade);
+            CHECK(leaf.rgba[0] == shade && leaf.rgba[1] == shade &&
+                  leaf.rgba[2] == shade && leaf.rgba[3] == 255);
+        }
     }
-    CHECK(labels == 12 && parses == 1 && bindings == 1);
-    // Time continues across wrap and between screen draws. A new press restarts the hold.
-    const auto shade = [](u32 t, u32 us, bool press, u8 level) {
-        clockUs += us;
-        ml::captionActivity(t, press);
-        ml::drawCaption(437,45,"lfo");
-        return leaf.rgba[0] == level && leaf.rgba[1] == level &&
-               leaf.rgba[2] == level && leaf.rgba[3] == 255;
-    };
-    clockUs = ~0u - 300000;
-    CHECK(shade(0, 0, false, 75) && shade(0, 0, true, 205));
-    CHECK(shade(0, 1000000, false, 205) && shade(0, 250000, false, 140));
-    CHECK(shade(0, 0, true, 205) && shade(0, 1250000, false, 140));
-    CHECK(shade(0, 250000, false, 75) && shade(0, 0, true, 205));
-    CHECK(shade(8, 0, false, 75) && shade(8, 0, true, 205));
-    CHECK(shade(ml::tracks, 0, false, 75));
-    CHECK(parses == 1 && bindings == 1 && spaces == 1);
+    CHECK(labels == 18 && parses == 1 && bindings == 1 && spaces == 1);
     // Exercise the menu clear and the two extreme, reversed single-pixel writes.
     for (auto& p : pixels) p = 0x5aa5;
     for (u32 pass = 0; pass < 2; ++pass) {

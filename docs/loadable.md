@@ -720,9 +720,11 @@ The base chooses [fast memory](cpu-capabilities.md#l2_data) automatically. A sec
 (29). Only firmware without the startup loader can have the capability built in.
 
 A [custom M4 editor](extensions.md#alternate-m4-editor) also declares
-`lfoPage` in `uses`, requiring interface 1.9. The two optional callbacks
-follow the 60-byte interface 1.7 record. A shorter record gets the original
-gesture and dots. Ordinary Four LFOs files still require only 1.7.
+`lfoPage` in `uses`, requiring interface 1.9. The 60-byte interface 1.7
+record gains an optional pointer to the editor and a reserved zero word.
+The loader checks that the page and its three callbacks belong to the part.
+Rebuild experimental editors that used two inline callbacks with the matching
+SDK. Ordinary Four LFOs files still require only 1.7.
 
 While it is off, the GUI processor keeps a project's `open-xy.lfo-copies` section as it was read, and a save writes it back.
 

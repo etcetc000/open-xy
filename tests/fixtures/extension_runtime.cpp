@@ -221,6 +221,22 @@ int loaded_rows() {
     const char* other;
     initialized = false;
     CHECK(sdkExtensionsBuiltIn() == 3);  // the built-in writer holds the second claim
+    // The page must be complete and belong to an LFO owner. The experimental
+    // inline-callback record has a nonzero trailing word and is never invoked.
+    extensions::LfoPage page{};
+    auto editor = loaded;
+    editor.lfoPage = &page;
+    editor.lfos = 1;
+    CHECK(!valid(editor));
+    page.control = [](const extensions::LfoBank&, const extensions::LfoInput&) { return extensions::LfoEdit{}; };
+    page.draw = [](u32, u32, const extensions::LfoCanvas&) {};
+    CHECK(!valid(editor));
+    page.frame = [](const extensions::LfoBank&, const extensions::LfoInput*, u32 (*)()) { return 0u; };
+    CHECK(valid(editor));
+    editor.lfos = 0;
+    CHECK(!valid(editor));
+    editor.lfos = editor.lfoReserved = 1;
+    CHECK(!valid(editor));
     // Held: its claims are taken, and nothing reaches it until it is active, after the built-in ones.
     CHECK(sdkExtensionsHold(3, &loaded, &other) && !other);
     order_count = 0;

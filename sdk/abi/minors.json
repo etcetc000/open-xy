@@ -222,6 +222,8 @@
       "sdk/include/opxy/extension/LfoPage.hpp LfoPage": [
         "uses lfoPage"
       ],
+      "sdk/include/opxy/extension/LfoPage.hpp const kLfoText": ["uses lfoPage"],
+      "sdk/include/opxy/extension/LfoPage.hpp const kLfoValues": ["uses lfoPage"],
       "sdk/include/opxy/extension/LfoPage.hpp enum LfoAction": [
         "uses lfoPage"
       ]

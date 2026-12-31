@@ -14,18 +14,29 @@ void openInstrument(u32 tab) { entrySlot = multi_lfo::visible[selected]; page = 
 void openAux(const u32*, u32 tab) { openInstrument(tab); }
 extensions::LfoBank last;
 u32 calls;
+bool wasVisible;
 extensions::LfoEdit request;
 extensions::LfoInput lastInput;
 extensions::LfoEdit control(const extensions::LfoBank& bank, const extensions::LfoInput& input) {
     last = bank;
+    wasVisible = bank.visible;
     lastInput = input;
     ++calls;
     return request;
 }
-u32 captionCalls, flashes;
-void draw(const extensions::LfoBank& bank, const extensions::LfoCanvas& canvas) {
+u32 frames, draws, lastWord, lastTrack, stamp;
+bool gesture;
+u32 frame(const extensions::LfoBank& bank, const extensions::LfoInput* input, u32 (*micros)()) {
+    ++frames;
     last = bank;
-    extensions::lfoParameterCaption(bank, canvas, 437, 45, "lfo");
+    gesture = input;
+    stamp = micros();
+    return 0xfabc1234u;
+}
+void draw(u32 track, u32 word, const extensions::LfoCanvas&) {
+    ++draws;
+    lastWord = word;
+    lastTrack = track;
 }
 u32 newProject(u32 a, u32 b, u32 c) { return a+b+c; }
 u32 randomProject(u32 a, u32 b, u32 c) { return a+b+c+1; }
@@ -58,17 +69,7 @@ Address opxy::platform::host_stock_address(Address id) {
     }
 }
 
-void opxy::platform::multi_lfo::prepareCaption() {}
-void opxy::platform::multi_lfo::captionActivity(u32 t, bool press) {
-    if (press && t < tracks) {
-        if (t != selected) __builtin_trap();
-        ++flashes;
-    }
-}
-void opxy::platform::multi_lfo::drawCaption(u32 x, u32 baseline, const char* s) {
-    if (x != 437 || baseline != 45 || s[0] != 'l' || s[1] != 'f' || s[2] != 'o' || s[3]) __builtin_trap();
-    ++captionCalls;
-}
+void opxy::platform::multi_lfo::prepareCaption(const extensions::LfoPage&) {}
 opxy::platform::ExtensionParts sdk_extension_parts = {};
 u32 sdkAuxOwnsM4(u32) { return ownsM4; }
 namespace opxy { namespace platform { namespace multi_lfo {
@@ -164,7 +165,7 @@ int main() {
     CHECK(sdkLfoNew(1,2,3) == 6 && sdkLfoRandom(1,2,3) == 7 && cleared == 2);
     namespace ml = multi_lfo;
     using A = extensions::LfoAction;
-    const extensions::LfoPage editor{control, draw};
+    const extensions::LfoPage editor{control, frame, draw};
     const u32 down[] = {9, 1}, up[] = {9, 0}, click[] = {12, 1}, release[] = {12, 0};
     CHECK(!ml::pageKey(down, true) && !ml::drawPage(0, {}));
     sdk_extension_parts.lfoPage = &editor;
@@ -175,18 +176,22 @@ int main() {
     ml::controls[0][0] = {1, 3, {123}};
     request = {A::Menu};
     CHECK(!ml::pageKey(down, false) && !ml::pageKey(click, true));
-    CHECK(ml::pageKey(down, true) && page == 3 && !last.visible && lastInput.shift);
+    CHECK(ml::pageKey(down, true) && page == 3 && !wasVisible && lastInput.shift);
     CHECK(ml::pageKey(down, true) && calls == 1);
     CHECK(ml::pageKey(up, false) && !ml::pageKey(up, true));
     CHECK(ml::drawPage(0, {}) && last.menu && last.assigned == 1 && last.enabled == 1);
-    CHECK(last.shift);
+    CHECK(last.shift && gesture && last.visible && last.track == 0 && !last.pattern);
+    CHECK(draws == 1 && !lastTrack && lastWord == 0xabc1234);
+    CHECK(ml::drawPage(1, {}) && draws == 1);
+    now = 77;
     shift = 0;
     ml::pageTick();
     CHECK(ml::drawPage(0, {}) && last.menu && !last.shift);
     shift = 1;
     ml::pageTick();
     CHECK(ml::drawPage(0, {}) && last.menu && last.shift);
-    request = {A::Choose, 2, 6};
+    CHECK(!gesture && stamp == now);
+    request = {A::Choose, 2, 6, true, {0,22937,16384,16384,32767}};
     ml::stockReads = 0;
     sdkPageTurn(&top, 6, event);
     CHECK(ml::stockReads == 1);
@@ -197,48 +202,17 @@ int main() {
     CHECK(ml::pageKey(click, true) && ml::pageKey(release, true) && !ml::controls[0][2].on);
     CHECK(ml::drawPage(0, {}) && last.enabled == 1 && last.assigned == 5 && last.type[2] == 6);
     shift = 0;
-    request = {A::Choose, 2, 3};
-    now = ~0u - 100000;
-    ml::stockReads = 0;
+    // Power and defaults are chosen by the extension, validated by the host.
+    request = {A::Choose, 2, 3, false, {22, 18, 42}};
     sdkPageTurn(&top, 2, event);
-    CHECK(ml::stockReads == 1);
-    CHECK(ml::drawPage(0, {}) && last.type[2] == 3 && last.enabled == 1 && last.feedback == 4);
-    now += 350000;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && lfoFeedbackLevel(last, 2) == 50);
-    request = {A::Choose, 2, 6};
+    CHECK(!ml::controls[0][2].on && ml::controls[0][2].words[2] == (42 << 16));
+    request = {A::Choose, 2, 1, true, {32768}};
     sdkPageTurn(&top, 2, event);
-    request = {A::Stay};
-    const u32 empty[] = {13, 1}, released[] = {13, 0};
-    CHECK(ml::pageKey(empty, true) && ml::pageKey(released, true));
-    // An empty click flashes only its own outline, even during another slot's reveal.
-    CHECK(ml::drawPage(0, {}) && last.feedback == 12 && last.assigned == 5 && last.enabled == 1);
-    CHECK(lfoFeedbackLevel(last, 2) == 100 && lfoFeedbackLevel(last, 3) == 100);
-    now += 200000;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && last.feedback == 12 && last.type[2] == 6);
-    now += 239999;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && lfoFeedbackLevel(last, 2) == 33 && lfoFeedbackLevel(last, 3) == 100);
-    ++now;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && (last.feedback & 15) == 4 && !lfoFeedbackLevel(last, 3));
-    now += 59999;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && lfoFeedbackLevel(last, 2) == 17 && last.type[2] == 6);
-    ++now;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback);
+    CHECK(ml::controls[0][2].type == 3 && !ml::controls[0][2].on);
+    request = {A::Choose, 2, 6, false, {0,22937,16384,16384,32767}};
     sdkPageTurn(&top, 2, event);
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4);
-    now += 300000;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && lfoFeedbackLevel(last, 2) == 67);
+    CHECK(last.enabled == 1 && last.assigned == 5 && last.type[2] == 6);
     shift = 1;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback);
-    CHECK(ml::pageKey(empty, true) && ml::pageKey(released, true));
-    CHECK(ml::drawPage(0, {}) && last.feedback == 8 && last.shift);
     request = {A::Toggle, 2};
     CHECK(ml::pageKey(click, true) && ml::pageKey(release, true) && ml::controls[0][2].on);
     CHECK(ml::controls[0][2].words[1] == (22937 << 16));
@@ -249,33 +223,17 @@ int main() {
     shift = 0;
     request = {A::Show, 2};
     CHECK(ml::pageKey(click, true) && ml::visible[0] == 2);
-    CHECK(ml::drawPage(0, {}) && !last.menu && last.selected == 2 && last.enabled == 5 && !last.feedback);
-    const extensions::LfoCanvas surface{nullptr, [](void*,u32,u32,u32,u32,u8) {}};
-    CHECK(!captionCalls && ml::drawPage(0, surface) && captionCalls == 1);
+    CHECK(ml::drawPage(0, {}) && !last.menu && last.selected == 2 && last.enabled == 5);
     CHECK(ml::pageKey(release, true) && !ml::pageKey(click, true));
-    CHECK(!flashes);
-    // Entry stays gray whether stock opens M4 or the extension selects a slot.
-    page = 2;
-    request = {A::Stock};
-    CHECK(!ml::pageKey(down, true) && !flashes);
-    CHECK(!ml::pageKey(up, true));
-    request = {A::Show, 0};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && page == 3 && !flashes);
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && !flashes); // Same slot
+    // Only a successful request publishes a gesture. Refused changes cannot arm a new frame.
+    const u32 before = frames;
     request = {A::Show, 3};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && !flashes); // Empty
-    shift = 1;
-    request = {A::Menu};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && !flashes);
-    shift = 0;
-    request = {A::Show, 2};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && !flashes); // Menu exit
-    // Only a successful cycle in the open editor starts or restarts the highlight.
+    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && frames == before);
     request = {A::Show, 0};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(down, true) && flashes == 1);
-    CHECK(ml::pageKey(up, true) && flashes == 1);
+    CHECK(ml::pageKey(down, true) && ml::pageKey(down, true) && frames == before + 1);
+    CHECK(ml::pageKey(up, true) && gesture && last.selected == 0);
     request = {A::Show, 2};
-    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && flashes == 2);
+    CHECK(ml::pageKey(down, true) && ml::pageKey(up, true) && last.selected == 2);
     const u32 first[] = {10, 1}, firstUp[] = {10, 0};
     CHECK(!ml::pageKey(first, true));
     shift = 1;
@@ -310,72 +268,16 @@ int main() {
     sdkPageTurn(&top, 5, event);
     shift = 0;
     sdkPageTurn(&top, 0, event);
-    CHECK(passed == 10 && ml::controls[0][2].on && flashes == 2);
+    CHECK(passed == 10 && ml::controls[0][2].on);
     shift = 1;
     request = {A::Menu};
     CHECK(ml::pageKey(down, true) && ml::pageKey(up, true));
     request = {A::Clear, 2};
-    CHECK(ml::drawPage(0, {}) && last.menu && !last.feedback);
+    CHECK(ml::drawPage(0, {}) && last.menu);
     ml::stockReads = 0;
     sdkPageTurn(&top, 2, event);
     CHECK(ml::stockReads == 1);
-    CHECK(ml::drawPage(0, {}) && last.assigned == 1 && last.enabled == 1 && !last.feedback);
-    // The dash is a normal list boundary. Browsing cannot arm a warning for a later Shift.
-    request = {A::Stay};
-    shift = 0;
-    for (int i = 0; i < 4; ++i) {
-        sdkPageTurn(&top, 2, event);
-        CHECK(ml::drawPage(0, {}) && !last.feedback && last.assigned == 1 && last.enabled == 1);
-    }
-    // A click warns, a turn against the stop cannot extend that warning.
-    CHECK(ml::pageKey(click, true) && ml::pageKey(release, true));
-    CHECK(ml::drawPage(0, {}) && last.menu && !last.shift && last.feedback == 4);
-    now += 300000;
-    sdkPageTurn(&top, 2, event);
-    now += 140000;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback && last.assigned == 1 && last.enabled == 1);
-    CHECK(ml::pageKey(click, true) && ml::pageKey(release, true));
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4);
-    shift = 1;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && last.shift && !last.feedback);
-    sdkPageTurn(&top, 6, event);
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4);
-    now += 300000;
-    const i32 right[] = {0, 1};
-    sdkPageTurn(&top, 6, right);
-    now += 439999;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4 && last.assigned == 1 && last.enabled == 1);
-    ++now;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback);
-    sdkPageTurn(&top, 6, event);
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4);
-    // Two Shift warnings time out independently. Releasing Shift cancels both.
-    now += 100000;
-    CHECK(ml::pageKey(empty, true) && ml::pageKey(released, true));
-    CHECK(ml::drawPage(0, {}) && last.feedback == 12);
-    now += 340000;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && last.feedback == 8);
-    sdkPageTurn(&top, 6, event);
-    CHECK(ml::drawPage(0, {}) && last.feedback == 12);
-    shift = 0;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback);
-    shift = 1;
-    ml::pageTick();
-    CHECK(ml::drawPage(0, {}) && !last.feedback);
-    sdkPageTurn(&top, 6, right);
-    CHECK(ml::drawPage(0, {}) && last.feedback == 4);
-    shift = 0;
-    request = {A::Choose, 2, 0};
-    sdkPageTurn(&top, 2, right);
-    CHECK(ml::drawPage(0, {}) && !last.feedback && last.assigned == 5 && last.enabled == 5);
-    request = {A::Clear, 2};
-    sdkPageTurn(&top, 2, event);
+    CHECK(ml::drawPage(0, {}) && last.assigned == 1 && last.enabled == 1);
     shift = 1;
     ++generation;
     ml::pageTick();
@@ -426,16 +328,19 @@ int main() {
     request = {A::Clear, 3};
     sdkPageAuxTurn(&top, 7, event);
     CHECK(ml::drawPage(11, {}) && !last.enabled && !last.assigned);
+    CHECK(last.track == 11 && last.aux && lastTrack == 11);
     screen = 5;
     ml::pageTick();
+    CHECK(!last.visible && !gesture);
+    const u32 previous = draws;
+    CHECK(ml::drawPage(11, {}) && draws == previous);
     CHECK(!ml::pageKey(click, true));
     screen = 1;
     ml::pageTick();
     CHECK(ml::drawPage(11, {}) && !last.menu);
     request = {A::Toggle, 3};
     CHECK(!ml::pageKey(first, true) && !ml::controls[11][3].on);
-    // Stock initializes the front slot when entering M4. Only an entirely empty
-    // bank should prefer slot one before that call, even if the last editor was four.
+    // Only on empty entry may the extension choose a front before initialization.
     constexpr u32 entryTracks[] = {0, 11};
     for (u32 t : entryTracks) {
         selected = t;
@@ -447,10 +352,10 @@ int main() {
             ml::visible[t] = 3;
             ml::assignedZero[t] = pool;
             ml::pageTick();
-            request = {A::Menu};
+            request = {A::Menu, 1};
             entrySlot = 99;
             CHECK(ml::pageKey(down, true) && ml::pageKey(up, true));
-            CHECK(entrySlot == (pool ? 3u : 0u));
+            CHECK(entrySlot == (pool ? 3u : 1u));
             CHECK(ml::drawPage(t, {}) && last.menu && last.selected == entrySlot);
             CHECK(last.assigned == pool && !last.enabled);
         }
@@ -458,30 +363,10 @@ int main() {
         ml::assignedZero[t] = 0;
         request = {A::Close};
         CHECK(ml::pageKey(down, true) && ml::pageKey(up, true));
-        request = {A::Menu};
+        request = {A::Menu, 1};
         entrySlot = 99;
         CHECK(ml::pageKey(down, true) && ml::pageKey(up, true));
         CHECK(ml::drawPage(t, {}) && last.menu && last.selected == 3 && entrySlot == 99);
     }
-    selected = screen = 0;
-    // Four staggered turns must share one frame without crossing into adjacent types.
-    const extensions::LfoBank bank{3, 15, 0, {0, 1, 3, 6}, false, true, true, false};
-    for (u32 i = 0; i < 4; ++i) {
-        const extensions::LfoInput turn{i, 1, false};
-        ml::page::publish(0, bank, &turn);
-        now += 50000;
-    }
-    now += 250000;
-    ml::page::publish(0, bank);
-    CHECK(ml::drawPage(0, {}) && last.selected == 3 && last.menu && !last.shift);
-    CHECK(last.assigned == 15 && !last.enabled && (last.feedback & 15) == 15);
-    constexpr u32 levels[] = {17, 33, 50, 67};
-    for (u32 i = 0; i < 4; ++i) {
-        CHECK(last.type[i] == bank.type[i] && lfoFeedbackLevel(last, i) == levels[i]);
-    }
-    now += 50000;
-    ml::page::publish(0, bank);
-    CHECK(ml::drawPage(0, {}) && (last.feedback & 15) == 14 && !lfoFeedbackLevel(last, 0));
-    CHECK(lfoFeedbackLevel(last, 3) == 50);
     return 0;
 }

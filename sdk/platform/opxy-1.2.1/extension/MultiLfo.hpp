@@ -18,6 +18,7 @@
 namespace opxy {
 namespace extensions {
 struct LfoCanvas;
+struct LfoPage;
 }
 namespace platform {
 namespace multi_lfo {
@@ -67,16 +68,9 @@ bool pageKey(const u32* event, bool allow) __asm__("sdk_multi_lfo_page_key");
 void pageTick() __asm__("sdk_multi_lfo_page_tick");
 /// Ask the page owner to draw on a validated M4 frame.
 bool drawPage(u32 t, const extensions::LfoCanvas& canvas);
-/// @param track Visible track, or tracks to cancel M4 feedback.
-/// @param press True after M4 cycles between assigned slots in the open editor.
-void captionActivity(u32 track, bool press);
-/// Prepare a requested stock caption on the GUI task without holding a pattern lock.
-void prepareCaption();
-/// Request or paint one fixed parameter caption on the display task.
-/// @param x Left edge in pixels, 0 to 479.
-/// @param baseline Text baseline in pixels, 10 to 217.
-/// @param text One to eight lowercase ASCII letters. Invalid or changed requests are ignored.
-void drawCaption(u32 x, u32 baseline, const char* text);
+/// Prepare the fixed label once after the display requests it.
+/// @param page Active extension's immutable caption descriptor.
+void prepareCaption(const extensions::LfoPage& page);
 // Which LFO (0-3) stock's storage holds, and which LFO copy slot `slot` holds.
 u32 shown(u32 track);
 u32 holder(u32 track, u32 slot);

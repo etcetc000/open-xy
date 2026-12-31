@@ -80,7 +80,8 @@ struct ExtensionRecord {
     const studio::Editor* editor = nullptr; ///< Sample Studio's editor in stock's library, or null.
     const studio::Player* player = nullptr; ///< Its player on the audio processor, with an editor.
     u32 lfos = 0; ///< Not 0: it turns Four LFOs on, which every loader base has.
-    extensions::LfoPage lfoPage = {}; ///< Optional editor for that bank.
+    const extensions::LfoPage* lfoPage = nullptr; ///< Optional editor owned by the extension.
+    u32 lfoReserved = 0; ///< Reject the earlier experimental pair of inline callbacks.
 };
 
 /// What a start has one of, from the active extension that supplies it: null while none does.
