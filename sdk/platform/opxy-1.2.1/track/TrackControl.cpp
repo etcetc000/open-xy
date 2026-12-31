@@ -1423,6 +1423,23 @@ __attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
         if (last == kAuxMark || last == kAuxRelease) last = base(t, control::track_parameters - 1);
     }
 }
+/// Microseconds between two passes over the machines with nothing waiting: stock's update runs more often than the audio
+/// side takes values, a block of 2.9 ms, and what a pass finds in between is what the one before did.
+const u32 kPassUs = 2500;
+/// The selected track and whether the sequencer played, as the last pass saw them.
+static u32 pass_selected = kNoTrack;
+/// @brief Whether something waits for the machines: a key, a turn, a note, a press of the SDK's own under way, another
+///     track selected, the sequencer started or stopped, or a value stock has set where a machine overlays one.
+/// @param playing Whether the sequencer plays.
+/// @return True when the pass can't wait.
+__attribute__((noinline)) static bool pass_due(bool playing) {
+    if (copy_all || turn_count || pending_note_count || pending_note_overflow || release_all || leave_due || play_due ||
+        playing != was_playing || byte(kSelectedTrack) != pass_selected) return true;
+    for (u32 t = 0; t < control::all_tracks; ++t) if (key_count[t] || step_cancel[t]) return true;
+    for (u32 i = 0; i < applied_count; ++i)
+        if (live(applied[i].track, applied[i].index) != applied[i].written) return true;
+    return false;
+}
 /// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
@@ -1457,6 +1474,11 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         return;
     }
 
+    const u32 now = opxy::benchmark::cycles(), us = elapsed_us(now - last_cycles);
+    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
+    if (us < kPassUs && !pass_due(playing)) return;
+    pass_selected = byte(kSelectedTrack);
+
     // A value that differs from the one written is stock's: an edit, a lock or a step.
     // A track now on another pattern drops its overlays; one stock left playing
     // (a song's scene change between patterns of one engine) gives way to the
@@ -1478,7 +1500,6 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
 
     // A lock ends once stock has set its parameter to something else, a step
     // after it was written when the track plays its own value, or on stop.
-    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
     const u32 position = word(kTicks96);
     for (u32 t = 0; t < control::tracks; ++t)
         if (locked[t][0] | locked[t][1])
@@ -1491,7 +1512,6 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     // Every track's ready control machine runs, in track order:
     // each copy of a machine with its own state, except a unique machine that
     // more than one track holds, which none runs.
-    const u32 now = opxy::benchmark::cycles(), us = elapsed_us(now - last_cycles);
     last_cycles = now;
     age_notes(us);
     if (release_all) while (held_count) release(held_count - 1);
