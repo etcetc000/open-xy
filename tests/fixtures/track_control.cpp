@@ -101,9 +101,17 @@ void stock_key_handler(const u32* event) {
     }
 }
 void stock_shift_set(u32 held) { shift = held; }
+// Stock's track selection without a screen change (8c091d6c).
+u32 selections;
+void stock_select_track(u32 track, u32 slide);
 void stock_clock(__UINT64_TYPE__* time) { *time = (static_cast<__UINT64_TYPE__>(3) << 32) | 77; }
 control::Key seen_keys[control::key_capacity];
 unsigned char selected_byte;
+void stock_select_track(u32 track, u32 slide) {
+    if (slide) std::abort();
+    ++selections;
+    selected_byte = static_cast<unsigned char>(track);
+}
 control::Turn seen_turns[control::turn_capacity];
 // Stock's live notes: those sounding, counts of note-ons and note-offs, and
 // the velocity of the last.
@@ -371,6 +379,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8d5be290) return reinterpret_cast<Address>(&stock_milliseconds);
     if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&stock_key_handler);
     if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&stock_clock);
+    if (address == 0x8c091d6c) return reinterpret_cast<Address>(&stock_select_track);
     if (address == 0x080238bc) return reinterpret_cast<Address>(&page_word);
     if (address == 0x8c0b19c4) return reinterpret_cast<Address>(&stock_page_set);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
@@ -1360,6 +1369,37 @@ int main() {
         tick(0, "Release it");
         require(handled_count == 2 && handled[0][0] == 14 + from - 8, "Back to the aux track before");
     }
+    // The player key on an aux page: stock's, and for the instrument track the page's keyboard plays.
+    const u32 player_down[4] = {22, 0x7f, 0, 0}, player_up[4] = {22, 0, 0, 0};
+    selected_byte = 11;
+    play_keys = own_track = 0;
+    tick(0, "A page with its own keyboard");
+    handled_count = selections = 0;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && !selections && selected_byte == 11,
+            "Without play_keys_on the aux track keeps the player key");
+    play_keys = 1 + 4;
+    tick(0, "A page playing track 5");
+    require(!sdk_control_record_key(player_up) && !selections, "A release selects nothing");
+    for (u32 screen : {5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        require(!sdk_control_record_key(player_down) && !selections, "The player key moved another screen's track");
+    }
+    screen_word = 1;
+    require(!sdk_control_record_key(player_down) && selections == 1 && selected_byte == 4 && !handled_count,
+            "The player key didn't go to stock with the played track selected");
+    screen_word = 8;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && selections == 1,
+            "A second press on the player page is stock's");
+    // With Shift its page opens first, unshifted, under stock's list.
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    shift = 1;
+    handled_count = 0;
+    require(!sdk_control_record_key(player_down) && selections == 2 && selected_byte == 4 && shift == 1, "Shift + player");
+    require(handled_count == 2 && handled[0][0] == 22 && handled[0][1] == 0x7f && !handled[0][4] &&
+            handled[1][0] == 22 && !handled[1][1], "The player page under the list");
+    shift = play_keys = 0;
     selected_byte = 11;
     handled_count = own_track = screen_word = 0;
     tick(0, "Reset navigation");

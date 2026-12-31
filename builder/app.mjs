@@ -806,7 +806,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stopAudio = () => {};
     const controller = core.browseKind(m) === 'controller';
     const track = controller ? HARDWARE.tracks.ExternalCv : HARDWARE.tracks.Track1;
-    if (controller) {
+    if (core.pendingPreview(m)) {
+      // Its preview file, then the panel again: with its preview, or saying it has none.
+      $('art-preview').append(node('span', 'Loading the preview…', 'art-placeholder'));
+      $('art-caption').textContent = '';
+      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id, {retry: false}); });
+    } else if (controller) {
       $('art-caption').textContent = 'Select this controller on Aux track 12 (CV) with Shift + M1. The browser cannot control other tracks.';
     } else if (m.preview) {
       $('art-caption').textContent = m.preview.kit
@@ -814,11 +819,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
         : 'Audition the sound and screen. The OP–XY’s own envelopes and effects aren’t included.';
       $('art-caption').textContent += ' Your computer keyboard plays too: A to ’, with Z and X for octaves.';
-    } else if (core.pendingPreview(m)) {
-      // Its preview file, then the panel again: with its preview, or saying it has none.
-      $('art-preview').append(node('span', 'Loading the preview…', 'art-placeholder'));
-      $('art-caption').textContent = '';
-      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id, {retry: false}); });
     } else if (m.artwork) {
       // Its screen as drawn, as its card shows it: the browser has no module of it to play.
       $('art-caption').textContent = 'Its screen as drawn. The browser has no preview of this machine to play.';
@@ -1618,12 +1618,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
   $('extension-remove').onclick = () => { toggleRemoval(inspectedExtension); renderExtensions(); };
+  // Extensions whose details no longer wear the Experimental tag.
+  const settledExtensions = new Set(['cpu', 'multi_lfo']);
   function inspectExtension(id) {
     const extension = offeredExtensions().find(e => e.id === id);
     inspectedExtension = extension?.id;
     $('extension-details').hidden = !extension;
     if (!extension) return;
     $('extension-name').textContent = extension.name;
+    $('extension-tag').hidden = settledExtensions.has(extension.id);
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;

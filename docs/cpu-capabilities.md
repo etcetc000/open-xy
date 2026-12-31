@@ -5,8 +5,7 @@ This is a platform internals reference. Machine authors can start with
 
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
-cut the stock firmware's audio work, or change how it sheds load. All of them are
-**experimental**. Each is a named group of SDK-owned edits, off unless a settings
+cut the stock firmware's audio work, or change how it sheds load. Each is a named group of SDK-owned edits, off unless a settings
 extension in the collection names it. Off, every one of its sites holds stock's
 bytes and its SDK units are not linked. Every edit carries
 the stock bytes it replaces (`before`), and the build refuses an image whose site
@@ -31,7 +30,7 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects nine:
+The SDK's one CPU extension, `extensions/cpu` ("CPU"), selects nine:
 `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
 `fast_helpers`, `hot_code`, `l2_loader`, `l2_wide`, `l2_data` and `fast_memory`, every one on: it has no settings, so
 ticking it is the one switch. It does not select
@@ -922,7 +921,7 @@ repository.**
 
 ### l2_data
 
-**Experimental.** The `cpu` extension enables this with `l2_loader` and `l2_wide`.
+The `cpu` extension enables this with `l2_loader` and `l2_wide`.
 Send effects' buffers ([`bufferBytes`](machines/effect.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
 placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
 scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
@@ -948,7 +947,7 @@ stock's 256 KiB and the full 256 KiB wide page. The two sends share the upper 51
 planner reads the other's records. Changing a buffer cannot reduce code capacity.
 
 With fast memory, the audio processor can reserve the first 24 KiB of the data pool for
-[Four LFOs](extensions.md#four-lfos-experimental) at boot. A loader base waits for both processors
+[Four LFOs](extensions.md#four-lfos) at boot. A loader base waits for both processors
 to agree on the file. An absent or refused file leaves the full pool for effects.
 A built-in Four LFOs requests space at L2 startup. Both require a validated, unused data pool.
 If the pool is unavailable, busy, or disabled, the oscillator states stay in DDR for that boot.

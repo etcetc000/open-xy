@@ -1,14 +1,13 @@
 # SDK changelog
 
-## Unreleased
+## 0.9.4 beta
 
-- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
-  for strike velocity in browser previews and statically linked synths.
-  The OS 1.2.1 mapping has emulator evidence only, not hardware confirmation.
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 
 ## 0.9.3 beta
 
-- Offer Four LFOs (experimental) as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
+- Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
   including both sends. Every base has its hooks, which do nothing until the file is on. A project
   saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
   ignore whole, its machine numbers included: back up both files before going back.
@@ -18,6 +17,8 @@
   it keeps outside the project.
 - On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
   first. Before, there was no way to the other aux tracks from there.
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.
@@ -31,6 +32,8 @@
 - List a machine file that plays on an Aux track with the Aux controllers, not the synths.
 - A sample machine on stock's page keeps its eight live values through a project load, as one with its own screen does.
   Before, each load set them to the middle: Timestretch came back 6 dB quieter.
+- Draw the text of a machine's browser preview in sans-serif. Before, a browser without the device's font used serif.
+- Load an Aux controller's browser preview when it is opened before its card was on screen. Before, its screen stayed black.
 - Publish TX Kit 1.1.0 and eleven Found Motive machines.
 - Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
 
