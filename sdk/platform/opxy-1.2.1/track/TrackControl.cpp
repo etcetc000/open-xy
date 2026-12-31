@@ -350,6 +350,7 @@ bool lock_holds(u32 track, u32 index) {
 }
 /// What each track's machine passed to its display last tick.
 i32 shown_words[control::all_tracks][control::display_words];
+u32 shown_tracks; ///< One bit per track whose shown_words a machine wrote and nothing has cleared since.
 
 /// The notes the SDK started and has yet to end: track, pitch, the track of the machine that played it and
 ///     the time it has left.
@@ -1521,7 +1522,8 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         const bool tape_graph = t == 11 && (shown_words[t][3] & 0x70) == 0x50;
 #endif
         owning[t] = false;
-        for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
+        if (shown_tracks >> t & 1) for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
+        shown_tracks &= ~(1u << t);
         if (!m) { release_routed(t); input_routes[t] = 0; continue; }
         if (!loaded) {
             // A parameter a machine overlays is its underlying value, below, at every tick.
@@ -1692,6 +1694,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         if (input.muted) overlay.count = overlay.stored_count = 0;
         store(t);
         for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = overlay.display[i];
+        shown_tracks |= 1u << t;
         merge(t);
     }
 #ifdef OPXY_TAPE_HOST
