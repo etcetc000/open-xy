@@ -71,7 +71,7 @@ its first call and whenever it arrives on a track.
 | `Input` field | Contract |
 | --- | --- |
 | `track()` | The typed auxiliary track the machine holds |
-| `value(track, word)` | Every track's 58 live parameter words (`all_tracks`, 16; aux tracks are 8..15), as stock sets them (edits, parameter locks, sequencing), without any machine's overlay. Indices 0..7 are the engine's controls; the rest are stock's own track parameters, in stock's units. The machine's own engine controls are the values its page shows, including its LFO |
+| `value(track, word)` | Every track's 58 live parameter words (`all_tracks`, 16; aux tracks are 8..15), as stock sets them (edits, parameter locks, sequencing), without any machine's overlay. Indices 0..7 are the engine's controls; the rest are stock's own track parameters, in stock's units. The machine's own engine controls are the values its page shows, including its LFO. A track that is neither selected nor held by a machine with track control is read every fourth run |
 | `elapsedMicroseconds()` | Microseconds since the previous tick, from the core clock: 0 on the first tick after a reset, at most one second |
 | `transport()` | The project's tempo in tenths of BPM (0 when unknown), the song position in 96ths of a quarter note, which advances only while playing, and whether the sequencer plays |
 | `pageKey()` | Last directly handled page key since the last tick: 1..4 for M1..M4, or 0. M1 returns to the machine page; M2/M3 leave the current page alone. With `sharedLfo: true`, M4 belongs to the shared LFO and is not delivered |

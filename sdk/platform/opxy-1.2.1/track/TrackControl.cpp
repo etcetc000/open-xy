@@ -319,10 +319,11 @@ u32 gui_ticks; ///< GUI ticks so far.
 // The audio-side voice table can still name the previous synth until the
 // first note. Tape routes keys elsewhere, so that note may never arrive.
 void publish_tape_host(u32 host) {
-    static u32 previous = 0xffffffffu;
-    if (host == previous && (gui_ticks & 31u)) return;
+    static u32 previous = 0xffffffffu, sent;
+    if (host == previous && gui_ticks - sent < 32) return;   // since the last: most ticks don't come here
     sdkTapeHost(host);
     previous = host;
+    sent = gui_ticks;
 }
 #endif
 u32 turned_track = kNoTrack, /**< Track associated with turned in this update. */
@@ -1415,15 +1416,17 @@ extern "C" void sdk_control_forget() {
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
 /// Every track's live values are wanted at the next tick: the first after a load, or a machine's first.
 static bool copy_all = true;
+/// The selected track, as the last pass saw it.
+static u32 pass_selected = kNoTrack;
 /// Passes in which every track's live values are copied once, a share of the tracks in each.
 const u32 kCopyPasses = 4;
 /// Passes so far. Not the ticks: with a fixed number of those between two passes, some tracks' turn would never come.
 static u32 passes;
 /// @brief Copy tracks' live values into the input, runs of words in stock's memory and there.
-/// @param all Copy every track, not only those with a machine and this pass's share of the others.
+/// @param all Copy every track, not only those with a machine, the selected one and this pass's share of the others.
 __attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
     for (u32 t = 0; t < control::all_tracks; ++t) {
-        if (!all && !hosts[t] && (t ^ passes) % kCopyPasses) continue;
+        if (!all && !hosts[t] && t != pass_selected && (t ^ passes) % kCopyPasses) continue;
         const i32* from = &live(t, 0);
         i32* to = input.values[t];
         for (u32 n = control::track_parameters; n; --n) *to++ = *from++;
@@ -1434,8 +1437,8 @@ __attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
 /// Microseconds between two passes over the machines with nothing waiting: stock's update runs more often than the audio
 /// side takes values, a block of 2.9 ms, and what a pass finds in between is what the one before did.
 const u32 kPassUs = 2500;
-/// The selected track and whether the sequencer played, as the last pass saw them.
-static u32 pass_selected = kNoTrack;
+/// Microseconds the last pass came late, taken off the wait for the next: passes keep their pace whatever stock's is.
+static u32 pass_late;
 /// @brief Whether something waits for the machines: a key, a turn, a note, a press of the SDK's own under way, another
 ///     track selected, the sequencer started or stopped, or a value stock has set where a machine overlays one.
 /// @param playing Whether the sequencer plays.
@@ -1484,7 +1487,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
 
     const u32 now = opxy::benchmark::cycles(), us = elapsed_us(now - last_cycles);
     const bool playing = byte(kPlaying) || byte(kPlaying + 1);
-    if (us < kPassUs && !pass_due(playing)) return;
+    const u32 waited = us + pass_late;
+    if (waited < kPassUs && !pass_due(playing)) return;
+    pass_late = waited < kPassUs || waited >= 2 * kPassUs ? 0 : waited - kPassUs;   // a long gap is not made up for
     pass_selected = byte(kSelectedTrack);
     ++passes;
 

@@ -466,14 +466,12 @@ bool frameValid(const DisplayRecord& r, const unsigned char* frame)
         const unsigned char* data = frame + f.nodes + static_cast<Address>(f.nodeBytes * i);
         if (affine) {
             const draw::AffineNode& node = *reinterpret_cast<const draw::AffineNode*>(data);
-            if (!draw::detail::node_valid(node)) {
-                return false;
-            }
+            // Hidden, its place is never read, as in extended_valid.
             if (node.paint == draw::hidden) {
                 if (node.shade != 0) {
                     return false;
                 }
-            } else if (node.paint > draw::fill_and_stroke ||
+            } else if (!draw::detail::node_valid(node) || node.paint > draw::fill_and_stroke ||
                        (r.palette ? node.shade >= r.palette
                                   : node.paint != draw::keep || node.shade != 0)) {
                 return false;

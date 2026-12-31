@@ -830,6 +830,24 @@ int main() {
     cycles += 400 * 2500;
     tick(1, "Overlay not released");
 
+    // Passes keep their pace whatever stock's is: as many as the time holds, though stock's ticks never meet it.
+    for (u32 period : {700u, 1000u, 1900u, 2400u}) {
+        pass();
+        const u32 before = runs, count = 5000000 / period;
+        for (u32 n = 0; n < count; ++n) { cycles += 400 * period; sdk_gui_tick(); }
+        require(runs - before >= 1980 && runs - before <= 2020, "Passes fell behind their time");
+    }
+
+    // The selected track's values are never a pass old, with a machine there or not.
+    selected_byte = 3;
+    pass();
+    for (i32 n = 0; n < 8; ++n) {
+        value(3, 6) = 2000 + n;
+        pass();
+        require(input.values[3][6] == 2000 + n, "The selected track's value came late");
+    }
+    selected_byte = static_cast<unsigned char>(selected_was);
+
     // Every track's values reach the machines within four passes, however many of stock's ticks lie between two.
     for (u32 between = 0; between < 8; ++between) {
         for (u32 track = 0; track < control::all_tracks; ++track) value(track, 5) = static_cast<i32>(3000 + between * 100 + track);
