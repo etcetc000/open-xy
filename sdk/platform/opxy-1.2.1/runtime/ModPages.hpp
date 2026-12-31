@@ -8,8 +8,8 @@
 #include <opxy/types.hpp>
 
 extern "C" {
-/// The mods' page objects by slot, each null until its page registers. Null on the audio processor and without the
-/// loader.
+/// The mods' page objects by slot, each null until its page registers. Null on the audio processor
+/// and without the loader.
 /// @return The table's address, on this processor.
 extern char** sdk_mod_pages __asm__("sdk_mod_pages");
 /// How many slots there are, so how many mods' page numbers are valid, on the audio processor too.
