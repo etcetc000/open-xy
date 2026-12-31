@@ -79,7 +79,9 @@ const u32 visibility_byte = 92;
 const u8 hidden_mark = 0x80;
 /// Set there once a node's stroke or its fill is found to be its own (rgba_detail::unique reads every node): the artwork's
 /// loading gives the paints out, and only a palette's selection changes a node's afterwards (disown).
-const u8 own_stroke_mark = 0x40, own_fill_mark = 0x20;
+const u8 own_stroke_mark = 0x40;
+/// The same for its fill.
+const u8 own_fill_mark = 0x20;
 /// The authored flag without the marks.
 const u8 authored_mask = 0x1f;
 

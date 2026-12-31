@@ -589,8 +589,14 @@ namespace {
 bool ready_kept;
 /// The machines (by row, the first 32) found in place since the last control_ready_forget().
 u32 ready_rows;
-/// Each track's engine and pattern as last looked up, and one bit per track that has one: kept as ready_rows is.
-u32 seen_engines[control::tracks], seen_blocks[control::all_tracks], engines_seen, blocks_seen;
+/// Each track's engine as last looked up, kept as ready_rows is.
+u32 seen_engines[control::tracks];
+/// Each track's pattern, likewise.
+u32 seen_blocks[control::all_tracks];
+/// One bit per track whose engine was looked up.
+u32 engines_seen;
+/// One bit per track whose pattern was.
+u32 blocks_seen;
 /// @brief Keeps control_ready's findings until the end of the scope.
 struct ReadyScope {
     /// @brief Start keeping findings, with none yet.
