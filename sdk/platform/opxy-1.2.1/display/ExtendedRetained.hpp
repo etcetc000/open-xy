@@ -77,6 +77,11 @@ const u32 visibility_byte = 92;
 /// Set in a node's authored_visibility (a flag, 0 or 1) while the node is hidden, so that a frame passes over the
 /// hidden nodes without reading or writing their leaves.
 const u8 hidden_mark = 0x80;
+/// Set there once a node's stroke or its fill is found to be its own (rgba_detail::unique reads every node): the artwork's
+/// loading gives the paints out, and only a palette's selection changes a node's afterwards (disown).
+const u8 own_stroke_mark = 0x40, own_fill_mark = 0x20;
+/// The authored flag without the marks.
+const u8 authored_mask = 0x1f;
 
 /// Storage and dispatch for optional drawing features, kept separate from ordinary frames.
 template <class Frame> struct ExtendedRetained {
@@ -142,6 +147,26 @@ template <class Frame> struct ExtendedRetained {
         o->keys[p] = path.key;
     }
 
+    /// @brief Whether a node's paint is its own, looked for once.
+    /// @param o Live object used by retained artwork rendering.
+    /// @param i Zero-based iteration position.
+    /// @param fill Its fill, not its stroke.
+    /// @return False if another node has the same.
+    static bool own_paint(Object* o, u32 i, bool fill) {
+        const u8 mark = fill ? own_fill_mark : own_stroke_mark;
+        u8& marks = o->authored_visibility[i];
+        if (marks & mark) return true;
+        if (!rgba_detail::unique(o->nodes, node_count, i, fill)) return false;
+        marks |= mark;
+        return true;
+    }
+    /// @brief A node took another paint: any node's may be shared now, so each is looked for again.
+    /// @param o Live object used by retained artwork rendering.
+    static void disown(Object* o) {
+        for (u32 i = 0; i < node_count; ++i)
+            o->authored_visibility[i] = static_cast<u8>(o->authored_visibility[i] & ~(own_fill_mark | own_stroke_mark));
+    }
+
     /// @brief A direct colour replaces the node's own paint record, never a shared one.
     /// @param o Live object used by retained artwork rendering.
     /// @param i Zero-based iteration position.
@@ -154,13 +179,13 @@ template <class Frame> struct ExtendedRetained {
         if (mode != draw::Paint::rgba_fill) {
             const Vector& v = o->base.svg->strokes;
             if (rgba_detail::differs(v.begin, v.end, v.capacity, 20, node->stroke, color) &&
-                rgba_detail::unique(o->nodes, node_count, i, false))
+                own_paint(o, i, false))
                 changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 20, node->stroke, color);
         }
         if (mode != draw::Paint::rgba_stroke && static_cast<__INT16_TYPE__>(node->fill) > 0) {
             const Vector& v = o->base.svg->fills;
             if (rgba_detail::differs(v.begin, v.end, v.capacity, 4, node->fill, color) &&
-                rgba_detail::unique(o->nodes, node_count, i, true))
+                own_paint(o, i, true))
                 changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 4, node->fill, color) || changed;
         }
         if (changed) invalidate(node);
@@ -177,10 +202,15 @@ template <class Frame> struct ExtendedRetained {
         if (hidden && (visibility & hidden_mark)) return;
         if (!o->nodes[i]) return;
         visibility = hidden ? visibility | hidden_mark : visibility & ~hidden_mark;
-        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = hidden ? 0 : visibility;
+        reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] = hidden ? 0 : visibility & authored_mask;
         if (hidden) return;
         if (Frame::rgba && node.paint >= draw::Paint::rgba_stroke) apply_rgba(o, i, node.shade, node.paint);
-        else if (node.paint != draw::Paint::keep) paint(o->nodes[i], o->palette[node.shade], node.paint == draw::Paint::fill_and_stroke);
+        else if (node.paint != draw::Paint::keep) {
+            const auto stroke = o->nodes[i]->stroke;
+            const auto fill = o->nodes[i]->fill;
+            paint(o->nodes[i], o->palette[node.shade], node.paint == draw::Paint::fill_and_stroke);
+            if (Frame::rgba && (o->nodes[i]->stroke != stroke || o->nodes[i]->fill != fill)) disown(o);
+        }
         const draw::Matrix m = draw::matrix(node);
         const u32 at[6] = {0, 1, 3, 4, 6, 7};
         const i32 value[6] = {m.a, m.b, m.c, m.d, m.x, m.y};
@@ -212,7 +242,7 @@ template <class Frame> struct ExtendedRetained {
     template <class Machine> static void bind(Object* o) {
         for (u32 i = 0; i < node_count; ++i) {
             o->nodes[i] = path_node(find(&o->base, Machine::ids[i]));
-            o->authored_visibility[i] = o->nodes[i] ? reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] & ~hidden_mark : 0;
+            o->authored_visibility[i] = o->nodes[i] ? reinterpret_cast<u8*>(o->nodes[i])[visibility_byte] & authored_mask : 0;
         }
         for (u32 i = 0; i < text_count; ++i) {
             o->texts[i] = text_node(find(&o->base, Machine::ids[node_count + i]));

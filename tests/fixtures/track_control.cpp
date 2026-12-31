@@ -302,9 +302,16 @@ void plan_stored(std::initializer_list<control::Entry> entries) {
     stored_script_count = 0;
     for (const control::Entry& e : entries) stored_script[stored_script_count++] = e;
 }
+/// One of stock's updates, a pass over the machines' time after the last at least.
+void pass() {
+    static u32 last;
+    if (cycles - last < 400 * 2500) cycles = last + 400 * 2500;
+    last = cycles;
+    sdk_gui_tick();
+}
 void tick(u32 expected_writes, const char* message) {
     writes = 0;
-    sdk_gui_tick();
+    pass();
     require(writes == expected_writes, message);
 }
 }
@@ -611,11 +618,11 @@ int main() {
     // A new/load project can reuse the same buffer: discard without touching it.
     aux_engines[11] = 40;
     for (u32 s = 0; s < 3; ++s) mute_flags(s, 11) = 0;
-    plan({{0, 1, 0, 1000}}); sdk_gui_tick();
+    plan({{0, 1, 0, 1000}}); pass();
     require(value(0, 1) == 1000, "Overlay before the replacement not written");
     sdk_control_forget();
     bases[0][1] = 1234; value(0, 1) = 1234;
-    plan({}); sdk_gui_tick();
+    plan({}); pass();
     require(bases[0][1] == 1234 && value(0, 1) == 1234 && applied_count == 0,
             "Old overlay leaked into a replacement project");
 
@@ -795,6 +802,33 @@ int main() {
     ready_now = 1;
     tick(0, "Nothing to write");
     require(runs == ready_runs + 1, "Machine not back in place");
+
+    // Between two passes, 2.5 ms apart, a tick with nothing waiting runs no machine; one with another track selected or
+    // a value stock has set under an overlay runs them at once, and so does the next tick once the time is up.
+    plan({{0, 1, 0, 1000}});
+    tick(1, "Overlay not written");
+    const u32 gated_runs = runs;
+    cycles += 400 * 1000;
+    sdk_gui_tick();
+    require(runs == gated_runs && value(0, 1) == 1000, "Machines ran again within a block");
+    value(0, 1) = 1200;
+    sdk_gui_tick();
+    require(runs > gated_runs && value(0, 1) == 1000, "Stock's value left under an overlay");
+    const u32 edited_runs = runs, selected_was = selected_byte;
+    sdk_gui_tick();
+    require(runs == edited_runs, "Machines ran again within a block");
+    selected_byte = selected_was ? 0 : 1;
+    sdk_gui_tick();
+    require(runs > edited_runs, "Another track's selection waited");
+    selected_byte = static_cast<unsigned char>(selected_was);
+    sdk_gui_tick();
+    const u32 timed_runs = runs;
+    cycles += 400 * 2500;
+    sdk_gui_tick();
+    require(runs > timed_runs, "Machines didn't run once the time was up");
+    plan({});
+    cycles += 400 * 2500;
+    tick(1, "Overlay not released");
 
     // An aux machine's engine on tracks 1-8 runs nothing there and is no copy.
     aux_engines[11] = 0;
