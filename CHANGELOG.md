@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- An experimental [Player editor](docs/extensions.md#player-editor) lets a built-in extension bind the four module keys to player copy, paste, render and same-hold undo.
+- An experimental [Player editor](docs/extensions.md#player-editor) lets a built-in extension handle Player gestures, display a stock strip, run an isolated player and submit checked pattern changes.
 
 ## 0.9.4 beta
 

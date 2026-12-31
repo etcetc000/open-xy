@@ -9,7 +9,7 @@ namespace opxy::platform::player_edit {
 /// @return Registration or null for an absent or unrecognized type.
 static const Player* lookup(u32 type)
 {
-    if (type < 6 || type > 31) {
+    if (type < sequence::api::kFirstLinked || type > sequence::api::kLastLinked) {
         return nullptr;
     }
     for (u32 i = 0; i < sdk_player_count; ++i) {
@@ -165,22 +165,22 @@ inline bool capturePlan(void* object, u32 key, const player::Plan& plan, bool up
 /// @param type Stock or registered player number.
 /// @param context Borrowed sink context valid until the pass ends.
 /// @param callback Dry plan receiver.
-/// @return Pending when the isolated player is ready, otherwise the refusal.
-inline Result bind(u32 track, u32 type, void* context, Receive callback)
+/// @return Ok when the isolated player is ready, otherwise the refusal.
+inline Status bind(u32 track, u32 type, void* context, Receive callback)
 {
     owner = lookup(type);
     auto* live = instance(owner, track);
     const auto* capabilities = sequence::policy(owner);
     if (!capabilities || !capabilities->renderable) {
-        return Result::Unsupported;
+        return Status::Unsupported;
     }
     if (!live) {
-        return Result::Unsupported;
+        return Status::Unsupported;
     }
     const auto* life = player_life(live);
     const u32 serial = life->writing;
     if (owner->saved && (serial & 1)) {
-        return Result::Interrupted;
+        return Status::Interrupted;
     }
     __builtin_memset(shadow, 0, 0x800);
     *reinterpret_cast<const void* const**>(shadow) = owner->vtable;
@@ -193,11 +193,11 @@ inline Result bind(u32 track, u32 type, void* context, Receive callback)
     // Check the copy even for a player that has no SDK writer serial.
     for (u32 i = 0x800 / 4; i < sizeof(shadow) / 4; ++i) {
         if (from[i] != to[i]) {
-            return Result::Interrupted;
+            return Status::Interrupted;
         }
     }
     if (instance(owner, track) != live || (owner->saved && serial != life->writing)) {
-        return Result::Interrupted;
+        return Status::Interrupted;
     }
     // Invoke the SDK reset on the copy only. Its Maestro records are empty.
     // During reset use a non-slot track so player_keep_state cannot publish
@@ -213,7 +213,7 @@ inline Result bind(u32 track, u32 type, void* context, Receive callback)
     // The SDK announces a pass only on the first sequenced onset of an instrument.
     loopPending = track < kTracks && owner->loop;
     transportStart = loopPending && !playing();
-    return Result::Pending;
+    return Status::Ok;
 }
 
 /// @brief Dispatch a root on the copy after its optional loop callback.

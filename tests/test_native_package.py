@@ -18,7 +18,7 @@ import unittest
 from tooling.adapters import aux_preset_files, catalog_entry
 from unittest.mock import patch
 
-from tooling import native
+from tooling import extensions, native
 from tooling.adapters import preset_files
 from tooling.firmware import hook_symbol
 from tooling.formats import elf32, elf_sections, sha
@@ -196,8 +196,9 @@ class PackageVerification(unittest.TestCase):
         users = self.patch_profile['services']
         # The entry points the SDK resolves to a fallback when their service is not linked
         # (native.service_fallbacks): the build-wide shared SDK units may name them.
-        fallbacks = {(service, symbol) for service, table in native.service_fallbacks(set(users)).items()
-                     for symbol in table}
+        editor = extensions.has_player_editor(native.extensions_of(self.machines))
+        tables = native.service_fallbacks(set(users), editor=editor)
+        fallbacks = {(service, symbol) for service, table in tables.items() for symbol in table}
         # Benchmark.cpp borrows the effect buffer for a run. Only the optional mixed
         # workload in BenchmarkMix.hpp can request placement of a group of machines.
         benchmark_imports = set()

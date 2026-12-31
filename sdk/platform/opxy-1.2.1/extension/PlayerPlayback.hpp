@@ -2,8 +2,9 @@
 /// @brief Private stock calls used only in the extension controller translation unit.
 #pragma once
 #include "DrumHoldStrip.hpp"
+#include "NoteContainer.hpp"
 #include "PlayerActivity.hpp"
-#include "PlayerAdapter.hpp"
+#include "PlayerEditing.hpp"
 #include "Players.hpp"
 #include "Stock.hpp"
 #include "SynthControls.hpp"
@@ -92,13 +93,13 @@ inline bool playing()
 }
 
 /// @brief Check recording modes and the physical Record key.
-/// @return Recording when blocked, Pending otherwise.
-inline Result recording()
+/// @return Recording when blocked, Ok otherwise.
+inline Status recording()
 {
     if (byte(kRecordHeld) || byte(kPlaying + 2) || byte(kRecorder) || byte(kRecorder + 1)) {
-        return Result::Recording;
+        return Status::Recording;
     }
-    return Result::Pending;
+    return Status::Ok;
 }
 
 /// @brief Track only admitted live presses. Device keys and incoming MIDI can
@@ -328,20 +329,20 @@ inline void release(u32 pitch)
 /// @brief The same ordering and octave selection as 8d57cf50, before pan and note routing.
 /// @param pitch MIDI key number.
 /// @param velocity MIDI note-on velocity.
-/// @return Pending when pitch and velocity were populated, otherwise the refusal.
-inline Result next(u8& pitch, u8& velocity)
+/// @return Ok when pitch and velocity were populated, otherwise the refusal.
+inline Status next(u8& pitch, u8& velocity)
 {
     u8 sequenced = 0;
     const u32 range = stock<u32(void*)>(OPXY_STOCK(8d57ce2e))(scratch);
     if (!scratch[0x220 / 4]) {
-        return Result::InvalidPlayer;
+        return Status::InvalidPlayer;
     }
     if (!range || range > 4) {
-        return Result::InvalidPlayer;
+        return Status::InvalidPlayer;
     }
     stock<void(void*, void*, u32, u8*, u8*, u8*)>(OPXY_STOCK(8d5818c4))(
         scratch + 0x364 / 4, scratch + 0x100 / 4, range, &pitch, &velocity, &sequenced);
-    return Result::Pending;
+    return Status::Ok;
 }
 
 /// @brief Stock's final pitch lookup for a dry note, including the current project transpose.

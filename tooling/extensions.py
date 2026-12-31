@@ -575,7 +575,7 @@ def player_editor_source(owner, players):
     if owner is None:
         # A mixed kit's plain variant removes motion subscribers, including an editor with motion.
         return lines + ['namespace opxy::platform::sequence {',
-                        'const api::Controls* controls() { return nullptr; }',
+                        'const Registration* registration() { return nullptr; }',
                         'const Policy* policy(const Player*) { return nullptr; }', '}']
     cases = []
     for m in players:
@@ -591,9 +591,9 @@ def player_editor_source(owner, players):
                   '        return &capabilities;', '    }']
     return lines + [
         'namespace opxy::platform::sequence {',
-        'const api::Controls* controls() {',
+        'const Registration* registration() {',
         f'    const auto* row = sdk_extension_{owner.id}_entry();',
-        '    return row ? reinterpret_cast<const Registration*>(row)->controls : nullptr;', '}',
+        '    return reinterpret_cast<const Registration*>(row);', '}',
         'const Policy* policy(const Player* row) {', '    if (!row) return nullptr;',
         *cases, '    return nullptr;', '}', '}']
 
@@ -710,9 +710,9 @@ def generate_extension(folder, extension):
         member = '.record'
         extra += ('#include "PlayerEditing.hpp"\n'
                   'namespace { constexpr bool validEditor(const opxy::extensions::player_editor::Controls& c) { '
-                  'return c.holdUs && c.holdUs <= 1000000 && c.layout != nullptr; } }\n'
+                  'return c.key && c.update; } }\n'
                   f'static_assert(validEditor({namespace}::playerEditor), '
-                  '"playerEditor needs a layout and a hold of 1..1000000 microseconds");\n')
+                  '"playerEditor needs both controller callbacks");\n')
         fields = '{' + fields + '}, &' + namespace + '::playerEditor'
         record = f'extern "C" const {registration} '
     target.write_text('#include "' + source + '"\n#include "' +

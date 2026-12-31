@@ -1,4 +1,4 @@
-"""Player editing stays in the SDK, with controls and captions supplied by a single extension."""
+"""Opt-in access, input replay and checked changes for one built-in Player editor."""
 import json
 import os
 from pathlib import Path
@@ -17,7 +17,7 @@ CASES = ROOT / 'tests/player_editor'
 
 
 class PlayerEditor(unittest.TestCase):
-    def test_portable_editor(self):
+    def test_editor_boundary(self):
         compiler = os.environ.get('OPXY_TEST_HOST_CXX') or os.environ.get('CXX') or 'c++'
         with tempfile.TemporaryDirectory() as folder:
             for case in sorted(CASES.glob('*.cpp')):
@@ -37,7 +37,7 @@ class PlayerEditor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             plain = extensions.generate_collection(Path(folder), [], input_features=False,
                                                    editor_variant=True).read_text()
-            self.assertIn('controls() { return nullptr; }', plain)
+            self.assertIn('registration() { return nullptr; }', plain)
             self.assertNotIn('sdk_extension_gesture_entry', plain)
 
     def test_one_built_in_owner_and_explicit_opt_in(self):
@@ -65,7 +65,7 @@ class PlayerEditor(unittest.TestCase):
             for full in (False, True):
                 source = extensions.generate_collection(root, [owner], input_features=full).read_text()
                 self.assertIn('sdk_extension_gesture_entry()', source)
-                self.assertIn('return row ?', source)
+                self.assertIn('return reinterpret_cast<const Registration*>(row);', source)
                 without = extensions.generate_collection(root, [], input_features=full).read_text()
                 self.assertNotIn('PlayerEditing.hpp', without)
             (root / 'extension.cpp').unlink()

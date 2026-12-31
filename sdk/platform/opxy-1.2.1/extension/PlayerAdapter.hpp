@@ -1,53 +1,22 @@
 /// @file
-/// @brief Checked GUI operations on one OP-XY 1.2.1 pattern.
+/// @brief OS 1.2.1 boundary for one opted-in Player editor. No screen policy or renderer.
 #pragma once
-#include "../../common/extension/PlayerTransaction.hpp"
 #include "ExtensionRuntime.hpp"
-#include "NoteContainer.hpp"
-#include "PlayerEditing.hpp"
-
-namespace opxy::platform {
-namespace player_edit {
-using extensions::player_editor::Result;
-/// Synchronous plan observer. A null plan releases the root without a note dispatch.
-using Receive = void (*)(void*, u32, const player::Plan*, bool, bool);
-bool known(u32 type);
-bool supportsTrack(u32 track, u32 type);
-Result bind(u32 track, u32 type, void* context, Receive callback);
-bool readShift(u32 track, u32 type, i32* dest);
-bool writeShift(u32 track, u32 type, const i32* src);
-bool customPress(u32 pitch, u32 velocity);
-void customRelease(u32 pitch);
-bool customStep(bool busy);
-u32 timeUs();
-u32 current(u32& project, u32& generation, u32& track, bool* inEditor);
-bool strip(bool visible, u32 elapsed, const extensions::player_editor::Strip& view);
-bool playing();
-Result recording();
-bool noteHeld(u32 track);
-u32 bounds(u32 track, u32& scale);
-i32 quantize(i32 position, u32 amount, u32 scale);
-void insert(notes::Container& list, const notes::Note& note);
-void undo(u32 track);
-bool readGlide(u32 track, u32 pattern, u32& engine, u32& value);
-void setGlide(u32 track, u32 value);
-void publish(u32 track, bool rebuild, bool refresh);
-u32 begin(u32 track, bool arp, u32 scale, u32& numerator, u32& denominator);
-u32 tempo();
-void idle();
-bool press(u32 pitch, u32 velocity);
-void release(u32 pitch);
-Result next(u8& pitch, u8& velocity);
-u32 playbackPitch(u32 track, u32 pitch);
-u32 plan(u32 pitch, u32 velocity);
-u32 tone(u32 index, u8& pitch, u8& velocity);
-} // namespace player_edit
-} // namespace opxy::platform
+#include "PlayerShadow.hpp"
 
 namespace opxy::platform::sequence {
 namespace service = opxy::platform::player_edit;
 namespace notes = opxy::platform::notes;
-
+using api::Change;
+using api::kArpeggio;
+using api::kCapacity;
+using api::kMaestro;
+using api::Pattern;
+using api::Phase;
+using api::Phrase;
+using api::Status;
+using api::Target;
+constexpr u32 kPlayer = static_cast<u32>(hardware::Key::Player); ///< The sole deferred key.
 /// @brief Only these OS fields are owned by the command. Never copy a pattern wholesale.
 struct Layout {
     u8 prefix[4];           ///< Unowned pattern header.
@@ -82,54 +51,43 @@ inline Target current(bool* inEditor = nullptr)
     return t;
 }
 
-/// @brief Stock-validated GUI operations. All large work buffers reside in BSS.
+/// @brief Transport and recording guards at the current selection.
+/// @param t Previously sampled target.
+/// @param running Current transport state.
+/// @return Ok if edits are allowed.
+inline Status state(const Target& t, bool& running)
+{
+    running = service::playing();
+    if (!t.pattern || !(current() == t)) {
+        return Status::Interrupted;
+    }
+    if (auto reason = service::recording(); reason != Status::Ok) {
+        return reason;
+    }
+    return service::noteHeld(t.track) ? Status::KeysHeld : Status::Ok;
+}
+/// @brief Check registration and extra storage requirements.
+/// @param track Destination track.
+/// @param type Stock or linked player ID.
+/// @return True if the player can be used on that track.
+inline bool supports(u32 track, u32 type)
+{
+    return track < 16 &&
+           ((type >= kArpeggio && type <= kMaestro) || service::supportsTrack(track, type));
+}
+/// Controller-local scratch. No live pointer is kept between callbacks.
 struct Adapter {
-    /// @brief Read the sole claimant from the generated collection.
-    /// @return Null when a kit omitted the owner.
-    static const api::Controls* bindings()
-    {
-        return controls();
-    }
-
-    /// @brief Read target identity before any key or edit.
-    /// @param page Receives the Player screen flag for an opening press.
-    /// @return Selection or an invalid target.
-    static Target selection(bool* page)
-    {
-        return current(page);
-    }
-
-    /// @brief Show a validated controller notification.
-    /// @param text Static string of at most 31 bytes.
-    static void notify(const char* text)
-    {
-        extension_notify(text);
-    }
-
-    /// @brief Paint the four captions after normal screen traversal.
-    /// @param visible Animate the strip in or out.
-    /// @param elapsed Frame duration in 1/1024 seconds.
-    /// @param view Immutable extension layout.
-    /// @return True until the strip has finished sliding away.
-    static bool draw(bool visible, u32 elapsed, const api::Strip& view)
-    {
-        return service::strip(visible, elapsed, view);
-    }
-
-    notes::Container staged; ///< Private replacement list validated before publication.
-    Pattern check;           ///< Latest source used for the final conflict check.
-    u32 track;               ///< Zero-based instrument or aux track.
-    u32 interval;            ///< Stock pulse interval in transport ticks.
-    u32 multiplier;          ///< Track clock scale numerator.
-    u32 divisor;             ///< Track clock scale denominator.
-
-    /// @brief The controller has just matched this target. Only read its player switch.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @return True for an active player.
-    static bool playerEnabled(const Target& t)
-    {
-        return t.pattern && reinterpret_cast<const volatile Layout*>(t.pattern)->enabled != 0;
-    }
+    notes::Container staged; ///< Unpublished, private list.
+    Pattern check;           ///< Last OS snapshot used for conflict checks.
+    Target destination;      ///< Pattern whose list is being assembled.
+    u32 cursor;              ///< One-based next insertion. Zero until a staging call succeeds.
+    u32 count;               ///< Expected staged list length.
+    u32 loop;                ///< Checked duration of the target in ticks.
+    u32 track;               ///< Current player track.
+    u32 type;                ///< Private player type, zero outside a valid pass.
+    u32 tones;               ///< Available tones in the last Maestro plan.
+    Phase phase;             ///< Only Key and Tick can write.
+    bool ready;              ///< The staged list has received all its events.
 
     /// @brief Read the exact linked-list order, including equal-time notes.
     /// @param layout Stock layout with borrowed lifetime.
@@ -192,88 +150,6 @@ struct Adapter {
         return true;
     }
 
-    /// @brief Read the wrapping controller clock.
-    /// @return Low 32 bits of elapsed microseconds.
-    static u32 now()
-    {
-        return service::timeUs();
-    }
-
-    /// @brief Revalidate the current editing target.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @return True for the current project, generation, pattern and track.
-    static bool selected(const Target& t)
-    {
-        return t.pattern && current() == t;
-    }
-
-    /// @brief Check transport, live note and recording gates.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @return Transport state and any blocking condition.
-    static EditState state(const Target& t)
-    {
-        const bool running = service::playing();
-        if (Result reason = service::recording()) {
-            return {running, reason};
-        }
-        if (service::noteHeld(t.track)) {
-            return {running, Result::KeysHeld};
-        }
-        return {running, Result::Pending};
-    }
-
-    /// @brief Assemble and verify the entire replacement before opening undo or editing live data.
-    /// @param original Current source list, never edited in place.
-    /// @param phrase Time-ordered candidate notes.
-    /// @return True if the replacement was fully validated.
-    bool prepare(const notes::Container& original, const Phrase& phrase)
-    {
-        u32 cursor = 0;
-        bool ready = false;
-        while (!ready) {
-            if (!assemble(original, phrase, cursor, ready)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /// @brief One clear, insertion or validation per unit. The live list stays untouched.
-    /// @param original Current source list, never edited in place.
-    /// @param phrase Time-ordered candidate notes.
-    /// @param cursor In/out cursor over clear, insert and validate operations.
-    /// @param ready Set once every slot has been checked.
-    /// @return True if the current unit succeeded.
-    bool assemble(const notes::Container& original, const Phrase& phrase, u32& cursor, bool& ready)
-    {
-        if (!cursor) {
-            staged = original;
-            ++cursor;
-            return phrase.count <= kCapacity && notes::clear(staged);
-        }
-        if (cursor <= phrase.count) {
-            // Stock inserts before ties, so walk the sorted output in reverse.
-            const auto& n = phrase.notes[phrase.count - cursor++];
-            service::insert(staged, {n.position, n.length, n.pitch, n.velocity, n.flags, 0});
-            return true;
-        }
-        ready = true;
-        if (!notes::clearable(staged) || static_cast<u32>(staged.count) != phrase.count) {
-            return false;
-        }
-        u32 index = 0;
-        for (i32 i = staged.head; i != -1; i = staged.slots[i].next) {
-            const auto& n = staged.slots[i].note;
-            const auto& expected = phrase.notes[index++];
-            if (n.position != expected.position || n.length != expected.length ||
-                n.pitch != expected.pitch || n.velocity != expected.velocity ||
-                n.flags != expected.flags) {
-                return false;
-            }
-        }
-        return true;
-    }
-
     /// @brief Paste touches only player settings. Flatten changes gates, timing and enable.
     /// @param layout Stock layout with borrowed lifetime.
     /// @param p Pattern or control snapshot for this operation.
@@ -301,62 +177,19 @@ struct Adapter {
         layout.enabled = static_cast<u8>(p.player.enabled);
     }
 
-    /// @brief Assemble a complete replacement while stopped.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @param phrase Time-ordered candidate notes.
-    /// @return True if the target matched and the list was validated.
-    bool stage(const Target& t, const Phrase& phrase)
-    {
-        return selected(t) && prepare(reinterpret_cast<const Layout*>(t.pattern)->list, phrase);
-    }
-
-    /// @brief Assemble one unit of a replacement during playback.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @param phrase Time-ordered candidate notes.
-    /// @param cursor In/out cursor over clear, insert and validate operations.
-    /// @param ready Set once every slot has been checked.
-    /// @return True if one unit was safely staged.
-    bool stagePart(const Target& t, const Phrase& phrase, u32& cursor, bool& ready)
-    {
-        // The editor just revalidated this target for the current slice.
-        return assemble(reinterpret_cast<const Layout*>(t.pattern)->list, phrase, cursor, ready);
-    }
-
-    /// @brief Always compare the source again, including player controls and BAR timing.
-    /// @param t Previously sampled target, valid only after rechecking selection.
-    /// @param old Expected original pattern.
-    /// @param p Pattern or control snapshot for this operation.
-    /// @param edit Pending transaction kind.
-    /// @param running Transport state captured on submission.
-    /// @return Pending on success, otherwise the first refusal reason.
-    Result commit(const Target& t, const Pattern& old, const Pattern& p, Edit edit, bool running)
-    {
-        if (!read(t, check) || !(old == check)) {
-            return Result::Interrupted;
-        }
-        const EditState latest = state(t);
-        if (latest.blocked) {
-            return latest.blocked;
-        }
-        if (latest.playing != running || !selected(t)) {
-            return Result::Unchanged;
-        }
-        return write(*reinterpret_cast<Layout*>(t.pattern), old, p, edit, running);
-    }
-
     /// @brief A live player swap follows the stock removal and load path. Only replacing
     /// notes invalidates the playback iterator. Write Shift after constructing the player.
     /// @param layout Stock layout with borrowed lifetime.
     /// @param old Expected original pattern.
     /// @param p Pattern or control snapshot for this operation.
-    /// @param edit Pending transaction kind.
+    /// @param edit Ok transaction kind.
     /// @param running Transport state captured on submission.
-    /// @return Pending on success, otherwise the first refusal reason.
-    Result write(Layout& layout, const Pattern& old, const Pattern& p, Edit edit, bool running)
+    /// @return Ok on success, otherwise the first refusal reason.
+    Status write(Layout& layout, const Pattern& old, const Pattern& p, Change edit, bool running)
     {
-        const bool replaceNotes = edit != Edit::Paste;
+        const bool replaceNotes = edit != Change::Settings;
         // Stock undo covers notes alone. Do not create a notes-only redo on render reversal.
-        if (edit == Edit::Flatten) {
+        if (edit == Change::Notes) {
             service::undo(track);
         }
         const bool rebuild =
@@ -375,160 +208,252 @@ struct Adapter {
             service::publish(track, rebuild, false);
             if (old.player.custom() && !old.player.missingShift &&
                 !service::writeShift(track, old.player.type, old.player.shift)) {
-                return Result::PasteFailed;
+                return Status::StoreFailed;
             }
-            return Result::PasteFailed;
+            return Status::StoreFailed;
         }
-        return Result::Pending;
+        return Status::Ok;
     }
 
-    /// @brief Use OS playback arithmetic for partial quantize and non-unity scales.
-    /// @param position Input onset in pattern ticks.
-    /// @param amount BAR amount or normalized control value.
-    /// @param scale Track clock scale index.
-    /// @return Onset after applying the track's BAR settings.
-    static i32 quantize(i32 position, u32 amount, u32 scale)
+    /// @brief Prepare one private list operation. Only a verified selection can start a list.
+    /// @param t Selected target. Never dereference the caller's token before checking it.
+    /// @param phrase Time-ordered candidate.
+    /// @param first Start again from the current live list.
+    /// @param done True once all notes have been staged.
+    /// @return False if cancelled or invalid.
+    bool stage(const Target& t, const Phrase& phrase, bool first, bool& done)
     {
-        return service::quantize(position, amount, scale);
-    }
-
-    /// @brief Initialize the private player clock.
-    /// @param p Pattern or control snapshot for this operation.
-    /// @param scale Track clock scale index.
-    /// @return Exact scaled pulse interval, empty on invalid input.
-    Grid begin(const PlayerSettings& p, u32 scale)
-    {
-        interval = service::begin(track, p.type == kArpeggio, scale, multiplier, divisor);
-        if (!interval || interval > 1920 || !multiplier || multiplier > 4 || !divisor ||
-            divisor > 32) {
-            return {};
+        done = false;
+        if (first) {
+            cursor = 0;
+            ready = false;
+            u32 scale = 0;
+            if (!t.pattern || !(current() == t) || phrase.count > kCapacity) {
+                return false;
+            }
+            loop = service::bounds(t.track, scale);
+            if (!loop) {
+                return false;
+            }
+            staged = reinterpret_cast<const Layout*>(t.pattern)->list;
+            if (!notes::clear(staged)) {
+                return false;
+            }
+            destination = t;
+            count = phrase.count;
+            cursor = 1;
+            return true;
         }
-        return {interval * multiplier, divisor};
-    }
-
-    /// @brief Convert the 100 ms release window to track ticks. There are
-    /// 1,920 transport ticks per quarter and the audio clock uses tenths of BPM.
-    /// @return Minimum gap between phrases in pattern ticks.
-    u32 arpResetTicks() const
-    {
-        const u32 unit = 25 * divisor;
-        return (8 * service::tempo() * multiplier + unit - 1) / unit;
-    }
-
-    /// @brief Match the arpeggiator's Q31-to-float conversion, 5% minimum and tick truncation.
-    /// @param word Normalized Q31 parameter word.
-    /// @return A positive gate length in pattern ticks.
-    u32 gate(u32 word) const
-    {
-        const float fraction = static_cast<float>(static_cast<i32>(word)) / 2147483648.0f;
-        const u32 ticks = static_cast<u32>(interval * (fraction < 0.05f ? 0.05f : fraction));
-        const u32 scaled = (ticks * multiplier + divisor / 2) / divisor;
-        return scaled ? scaled : 1;
-    }
-
-    /// @brief Check whether this player can run on the destination.
-    /// @param track Destination index from 0 through 15.
-    /// @param p Pattern or control snapshot for this operation.
-    /// @return True for a compatible track and registration.
-    static bool accepts(u32 track, const PlayerSettings& p)
-    {
-        return !p.custom() || service::supportsTrack(track, p.type);
-    }
-    /// @brief Check the player against the current registry.
-    /// @param p Pattern or control snapshot for this operation.
-    /// @return True for stock or a present linked player.
-    static bool available(const PlayerSettings& p)
-    {
-        return p.custom() ? service::known(p.type) : p.type <= kMaestro;
-    }
-    /// @brief Bind a linked player to an isolated plan listener.
-    /// @param type Registered player number.
-    /// @param scale Track clock scale index.
-    /// @param ctx Caller-owned context valid for this rendering pass.
-    /// @param receive Callback for scheduled plans.
-    /// @param g Receives the scaled player interval.
-    /// @return Pending on success, otherwise the first refusal reason.
-    Result customStart(u32 type, u32 scale, void* ctx, service::Receive receive, Grid& g)
-    {
-        const u32 step = service::begin(track, false, scale, multiplier, divisor);
-        if (!step || !multiplier || multiplier > 4 || !divisor || divisor > 32) {
-            return Result::InvalidPlayer;
+        if (!cursor || ready || !(destination == t) || phrase.count != count) {
+            return false;
         }
-        g = {step * multiplier, divisor};
-        return service::bind(track, type, ctx, receive);
+        if (cursor <= count) {
+            // Stock inserts before ties. Walk from the end to preserve their order.
+            const auto& n = phrase.notes[count - cursor];
+            if (!validNote(n, loop)) {
+                cursor = 0;
+                return false;
+            }
+            service::insert(staged, {n.position, n.length, n.pitch, n.velocity, n.flags, 0});
+            ++cursor;
+            return true;
+        }
+        ready = done = true;
+        return true;
     }
-    /// @brief Offer an onset to the private player.
-    /// @param pitch MIDI key number.
-    /// @param velocity MIDI note-on intensity.
-    /// @return True when the player consumed the note.
-    static bool customPress(u32 pitch, u32 velocity)
+    /// @brief Recheck links and payloads at the point of publication.
+    /// @param phrase Requested replacement.
+    /// @return True only if it matches every staged note in order.
+    bool matches(const Phrase& phrase) const
     {
-        return service::customPress(pitch, velocity);
+        if (!notes::clearable(staged) || static_cast<u32>(staged.count) != phrase.count) {
+            return false;
+        }
+        u32 index = 0;
+        for (i32 i = staged.head; i != -1; i = staged.slots[i].next) {
+            const auto& n = staged.slots[i].note;
+            const auto& expected = phrase.notes[index++];
+            if (n.position != expected.position || n.length != expected.length ||
+                n.pitch != expected.pitch || n.velocity != expected.velocity ||
+                n.flags != expected.flags) {
+                return false;
+            }
+        }
+        return true;
     }
-    /// @brief Retire a root on the private player.
-    /// @param pitch MIDI key number.
-    static void customRelease(u32 pitch)
+    /// @brief Commit only one category of fields, immediately before returning to the OS.
+    /// @param t Previously sampled target.
+    /// @param old Expected snapshot.
+    /// @param p Desired data for the selected category.
+    /// @param edit Which fields and undo behavior are allowed.
+    /// @param running Transport state on submission.
+    /// @return Ok for success or an error without publication.
+    Status commit(const Target& t, const Pattern& old, const Pattern& p, Change edit, bool running)
     {
-        service::customRelease(pitch);
+        if (phase != (running ? Phase::Tick : Phase::Key) || !read(t, check) || !(check == old)) {
+            return Status::Interrupted;
+        }
+        bool playing = false;
+        if (auto reason = state(t, playing); reason != Status::Ok) {
+            return reason;
+        }
+        if (playing != running) {
+            return Status::Cancelled;
+        }
+        if (!validChange(old, p, edit)) {
+            return Status::InvalidPlayer;
+        }
+        if (edit == Change::Settings) {
+            if (!supports(t.track, p.player.type) ||
+                (old.player.custom() && !service::known(old.player.type))) {
+                return Status::Unsupported;
+            }
+        } else if (!ready || !(destination == t) || loop != old.loop || !matches(p.phrase)) {
+            return Status::InvalidList;
+        }
+        ready = false;
+        type = 0;
+        return write(*reinterpret_cast<Layout*>(t.pattern), old, p, edit, running);
     }
-    /// @brief Run one clock on the private player.
-    /// @param busy Whether a previous root still has active tones.
-    /// @return False if the private planner attempted live scheduling.
-    static bool customStep(bool busy)
+    /// @brief Validate the selected type and scale before calling any OS clock routine.
+    /// @param t Current selection.
+    /// @param id Requested player type.
+    /// @param context Context valid until this pass is abandoned.
+    /// @param sink Synchronous plan receiver for linked players.
+    /// @param clock Receives the actual OS pulse interval and scale.
+    /// @return Ok on success, otherwise no private player is active.
+    Status start(const Target& t, u32 id, void* context, api::Receive sink, api::Clock& clock)
     {
-        return service::customStep(busy);
-    }
-
-    /// @brief Reset arpeggio order after a rest.
-    static void idle()
-    {
-        service::idle();
-    }
-    /// @brief Add one key to the stock scratch player.
-    /// @param pitch MIDI key number.
-    /// @param velocity MIDI note-on intensity.
-    /// @return True if the key was admitted.
-    static bool press(u32 pitch, u32 velocity)
-    {
-        return service::press(pitch, velocity);
-    }
-    /// @brief Remove a key from the scratch player.
-    /// @param pitch MIDI key number.
-    static void release(u32 pitch)
-    {
-        service::release(pitch);
-    }
-    /// @brief Read the next player event.
-    /// @param pitch MIDI key number.
-    /// @param velocity MIDI note-on intensity.
-    /// @return Pending on success, otherwise the first refusal reason.
-    static Result next(u8& pitch, u8& velocity)
-    {
-        return service::next(pitch, velocity);
-    }
-    /// @brief Resolve the stock octave and project transpose rules.
-    /// @param pitch MIDI key number.
-    /// @return Pitch used for stock playback.
-    u32 playbackPitch(u32 pitch) const
-    {
-        return service::playbackPitch(track, pitch);
-    }
-    /// @brief Plan one root without audible dispatch.
-    /// @param pitch MIDI key number.
-    /// @param velocity MIDI note-on intensity.
-    /// @return Number of planned chord tones.
-    static u32 plan(u32 pitch, u32 velocity)
-    {
-        return service::plan(pitch, velocity);
-    }
-    /// @brief Read a scheduled chord tone.
-    /// @param i Zero-based index within the validated input.
-    /// @param pitch MIDI key number.
-    /// @param velocity MIDI note-on intensity.
-    /// @return Delay in player clocks.
-    static u32 tone(u32 i, u8& pitch, u8& velocity)
-    {
-        return service::tone(i, pitch, velocity);
+        type = tones = 0;
+        if (!t.pattern || !(current() == t) || !supports(t.track, id) || id == api::kHold) {
+            return Status::Unsupported;
+        }
+        const auto& data = *reinterpret_cast<const Layout*>(t.pattern);
+        u32 scale = 0;
+        if (data.type != id || !data.enabled || !service::bounds(t.track, scale)) {
+            return Status::Interrupted;
+        }
+        track = t.track;
+        clock.interval =
+            service::begin(track, id == kArpeggio, scale, clock.multiplier, clock.divisor);
+        clock.tempo = service::tempo();
+        if (!clock.interval || clock.interval > 1920 || !clock.multiplier || clock.multiplier > 4 ||
+            !clock.divisor || clock.divisor > 32) {
+            return Status::InvalidPlayer;
+        }
+        if (id > kMaestro) {
+            if (!sink) {
+                return Status::Unsupported;
+            }
+            if (auto error = service::bind(track, id, context, sink); error != Status::Ok) {
+                return error;
+            }
+        }
+        type = id;
+        return Status::Ok;
     }
 };
+/// One serialized instance. An omitted editor receives no calls.
+static Adapter adapter;
+/// Bounded operations for the claimed controller callback. No direct access to OS addresses.
+static constexpr api::Access kAccess = {
+    service::timeUs,
+    current,
+    [](const Target& t) {
+        return t.pattern && current() == t &&
+               reinterpret_cast<const volatile Layout*>(t.pattern)->enabled != 0;
+    },
+    [](const Target& t, Pattern& data) {
+        return adapter.read(t, data);
+    },
+    state,
+    supports,
+    [](const Target& t, const Phrase& p, bool first, bool& done) {
+        return adapter.stage(t, p, first, done);
+    },
+    [](const Target& t, const Pattern& old, const Pattern& p, Change kind, bool running) {
+        return adapter.commit(t, old, p, kind, running);
+    },
+    [](i32 pos, u32 amount, u32 scale) {
+        return scale < 16 && amount <= 255 && pos >= -240 && pos < 64 * 480
+                   ? service::quantize(pos, amount, scale)
+                   : pos;
+    },
+    [](const Target& t, u32 id, void* data, api::Receive sink, api::Clock& clock) {
+        return adapter.start(t, id, data, sink, clock);
+    },
+    [](u32 pitch, u32 velocity) {
+        if (pitch > 127 || !velocity || velocity > 127) {
+            return false;
+        }
+        return adapter.type == kArpeggio
+                   ? service::press(pitch, velocity)
+                   : adapter.type > kMaestro && service::customPress(pitch, velocity);
+    },
+    [](u32 pitch) {
+        if (pitch > 127) {
+            return;
+        }
+        if (adapter.type == kArpeggio) {
+            service::release(pitch);
+        } else if (adapter.type > kMaestro) {
+            service::customRelease(pitch);
+        }
+    },
+    [](bool busy) {
+        return adapter.type > kMaestro && service::customStep(busy);
+    },
+    []() {
+        if (adapter.type == kArpeggio) {
+            service::idle();
+        }
+    },
+    [](u8& pitch, u8& velocity) {
+        return adapter.type == kArpeggio ? service::next(pitch, velocity) : Status::InvalidPlayer;
+    },
+    [](u32 pitch, u32 velocity) {
+        adapter.tones = 0;
+        if (adapter.type == kMaestro && pitch < 128 && velocity && velocity < 128) {
+            const u32 n = service::plan(pitch, velocity);
+            if (n <= player::max_tones) {
+                adapter.tones = n;
+            }
+        }
+        return adapter.tones;
+    },
+    [](u32 i, u8& pitch, u8& velocity) {
+        return adapter.type == kMaestro && i < adapter.tones ? service::tone(i, pitch, velocity)
+                                                             : 0xffffffffu;
+    },
+    [](u32 pitch) {
+        return adapter.type == kMaestro && pitch < 256
+                   ? service::playbackPitch(adapter.track, pitch)
+                   : 0xffffffffu;
+    },
+    [](const char* text) {
+        if (!text || !*text) {
+            return;
+        }
+        for (u32 i = 1; i < 32; ++i) {
+            if (!text[i]) {
+                extension_notify(text);
+                return;
+            }
+        }
+    }};
+/// The controller publishes only immutable captions to the display.
+static const api::Strip* volatile caption;
+/// @brief Provide controller access for this phase only.
+/// @param phase Point in the serialized control cycle.
+inline void update(Phase phase)
+{
+    if (const auto* row = registration()) {
+        adapter.phase = phase;
+        const auto* view = row->controls->update(kAccess, phase);
+        adapter.phase = Phase::Update;
+        if (phase == Phase::Update) {
+            caption = view;
+        }
+    }
+}
 } // namespace opxy::platform::sequence
