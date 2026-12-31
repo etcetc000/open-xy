@@ -3101,8 +3101,8 @@
       "maintainer": "wSzki",
       "status": "published",
       "repository": "https://github.com/wSzki/op-xy-chance",
-      "tag": "v1.0.0",
-      "commit": "281381ec415b5e5a6aca619219099eff07e61106",
+      "tag": "v1.0.1",
+      "commit": "fca9c41f0bb0fce5be71043c2082e62ac3b60769",
       "path": ".",
       "keywords": [
         "experimental"
