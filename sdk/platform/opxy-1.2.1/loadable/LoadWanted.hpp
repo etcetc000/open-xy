@@ -19,6 +19,12 @@ inline constexpr u32 kRepeatTicks = 3049;
 
 // Keep sets and answers atomic. The header is type, count (little endian), payload bytes.
 // Only large plans need packing: every allowed state fits in seven bits.
+/// @var kSetHead
+/// Bytes for the message type, slot count and payload length.
+/// @var kSetTail
+/// Bytes for the set number after the payload.
+/// @var kSetRoom
+/// Payload bytes available in one board message.
 inline constexpr u32 kSetHead = 4, kSetTail = 2, kSetRoom = kBoardBytes - kSetHead - kSetTail;
 /// @param count Slots in a set or answer.
 /// @return Payload bytes, without the header and set number.
