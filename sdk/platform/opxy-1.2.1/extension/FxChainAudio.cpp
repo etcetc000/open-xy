@@ -1,8 +1,8 @@
 /// @file
 
-// FX chain: a second effect on each send, after the one stock runs there. Audio thread, once per
-// send per block. It is the same object the SDK builds for stock's slot, kept in storage of its
-// own.
+// FX chain: a second effect on each send, after or beside the one stock runs there. Audio thread,
+// once per send per block. It is the same object the SDK builds for stock's slot, kept in storage
+// of its own.
 #include "FxChainAudio.hpp"
 
 #include "FxChainLink.hpp"
@@ -56,12 +56,13 @@ fx_chain::Mailbox<Barrier> mailbox;
 const u32 kObjectBytes = 480;
 /// One send's second slot.
 struct Second {
-    fx_chain::Slot now;                             ///< What runs.
-    fx_chain::Slot next;                            ///< What the controller last asked for.
-    void* object;                                   ///< Null while the slot is empty.
-    u32 hold;                                       ///< Its own tail, in blocks.
-    u32 level;                                      ///< Its fade, 0 to fade_blocks.
-    bool ready;                                     ///< Set once now and next hold a slot.
+    fx_chain::Slot now;  ///< What runs.
+    fx_chain::Slot next; ///< What the controller last asked for.
+    void* object;        ///< Null while the slot is empty.
+    u32 hold;            ///< Its own tail, in blocks.
+    u32 level;           ///< Its fade, 0 to fade_blocks.
+    u32 blend;           ///< 0 in series, fade_blocks in parallel, and between them while it moves.
+    bool ready;          ///< Set once now and next hold a slot.
     alignas(8) unsigned char storage[kObjectBytes]; ///< The effect object.
 };
 /// FX I's and FX II's.
@@ -73,6 +74,7 @@ Second seconds[2];
 void build(u32 send, Second& second)
 {
     second.now = second.next;
+    second.blend = second.now.parallel ? fx_chain::fade_blocks : 0;
     second.object = nullptr;
     second.hold = 0;
     void* (*const factory)(void*) = sdkFxChainFactory(second.now.effect);
@@ -130,27 +132,34 @@ u32 sdkFxChainHold(u32 send)
 }
 
 /// @brief Stands in for stock's call of a send effect's process: makes it, then runs the send's
-/// second effect over its output. Effects return wet audio only, so the first one's output is added
-/// back at the second's Dry.
+/// second effect. In series that one runs over the first one's output. Effects return wet audio
+/// only, so the first one's output is added back at the second's Dry. In parallel it runs over the
+/// bus as the first one received it, and both outputs are added.
 /// @param object The object stock runs: a first effect, or any other.
 /// @param left The bus, left, one block, changed in place.
 /// @param right The bus, right.
 /// @param parameters The first effect's settings.
 void sdkFxChainProcess(void* object, i32* left, i32* right, const i32* parameters)
 {
-    method<Process>(object, 4)(object, left, right, parameters);
     const u32 send = sdkFxChainSend(object);
     if (send >= 2) {
+        method<Process>(object, 4)(object, left, right, parameters);
         return;
     }
     Second& second = seconds[send];
-#ifdef OPXY_FX_CHAIN_IDLE
+#ifndef OPXY_FX_CHAIN_IDLE
+    refresh(send, second); // no send idles, so nothing asked for its hold
+#endif
+    static i32 busLeft[opxy::block_frames];
+    static i32 busRight[opxy::block_frames];
+    if (second.blend || second.now.parallel || second.next.parallel) {
+        fx_chain::copy(left, busLeft);
+        fx_chain::copy(right, busRight);
+    }
+    method<Process>(object, 4)(object, left, right, parameters);
     if (!second.ready) {
         return;
     }
-#else
-    refresh(send, second); // no send idles, so nothing asked for its hold
-#endif
     if (sdkFxChainStale(send)) { // stock faded the output out for its reset
         build(send, second);
         second.level = fx_chain::fade_blocks;
@@ -167,12 +176,26 @@ void sdkFxChainProcess(void* object, i32* left, i32* right, const i32* parameter
     } else if (from < fx_chain::fade_blocks) {
         ++second.level;
     }
+    const u32 blend = second.blend;
+    if (second.now.parallel && blend < fx_chain::fade_blocks) {
+        ++second.blend;
+    } else if (!second.now.parallel && blend) {
+        --second.blend;
+    }
 
     const i32* const own = second.now.values;
     static i32 inLeft[opxy::block_frames];
     static i32 inRight[opxy::block_frames];
     fx_chain::copy(left, inLeft);
     fx_chain::copy(right, inRight);
+    if (blend != second.blend) {
+        fx_chain::fade(left, busLeft, blend, second.blend);
+        fx_chain::fade(right, busRight, blend, second.blend);
+    }
+    if (blend || second.blend) {
+        fx_chain::copy(busLeft, left);
+        fx_chain::copy(busRight, right);
+    }
     const i32 dry = method<Dry>(second.object, 7)(second.object, own);
     // An effect reads its shift row from the send track's word 36, which is the first effect's:
     // this one's own word stands in for the call. A new choice for the first effect that arrives
@@ -185,8 +208,15 @@ void sdkFxChainProcess(void* object, i32* left, i32* right, const i32* parameter
     if (words[fx_chain::kFirstRow] == ownRow) {
         words[fx_chain::kFirstRow] = firstRow;
     }
-    fx_chain::mix(inLeft, left, dry);
-    fx_chain::mix(inRight, right, dry);
+    const i32 before = fx_chain::firstLevel(dry, blend);
+    const i32 after = fx_chain::firstLevel(dry, second.blend);
+    if (blend == second.blend) {
+        fx_chain::mix(inLeft, left, after);
+        fx_chain::mix(inRight, right, after);
+    } else {
+        fx_chain::mixRamp(inLeft, left, before, after);
+        fx_chain::mixRamp(inRight, right, before, after);
+    }
     if (from == second.level) {
         return;
     }

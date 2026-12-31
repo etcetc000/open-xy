@@ -19,7 +19,7 @@ constexpr u32 kSecondRow = 47;
 const u32 effect_limit = 63;
 /// The number of an empty slot: stock's "none", which no effect ever has.
 const u32 empty = 33;
-/// Effects in series on a send, stock's first one included.
+/// Effects on a send, stock's first one included.
 const u32 positions = 2;
 /// Stock's message ID for a group's header; its eight settings follow.
 const u32 first_id = 240;
@@ -31,12 +31,13 @@ struct Slot {
     u32 effect;    ///< Its number, or empty.
     u32 epoch;     ///< Changes when the effect must start afresh.
     i32 values[8]; ///< The effect's settings, Q31.
+    bool parallel; ///< It hears the send itself, not the first effect.
 };
 /// @brief What both second slots hold at start-up, on both processors.
 /// @return An empty slot.
 constexpr Slot initialSlot()
 {
-    return {empty, 0, {}};
+    return {empty, 0, {}, false};
 }
 
 /// @brief Sends a slot: a header, its eight settings, and the header again to commit it.
@@ -46,8 +47,9 @@ constexpr Slot initialSlot()
 /// @param sequence A count that differs from the last group's.
 template <class Send> void publish(Send sendWord, u32 send, const Slot& slot, u32 sequence)
 {
-    const i32 header = static_cast<i32>(send | (slot.effect & 63) << 1 | (slot.epoch & 255) << 7 |
-                                        (sequence & 0xffff) << 15);
+    const i32 header =
+        static_cast<i32>(send | (slot.effect & 63) << 1 | (slot.epoch & 255) << 7 |
+                         static_cast<u32>(slot.parallel) << 15 | (sequence & 0x7fff) << 16);
     sendWord(first_id, header);
     for (u32 i = 0; i < 8; ++i) {
         sendWord(first_id + 1 + i, slot.values[i]);
@@ -71,6 +73,7 @@ public:
             const u32 word = static_cast<u32>(value);
             header_ = value, mask_ = 0;
             staged_.effect = word >> 1 & 63, staged_.epoch = word >> 7 & 255;
+            staged_.parallel = word >> 15 & 1;
             staging_ = value >= 0 && staged_.effect < effect_limit;
         } else if (id < commit_id) {
             if (value < 0) {

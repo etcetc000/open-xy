@@ -7,7 +7,7 @@ from pathlib import Path
 import test_sample_services as services
 from test_projects import PROJECT, companion, host_writer
 
-MARK, OFF = 0x46580000, 0x100
+MARK, OFF, PARALLEL = 0x46580000, 0x100, 0x200
 # The fixture's firmware numbers pingpong 40 and ringmod 36 (tests/fixtures/project_load.cpp).
 SAVED = {'pingpong': {'effect': 36, 'page': 21}, 'ringmod': {'effect': 40, 'page': 21},
          'gone': {'effect': 41, 'page': 21}, 'karplus': {'engine': 36, 'page': 84}}
@@ -35,8 +35,8 @@ class SendChain(unittest.TestCase):
         return [int(word) for word in run.stdout.split(':')[1].split(',')]
 
     def test_each_pattern_follows_its_machine(self):
-        words = [MARK | 36, MARK | 40, MARK | OFF | 36, MARK | 41, MARK, MARK | 5, 0]
-        moved = [MARK | 40, MARK | 36, MARK | OFF | 40, 0, MARK, MARK | 5, 0]
+        words = [MARK | 36, MARK | 40, MARK | OFF | 36, MARK | 41, MARK | PARALLEL | 36, MARK | 5, 0]
+        moved = [MARK | 40, MARK | 36, MARK | OFF | 40, 0, MARK | PARALLEL | 40, MARK | 5, 0]
         for track in (14, 15):
             self.assertEqual(self.load((track, words), companion(PROJECT, SAVED)), moved)
 

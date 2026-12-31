@@ -137,6 +137,25 @@ int main() {
     pattern = 1; link::update(); CHECK(sdkFxChainEngine(0) == 62);
     pattern = 0; link::update(); CHECK(sdkFxChainEngine(0) == fx_chain::empty);
     CHECK(sdkFxChainClick(0, 0)); link::update(); CHECK(words[42] == 0x46580000 && sdkFxChainValue(0, 0) == full);
+    // A click of encoder 2 changes between series and parallel, at either position; the pattern keeps it.
+    sent = 0; CHECK(sdkFxChainClick(0, 1)); link::update();
+    CHECK(words[42] == 0x46580200 && sent == 10 && mailbox.read(0, got) && got.parallel && got.effect == 0);
+    CHECK(got.values[0] == full);
+    pattern = 1; link::update(); CHECK(mailbox.read(0, got) && !got.parallel && got.effect == 62);
+    pattern = 0; link::update(); CHECK(mailbox.read(0, got) && got.parallel && got.effect == 0);
+    sdkFxChainLoad(0, 62, set); link::update(); CHECK(words[42] == 0x4658023e);      // another effect stays parallel
+    CHECK(sdkFxChainClick(0, 0)); link::update(); CHECK(words[42] == 0x4658033e);    // and so does an empty one
+    CHECK(sdkFxChainClick(0, 1)); link::update(); CHECK(words[42] == 0x4658013e);
+    CHECK(sdkFxChainClick(0, 0) && sdkFxChainClick(0, 1)); link::update();
+    // In parallel the squares are one above the other, the first on top.
+    for (Pixel& at : frame) at = 0x1234;
+    sdkFxChainDraw(frame, 0, true);
+    CHECK(pixel(38, 24) == grey && pixel(38, 42) == white && pixel(45, 49) == white && pixel(45, 40) == black);
+    CHECK(pixel(45, 20) == 0x1234 && pixel(45, 59) == 0x1234 && pixel(83, 40) == 0x1234 && pixel(6, 40) == 0x1234);
+    CHECK(sdkFxChainClick(0, 1)); link::update(); CHECK(words[42] == 0x4658003e);
+    patterns[1][0].words[42] = 0; pattern = 0; positions[1] = nothing();
+    link::send_key(1, true); selected = 1; CHECK(sdkFxChainClick(1, 1) && !positions[1].slot.parallel && !positions[1].unsent);
+    link::send_key(1, false); selected = 0;                                          // it never held an effect
     // A paste over the open pattern, and words that are not the link's.
     patterns[0][0] = patterns[0][1]; link::update(); CHECK(sdkFxChainEngine(0) == 62);
     patterns[0][0].words[42] = 0x4658003f; link::update(); CHECK(sdkFxChainEngine(0) == fx_chain::empty);

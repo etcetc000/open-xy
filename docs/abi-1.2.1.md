@@ -2231,14 +2231,14 @@ before; older firmware reading a new preset plays each amount's nearest step.
 
 ### FX chain
 
-A build with [FX chain](extensions.md#fx-chain) runs a second effect after the one a send holds
+A build with [FX chain](extensions.md#fx-chain) runs a second effect after or beside the one a send holds
 ([`FxChainAudio.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainAudio.cpp),
 [`FxChainControl.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainControl.cpp),
 [`FxChainStock.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainStock.cpp)). Its hooks:
 
 | Site | Stock there | Use |
 |---|---|---|
-| `8d50f6c8` | The effect call in the send call `8d50f594` | Runs the second effect after it |
+| `8d50f6c8` | The effect call in the send call `8d50f594` | Runs the second effect after it, on its output or on a copy of its input |
 | `8d50f28a` | The call before the init loop of an engine reset | Restarts the second effects too |
 | `8d5b144e` | The global parameter receiver | Takes messages 240 to 249 |
 | `8d51f204` | The record of a moved encoder | Takes a turn made while a send key is held |
@@ -2249,7 +2249,7 @@ A build with [FX chain](extensions.md#fx-chain) runs a second effect after the o
 
 **Storage.** A pattern keeps the second effect in words 42 to 47 of the 58 stored words of the send track
 ([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)): the effect number, eight settings at 15 bits each, and
-the shift row. Stock leaves these words 0 on the sends. They were 0 in all 119 send patterns of 47 projects examined. Words
+the shift row. In word 42, bit 8 marks an emptied position and bit 9 marks parallel. Stock leaves these words 0 on the sends. They were 0 in all 119 send patterns of 47 projects examined. Words
 49 to 51 and 53 to 56 were 0 there too.
 
 **Scratch memory.** `84a50b90` holds the scratch base of FX II, then of FX I, 1 MiB each. The stock scratch calls give out at

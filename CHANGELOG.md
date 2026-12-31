@@ -2,8 +2,8 @@
 
 ## 0.9.6 beta
 
-- Add FX chain (`fx_chain`), an opt-in, experimental extension capability: two effects in series on each FX send, kept with
-  each pattern. Hold key 7 or 8 to select, empty or swap them. The second effect stays the same machine when a project opens
+- Add FX chain (`fx_chain`), an opt-in, experimental extension capability: two effects on each FX send, in series or in
+  parallel, kept with each pattern. Hold key 7 or 8 to select, empty or swap them, or to change the mode. The second effect stays the same machine when a project opens
   in a build with different machine numbers.
 
 ## 0.9.5 beta

@@ -83,6 +83,17 @@ void toggle(Position& p)
     p.kept = effect;
     p.unsent = p.edited = true;
 }
+/// @brief Changes between series and parallel. A send that never held a second effect stays in
+/// series, since its pattern keeps nothing.
+/// @param p The position.
+void turnParallel(Position& p)
+{
+    if (p.slot.effect == fx_chain::empty && p.kept == fx_chain::empty) {
+        return;
+    }
+    p.slot.parallel = !p.slot.parallel;
+    p.unsent = p.edited = true;
+}
 /// @brief Takes a finished choice from the list.
 /// @param p The position.
 /// @param choice The send's last choice from the list.
@@ -172,6 +183,7 @@ void read(u32 send, Position& p, const i32* words)
     fx_chain::Slot next = fx_chain::initialSlot();
     next.epoch = p.slot.epoch;
     if (used) {
+        next.parallel = name & send_chain::parallel;
         if (!off) {
             next.effect = effect;
         }
@@ -186,7 +198,7 @@ void read(u32 send, Position& p, const i32* words)
                        row); // stock sends it only at a change of pattern
     }
     p.row = row;
-    bool same = next.effect == p.slot.effect;
+    bool same = next.effect == p.slot.effect && next.parallel == p.slot.parallel;
     for (u32 i = 0; i < settings; ++i) {
         same = same && next.values[i] == p.slot.values[i];
     }
@@ -204,7 +216,8 @@ void write(u32 send, const Position& p, i32* words)
     const u32 effect = off ? p.kept : p.slot.effect;
     i32 next[send_chain::words] = {};
     if (effect != fx_chain::empty) {
-        next[0] = static_cast<i32>(send_chain::mark | (off ? send_chain::off : 0) | effect);
+        next[0] = static_cast<i32>(send_chain::mark | (off ? send_chain::off : 0) |
+                                   (p.slot.parallel ? send_chain::parallel : 0) | effect);
         for (u32 i = 0; i < settings; ++i) {
             next[1 + i / 2] |= packed(p.slot.values[i]) << (i % 2 * 16);
         }
@@ -275,6 +288,9 @@ bool sdkFxChainClick(u32 send, u32 encoder)
     if (encoder == 0 && positions[send].shown) {
         toggle(positions[send]);
     }
+    if (encoder == 1) {
+        turnParallel(positions[send]);
+    }
     return true;
 }
 void sdkFxChainDraw(unsigned short* frame, u32 send, bool stockPage)
@@ -285,7 +301,11 @@ void sdkFxChainDraw(unsigned short* frame, u32 send, bool stockPage)
         return;
     }
     const bool used = positions[send].slot.effect != fx_chain::empty;
-    fx_chain::marks::draw(frame, positions[send].shown, 1u | used << 1, fx_chain::positions);
+    if (positions[send].slot.parallel) {
+        fx_chain::marks::drawParallel(frame, positions[send].shown, 1u | used << 1);
+    } else {
+        fx_chain::marks::draw(frame, positions[send].shown, 1u | used << 1, fx_chain::positions);
+    }
 }
 bool sdkFxChainSecond(u32 send)
 {

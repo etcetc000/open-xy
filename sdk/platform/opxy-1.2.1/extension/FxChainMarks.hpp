@@ -1,6 +1,7 @@
 /// @file
 // The FX page's picture of its send, at the top left, beside the header: I, one square a position,
-// O, joined by dotted lines. It is drawn into the frame the display task has just finished.
+// O, joined by dotted lines. In parallel the two squares are one above the other. It is drawn into
+// the frame the display task has just finished.
 #pragma once
 #include <opxy/types.hpp>
 
@@ -57,7 +58,39 @@ inline opxy::u32 rowWidth(opxy::u32 count)
     return 2 * letter + count * square + (count + 1) * wire;
 }
 
-/// @brief Draws the row.
+/// @brief Draws the I that starts the row.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param x Its left edge, in pixels.
+inline void input(Pixel* frame, opxy::u32 x)
+{
+    box(frame, x + 4, top, 2, square, grey);
+    box(frame, x + 1, top, 8, 2, grey);
+    box(frame, x + 1, top + square - 2, 8, 2, grey);
+}
+/// @brief Draws the O that ends the row, with cut corners.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param x Its left edge, in pixels.
+inline void output(Pixel* frame, opxy::u32 x)
+{
+    box(frame, x + 2, top, letter - 4, square, grey);
+    box(frame, x, top + 2, letter, square - 4, grey);
+    box(frame, x + 2, top + 2, letter - 4, square - 4, black);
+}
+/// @brief Draws a position's square.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param x Left edge, in pixels.
+/// @param y Top edge, in pixels.
+/// @param shown The page shows this position: white, not grey.
+/// @param used It holds an effect: filled, not hollow.
+inline void position(Pixel* frame, opxy::u32 x, opxy::u32 y, bool shown, bool used)
+{
+    box(frame, x, y, square, square, shown ? white : grey);
+    if (!used) {
+        box(frame, x + 2, y + 2, square - 4, square - 4, black);
+    }
+}
+
+/// @brief Draws the row in series.
 /// @param shown The position the page shows, from 0: its square is white, the others grey.
 /// @param used Bit n is set when position n holds an effect: its square is filled, otherwise
 /// hollow.
@@ -67,22 +100,41 @@ inline void draw(Pixel* frame, opxy::u32 shown, opxy::u32 used, opxy::u32 count)
 {
     opxy::u32 x = left;
     box(frame, x - border, top - border, rowWidth(count) + 2 * border, square + 2 * border, black);
-    box(frame, x + 4, top, 2, square, grey); // I
-    box(frame, x + 1, top, 8, 2, grey);
-    box(frame, x + 1, top + square - 2, 8, 2, grey);
+    input(frame, x);
     x += letter;
     dots(frame, x);
     x += wire;
     for (opxy::u32 i = 0; i < count; ++i, x += square + wire) {
-        box(frame, x, top, square, square, i == shown ? white : grey);
-        if (!(used >> i & 1)) {
-            box(frame, x + 2, top + 2, square - 4, square - 4, black);
-        }
+        position(frame, x, top, i == shown, used >> i & 1);
         dots(frame, x + square);
     }
-    box(frame, x + 2, top, letter - 4, square, grey); // O, with cut corners
-    box(frame, x, top + 2, letter, square - 4, grey);
-    box(frame, x + 2, top + 2, letter - 4, square - 4, black);
+    output(frame, x);
+}
+
+const opxy::u32 apart = 9; ///< Rows from the middle of the I to that of each parallel square.
+/// @brief Draws the two positions in parallel: the first above the second, between one I and one O.
+/// @param frame The finished frame, in the display's pixel layout.
+/// @param shown The position the page shows, from 0: its square is white, the other grey.
+/// @param used Bit n is set when position n holds an effect: its square is filled, otherwise
+/// hollow.
+inline void drawParallel(Pixel* frame, opxy::u32 shown, opxy::u32 used)
+{
+    box(frame, left - border, top - apart - border, rowWidth(1) + 2 * border,
+        square + 2 * apart + 2 * border, black);
+    const opxy::u32 squares = left + letter + wire;
+    const opxy::u32 end = squares + square + wire;
+    input(frame, left);
+    for (opxy::u32 i = 1; i <= 3; ++i) { // the dots part, then meet again
+        const opxy::u32 away = apart / 3 * i;
+        const opxy::u32 columns[] = {left + letter + 4 * i, end - 2 - 4 * i};
+        for (const opxy::u32 x : columns) {
+            box(frame, x, top + 6 - away, 2, 2, grey);
+            box(frame, x, top + 6 + away, 2, 2, grey);
+        }
+    }
+    position(frame, squares, top - apart, shown == 0, used & 1);
+    position(frame, squares, top + apart, shown == 1, used >> 1 & 1);
+    output(frame, end);
 }
 } // namespace marks
 } // namespace fx_chain

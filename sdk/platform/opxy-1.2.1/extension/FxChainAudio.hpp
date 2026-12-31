@@ -64,7 +64,8 @@ inline void mix(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, o
         }
     }
 }
-/// Blocks a second effect takes to fade out or in when it is changed: 12 ms.
+/// Blocks a second effect takes to fade out or in when it is changed, or to move between series and
+/// parallel: 12 ms.
 const opxy::u32 fade_blocks = 8;
 /// @brief Moves the output from the send without its second effect (in) to the send with it (out),
 /// by a gain that goes from from to to eighths over the block.
@@ -82,6 +83,34 @@ inline void fade(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, 
     for (opxy::u32 i = 0; i < opxy::block_frames; ++i, ++out, gain += step) {
         *out = add(opxy::q31::multiply(*out, gain),
                    opxy::q31::multiply(*in++, opxy::q31::maximum - gain));
+    }
+}
+/// @brief The first effect's level in a send's output: the second one's Dry in series, all of it in
+/// parallel.
+/// @param dry The second effect's Dry, Q31.
+/// @param blend 0 in series, fade_blocks in parallel.
+/// @return The level, Q31.
+inline opxy::i32 firstLevel(opxy::i32 dry, opxy::u32 blend)
+{
+    if (blend == fade_blocks) {
+        return opxy::q31::maximum;
+    }
+    const opxy::i32 kept = dry > 0 ? dry : 0;
+    return kept + (opxy::q31::maximum - kept) / static_cast<opxy::i32>(fade_blocks) *
+                      static_cast<opxy::i32>(blend);
+}
+/// @brief Adds the first effect's output back at a level that moves over the block.
+/// @param in The first effect's output, one block.
+/// @param out The second effect's output, changed in place.
+/// @param from Level at the start, Q31.
+/// @param to Level at the end, Q31.
+inline void mixRamp(const opxy::i32* __restrict__ in, opxy::i32* __restrict__ out, opxy::i32 from,
+                    opxy::i32 to)
+{
+    const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames);
+    const opxy::i32 step = to / frames - from / frames;
+    for (opxy::u32 i = 0; i < opxy::block_frames; ++i, ++out, from += step) {
+        *out = add(*out, opxy::q31::multiply(*in++, from));
     }
 }
 } // namespace fx_chain

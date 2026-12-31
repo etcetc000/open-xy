@@ -475,8 +475,8 @@ a file: its stock hooks and project storage are part of the firmware.
 
 ## FX chain
 
-The `fx_chain` settings extension runs two effects in series on each FX send. It is experimental. Each pattern keeps its
-own second effect, as it keeps its first effect. A build without the extension does not change.
+The `fx_chain` settings extension runs two effects on each FX send, in series or in parallel. It is experimental. Each
+pattern keeps its own second effect and mode, as it keeps its first effect. A build without the extension does not change.
 
 Hold the FX I or FX II track key (7 or 8). Then use an encoder:
 
@@ -484,12 +484,20 @@ Hold the FX I or FX II track key (7 or 8). Then use an encoder:
 - **Turn encoder 2** to move the effect that the page shows. The two effects change places with their settings. If the
   second position is empty, nothing happens.
 - **Click encoder 1** while the page shows the second position to empty it. Click again to restore its effect.
+- **Click encoder 2** to change between series and parallel. If the send never had a second effect, nothing happens.
 
 The page, the header and the effect list (Shift + the FX key) are those of the position shown. A row at the top left of the
 page shows both positions. The white square is the position shown, and a hollow square is empty.
+In series the squares are side by side. In parallel the first position is above the second.
 
-The first effect feeds the second effect. The Dry control of the second effect sets how much of the first effect passes
-around it. Then the stock filter, level and pan follow.
+In series, the first effect feeds the second effect. The Dry control of the second effect sets how much of the first effect passes
+around it.
+
+In parallel, both effects receive the same signal from the send, and their outputs are added. The Dry control of the second
+effect then does nothing. The Dry control of the first effect sets the direct sound of the tracks, as in stock. Two outputs
+can be louder than one.
+
+In both modes the stock filter, level and pan follow, and they act on both effects together.
 
 - A new first effect does not stop the tail of the second effect. A project change stops both.
 - With the [`idle`](cpu-capabilities.md#idle) capability, a send idles only after both tails end.

@@ -73,7 +73,7 @@ static u32 chained(u32 send, u32 first) { return fx_chain::chainedHold(first, sd
 int main() {
     CHECK(block(0, 10) == 11 && block(1, 10) == 11 && !starts);  // both second slots start empty
     CHECK(chained(0, 50) == 50);
-    fx_chain::Slot first = {0, 0, {}}, second = {62, 0, {}};
+    fx_chain::Slot first = {0, 0, {}, false}, second = {62, 0, {}, false};
     first.values[3] = second.values[7] = q31::maximum;
     put(0, first), put(1, second);
     for (auto& f : firsts) f.vtable = first_table;
@@ -104,7 +104,7 @@ int main() {
     const auto record = [&](u32 id, i32 v) { ids[count] = id, words[count++] = v; };
     const auto deliver = [&](u32 skip) { for (u32 i = 0; i < 10; ++i) if (i != skip) CHECK(sdkFxChainTake(ids[i], words[i])); };
     CHECK(!sdkFxChainTake(3, 5) && !sdkFxChainTake(230, 5) && !sdkFxChainTake(250, 5));
-    fx_chain::Slot want = {62, 0, {}};
+    fx_chain::Slot want = {62, 0, {}, false};
     want.values[7] = q31::maximum;                   // the second stand-in's Dry
     fx_chain::publish(record, 0, want, 1);
     CHECK(count == 10);
@@ -125,10 +125,44 @@ int main() {
     want.values[7] = 0, count = 0;                   // a setting alone: no fade, no rebuild
     fx_chain::publish(record, 0, want, 2); deliver(10);
     CHECK(block(0, 0) == 3 && built[1] == before + 1);
+    // Parallel: the second effect hears the bus, the first one's output stays whole at any Dry, and nothing is rebuilt.
+    want.parallel = true, count = 0;
+    fx_chain::publish(record, 0, want, 2); deliver(10);
+    fading = true;
+    i32 last = block(0, 1 << 20);
+    for (u32 i = 0; i < 12; ++i) last = block(0, 1 << 20);
+    CHECK(seconds[0].blend == fx_chain::fade_blocks && last > (1 << 22) - 64 && last <= (1 << 22) + 1);
+    block(0, 0), block(0, 0);
+    fading = false;
+    CHECK(block(0, 10) == 11 && block(0, 0) == 1 + 10 * 3);   // 10, not the first effect's 11
+    CHECK(block(0, 0) == 1 && built[1] == before + 1 && chained(0, 50) == 150);
+    CHECK(block(1, 0) >= 1);                                  // the other send stays in series
+    CHECK(!seconds[1].blend);
+    want.effect = 0, want.epoch = 7, count = 0;               // another effect takes over in parallel at once
+    fx_chain::publish(record, 0, want, 3); deliver(10);
+    fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0); fading = false;
+    CHECK(seconds[0].blend == fx_chain::fade_blocks && block(0, 10) == 11 && block(0, 0) == 1 + 10 * 2);
+    want.effect = 62, want.epoch = 0, count = 0;
+    fx_chain::publish(record, 0, want, 4); deliver(10);
+    fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0);
+    want.parallel = false, count = 0;                         // and back, without a jump
+    fx_chain::publish(record, 0, want, 5); deliver(10);
+    i32 held_level = 0;
+    for (u32 i = 0; i < 20; ++i) held_level = block(0, 0);
+    fading = false;
+    CHECK(!seconds[0].blend && held_level == 3);
+    const int rebuilt = built[1];
+    CHECK(fx_chain::firstLevel(0, 0) == 0 && fx_chain::firstLevel(5, 0) == 5 && fx_chain::firstLevel(-5, 0) == 0);
+    CHECK(fx_chain::firstLevel(0, 8) == q31::maximum && fx_chain::firstLevel(q31::maximum, 4) == q31::maximum);
+    i32 level_in[block_frames], level_out[block_frames];
+    for (u32 i = 0; i < block_frames; ++i) level_in[i] = 1 << 30, level_out[i] = 0;
+    fx_chain::mixRamp(level_in, level_out, 0, q31::maximum / 8);
+    CHECK(level_out[0] == 0 && level_out[block_frames - 1] < 1 << 27);
+    for (u32 i = 1; i < block_frames; ++i) CHECK(level_out[i] > level_out[i - 1]);
     want.epoch = 1, count = 0;                       // a cleared tail: the same effect afresh
     fx_chain::publish(record, 0, want, 3); deliver(10);
     fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0); fading = false;
-    CHECK(built[1] == before + 2);
+    CHECK(built[1] == rebuilt + 1);
     want.effect = fx_chain::empty, count = 0;        // empty: the first effect alone
     fx_chain::publish(record, 0, want, 4); deliver(10);
     fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0); fading = false;

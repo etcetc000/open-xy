@@ -21,6 +21,8 @@ const u32 mark_mask = 0xffff0000u;
 const u32 effect_mask = 0x3f;
 /// Set while the position is emptied but keeps its effect.
 const u32 off = 0x100;
+/// Set while the two effects run in parallel instead of in series.
+const u32 parallel = 0x200;
 
 /// @brief Whether a naming word holds an effect.
 /// @param value The pattern's word.
