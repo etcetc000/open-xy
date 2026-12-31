@@ -1,5 +1,11 @@
 # SDK changelog
 
+## Unreleased
+
+- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
+  for strike velocity in browser previews and statically linked synths.
+  The OS 1.2.1 mapping has emulator evidence only, not hardware confirmation.
+
 ## 0.9.4 beta
 
 - On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and

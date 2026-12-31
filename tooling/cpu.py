@@ -79,7 +79,9 @@ template <class Setup, class Block> double worst_block(Setup setup, Block block)
 
 SYNTH = r'''
 #include "engine.cpp"@AUDIO_INCLUDE@
-#include <opxy/voice_note.hpp>
+#ifdef OPXY_SDK_V2
+#include <opxy/synth/VoiceNote.hpp>
+#endif
 ''' + HARNESS + r'''
 // One voice at 440 Hz, its note started again before each run.
 int main() {
@@ -91,7 +93,9 @@ int main() {
     volatile opxy::i32 sink = 0;
     @NS@::initialize(voice, shared, 1);
     std::printf("%.1f\n", worst_block([&] {
+#ifdef OPXY_SDK_V2
         sdk_voice_note::call(voice, shared);
+#endif
         @NS@::start(voice, shared, 1);
     }, [&](const opxy::i32* parameters, int b) {
         @NS@::render(voice, shared, 1, output, parameters, pitch@AUDIO_ARGUMENT@);

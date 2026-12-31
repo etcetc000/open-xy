@@ -1,8 +1,11 @@
 """Opt-in synth note and release delivery: real native adapter, host ABI and browser WASM."""
-from tooling import platform_files, preview_doctor
+from tooling import custom_preview, platform_files, preview_doctor
 import copy
 from functools import cache
+import io
+import json
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import shutil
 import subprocess
@@ -40,6 +43,11 @@ void render(Voice& v, Shared&, unsigned, opxy::Output out, opxy::Parameters, opx
 # Only the new WASM probe opts in. Summing detects duplicate hooks before a start.
 WASM_NOTE = '''namespace probe {
 void note(Voice& v, Shared&, opxy::u32 velocity) { v.pending+=velocity; }
+}
+'''
+# A v1 machine may name a helper `note`; the preview must not call it.
+TRAP_NOTE = '''namespace probe {
+void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
 }
 '''
 NATIVE = r'''#include "voice.cpp"
@@ -162,12 +170,54 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
             source=generate_voice_preview(p,definition())
             binary=p/'engine.wasm'
             legacy=tuple(x for x in VOICE_EXPORTS if x!='opxy_release')
-            for mode,exports in [('synth',SYNTH_EXPORTS),('release',VOICE_EXPORTS),('legacy',legacy)]:
-                (p/'engine.cpp').write_text(ENGINE + (WASM_NOTE if mode=='synth' else ''))
-                self.run_command([compiler,*FLAGS,'-I'+str(ROOT/'sdk/include'),source,
+            for mode,exports,defines,hook in [
+                    ('v2',SYNTH_EXPORTS,('-DOPXY_SDK_V2=1',),WASM_NOTE),
+                    ('v1',SYNTH_EXPORTS,(),TRAP_NOTE),
+                    ('release',VOICE_EXPORTS,(),''),
+                    ('legacy',legacy,(),'')]:
+                (p/'engine.cpp').write_text(ENGINE + hook)
+                self.run_command([compiler,*FLAGS,*defines,'-I'+str(ROOT/'sdk/include'),source,
                     ROOT/'sdk/platform/blackfin/memory.cpp','-o',binary,'-Wl,--no-entry',
                     '-Wl,-z,stack-size=16384',f'-Wl,--initial-memory={MEMORY}',f'-Wl,--max-memory={MEMORY}',
                     *('-Wl,--export='+x for x in exports)])
                 self.run_command(['node',ROOT/'tools/check_synth_release.mjs',binary,mode])
+
+    def test_custom_preview_build_gates_the_strike_hook_on_the_contract(self):
+        compiler = self.wasm_compiler()
+        # The preview contract plays notes at default velocity and checks the synth export.
+        for sdk, expected in ((None, 0), ('1.47', 0), ('^2.1', 102)):
+            with self.subTest(sdk=sdk), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                folder = root / 'machine'
+                with redirect_stdout(io.StringIO()):
+                    custom_preview.scaffold(folder, 'strikecheck', 'Strike Check', schema=1)
+                manifest = folder / 'machine.json'
+                if sdk is None:
+                    manifest.unlink()
+                elif expected:
+                    # Keep the schema-1 definition but use the v2 display callback.
+                    record = json.loads(manifest.read_text())
+                    record['sdk'] = sdk
+                    manifest.write_text(json.dumps(record))
+                    display = folder / 'display.cpp'
+                    text = display.read_text().replace('opxy::draw::Input', 'opxy::SynthScreenInput')
+                    text = text.replace('input.elapsed', 'input.elapsed()').replace('input.reduced_motion', 'input.reducedMotion()')
+                    display.write_text(text.replace('input.parameters[3]', 'input.position(3)'))
+                (folder / 'engine.cpp').write_text('''#include "core.h"
+namespace strikecheck {
+inline void initialize(Voice& v, Shared&, opxy::u32) { v.phase = 0; }
+inline void note(Voice& v, Shared&, opxy::u32 velocity) { v.phase += velocity; }
+inline void start(Voice& v, Shared&, opxy::u32) {
+    if (v.phase != @EXPECTED@) __builtin_trap();
+    v.phase = 0;
+}
+inline void destroy(Voice&, Shared&, opxy::u32) {}
+inline void render(Voice&, Shared&, opxy::u32, opxy::Output out, opxy::Parameters, opxy::Pitch) {
+    for (unsigned i = 0; i < opxy::block_frames; ++i) out[i] = 1000;
+}
+}
+'''.replace('@EXPECTED@', str(expected)))
+                with redirect_stdout(io.StringIO()):
+                    custom_preview.build(compiler, folder, root / 'preview')
 
 if __name__=='__main__': unittest.main()

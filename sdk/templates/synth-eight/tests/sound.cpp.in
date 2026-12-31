@@ -1,7 +1,7 @@
 // The machine's own sound checks, compiled for the host and run by
 // python sdk.py test --machine <folder>. Extend them as the sound grows.
 #include "../engine.cpp"
-#include <opxy/voice_note.hpp>
+@SCHEMA2@ #include <opxy/synth/VoiceNote.hpp>
 #include <cstdio>
 
 int main() {
@@ -17,7 +17,7 @@ int main() {
         // Every processor corner, with a voice restart, must remain bounded.
         for (unsigned j = 4; j < @CONTROLS@; ++j) parameters[j] = ((block / 32) & (1u << (j - 4))) ? 0x7fffffff : 0;
         if (block == 0 || block == 345) {
-            sdk_voice_note::call(voice, shared);
+@SCHEMA2@             sdk_voice_note::call(voice, shared);
             @ID@::start(voice, shared, 1);
         }
         @ID@::render(voice, shared, 1, output, parameters, pitch);

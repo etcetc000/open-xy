@@ -123,9 +123,10 @@ def run(command, **kwargs):
 
 
 class LoadedVoices(unittest.TestCase):
-    def host_build(self, folder, sources, includes=()):
+    def host_build(self, folder, sources, includes=(), v2=False):
         binary = folder / ('test.exe' if os.name == 'nt' else 'test')
         result = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                      *(['-DOPXY_SDK_V2=1'] if v2 else ()),
                       *('-I' + str(p) for p in (*includes, ROOT / 'sdk/include', *platform_files.INCLUDES, folder)), *sources, '-o', binary])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return binary
@@ -138,15 +139,18 @@ class LoadedVoices(unittest.TestCase):
         return folder / 'stub.cpp'
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_split_audio_cannot_silently_drop_a_note_hook(self):
+    def test_split_loadable_rejects_a_note_hook_only_with_sdk_v2(self):
         hook = 'namespace probe { void note(Voice& v, Shared&, opxy::u32 velocity) { v.notes = velocity; } }'
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             stub = self.stub(folder, probe(2), ENGINE + hook)
-            result = run([HOST_CXX, PORTABLE_STD, '-fsyntax-only',
-                          *('-I' + str(p) for p in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)), stub])
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('Synth note velocity requires a built-in machine', result.stderr)
+            includes = ['-I' + str(p) for p in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)]
+            base = [HOST_CXX, PORTABLE_STD, '-fsyntax-only']
+            v2 = run([*base, '-DOPXY_SDK_V2=1', *includes, stub])
+            self.assertNotEqual(v2.returncode, 0)
+            self.assertIn('Synth note velocity requires a built-in machine', v2.stderr)
+            v1 = run([*base, *includes, stub])
+            self.assertEqual(v1.returncode, 0, v1.stdout + v1.stderr)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_adapter_trace_runs_through_the_base_pool(self):
@@ -167,8 +171,10 @@ int main() { return host_machine()->pool.policy.voices == 28 ? 0 : 1; }
                 stub = self.stub(folder, probe(capacity), test_voices.ENGINE)
                 (folder / 'voice.cpp').write_text(harness(capacity), encoding='utf-8')
                 (folder / 'test.cpp').write_text(source, encoding='utf-8')
-                result = run([self.host_build(folder, [folder / 'test.cpp', stub])])
-                self.assertEqual(result.returncode, 0, 'trace step %d failed' % result.returncode)
+                for v2 in (False, True):
+                    with self.subTest(v2=v2):
+                        result = run([self.host_build(folder, [folder / 'test.cpp', stub], v2=v2)])
+                        self.assertEqual(result.returncode, 0, 'trace step %d failed' % result.returncode)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_base_change_reaches_a_loaded_synth_without_a_rebuild(self):

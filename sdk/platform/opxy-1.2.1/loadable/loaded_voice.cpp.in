@@ -7,12 +7,16 @@
 #include "core.h"
 #include "engine.cpp"
 #include "VoiceZero.hpp"
-#include <opxy/voice_note.hpp>
+#if defined(OPXY_SDK_V2)
+#include <opxy/synth/VoiceNote.hpp>
+#endif
 @CLOCK_INCLUDE@using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
+#if defined(OPXY_SDK_V2)
 // The split audio table only receives the owner at start. Never drop a strike silently.
 static_assert(!sdk_voice_hook::declared<Voice, Shared>(),
               "Synth note velocity requires a built-in machine, not a split loadable");
+#endif
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");

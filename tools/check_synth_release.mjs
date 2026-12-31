@@ -3,16 +3,19 @@ import {readFileSync} from 'node:fs';
 import {PreviewEngine} from '../sdk/browser/engine.mjs';
 
 const mode=process.argv[3];
-const enabled=Number(mode!=='legacy'), strike=mode==='synth';
+const enabled=Number(mode!=='legacy'), strike=mode==='v2';
 const engine=new PreviewEngine(new WebAssembly.Module(readFileSync(process.argv[2])),44100,Array(8).fill(0));
 const state=v=>new Uint32Array(engine.api.memory.buffer,v.state,4);
+assert.equal(typeof engine.api.opxy_note,mode==='v2'||mode==='v1' ? 'function' : 'undefined',
+             'A synth preview exports the strike hook; older export sets may omit it');
 engine.noteOff(60); // No active gate.
 engine.noteOn(60,0.25);
 const v=engine.voices.find(v=>v.active);
 const mixed=new Float32Array(512);
 engine.render(mixed);
 assert.equal(v.output[0],strike ? 32 << 16 : 1000,'start receives the rounded strike before rendering');
-assert.equal(mixed[511],Math.fround(v.output[0]*engine.auditionGain*0.25),'gain uses the unrounded velocity once');
+assert.equal(mixed[511],Math.fround(v.output[0]*engine.auditionGain*0.25),
+             strike ? 'gain uses the unrounded velocity once' : 'gain is unchanged for a module without the hook');
 engine.noteOff(60); engine.noteOff(60);
 assert.equal(state(v)[2],enabled,'one callback per gate closure');
 assert.equal(v.releasing,true);
@@ -38,6 +41,14 @@ engine.noteOff(60);
 assert.equal(state(v)[2],0,'stale note-off cannot release the replacement');
 engine.noteOff(68); assert.equal(state(v)[2],enabled);
 engine.panic(); assert.equal(state(v)[3],1);
+assert.ok(engine.voices.every(v=>!v.active));
+// Each voice keeps its own strike until its start consumes it.
+engine.noteOn(60,0.25);
+engine.noteOn(62,0.5);
+engine.render(new Float32Array(engine.blockFrames));
+assert.equal(engine.voices[0].output[0],strike ? 32 << 16 : 1000,'first voice keeps its own strike');
+assert.equal(engine.voices[1].output[0],strike ? 64 << 16 : 1000,'second voice keeps its own strike');
+engine.panic();
 assert.ok(engine.voices.every(v=>!v.active));
 if (strike) {
   // Raw ABI calls: each primer belongs to one voice and one start, even without initialize.

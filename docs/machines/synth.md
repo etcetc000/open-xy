@@ -172,8 +172,11 @@ A synth declaring [`audioTransport`](../display.md#audio-snapshots)
 takes a final `const opxy::AudioContext&` in `render`.
 
 SDK 2.1 adds an optional strike callback for built-in synths and
-[browser previews](../preview.md#local-automation), not drum kits. If your
-synth requires it, set `"sdk": "^2.1"` in `machine.json` and build it into
+[browser previews](../preview.md#local-automation), not drum kits. Only
+machines targeting SDK 2.x participate, regardless of the definition schema.
+SDK 1.x and unversioned machines keep their original `start` path, even if
+they have a helper named `note`. If your synth requires the callback,
+set `"sdk": "^2.1"` in `machine.json` and build it into
 the firmware. The [split loadable format](../loadable.md#a-machines-part)
 cannot pass velocity and rejects synths that declare the callback.
 To opt in, define this free function in the machine namespace:
@@ -199,8 +202,9 @@ never call it, set a default strike in `initialize`. Use the exact signature
 above. Argument-dependent lookup must find `note` in a namespace associated
 with the underlying `Voice` or `Shared` type. If you alias both types from
 elsewhere, a `note` defined only in the aliasing namespace is invisible.
-The compiler rejects near matches such as `const Shared&` or an `int` velocity,
-but a function with the wrong number of arguments can look like no callback.
+The compiler rejects near matches such as `const Shared&`, `int` velocity
+or a velocity passed by mutable or rvalue reference. A function with the
+wrong number of arguments can look like no callback.
 
 Storage begins zeroed; `owner` is a stable nonzero voice ID, the stock voice
 index plus one. A large voice may declare `static constexpr unsigned

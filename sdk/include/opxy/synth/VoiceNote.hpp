@@ -29,10 +29,25 @@ template <class V, class S> constexpr bool viable(long)
     return false;
 }
 
+/// @return True if the callback also accepts the mutable word used at dispatch.
+template <class V, class S,
+          class = decltype(note(argument<V>(), argument<S>(), argument<opxy::u32>()))>
+constexpr bool viableLvalue(int)
+{
+    return true;
+}
+
+/// @return False when the mutable word cannot bind to the velocity parameter.
+template <class V, class S> constexpr bool viableLvalue(long)
+{
+    return false;
+}
+
 /// @return Whether to retain a velocity for this machine's notes.
 template <class V, class S> constexpr bool declared()
 {
-    return viable<V, S>(0);
+    // A reference-only hook is a signature error, not an absent hook.
+    return viable<V, S>(0) || viableLvalue<V, S>(0);
 }
 } // namespace sdk_voice_hook
 
@@ -72,8 +87,10 @@ template <class V, class S> void call(V& voice, S& shared, opxy::u32 velocity = 
         // Neither state argument may bind to a const object.
         constexpr bool kMutableState =
             !sdk_voice_hook::declared<const V, S>() && !sdk_voice_hook::declared<V, const S>();
+        constexpr bool kBothForms =
+            sdk_voice_hook::viable<V, S>(0) && sdk_voice_hook::viableLvalue<V, S>(0);
         static_assert(
-            kMutableState && opxy::core::IsSame<Result, void>::kValue,
+            kBothForms && kMutableState && opxy::core::IsSame<Result, void>::kValue,
             "note must be void note(Voice&, Shared&, opxy::u32) in the machine namespace");
         note(voice, shared, velocity);
     }

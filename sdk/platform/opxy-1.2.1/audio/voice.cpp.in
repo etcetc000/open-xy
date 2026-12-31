@@ -8,7 +8,7 @@
 #include "SynthControls.hpp"
 #include "VoiceZero.hpp"
 #include <opxy/q31.hpp>
-#include <opxy/voice_note.hpp>
+#include <opxy/synth/VoiceNote.hpp>
 #include "VoicePool.hpp"
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
@@ -60,9 +60,11 @@ inline bool SdkVoices::startable() const { return @VOICE_STARTABLE@; }
 // A pending note can start during another handle's render. Read the new owner's
 // velocity here, not the fading voice's or the most recent start on the track.
 static inline void sdk_onset(Voice& voice, opxy::u32 id) {
+#ifdef OPXY_SDK_V2
     if constexpr (sdk_voice_hook::declared<Voice, Shared>()) {
         sdk_voice_note::call(voice, shared, sdk_pool.handles[id - 1].velocity);
     }
+#endif
     @NAMESPACE@::start(voice, shared, id);
 }
 // Gives a voice to a note: zeroed (its declared zeroed prefix), initialized and started.
@@ -87,10 +89,14 @@ extern "C" {
 // Experimental: treat stock slot 4's third word (R2) as velocity, pending hardware confirmation.
 int @PREFIX@_start(void* self, opxy::u32 /*key*/ = 0, opxy::u32 velocity = sdk_voice_note::kFullVelocity) {
     Handle* handle = static_cast<Handle*>(self);
+#ifdef OPXY_SDK_V2
     if constexpr (sdk_voice_hook::declared<Voice, Shared>()) {
         // A second start while waiting replaces the pending onset before Pool::start returns.
         handle->velocity = static_cast<opxy::u8>(sdk_voice_note::clampVelocity(velocity));
     }
+#else
+    (void)velocity;
+#endif
     sdk_pool.start(handle);
     return 0;
 }
