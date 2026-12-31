@@ -43,8 +43,8 @@ namespace {
 const u32 kBoardMessage = 0xe0;
 /// Stock's link to the other processor, which its sender is given.
 OPXY_STOCK_AT(kBoardLink, 841460b4);
-// Each a message of rows (contract::chunk): the results, a row per slot (reason, engine, page,
-// CRC (4)); a set and an answer, a byte per slot (LoadWanted.hpp).
+// Results in chunks (contract::chunk): one row per slot (reason, engine, page,
+// CRC (4)). Sets and answers each fit one message (LoadWanted.hpp).
 /// @var kResults
 /// The message with each slot's result on the GUI role.
 /// @var kAnswer
@@ -54,9 +54,9 @@ OPXY_STOCK_AT(kBoardLink, 841460b4);
 /// @var kResultBytes
 /// The bytes of one slot's row in the results.
 const u32 kResults = 1, kAnswer = 2, kWant = 3, kResultBytes = 7;
-/// The results' tail: the GUI role's crash blamed on a mod (crashPolicy): 1, its slot, its CRC (4).
+/// The results' tail: the GUI role's crash blamed on a mod (crashPolicy): slot plus one (2), CRC (4).
 const u32 kCrashBytes = 6;
-static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 254, "Board message rows and tail");
+static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 65535, "Board message rows and tail");
 /// Write this role's status file (LoadStatus.hpp).
 /// @param stop Asked before each piece of the write; true gives it up. Null never does.
 void writeStatus(bool (*stop)() = nullptr);
@@ -145,8 +145,9 @@ void compare()
     opxy::platform::multi_lfo::filesReady();
 #endif
     const unsigned char* c = assembly.tail;
-    if (assembly.tailBytes == kCrashBytes && c[0] == 1 && c[1] < slot_count) {
-        persistSkip(slots[c[1]].id, get32(c + 2));
+    const u32 blamed = assembly.tailBytes == kCrashBytes ? get16(c) : 0;
+    if (blamed && blamed <= slot_count && assembly.total == slot_count) {
+        persistSkip(slots[blamed - 1].id, get32(c + 2));
     }
     // The GUI role read the files before it sent its results: a one-shot request is consumed.
     if (next_start_how == contract::Ok || next_start_how == contract::Invalid) {
@@ -190,7 +191,7 @@ void sendChunks(u32 type, const unsigned char* rows, u32 total, u32 per, const u
         boardSend(m, bytes);
     }
 }
-/// Send a set or an answer: a byte a slot, then its number.
+/// Send a whole set or answer with its number.
 /// @param type kWant or kAnswer.
 /// @param rows The slots' bytes.
 /// @param number The set's number.
@@ -268,9 +269,9 @@ void sendResults()
         }
     }
     unsigned char c[kCrashBytes];
-    const u32 blamed = crash_blamed_slot < slot_count ? crash_blamed_slot : 255;
-    c[0] = blamed != 255;
-    c[1] = static_cast<unsigned char>(blamed);
+    const u32 blamed = crash_blamed_slot < slot_count ? crash_blamed_slot + 1 : 0;
+    c[0] = static_cast<unsigned char>(blamed);
+    c[1] = static_cast<unsigned char>(blamed >> 8);
     for (u32 i = 0; i < 4; ++i) {
         c[2 + i] = static_cast<unsigned char>(crash_blamed_crc >> (8 * i));
     }

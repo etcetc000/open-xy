@@ -374,7 +374,7 @@ const ControlMachine* wholeControl(u32 k)
 {
     return slots[k].made ? slots[k].made->control : nullptr;
 }
-// Only the slot index varies. Keep the state lookup and callback call out of the 144 thunks.
+// Only the slot index varies. Keep the state lookup and callback call out of the per-slot thunks.
 /// Resets one copy of a slot's controller.
 /// @param k The slot.
 /// @param copy The copy: the track, or 0 for a unique machine.

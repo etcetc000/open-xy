@@ -1258,8 +1258,8 @@ typedef void* (*Factory)(u32, u32);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
-namespace loaded { struct Machine {}; Machine* bySlot[2]; void* factory(Machine& m, u32) { return &m; } }
-struct Slot { bool active, effect, kit; Factory ownFactory; };
+namespace loaded { struct Machine {}; void* factory(Machine& m, u32) { return &m; } }
+struct Slot { bool active, effect, kit; Factory ownFactory; loaded::Machine* machine{}; };
 Slot slots[2] = {{}, {false, false, true, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 2;
@@ -1286,7 +1286,7 @@ int main() {
     std::printf("%d %u %u\n", given, asked[0], asked[1]);
     // A synth that rests: a new note gets the silent object, while those that sound still find their machine.
     static loaded::Machine pool;
-    slots[0] = {}, loaded::bySlot[0] = &pool;
+    slots[0] = {}, slots[0].machine = &pool;
     void* const quiet = factoryOf(0, 5, 3);
     slots[0].active = true;
     void* const sounds = factoryOf(0, 5, 3);
