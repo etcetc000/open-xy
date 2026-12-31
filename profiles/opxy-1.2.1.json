@@ -467,6 +467,9 @@
     "lfo_board": [
       "multi_lfo",
       "loadable"
+    ],
+    "bend_keys": [
+      "bend_keys"
     ]
   },
   "patches": [

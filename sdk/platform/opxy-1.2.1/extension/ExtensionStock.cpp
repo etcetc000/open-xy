@@ -36,6 +36,11 @@ opxy::u32 sdk_control_track_key(const opxy::u32*) __asm__("sdk_control_track_key
 /// @brief A queued key offered to a page that takes Record or another key.
 /// @return 1 when it took it.
 opxy::u32 sdk_control_record_key(const opxy::u32*) __asm__("sdk_control_record_key");
+// Bend mode's keys and its Shift tick (extension/BendLatch.cpp): units of the bend_keys
+// capability alone. In a build without it, tooling.native.service_fallbacks resolves both
+// symbols to kit_absent, which answers 0: not taken, no tick.
+int sdk_bend_latch_take(const opxy::u32*) __asm__("sdk_bend_latch_take");
+int sdk_bend_latch_tick() __asm__("sdk_bend_latch_tick");
 }
 
 namespace opxy { namespace platform {
@@ -211,6 +216,9 @@ using namespace opxy::platform;
 /// @param elapsed Time since the previous update.
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
+    // Bend mode's Shift double tap, before this update's keys reach the router: in a build
+    // without the bend_keys capability this is kit_absent's 0 and does nothing.
+    sdk_bend_latch_tick();
 #ifdef OPXY_MULTI_LFO
     multi_lfo::tick();
 #endif
@@ -362,6 +370,10 @@ void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
+    // Bend mode takes -/+ here, before stock's octave change or an extension's claim
+    // (extension/BendLatch.cpp, modelled on PlayerButtons.cpp); kit_absent answers 0 without
+    // the bend_keys capability, so nothing is taken then.
+    if (sdk_bend_latch_take(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }
