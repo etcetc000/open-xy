@@ -1,7 +1,7 @@
 # Your first machine
 
 The default synth starter requests `^2.1` in `machine.json` because its sound
-test uses the [strike callback](machines/synth.md#lifecycle). The effect
+test supports the optional [strike callback](machines/synth.md#lifecycle). The effect
 starter requests `^2.0`. Both use schema 2 in `definition.json`.
 Edit that definition and rebuild to regenerate `Frame`,
 `params::Id` and `params::kTable`. Keep labels in one place. Look for a

@@ -62,15 +62,13 @@ struct Handle {
     /// Its voice plus one, or 0.
     u8 slot;
     /// Its note started but lost its wait for a voice.
-    u8 wants;
+    u8 wants : 1;
     /// Its note was released before it had a voice.
-    u8 released;
-    union {
-        /// Loaded synth slot, used only by the loader's method table.
-        u8 machine;
-        /// Built-in synth's last onset, 1..127, retained across waits and reacquisition.
-        u8 velocity;
-    };
+    u8 released : 1;
+    /// The pending or most recent strike, 1..127, retained across waits.
+    u8 velocity;
+    /// Loaded synth slot, independent of the strike.
+    u8 machine;
 };
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 
@@ -104,8 +102,8 @@ constexpr u8 kLowestBit[32] = {0,  1,  28, 2,  29, 14, 24, 3, 30, 22, 20, 15, 25
 ///   - `u32 outputs()`: words a block's output holds, 64 mono and 128 stereo;
 ///   - `bool stereo()`;
 ///   - `bool startable()`: whether a note may start at all (a heap arena may be missing);
-///   - `begin(Slot&, u32 id)`: a voice's new note (storage zeroed, then initialize, start);
-///   - `restart(Slot&, u32 id)`: a held voice's note again (start);
+///   - `begin(Slot&, u32 id, u32 velocity)`: a voice's new note (storage zeroed, then initialize, start);
+///   - `restart(Slot&, u32 id, u32 velocity)`: a held voice's note again (start);
 ///   - `destroy(Slot&, u32 owner)` and `release(Slot&, u32 owner)`;
 ///   - `render(Slot&, u32 owner, i32* output, const i32* parameters, u32 voice)`.
 template <class Policy> struct Pool {
@@ -289,7 +287,7 @@ template <class Policy> void Pool<Policy>::begin(Slot& slot, Handle* handle, u32
     handle->slot = static_cast<u8>(indexOf(slot) + 1);
     handle->wants = 0;
     ownedBits |= 1u << indexOf(slot);
-    policy.begin(slot, id);
+    policy.begin(slot, id, handle->velocity);
     if (Policy::kRelease && handle->released) {
         policy.release(slot, id);
     }
@@ -463,7 +461,7 @@ template <class Policy> void Pool<Policy>::start(Handle* handle)
         if (!slot->next) {
             slot->born = blocks();
             slot->since = now;
-            policy.restart(*slot, owner(handle));
+            policy.restart(*slot, owner(handle), handle->velocity);
             return;
         }
         release(*slot, now); // its voice is fading for another note: find another
@@ -503,6 +501,7 @@ template <class Policy> Handle* Pool<Policy>::factory(u32 index, const void* con
     Handle* handle = &handles[index];
     end(handle);
     handle->vtable = vtable;
+    handle->velocity = 127;
     return handle;
 }
 

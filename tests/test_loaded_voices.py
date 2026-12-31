@@ -3,6 +3,8 @@ file's callback table (loaded_voice.cpp.in). The pool is the one every built-in 
 inlines (VoicePool.hpp), so the adapter's own trace runs through it unchanged; and a change to
 that glue in the base reaches a loaded synth whose file stays byte for byte the same."""
 import copy
+import json
+from unittest.mock import patch
 import os
 from pathlib import Path
 import shutil
@@ -123,9 +125,10 @@ def run(command, **kwargs):
 
 
 class LoadedVoices(unittest.TestCase):
-    def host_build(self, folder, sources, includes=(), v2=False):
+    def host_build(self, folder, sources, includes=(), v2=False, strike=False):
         binary = folder / ('test.exe' if os.name == 'nt' else 'test')
         result = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                      *(['-DOPXY_SYNTH_VELOCITY=1'] if strike else ()),
                       *(['-DOPXY_SDK_V2=1'] if v2 else ()),
                       *('-I' + str(p) for p in (*includes, ROOT / 'sdk/include', *platform_files.INCLUDES, folder)), *sources, '-o', binary])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -139,18 +142,38 @@ class LoadedVoices(unittest.TestCase):
         return folder / 'stub.cpp'
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_split_loadable_rejects_a_note_hook_only_with_sdk_v2(self):
-        hook = 'namespace probe { void note(Voice& v, Shared&, opxy::u32 velocity) { v.notes = velocity; } }'
+    def test_loaded_strikes_keep_the_owner_through_waits_and_restarts(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            stub = self.stub(folder, probe(2), ENGINE + hook)
-            includes = ['-I' + str(p) for p in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)]
-            base = [HOST_CXX, PORTABLE_STD, '-fsyntax-only']
-            v2 = run([*base, '-DOPXY_SDK_V2=1', *includes, stub])
-            self.assertNotEqual(v2.returncode, 0)
-            self.assertIn('Synth note velocity requires a built-in machine', v2.stderr)
-            v1 = run([*base, *includes, stub])
-            self.assertEqual(v1.returncode, 0, v1.stdout + v1.stderr)
+            stub = self.stub(folder, probe(1), test_voices.VELOCITY_ENGINE)
+            bridge = harness(1).replace('nullptr, host_increments);', 'nullptr, host_increments, true);')
+            bridge += """
+namespace probe { extern unsigned initializations, hooks, starts; }
+inline int probe_render(void* h, opxy::i32* out, const opxy::i32* controls) { return loaded::render(h, out, controls); }
+inline int probe_destroy(void* h) { return loaded::destroy(h); }
+inline int probe_start(void* h) { return loaded::start(h, 60, 127); }
+"""
+            (folder / 'voice.cpp').write_text(bridge, encoding='utf-8')
+            driver = folder / 'driver.cpp'
+            driver.write_text(test_voices.VELOCITY_DRIVER, encoding='utf-8')
+            result = run([self.host_build(folder, [driver, stub], v2=True, strike=True)])
+            self.assertEqual(result.returncode, 0, 'loaded velocity step %d failed' % result.returncode)
+
+    def test_strike_requires_a_compatible_loader_only_when_requested(self):
+        for enabled in (False, True):
+            m = probe(1)
+            m.experimental = ('synthVelocity',) if enabled else ()
+            with patch.object(packing, 'encode_part', return_value=b''), \
+                 patch.object(packing, 'stated', side_effect=lambda head, sections: head), \
+                 patch.object(packing, 'pack', side_effect=lambda head, sections, **kw: (head, dict(sections))):
+                header, sections = packing.pack_machine(m, {'requests': []}, voice=(12, 4, 12, 1, 0, 1, 0))
+            self.assertEqual(bool(descriptors.DESC_HEAD.unpack_from(sections[b'DESC'])[2] & 16), enabled)
+            raw = json.dumps(header).encode()
+            self.assertEqual(reference_loader.manifest_reason(raw, m.id), (0, ''))
+            old = tuple(c for c in xymod.CAPABILITIES if c != 'synth.velocity')
+            with patch.object(reference_loader, 'CAPABILITIES', old):
+                self.assertEqual(reference_loader.manifest_reason(raw, m.id),
+                                 (21, 'synth.velocity') if enabled else (0, ''))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_adapter_trace_runs_through_the_base_pool(self):

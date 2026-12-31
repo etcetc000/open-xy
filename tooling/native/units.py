@@ -274,6 +274,8 @@ def controls_defines(m):
         features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
                     (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
         contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+        if m.kind == 'synth' and 'synthVelocity' in getattr(m, 'experimental', ()):
+            contract += ('-DOPXY_SYNTH_VELOCITY=1',)
         if roles.grants(m, 'deviceSeed'):
             contract += ('-DOPXY_DEVICE_SEED=1',)
         if kit_tone_pitch(m):
@@ -318,7 +320,8 @@ def own_unit_defines(m):
     from ..machine_modules import flags
     # A track control machine that does not declare pageKeys can't name them, so its file needs no base that has them.
     keys = ('-DOPXY_NO_PAGE_KEYS=1',) if 'trackControl' in m.definition['resources'] and not page_keys(m) else ()
-    return controls_defines(m) + keys + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
+    held = ('-DOPXY_PLAYER_HELD_ROOTS=1',) if 'heldRootUpdates' in getattr(m, 'experimental', ()) else ()
+    return controls_defines(m) + keys + lifecycle + saved + loops + stored + after + room + held + tuple(flags(m))
 
 
 def sdk_defines(machines):

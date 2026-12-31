@@ -7,16 +7,11 @@
 #include "core.h"
 #include "engine.cpp"
 #include "VoiceZero.hpp"
-#if defined(OPXY_SDK_V2)
+#if defined(OPXY_SYNTH_VELOCITY)
 #include <opxy/synth/VoiceNote.hpp>
 #endif
 @CLOCK_INCLUDE@using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
-#if defined(OPXY_SDK_V2)
-// The split audio table only receives the owner at start. Never drop a strike silently.
-static_assert(!sdk_voice_hook::declared<Voice, Shared>(),
-              "Synth note velocity requires a built-in machine, not a split loadable");
-#endif
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
@@ -33,7 +28,14 @@ static Shared& shared_of(void* shared) { return *static_cast<Shared*>(shared); }
 static void initialize(void* voice, void* shared, opxy::u32 owner) {
     @NAMESPACE@::initialize(voice_of(voice), shared_of(shared), owner);
 }
-static void start(void* voice, void* shared, opxy::u32 owner) { @NAMESPACE@::start(voice_of(voice), shared_of(shared), owner); }
+static void start(void* voice, void* shared, opxy::u32 owner) {
+#if defined(OPXY_SYNTH_VELOCITY)
+    // The base sends the voice ID in the low half and the strike in the high half.
+    sdk_voice_note::call(voice_of(voice), shared_of(shared), owner >> 16);
+    owner &= 0xffffu;
+#endif
+    @NAMESPACE@::start(voice_of(voice), shared_of(shared), owner);
+}
 static void destroy(void* voice, void* shared, opxy::u32 owner) {
     @NAMESPACE@::destroy(voice_of(voice), shared_of(shared), owner);
 }

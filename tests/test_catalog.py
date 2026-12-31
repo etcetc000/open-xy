@@ -200,6 +200,11 @@ class Validation(unittest.TestCase):
 
 
 class Official(unittest.TestCase):
+    def test_additive_is_a_published_community_synth(self):
+        additive = next(e for e in catalog.load() if e['id'] == 'additive')
+        self.assertEqual((additive['kind'], additive['status']), ('synth', 'published'))
+        self.assertFalse(catalog.official(additive))
+
     def test_tx_kit_is_a_core_drum_machine(self):
         kit = next(e for e in catalog.load() if e['id'] == 'txkit')
         self.assertEqual(kit['kind'], 'drum')

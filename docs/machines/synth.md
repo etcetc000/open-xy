@@ -171,15 +171,15 @@ void render(Voice& voice, Shared& shared, opxy::u32 owner,
 A synth declaring [`audioTransport`](../display.md#audio-snapshots)
 takes a final `const opxy::AudioContext&` in `render`.
 
-SDK 2.1 adds an optional strike callback for built-in synths and
-[browser previews](../preview.md#local-automation), not drum kits. Only
-machines targeting SDK 2.x participate, regardless of the definition schema.
-SDK 1.x and unversioned machines keep their original `start` path, even if
-they have a helper named `note`. If your synth requires the callback,
-set `"sdk": "^2.1"` in `machine.json` and build it into
-the firmware. The [split loadable format](../loadable.md#a-machines-part)
-cannot pass velocity and rejects synths that declare the callback.
-To opt in, define this free function in the machine namespace:
+SDK 2.1 adds an experimental strike callback for synths. Set
+`"sdk": "^2.1"` and include `"synthVelocity"` in the `experimental` list in
+`machine.json`. This enables the callback for built-in synths, [machine
+files](../loadable.md#a-machines-part) and [previews](../preview.md#local-automation).
+A synth file requests the `synth.velocity` capability so older bases reject
+it. Existing synths with a helper named `note` keep their original behaviour
+unless they opt in. Drum kits keep their existing callbacks.
+
+Define this free function in the machine namespace:
 
 ```cpp
 void note(Voice& voice, Shared& shared, opxy::u32 velocity);
@@ -190,21 +190,17 @@ voice. An in-place restart on a held voice calls `note` then `start` **without
 another `initialize`**. A note waiting for a voice gets its latest velocity
 when it starts. A note cancelled while waiting gets no callback.
 
-Store the strike in `Voice`, not `Shared`. The adapter clamps velocity to
-1–127. Callers without a velocity, including the host CPU estimate and starter
-sound tests, use 127. Shape the attack or timbre rather than scaling the
-output again: stock already applies velocity after `render`. The OS 1.2.1
-velocity source is experimental. Emulator observations do not establish the
-calling convention on hardware.
+Store the strike in each `Voice`. The adapter clamps velocity to 1–127.
+The host CPU estimate and starter sound tests supply 127. Use it to shape
+the attack or timbre. Stock already applies velocity to gain after `render`.
+The OS 1.2.1 velocity input has been measured in an emulator. Its exact
+values still need confirmation on hardware.
 
-Omit `note` to keep the existing lifecycle. If you also target adapters that
-never call it, set a default strike in `initialize`. Use the exact signature
-above. Argument-dependent lookup must find `note` in a namespace associated
+Use the exact signature above. Argument-dependent lookup must find `note` in a namespace associated
 with the underlying `Voice` or `Shared` type. If you alias both types from
 elsewhere, a `note` defined only in the aliasing namespace is invisible.
 The compiler rejects near matches such as `const Shared&`, `int` velocity
-or a velocity passed by reference, including `const opxy::u32&`. A function with the
-wrong number of arguments can look like no callback.
+or a velocity passed by reference, including `const opxy::u32&`. Opting in requires a callback the adapter can find.
 
 Storage begins zeroed; `owner` is a stable nonzero voice ID, the stock voice
 index plus one. A large voice may declare `static constexpr unsigned

@@ -81,6 +81,9 @@ template <class V, class S> Fallback note(V& voice, S& shared, opxy::u32 velocit
 /// @param velocity Note-on velocity, 1..127. Use full velocity when no value is available.
 template <class V, class S> void call(V& voice, S& shared, opxy::u32 velocity = kFullVelocity)
 {
+#if defined(OPXY_SYNTH_VELOCITY)
+    static_assert(sdk_voice_hook::declared<V, S>(),
+                  "synthVelocity requires void note(Voice&, Shared&, opxy::u32)");
     if constexpr (sdk_voice_hook::declared<V, S>()) {
         using Result = decltype(note(voice, shared, velocity));
         // A const reference accepts both ordinary forms, but not a volatile word.
@@ -99,5 +102,10 @@ template <class V, class S> void call(V& voice, S& shared, opxy::u32 velocity = 
             "note must be void note(Voice&, Shared&, opxy::u32) in the machine namespace");
         note(voice, shared, velocity);
     }
+#else
+    (void)voice;
+    (void)shared;
+    (void)velocity;
+#endif
 }
 } // namespace sdk_voice_note

@@ -189,7 +189,8 @@ mixer still uses the original normalized velocity. The optional ABI 1 export
 only. Without that call, even on a retrigger, the raw ABI strike defaults to
 127. In contrast, `noteOn(midi)` supplies the default 0.8, a strike of 102.
 The runner skips the export on older modules. Newly built synth modules
-export it, but only SDK 2.x synths dispatch the callback. Drum kits do neither.
+export it. Only synths that opt in to `synthVelocity` dispatch the callback.
+Drum kits do neither.
 
 Preview modules expose ABI version 1, compiled state/buffer sizes, static voice
 addresses and lifecycle/render exports, and `opxy_preview_model`, the model a

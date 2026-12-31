@@ -56,7 +56,7 @@ class SynthVoices(unittest.TestCase):
             definition['resources']['voiceCapacity'] = capacity
             validate_definition(definition, 'sample')
 
-    def run_fixture(self, capacity, source, engine=ENGINE, idle=False, compile_error=None, *, v2=False):
+    def run_fixture(self, capacity, source, engine=ENGINE, idle=False, compile_error=None, *, v2=False, strike=False):
         definition = copy.deepcopy(fixture('probesynth').definition)
         definition['id'] = 'probe'
         for i in range(4):
@@ -77,6 +77,7 @@ class SynthVoices(unittest.TestCase):
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *(['-DOPXY_SYNTH_VELOCITY=1'] if strike else ()),
                        *(['-DOPXY_SDK_V2=1'] if v2 else ()),
                        *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp')]
@@ -100,16 +101,17 @@ class SynthVoices(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_velocity_follows_the_owner_through_restarts_and_waits(self):
-        self.run_fixture(1, VELOCITY_DRIVER, VELOCITY_ENGINE, v2=True)
+        self.run_fixture(1, VELOCITY_DRIVER, VELOCITY_ENGINE, v2=True, strike=True)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_v1_ignores_a_hook_and_accepts_a_near_match(self):
+    def test_without_opt_in_helpers_named_note_are_ignored(self):
         # Without the opt-in, the matching helper is never called and a near match is unrelated.
         source = (ROOT / 'tests/fixtures/synth_voice.cpp').read_text(encoding='utf-8')
         for word in ('opxy::u32', 'int'):
             with self.subTest(word=word):
                 helper = f'void note(Voice&, Shared&, {word}) {{ __builtin_trap(); }}'
-                self.run_fixture(2, source, ENGINE + f'namespace probe {{ {helper} }}\n')
+                for v2 in (False, True):
+                    self.run_fixture(2, source, ENGINE + f'namespace probe {{ {helper} }}\n', v2=v2)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler (set OPXY_TEST_COMPILER)')
     def test_blackfin_recognizes_the_same_strike_hook_as_the_host(self):
@@ -142,7 +144,7 @@ static_assert(sdk_voice_hook::declared<probe::Voice, probe::Shared>(), "missing 
             with self.subTest(signature=signature):
                 engine = ENGINE + f'namespace probe {{ {signature}; }}\n'
                 self.run_fixture(1, '#include "voice.cpp"\n', engine, compile_error='note must be void note(',
-                                 v2=True)
+                                 v2=True, strike=True)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_pool_never_exceeds_stock_voice_slots_and_a_spare(self):

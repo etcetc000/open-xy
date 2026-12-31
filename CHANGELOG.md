@@ -3,8 +3,17 @@
 ## Unreleased
 
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
-  for strike velocity in browser previews and statically linked synths.
+  for strike velocity in previews, built-in synths and machine files. Enable
+  the experimental `synthVelocity` feature in the machine manifest.
   The OS 1.2.1 mapping has emulator evidence only, not hardware confirmation.
+
+## 0.9.5 beta
+
+- Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and
+  once 143 were given a further machine stayed off, even as the only one on ("Open-XY's mod numbers are damaged"). Pages
+  are now given for one start and need no room in stock's table.
+- When every engine, effect or player number is given out, a machine file gets one that the site reserves for its own
+  machines.
 
 ## 0.9.4 beta
 

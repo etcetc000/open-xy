@@ -25,9 +25,11 @@ namespace {
 // ---- The page that shows ----
 // Stock parses every page's artwork at a start and keeps it. Each text in one takes a mutex from
 // stock's kernel heap (512 KiB a processor, about 200 KB left on this one), which some 100 pages
-// used up, and stock halts then. So a slot's page has its artwork only while it shows: stock's own
-// pass leaves it out (sdkLoaderPage), and the compositor names each frame's page before it paints
-// it (sdk_screen_show). At most one of them paints in a frame.
+// used up, and stock halts then. So a slot's page has its artwork only while it shows, and only then a
+// place in stock's table, the last: the compositor names each frame's page before it paints it
+// (sdk_screen_show). At most one of them paints in a frame.
+/// That place in stock's table of pages (tooling/stock_tables.py SCREENS), which no other page has.
+const u32 kShownPlace = 255;
 /// The slot whose page has its artwork, or ~0u.
 u32 art_slot = ~0u; // the slot whose page has its artwork
 /// The page number of the last frame showPage saw, or 0 to have it look again.
@@ -51,6 +53,7 @@ void leavePage(u32 k)
     }
     art_slot = ~0u;
     shown_page = 0;
+    stock_screen_slots[kShownPlace] = nullptr;
     opxy::screen::Base* const o = pageObject(k);
     if (!o || !o->svg) {
         return;
@@ -68,15 +71,13 @@ void showPage(u32 page)
     if (page == shown_page) {
         return;
     }
-    u32 k = 0;
-    while (k < slot_count && (slots[k].page != page || !pageObject(k))) {
-        ++k;
-    }
-    if (k < slot_count && k != art_slot) {
+    const u32 k = page - opxy::platform::kFirstModPage;
+    if (k < slot_count && k != art_slot && pageObject(k)) {
         const u32 started = sdk_voice_ticks();
         leavePage(art_slot);
         art_slot = k;
         opxy::screen::Base* const o = pageObject(k);
+        stock_screen_slots[kShownPlace] = o;
         loading_page = true;
         stock<void(opxy::screen::Base*)>(OPXY_STOCK(8d520ce0))(
             o); // its artwork, through sdkLoaderSvg
@@ -238,9 +239,8 @@ void guiLoadAll()
 }
 
 /// The page object as displays[k] says, the part page or the generic one. The
-/// page object is built anew where it is, so stock's page slot keeps pointing at it: destroyed,
-/// constructed with ID 0 (with an ID, stock's constructor asserts on the occupied slot) and
-/// given its page back, its identity (screens[k]) following.
+/// page object is built anew where it is: destroyed, constructed with ID 0 (with an ID, stock's
+/// constructor puts it in stock's table) and given its page back, its identity (screens[k]) following.
 /// @param k The slot.
 void rebuildPage(u32 k)
 {
@@ -259,7 +259,7 @@ void rebuildPage(u32 k)
     o->base.page = slots[k].page;
 }
 /// A machine with a page of its own: the generic page gives up the slot's page number and the
-/// machine's screen object is constructed there as at a start.
+/// machine's screen object is constructed as at a start.
 /// @param k The slot, with its machine placed.
 /// @return True when the machine's screen took the page number.
 bool showMachine(u32 k)
@@ -272,8 +272,8 @@ bool showMachine(u32 k)
     }
     clear(static_cast<u32>(reinterpret_cast<Address>(o)),
           static_cast<u32>(reinterpret_cast<Address>(o + 1)));
-    stock_screen_slots[s.page] = nullptr;
-    return s.made->register_screen() == 1 && stock_screen_slots[s.page];
+    page_objects[k] = nullptr;
+    return s.made->register_screen() == 1 && page_objects[k];
 }
 /// What stock's popup says of the extensions that did not load, having no page to say it on: the
 /// one, or how many.
@@ -350,7 +350,7 @@ void stopGui(u32 k)
         if (opxy::screen::Base* const o = pageObject(k)) {
             opxy::screen::base_destroy(o);
         }
-        stock_screen_slots[s.page] = nullptr;
+        page_objects[k] = nullptr;
         registerPage(k);
     } else if (displays[k].record) {
         displays[k].record = nullptr;

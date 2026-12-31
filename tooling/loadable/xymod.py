@@ -70,7 +70,8 @@ MANIFEST_SCHEMA = 'open-xy.module'
 # content.*: the base serves what the file's CONT carries (its page's artwork, its presets and aux presets, its
 # engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
 # carrying them needs them (with_content), and an older base refuses it instead of missing them.
-CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog')
+CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog',
+                'player.heldRoots', 'synth.velocity')
 
 
 # Records carry their size (in the section or the part header) so later minors can append fields.

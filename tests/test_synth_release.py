@@ -171,7 +171,7 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
             binary=p/'engine.wasm'
             legacy=tuple(x for x in VOICE_EXPORTS if x!='opxy_release')
             for mode,exports,defines,hook in [
-                    ('v2',SYNTH_EXPORTS,('-DOPXY_SDK_V2=1',),WASM_NOTE),
+                    ('v2',SYNTH_EXPORTS,('-DOPXY_SDK_V2=1','-DOPXY_SYNTH_VELOCITY=1'),WASM_NOTE),
                     ('v1',SYNTH_EXPORTS,(),TRAP_NOTE),
                     ('release',VOICE_EXPORTS,(),''),
                     ('legacy',legacy,(),'')]:
@@ -198,6 +198,7 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
                     # Keep the schema-1 definition but use the v2 display callback.
                     record = json.loads(manifest.read_text())
                     record['sdk'] = sdk
+                    record['experimental'] = ['synthVelocity']
                     manifest.write_text(json.dumps(record))
                     display = folder / 'display.cpp'
                     text = display.read_text().replace('opxy::draw::Input', 'opxy::SynthScreenInput')

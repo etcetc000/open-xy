@@ -1,6 +1,7 @@
 """The CPU estimate sdk.py test prints: its control sweep, its benchmarks and its advice."""
 from contextlib import redirect_stdout
 import io
+import json
 from pathlib import Path
 import re
 import tempfile
@@ -73,6 +74,9 @@ class Benchmarks(unittest.TestCase):
                     root = Path(scratch) / 'machine'
                     with redirect_stdout(io.StringIO()):
                         custom_preview.scaffold(root, 'strike', 'Strike', controls=controls, schema=schema)
+                    if schema == 2:
+                        record = root / 'machine.json'
+                        record.write_text(json.dumps(dict(json.loads(record.read_text()), experimental=['synthVelocity'])))
                     m = machine_at(root)
                     engine = STRIKE.replace('@EXPECTED@', str(expected)).replace('@STARTS@', str(starts))
                     (root / 'engine.cpp').write_text(engine, encoding='utf-8')

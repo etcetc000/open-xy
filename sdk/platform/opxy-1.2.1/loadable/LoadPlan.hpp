@@ -400,7 +400,7 @@ bool readContract()
         s.pool = planned[k].pool;
         s.effect = s.pool == contract::Effects;
         s.kind = planned[k].kind;
-        s.page = planned[k].page;
+        s.page = s.pool == contract::Extensions ? 0 : opxy::platform::kFirstModPage + k;
         s.off = planned[k].outcome;
         if (s.pool == contract::Extensions) {
             s.number = row++;

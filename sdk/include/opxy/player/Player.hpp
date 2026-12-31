@@ -80,6 +80,9 @@ inline namespace v2 {
 enum class UpdateMode : u32 {
     Replace, ///< Release the old tones before scheduling this plan.
     Add,     ///< Keep the old tones and schedule additional ones.
+#if OPXY_PLAYER_HELD_ROOTS
+    EndRoot, ///< An empty plan ends a latched root and revokes further updates.
+#endif
 };
 /// Change to the tones already associated with one held root.
 struct Update {
