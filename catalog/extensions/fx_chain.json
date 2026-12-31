@@ -1,0 +1,10 @@
+{
+  "id": "fx_chain",
+  "kind": "extension",
+  "maintainer": "carlosedp",
+  "status": "published",
+  "repository": "https://github.com/carlosedp/open-xy-fx-chain",
+  "tag": "v0.1.0",
+  "commit": "a59a3d7306d5f29de2b6d3f294e651f5b28cdfc0",
+  "path": "extensions/fx_chain"
+}
