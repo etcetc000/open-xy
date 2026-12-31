@@ -11,6 +11,29 @@
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
+#ifdef OPXY_PLAYER_EDITOR
+#include "PlayerAdapter.hpp"
+
+void opxy::platform::sequence::drawStrip() {
+    static const api::Strip* showing;
+    static u32 previous;
+    const auto* view = caption;
+    if (!view && !showing) return;
+    const u32 now = service::timeUs();
+    const u32 dt = showing ? now - previous : 16667;
+    previous = now;
+    const auto* action = view ? view : showing;
+    const u32 elapsed = (dt > 50000 ? 50000 : dt) * 1024 / 1000000;
+    showing = service::strip(view != nullptr, elapsed, *action) ? action : nullptr;
+}
+
+namespace opxy::platform::player_edit {
+/// @brief Only a shadow object can redirect its plan. The live path never enters the editor.
+bool dryPlan(void* object, u32 key, const player::Plan& plan, bool update, bool add) {
+    return capturePlan(object, key, plan, update, add);
+}
+}
+#endif
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
@@ -65,6 +88,9 @@ struct LiveNoteOn {
         velocity, /**< Note-on intensity associated with this entry. */
         flags; /**< Bit mask controlling the optional paths in this record. */
     bool active; /**< This instance currently owns the resource. */
+#ifdef OPXY_PLAYER_EDITOR
+    bool midi;   /**< Only MIDI-in carries an event on this live route. */
+#endif
 };
 /// State of the live input selected by the extension.
 LiveNoteOn live_note_on;
@@ -221,6 +247,9 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_motion();
     sdk_live_input_publish();
 #endif
+#ifdef OPXY_PLAYER_EDITOR
+    sequence::update(sequence::Phase::Update);
+#endif
 }
 /// @brief Advance recording subscribers by the observed stock clock delta.
 /// @param state Bookkeeping preserved between calls.
@@ -228,10 +257,16 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
 void sdk_extensions_recorder_tick(u32 state, u32 delta) {
     extensions_recording_tick(delta);
     stock<void(u32, u32)>(OPXY_STOCK(8d590b0a))(state, delta);
+#ifdef OPXY_PLAYER_EDITOR
+    sequence::update(sequence::Phase::Tick);
+#endif
 }
 /// @brief Notify subscribers that playback has stopped.
 /// @param controller Active controller borrowed from stock.
 void sdk_extensions_stop(u32 controller) {
+#ifdef OPXY_PLAYER_EDITOR
+    sequence::update(sequence::Phase::Stop);
+#endif
     stock<void(u32)>(OPXY_STOCK(8d591964))(controller);
     // Observe Stop even when an external Stop/Start pair arrives in one update.
     // Both stock playing flags are already clear at this call site.
@@ -276,15 +311,31 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
     if (route & 0x100) {
         // Played on that track through its player, without the recording flag and with no event, so neither
         // stock nor the extensions record it into any pattern.
+#ifdef OPXY_PLAYER_EDITOR
+        // Redirected presses bypass the general input event. Notify only the editor owner.
+        if (const auto* row = sequence::registration()) {
+            if (const auto input = row->record.hooks->input_activity_details)
+                input({route & 0xff, preview_note(route, note), velocity, true});
+        }
+        const LiveNoteOn previous = live_note_on;
+        live_note_on = {route & 0xff, preview_note(route, note), velocity, 0, true, event != nullptr};
+#endif
         stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
             (controller, route & 0xff, preview_note(route, note), a3, a4, velocity, a6, a7, low, high,
              redirected_flags(route & 0xff, true), nullptr);
+#ifdef OPXY_PLAYER_EDITOR
+        live_note_on = previous;
+#endif
         return;
     }
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
     extensions_input_activity(track, note, velocity, true);
     const LiveNoteOn previous = live_note_on;
+#ifdef OPXY_PLAYER_EDITOR
+    live_note_on = {track, note, velocity, flags, true, event != nullptr};
+#else
     live_note_on = {track, note, velocity, flags, true};
+#endif
     stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
         (controller,track,note,a3,a4,velocity,a6,a7,low,high,flags,event);
     live_note_on = previous;
@@ -294,6 +345,11 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
 /// @param note Note involved in this transition.
 void sdk_extensions_note_accepted(u32 track, u32 note) {
     stock<void(u32,u32)>(OPXY_STOCK(8d5b7d54))(track, note);
+#ifdef OPXY_PLAYER_EDITOR
+    if (live_note_on.active && live_note_on.track == track && live_note_on.pitch == note) {
+        player_edit::liveKey(track, note, live_note_on.midi, true);
+    }
+#endif
     // This call follows stock's acceptance/capacity checks, immediately before
     // its record-arm gate. Apply its ordinary-recording gates without arming it.
     if (live_note_on.active && live_note_on.track == track && live_note_on.pitch == note &&
@@ -309,9 +365,15 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 /// @param event Incoming event borrowed until return.
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+#ifdef OPXY_PLAYER_EDITOR
+    player_edit::liveKey(track, note, event != nullptr, false);
+#endif
     const u32 route = sdk_control_key_offer(track, note, 0, event);
     if (route == 1) return;
     if (route & 0x100) {
+#ifdef OPXY_PLAYER_EDITOR
+        player_edit::liveKey(route & 0xff, preview_note(route, note), event != nullptr, false);
+#endif
         stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller, route & 0xff, preview_note(route, note), a3,
                                                                                  redirected_flags(route & 0xff, false), nullptr);
         return;
@@ -362,8 +424,31 @@ void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
+#ifdef OPXY_PLAYER_EDITOR
+    using sequence::api::Route;
+    const bool player = event[0] == sequence::kPlayer;
+    static u32 playerOrigin;
+    static sequence::DeferredPress deferred;
+    Route route = Route::Pass;
+    if (const auto* row = sequence::registration()) {
+        const bool available = !control_router.pending && byte(kInputEnabled) && (normal_controls() || word(kScreen) == 8);
+        const bool clean = player && event[1] && unmodified(sequence::kPlayer);
+        sequence::adapter.phase = sequence::Phase::Key;
+        route = row->controls->key(sequence::kAccess, event[0], event[1] != 0, available, clean);
+        sequence::adapter.phase = sequence::Phase::Update;
+        if (deferred.dispatch(route, event, available && clean, forward_control)) return;
+    }
+    if (player && event[1]) playerOrigin = word(kScreen);
+#endif
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
+#ifdef OPXY_PLAYER_EDITOR
+    // Finish a missed entry only after the release clears stock's held-key state.
+    // OS 1.2.1 key 22 opens screen 8 at 8c0928b0. Replaying down could toggle it.
+    if (player && !event[1] && route == Route::Open && word(kScreen) == playerOrigin && normal_controls()) {
+        stock<void(u32)>(OPXY_STOCK(8c094178))(8);
+    }
+#endif
 }
 /// @brief Dispatch queued input to extensions in collection order.
 /// @param event Incoming event borrowed until return.

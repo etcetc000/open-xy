@@ -3,6 +3,9 @@
 // collection's startup glue.
 #include "ScreenOrder.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_PLAYER_EDITOR
+#include "PlayerEditing.hpp"
+#endif
 
 extern "C" {
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
@@ -32,6 +35,9 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
         // The page about to paint, for an owner that loads its artwork then.
         if (sdk_screen_show) sdk_screen_show(activation.page ? activation.page : selected);
     }
+#ifdef OPXY_PLAYER_EDITOR
+    if (!more) opxy::platform::sequence::drawStrip();
+#endif
     return more;
 }
 

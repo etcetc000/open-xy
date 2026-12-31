@@ -255,6 +255,7 @@ class Extension:
     prototype: Path = None
     note_edit_claim: str = None
     sdk: tuple = ()
+    player_editor: bool = False  # One built-in editor owns the Player gesture and strip.
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -313,7 +314,8 @@ def extension_at(folder):
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
-    experimental = opt_ins(data, version, {'usbHost'})
+    experimental = opt_ins(data, version, {'usbHost', 'playerEditor'})
+    player_editor = 'playerEditor' in experimental
     hooks = hook_points.subscriptions(data.get('hooks', []))
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
@@ -368,6 +370,8 @@ def extension_at(folder):
     if 'noteEditClaim' in data:
         require(version[0] == 2 and 'edit_notes' in data['actions'] and note_edit_claim in data['claims'],
                 f'{name}: noteEditClaim needs SDK 2.x, edit_notes and a claim held by this extension')
+    require(player_editor == ('player_menu' in data['claims']) and (not player_editor or linked),
+            f'{name}: playerEditor requires extension.cpp and the player_menu claim together')
     for action in data['actions']:
         needed = note_edit_claim if action == 'edit_notes' and note_edit_claim else actions[action].get('requires')
         require(needed is None or needed in data['claims'], f'{name}: {action} requires the {needed} claim')
@@ -426,7 +430,7 @@ def extension_at(folder):
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version)
+                     sdk=version, player_editor=player_editor)
 
 
 def drumline_page_of(name, value):
@@ -559,7 +563,42 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
-def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
+def has_player_editor(extensions):
+    """A static Player editor requests one pre-dispatch path, shared by the key and display units."""
+    return any(getattr(e, 'player_editor', False) for e in extensions)
+
+
+def player_editor_source(owner, players):
+    """Generate policy only for built-in players. A browser kit may omit the editor or any player."""
+    from .adapters import player_lifecycle, player_note_source, player_state_extra, player_tone_pitch
+    lines = ['#include "PlayerEditing.hpp"', '#include "Players.hpp"']
+    if owner is None:
+        # A mixed kit's plain variant removes motion subscribers, including an editor with motion.
+        return lines + ['namespace opxy::platform::sequence {',
+                        'const Registration* registration() { return nullptr; }',
+                        'const Policy* policy(const Player*) { return nullptr; }', '}']
+    cases = []
+    for m in players:
+        if m.kind != 'player' or getattr(m, 'loadable', False):
+            continue
+        # Numeric symbols follow the selected layout. An omitted player's number is zero.
+        lines.append(f'extern "C" const char {m.prefix}_player_id[] __asm__("{m.prefix}_player_id");')
+        extra = bool(player_state_extra(m))
+        dry = not (extra or player_note_source(m) or player_tone_pitch(m))
+        flags = ', '.join(str(x).lower() for x in (dry, 'saveShift' in player_lifecycle(m), extra))
+        cases += [f'    if (row->type_id == {m.prefix}_player_id) {{',
+                  f'        static constexpr Policy capabilities = {{{flags}}};',
+                  '        return &capabilities;', '    }']
+    return lines + [
+        'namespace opxy::platform::sequence {',
+        'const Registration* registration() {',
+        f'    const auto* row = sdk_extension_{owner.id}_entry();',
+        '    return reinterpret_cast<const Registration*>(row);', '}',
+        'const Policy* policy(const Player* row) {', '    if (!row) return nullptr;',
+        *cases, '    return nullptr;', '}', '}']
+
+
+def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True, players=(), editor_variant=False):
     """The collection (its extensions' records) and the registry tables the runtime reads: each claim's
     key, and the claims that grant each action (0: any claim its holder owns)."""
     claims, actions = registry()
@@ -582,6 +621,9 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     for e in extensions:
         symbol = 'sdk_extension_' + e.id + '_entry'
         lines.append(f'extern "C" const opxy::platform::ExtensionRecord* {symbol}() __asm__("{symbol}");')
+    owner = next((e for e in extensions if e.player_editor), None)
+    if owner or editor_variant:
+        lines += player_editor_source(owner, players)
     lines += ['namespace opxy { namespace platform {', 'namespace {',
               'const ExtensionRecord* collection_records[' + str(max(1, len(extensions))) + '];',
               '// ' + ', '.join(claims) if claims else '// no claims',
@@ -661,12 +703,24 @@ def generate_extension(folder, extension):
                         '&sdk_drumline_page_table' if page else 'nullptr',
                         *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
                         *(('1',) if 'multi_lfo' in extension.capabilities else ())])
+    registration = 'opxy::platform::ExtensionRecord'
+    member = ''
+    if extension.player_editor:
+        registration = 'opxy::platform::sequence::Registration'
+        member = '.record'
+        extra += ('#include "PlayerEditing.hpp"\n'
+                  'namespace { constexpr bool validEditor(const opxy::extensions::player_editor::Controls& c) { '
+                  'return c.key && c.update; } }\n'
+                  f'static_assert(validEditor({namespace}::playerEditor), '
+                  '"playerEditor needs both controller callbacks");\n')
+        fields = '{' + fields + '}, &' + namespace + '::playerEditor'
+        record = f'extern "C" const {registration} '
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
-                      f'const opxy::platform::ExtensionRecord {prefix}_record = {{{fields}}};\n'
+                      f'const {registration} {prefix}_record = {{{fields}}};\n'
                       f'extern "C" const opxy::platform::ExtensionRecord* {prefix}_entry() __asm__("{prefix}_entry");\n'
-                      f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record; }}\n',
+                      f'const opxy::platform::ExtensionRecord* {prefix}_entry() {{ return &{prefix}_record{member}; }}\n',
                       encoding='utf-8')
     return target
 

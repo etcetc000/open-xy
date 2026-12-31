@@ -210,7 +210,7 @@ LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk
                           'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')
 
 
-def service_fallbacks(services, shared=False):
+def service_fallbacks(services, shared=False, *, editor=False):
     """What a selection that does not use a service gets for the service's entry points
     that shared objects (startup's included) import: kit_absent, which answers 0. Track
     control's saved data, the aux service's start, every call into the step-lock
@@ -272,6 +272,10 @@ def service_fallbacks(services, shared=False):
     # A build with extensions: startup.cpp has the runtime take the built-in ones, which a selection may leave out.
     fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master', *(('sdk_extensions_built_in',) if 'extensions' in services
                                                                         else ())), 'kit_absent')
+    if editor:
+        # Players and screen traversal can remain when a kit omits every extension.
+        # Returning zero forwards live plans and leaves the compositor untouched.
+        fallbacks['extensions'].update(dict.fromkeys(('sdk_player_editor_frame', 'sdk_player_editor_plan'), 'kit_absent'))
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
@@ -380,8 +384,8 @@ def absent_extension_symbols(e):
 
 def absent_numbers(absent):
     """Unselected machines have no numbers (builder/core.mjs numberSymbols): each number
-    symbol they have, a sample engine's own screen page included, is 0. No object a
-    selection links names them."""
+    symbol they have, a sample engine's own screen page included, is 0. The editor's
+    policy table can match only a registered nonzero player number."""
     return {m.prefix + suffix: 0 for m in absent
             for suffix in number_suffixes(m.kind, m.kind == 'sample' and m.display != 'stock')}
 

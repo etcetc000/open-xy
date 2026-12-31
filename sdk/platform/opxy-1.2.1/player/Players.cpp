@@ -15,6 +15,9 @@
 //   names   8d5bddd8, 8d5bde60  convert between an owned type and its name
 #include "KeyboardOctaves.hpp"
 #include "Players.hpp"
+#ifdef OPXY_PLAYER_EDITOR
+#include "PlayerEditing.hpp"
+#endif
 #include "MachineRecord.hpp"
 #include "PlayerActivity.hpp"
 #include "PlayerPlans.hpp"
@@ -262,6 +265,9 @@ void player_base_controls(void* object, void* into) {
 /// @param root Note that owns the scheduled chord.
 /// @param plan Read-only plan borrowed for this call.
 void play_plan(void* object, u32 root, const Plan& plan) {
+#ifdef OPXY_PLAYER_EDITOR
+    if (player_edit::dryPlan(object, root, plan, false, false)) return;
+#endif
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root
     player_store(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held,
@@ -273,6 +279,9 @@ void play_plan(void* object, u32 root, const Plan& plan) {
 /// @param update Read-only update borrowed for this call.
 void update_plan(void* object, const opxy::player::Update& update) {
     if (update.mode != opxy::player::Replace && update.mode != opxy::player::Add) return;
+#ifdef OPXY_PLAYER_EDITOR
+    if (player_edit::dryPlan(object, update.root, update.plan, true, update.mode == opxy::player::Add)) return;
+#endif
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     player_store(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held,
         update.root, update.plan, true, update.mode == opxy::player::Add,

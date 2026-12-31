@@ -46,6 +46,7 @@ enum class Key : unsigned short {
     ClickMidGray = 11,   ///< Encoder 2 press.
     ClickLightGray = 12, ///< Encoder 3 press.
     ClickWhite = 13,     ///< Encoder 4 press.
+    Player = 22,         ///< Player editor button.
     Sample = 23,         ///< Sample button.
     Record = 50,         ///< Record button.
     Minus = 53,          ///< Minus button.
@@ -110,6 +111,10 @@ constexpr unsigned kEffectBufferedStateBytes = 472;
 constexpr unsigned kEffectStateAlignment = 4;
 /// Maximum buffer bytes per send slot.
 constexpr unsigned kEffectBufferBytes = 524288;
+/// Simultaneous stock Arpeggio roots.
+constexpr unsigned kPlayerArpKeys = 24;
+/// Simultaneous Maestro chord records.
+constexpr unsigned kPlayerChordRoots = 8;
 /// Tones in one note plan.
 constexpr unsigned kMaxTones = 8;
 /// Live state bytes per player.

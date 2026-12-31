@@ -97,7 +97,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     if 'loadable' in used:
         loadable_records_object(directory, tools, profile, chosen, used)
     variants = selection_variants(services, used)
-    for service, fallbacks in service_fallbacks(services, master_shared(machines)).items():
+    editor = extensions.has_player_editor(extensions_of(machines))
+    for service, fallbacks in service_fallbacks(services, master_shared(machines), editor=editor).items():
         if service not in used:
             aliases.update(fallbacks)
     # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's

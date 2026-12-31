@@ -1,5 +1,9 @@
 # SDK changelog
 
+## Unreleased
+
+- An experimental [Player editor](docs/extensions.md#player-editor) lets a built-in extension handle Player gestures, display a stock strip, run an isolated player and submit checked pattern changes.
+
 ## 0.9.4 beta
 
 - On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and

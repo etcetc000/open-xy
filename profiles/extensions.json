@@ -2,7 +2,8 @@
   "schema": 4,
   "claims": {
     "record_double_tap": {"label": "Record double-tap", "key": 50},
-    "metronome_checkpoint": {"label": "Metronome + plus/minus/Record", "key": 1, "chords": [50, 53, 54]}
+    "metronome_checkpoint": {"label": "Metronome + plus/minus/Record", "key": 1, "chords": [50, 53, 54]},
+    "player_menu": {"label": "Player + M1–M4", "key": 22}
   },
   "actions": {
     "edit_notes": {"requires": "record_double_tap"},

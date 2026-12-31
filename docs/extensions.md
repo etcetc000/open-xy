@@ -583,6 +583,60 @@ extension per build owns it. Beside a master processor, one handler runs both
 on the master bus's sites (`MasterBus.cpp`): the master processor's stage, then
 the studio's player.
 
+## Player editor
+
+A built-in SDK 2.x extension can request `"experimental": ["playerEditor"]`
+with `"claims": ["player_menu"]`. Only one owner can be selected. Define
+`playerEditor` and the normal hooks in the extension namespace. This example
+observes events and leaves every edge with stock.
+
+```cpp
+#include <opxy/extension/Extension.hpp>
+#include <opxy/extension/PlayerEditor.hpp>
+
+namespace opxy::extensions::example {
+namespace edit = opxy::extensions::player_editor;
+
+edit::Route key(const edit::Access&, u32, bool, bool, bool)
+{
+    return edit::Route::Pass;
+}
+const edit::Strip* update(const edit::Access&, edit::Phase)
+{
+    return nullptr;
+}
+extern constexpr edit::Controls playerEditor{key, update};
+extern constexpr Hooks hooks{};
+}
+```
+
+- **Routing.** The controller offers queued edges before stock dispatch.
+  Only Player and M1–M4 can be taken. Use the available and clean flags
+  before deferring Player. Replay forwards the original press once, followed
+  by its release if present. Open completes a missed short entry after stock
+  handles the release. Routed key presses also reach the owner's detailed
+  input activity callback on the destination track.
+- **Display.** Update runs after controller processing. Return an immutable
+  four-slot strip with static text or null to hide it. The compositor keeps
+  this pointer until the slide ends. Tags are private to the owner.
+- **Player access.** Borrow the access table only during the callback. Read
+  the selected instrument or aux pattern as a value. Use begin for a private
+  Arpeggio, Maestro or compatible linked player. The linked plan receiver and
+  its context must remain valid across ticks. A null plan releases a root.
+  Never re-enter the service. File-loaded players and players requiring extra
+  state, per-tone pitch or note source cannot run in isolation.
+- **Writing.** Stage notes in private storage one unit at a time. The SDK
+  checks the expected snapshot, staged list, active inputs, write scope and
+  transport before publication. Settings changes preserve notes. Notes and
+  Restore preserve player controls except for the switch. Restore skips a
+  new stock note undo snapshot. Commit in a key callback while stopped or
+  after a sequencer Tick during playback. Drop pending work on Stop.
+  The extension owns time budgets, cancellation, clipboard and undo history.
+
+All callbacks run on the controller. Keep bounded work and large buffers in
+static storage. Pattern and project IDs are opaque. The SDK owns all stock
+calls and the display widget. See [OS observations](abi-1.2.1.md#player-editing).
+
 ## Change the SDK for an extension
 
 Reuse first: read the events table. Most needs are a subscriber that filters an
