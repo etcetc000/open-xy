@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '47d8a1617457f7fce9834f5f9e52c7964db60f0c3c5e3620997dbfc226f8c566';
+export const PROFILE_SHA256 = 'a868eedd71b61cc7a977dbda1a79c7197ede36ea7c5eb4c22d6b50262c83ce19';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -3516,6 +3516,14 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
     check(data.length<=65536 && await sha256(data)===filter.sha256, 'Master filter artwork differs');
     files['content/display/'+filter.asset]=data;
     owners['content/display/'+filter.asset]='Extension '+id;
+  }
+  // The SDK's overlay over every page (tooling.native.prepare_assets). Every exported kit
+  // carries it (tooling.browser_kit); without the file the overlay stops asking to paint
+  // once its load has had time (overlay.cpp).
+  if (kit.overlayArtwork !== undefined) {
+    check(typeof kit.overlayArtwork === 'string' && kit.overlayArtwork.split('</svg>').length === 2,
+          'The site’s machine data is damaged. Reload this page.');
+    files['content/display/openxy_overlay.svg'] = utf8.encode(kit.overlayArtwork);
   }
   for (const machine of machines)
     for (const [path, preset] of Object.entries(presetFiles(machine))) {

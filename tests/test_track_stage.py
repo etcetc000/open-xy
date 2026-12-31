@@ -159,9 +159,13 @@ class TrackCall(unittest.TestCase):
         # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
         # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
         # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py), and the
-        # audio task's wait, which the late-block counter wraps (test_late_blocks.py).
+        # audio task's wait, which the late-block counter wraps (test_late_blocks.py), and the
+        # aux controller's five sites and the mixer's turn, whose handlers the third send's own stubs replace only in
+        # a build where it is their one user (test_third_send.py).
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
-        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
+        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue',
+                     'sdk_aux_page_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_key_hook', 'sdk_aux_shift_m1_hook',
+                     'sdk_aux_turn_hook', 'sdk_master_turn')
         for p in profile['patches']:
             if p['address'] in ('0x8d572f70', '0x8d572ff8'):
                 suffix = '_random' if p['address'] == '0x8d572ff8' else ''
@@ -256,12 +260,14 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # Pin every shared site, including both project initialization paths.
+        # Pin every shared site, including both project initialization paths, the three aux controller sites,
+        # and the mixer's turn (the master processor and the third send).
         self.assertCountEqual([p['symbol'] for p in edits], [
             'sdk_screen_advance', 'sdk_telemetry_tick', 'sdk_project_clear', 'sdk_project_clear_random',
             'sdk_lfo_aux_publish', 'sdk_param_shown_hook', 'sdk_aux_shift_m1_hook', 'sdk_extensions_key_queue',
             'sdk_aux_turn_hook', 'extensions_player_build', 'extensions_player_turn', 'sdk_master_receive',
             'sdk_audio_wait', 'sdk_drum_send_track', 'sdk_lock_step', 'sdk_loader_board',
+            'sdk_aux_page_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_key_hook', 'sdk_master_turn',
         ])
 
     def test_the_browser_enters_the_same_handler(self):

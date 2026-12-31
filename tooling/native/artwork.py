@@ -8,7 +8,7 @@ from ..definitions import extended_display, paged
 from ..formats import require, sha
 from ..loadable import loader_source
 from ..machines import by_kind, sample_path
-from ..pipeline import read
+from ..pipeline import ROOT, read
 from ..svg_safety import ARTWORK_LIMIT, NUMBER, validate_nodes, validate_xml
 from .settings import extensions_of, subset
 from .units import SAMPLE_STUDIO_ASSET, built_in, has_loader
@@ -287,6 +287,10 @@ def extend_catalog(catalog, profile, machines):
     return result
 
 
+# The SDK's overlay over every page (Overlay.hpp), installed with every build.
+OVERLAY_ARTWORK = 'sdk/platform/opxy-1.2.1/display/overlay.svg'
+
+
 def prepare_assets(catalog, profile, machines):
     """The files below content/ a build installs: stock's catalog with the built-in machines' entries, and their
     artwork and presets. A synth loaded from its own file adds none: its .xymod carries them (loadable_files), and the
@@ -295,7 +299,8 @@ def prepare_assets(catalog, profile, machines):
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     loader = has_loader(machines)
     machines = subset(machines, built_in(machines))
-    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
+    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines),
+               'content/display/openxy_overlay.svg': (ROOT / OVERLAY_ARTWORK).read_bytes()}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
         if m.display != 'stock':
