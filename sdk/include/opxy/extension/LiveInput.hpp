@@ -29,6 +29,13 @@ struct Performance {
     /// Return a payload in the low 20 bits. Do not retain the array.
     u32 (*encode)(const u32*, u32);
 };
+/// Maximum number of independent banks on the live input page.
+constexpr u32 max_banks = 8;
+/// Select a group of controls that remembers its values for each selector choice.
+struct Banks {
+    u32 selector; ///< Zero-based row that selects a bank.
+    u32 mask;     ///< One bit per banked row. Do not include the selector.
+};
 /// Both rows of the external audio page, including the optional Brain control.
 struct Controls {
     /// Assignments in physical encoder order.
@@ -39,6 +46,8 @@ struct Controls {
     const char* second_page_hint;
     /// Optional performance choice. The descriptor must outlive the controls.
     const Performance* performance = nullptr;
+    /// Optional bank layout. The descriptor must outlive the controls.
+    const Banks* banks = nullptr;
 };
 /// Control values for the active external audio processing block.
 struct Parameters {
@@ -110,13 +119,52 @@ constexpr bool rows_valid(const Controls& controls, u32 i, u32 remaining)
 /// @brief Validate the bounded external input control layout before registration.
 /// @param controls Current control assignments.
 /// @return True when the choice layout fits the display and storage limits.
+constexpr bool valid_banks(const Controls& controls)
+{
+    const auto* banks = controls.banks;
+    if (!banks) {
+        return true;
+    }
+    if (banks->selector >= row_count || !banks->mask || banks->mask >> row_count ||
+        (banks->mask & (1u << banks->selector))) {
+        return false;
+    }
+    const u32 count = controls.rows[banks->selector].count;
+    if (count < 2 || count > max_banks) {
+        return false;
+    }
+    for (u32 i = 0; i < row_count; ++i) {
+        if ((banks->mask & (1u << i)) && !controls.rows[i].count) {
+            return false;
+        }
+    }
+    return true;
+}
+/// @brief Validate control captions, banks and the optional performance setting.
+/// @param controls Current control assignments.
+/// @return True when all rows and choices fit.
 constexpr bool valid_controls(const Controls& controls)
 {
     const auto* mode = controls.performance;
     return has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits) &&
+           valid_banks(controls) &&
            (!mode || (mode->row < row_count && mode->choice < controls.rows[mode->row].count &&
                       mode->encode));
 }
 
+/// @brief Read a live input choice on the GUI thread.
+/// @param row Zero-based control row.
+/// @return Current choice, or zero for an absent row.
+u32 choice(u32 row);
+/// @brief Move a choice by signed steps on the GUI thread. Stop at either end.
+/// @param row Zero-based control row.
+/// @param delta Signed number of detents.
+/// @return Resulting choice, or zero for an absent row.
+u32 step_row(u32 row, i32 delta);
+/// @brief Restore a banked choice on the GUI thread. Ignore invalid arguments.
+/// @param bank Zero-based selector choice.
+/// @param row Zero-based banked control row.
+/// @param value New choice index.
+void set_banked(u32 bank, u32 row, u32 value);
 } // namespace live_input
 } // namespace opxy

@@ -26,6 +26,8 @@ OPXY_STOCK_AT(gui_parameters, 86bd027c);
 constexpr u32 selected_page = 0x0801eae4;
 /// Current destination chosen by the GUI.
 u32 selected[live_input::row_count];
+/// Selections for all banks. Only the active choices enter the audio message.
+u32 banked[live_input::max_banks][live_input::row_count];
 /// Whether the scale follows the active context.
 u32 automatic_scale;
 bool initialized, /**< Tracks whether initialized applies during the external audio page. */
@@ -38,6 +40,9 @@ const live_input::Controls* shift_controls() {
     const auto* controls = live ? live->controls : nullptr;
     if (controls && !initialized) {
         for (u32 row = 0; row < live_input::row_count; ++row) selected[row] = controls->rows[row].initial;
+        if (controls->banks)
+            for (auto& bank : banked)
+                for (u32 i = 0; i < live_input::row_count; ++i) bank[i] = selected[i];
         initialized = true;
     }
     return controls;
@@ -77,20 +82,42 @@ u32 brain_scale() {
     return 1 + base + 12 * family;
 }
 
-/// @brief Advance the external audio page for one service pass.
-/// @param value Source value in the caller's representation.
-/// @param count Number of valid elements.
-/// @param event Incoming event borrowed until return.
-/// @return Whether the step check succeeded.
-bool step(u32& value, u32 count, const i32* event) {
-    if (event && event[0]) {
-        if (event[0] > 0 && value + 1 < count) ++value;
-        if (event[0] < 0 && value) --value;
-        sdk_live_input_publish();
-    }
-    return true;
 }
 
+u32 opxy::live_input::choice(u32 row) {
+    const auto* controls = shift_controls();
+    return controls && row < row_count && controls->rows[row].count ? selected[row] : 0;
+}
+
+u32 opxy::live_input::step_row(u32 row, i32 delta) {
+    const auto* controls = shift_controls();
+    if (!controls || row >= row_count || !controls->rows[row].count) return 0;
+    const u32 old = selected[row], last = controls->rows[row].count - 1;
+    const u32 magnitude = delta < 0 ? 0u - static_cast<u32>(delta) : static_cast<u32>(delta);
+    const u32 next = delta < 0 ? (magnitude > old ? 0 : old - magnitude) :
+        (magnitude > last - old ? last : old + magnitude);
+    selected[row] = next;
+    const auto* banks = controls->banks;
+    if (banks && row == banks->selector) {
+        for (u32 i = 0; i < row_count; ++i)
+            if (banks->mask & (1u << i)) selected[i] = banked[next][i];
+    } else if (banks && (banks->mask & (1u << row))) {
+        banked[selected[banks->selector]][row] = next;
+    }
+    sdk_live_input_publish();
+    return next;
+}
+
+void opxy::live_input::set_banked(u32 bank, u32 row, u32 value) {
+    const auto* controls = shift_controls();
+    if (!controls || !controls->banks || row >= row_count ||
+        !(controls->banks->mask & (1u << row)) || value >= controls->rows[row].count ||
+        bank >= controls->rows[controls->banks->selector].count) return;
+    banked[bank][row] = value;
+    if (bank == selected[controls->banks->selector]) {
+        selected[row] = value;
+        sdk_live_input_publish();
+    }
 }
 
 /// @brief Identify the active bank of external audio controls.
@@ -124,7 +151,8 @@ bool sdk_live_input_turn(opxy::u32 encoder, const opxy::i32* event) {
     const u32 row = row_for(encoder % 4);
     const auto& controls = *shift_controls();
     if (row >= live_input::row_count || !controls.rows[row].count) return false;
-    return step(selected[row], controls.rows[row].count, event);
+    if (event && event[0]) live_input::step_row(row, event[0] < 0 ? -1 : 1);
+    return true;
 }
 
 /// @brief Format the choice shown for an external audio control.
