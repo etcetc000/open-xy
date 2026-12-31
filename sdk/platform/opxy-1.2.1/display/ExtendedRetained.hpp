@@ -151,14 +151,17 @@ template <class Frame> struct ExtendedRetained {
         PathNode* node = o->nodes[i];
         if (!node || !o->base.svg) return;
         bool changed = false;
-        if (mode != draw::Paint::rgba_fill && rgba_detail::unique(o->nodes, node_count, i, false)) {
+        if (mode != draw::Paint::rgba_fill) {
             const Vector& v = o->base.svg->strokes;
-            changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 20, node->stroke, color);
+            if (rgba_detail::differs(v.begin, v.end, v.capacity, 20, node->stroke, color) &&
+                rgba_detail::unique(o->nodes, node_count, i, false))
+                changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 20, node->stroke, color);
         }
-        if (mode != draw::Paint::rgba_stroke && static_cast<__INT16_TYPE__>(node->fill) > 0 &&
-            rgba_detail::unique(o->nodes, node_count, i, true)) {
+        if (mode != draw::Paint::rgba_stroke && static_cast<__INT16_TYPE__>(node->fill) > 0) {
             const Vector& v = o->base.svg->fills;
-            changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 4, node->fill, color) || changed;
+            if (rgba_detail::differs(v.begin, v.end, v.capacity, 4, node->fill, color) &&
+                rgba_detail::unique(o->nodes, node_count, i, true))
+                changed = rgba_detail::set_color(v.begin, v.end, v.capacity, 4, node->fill, color) || changed;
         }
         if (changed) invalidate(node);
     }
