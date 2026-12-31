@@ -379,6 +379,9 @@ def validate_legacy(value, kind, *, sdk=None):
                     'stateExtraBytes cannot be declared with globalState: save_global would see '
                     'another State\'s extra bytes')
         require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
+        held = resources.get('heldRootUpdates', 0)
+        require(type(held) is int and held in (0, 1), 'heldRootUpdates must be 0 or 1')
+        require(not held or resources.get('lifecycle') == 1, 'heldRootUpdates needs lifecycle')
         require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
         require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,
                 'runAfterReset needs lifecycle: running() decides whether the player keeps stepping')

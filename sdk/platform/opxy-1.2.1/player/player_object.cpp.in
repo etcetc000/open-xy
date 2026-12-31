@@ -25,6 +25,9 @@
 // likewise conditional.
 #include "player.cpp"
 #include "Players.hpp"
+#if OPXY_PLAYER_HELD_ROOTS
+#include "PlayerPlans.hpp"
+#endif
 #include "Stock.hpp"
 extern "C" {
 const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
@@ -204,6 +207,53 @@ inline void no_offsets(opxy::player::Plan& plan) {
 #define OPXY_PLAYER_UPDATE(object, change) opxy::platform::update_plan(object, change)
 #define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object)
 #endif
+#if OPXY_PLAYER_HELD_ROOTS
+using opxy::platform::PlayerChord;
+using opxy::platform::kPlayerChords;
+using opxy::platform::kPlayerRecordsAt;
+using opxy::platform::kPlayerHeldAt;
+inline bool player_records_valid(const PlayerChord* records, u32 held) {
+    if (held > kPlayerChords) return false;
+    for (u32 i = 0; i < held; ++i) if (records[i].count > opxy::player::max_tones) return false;
+    return true;
+}
+inline bool player_has_root(const PlayerChord* records, u32 held, u32 root) {
+    if (root > 127 || !player_records_valid(records, held)) return false;
+    for (u32 i = 0; i < held; ++i) if (records[i].count && records[i].root == root) return true;
+    return false;
+}
+inline PlayerChord* player_root_records(void* object) {
+    return reinterpret_cast<PlayerChord*>(static_cast<char*>(object) + kPlayerRecordsAt);
+}
+inline volatile u32& player_root_count(void* object) {
+    return *reinterpret_cast<volatile u32*>(static_cast<char*>(object) + kPlayerHeldAt);
+}
+// A latch must be explicit: release() returning true also covers silent controls.
+template<class S> auto retains_root(const S& s, u32 root, int) -> decltype(bool(retain_root(s, root))) {
+    return retain_root(s, root);
+}
+template<class S> bool retains_root(const S&, u32, long) { return false; }
+void held_update(void* object, const opxy::player::Update& change) {
+    using namespace opxy::platform;
+    using Mode = opxy::player::UpdateMode;
+    auto& roots = player_roots(object);
+    auto* records = player_root_records(object);
+    auto& held = player_root_count(object);
+    const u32 root = change.root;
+    if (!roots.owns(root) || !valid_player_plan(change.plan) || !player_records_valid(records, held)) return;
+    if (change.mode == Mode::Add) {
+        const opxy::player::v1::Update wire{root, opxy::player::v1::Add, change.plan};
+        OPXY_PLAYER_UPDATE(object, wire);
+        return;
+    }
+    if (change.mode == Mode::EndRoot && !change.plan.count) roots.forget(root);
+    else if (change.mode != Mode::Replace) return;
+    if (player_has_root(records, held, root)) stock<void(void*, u32)>(kMaestroRelease)(object, root);
+    // Re-scan after release in case stock compacted the records. Keep the normal pitch-offset path.
+    if (change.plan.count && player_records_valid(records, held) && !player_has_root(records, held, root))
+        OPXY_PLAYER_PLAY(object, root, change.plan);
+}
+#endif
 void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
 #if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
@@ -230,7 +280,9 @@ void apply_updates(void* object) {
         }
 #endif
         if (!more) break;
-#if defined(OPXY_SDK_V2)
+#if OPXY_PLAYER_HELD_ROOTS
+        held_update(object, change);
+#elif defined(OPXY_SDK_V2)
         const opxy::player::v1::Update wire{change.root, static_cast<opxy::player::v1::UpdateMode>(change.mode),
                                             change.plan};
         OPXY_PLAYER_UPDATE(object, wire);
@@ -288,15 +340,35 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
         static_cast<volatile opxy::u8*>(object)[8] = 0;
 #endif
+#if OPXY_PLAYER_HELD_ROOTS
+    if (note < 128 && opxy::platform::valid_player_plan(plan)) {
+        opxy::platform::player_roots(object).take(note);
+        // A silent duplicate press must not interrupt the record it already owns.
+        if (plan.count) held_update(object, opxy::player::Update{note, opxy::player::UpdateMode::Replace, plan});
+    }
+#else
     OPXY_PLAYER_PLAY(object, note, plan);
+#endif
     apply_updates(object);
     return 1;
 }
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
 static void release(void* object, u32 note) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    const bool consumed = @NAMESPACE@::release(state(object), note);
+    auto& roots = opxy::platform::player_roots(object);
+    const bool owned = roots.owns(note);
+    const bool latch = consumed && owned && retains_root(static_cast<const State&>(state(object)), note, 0);
+    if (!latch) {
+        roots.forget(note);  // before any update() can try to resume this root
+        if (!consumed || (owned && player_has_root(player_root_records(object), player_root_count(object), note)))
+            opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+    }
+#else
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+#endif
     apply_updates(object);
 }
 #if OPXY_PLAYER_LOOP
@@ -309,6 +381,9 @@ static void loop_player(void* object, u32 start) {
 #endif
 static void reset_player(void* object) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    opxy::platform::player_roots(object).clear();
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 #if OPXY_PLAYER_LIFECYCLE
@@ -319,6 +394,9 @@ static void reset_player(void* object) {
 }
 static void all_off(void* object) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    opxy::platform::player_roots(object).clear();
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
 #if OPXY_PLAYER_LIFECYCLE
     // Stock all-notes-off silences the track but keeps the chord records; State

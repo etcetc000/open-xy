@@ -101,7 +101,9 @@ int main() {
     using opxy::platform::player_keep_state;
     // A build of an owned type clears its lifecycle words; any other continues stock.
     std::memset(slot(1)+0x1080,0xff,0x80);
+    player_roots(slot(1)).take(60);
     char* object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(!player_roots(object).owns(60));
     require(object==slot(1) && player_life(object)->quiet==0 && player_life(object)->seen==0);
     require(player_life(object)->global_seen==0 && player_life(object)->turns_seen==0);
     // The kept copies hold State, the 72-byte input and eight words: SDK 1.44's turn counts
