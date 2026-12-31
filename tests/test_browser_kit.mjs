@@ -797,7 +797,8 @@ function mixerKit() {
     }
     return o;
   };
-  const sends = ['sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix'];
+  const sends = ['sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix',
+    'sdk_drum_send_kept'];
   const studio = ['sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level'];
   k.objects.push(sdk('sdk/mixer.o', 'mixer', ['sdk_mixer_voice'], [...sends, ...studio]),
     sdk('sdk/drum_send.o', 'drum_sends', sends), sdk('sdk/sample_studio_audio.o', 'sample_studio', studio));
@@ -967,8 +968,8 @@ test('checkpoint storage and control support follow the selected extension and m
 });
 test('track control and hidden pages use the control service, whose entry points fall back while unused', () => {
   const k=fixture(), o=k.objects[0];
-  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['trackControl']}])],['control']);
-  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['hidePages']}])],['control']);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['trackControl']}])],['control_or_lfo','control']);
+  assert.deepEqual([...activeServices(k.profile,[{kind:'synth',features:['hidePages']}])],['control_or_lfo','control']);
   assert.deepEqual([...activeServices(k.profile,[{kind:'synth'}])],[]);
   // Shared startup calls the control service's saved data, which only a control build links.
   k.definitions.fallback=k.profile.module_base;
@@ -1309,6 +1310,10 @@ test('machines are found by name, author, kind, description and keyword, in a ch
   assert.deepEqual(keywordsByUse([...machines, {id:'pads', keywords:['pad', 'bass']}]),
     [{keyword:'pad', count:2}, {keyword:'bass', count:1}, {keyword:'delay', count:1}, {keyword:'fm', count:1}, {keyword:'pluck', count:1}]);
   assert.deepEqual(keywordsByUse([{id:'none'}]), []);
+  // A machine without a name sorts by its ID, and numbers sort in order.
+  const unnamed = [{id:'gamma', kind:'synth'}, {id:'x', name:'Op 16', kind:'synth'}, {id:'y', name:'op 8', kind:'synth'}];
+  for (const sort of ['featured', 'name', 'author', 'kind', 'updated'])
+    assert.deepEqual(browseMachines(unnamed, {sort}).map(({m}) => m.id), ['gamma', 'y', 'x'], sort);
 });
 test('the CPU-high label follows the reported peak, or the average when no peak is reported', () => {
   assert.equal(CPU_HIGH_PERCENT, 4.5);
@@ -1481,6 +1486,19 @@ test('packaged extensions are listed apart from the machines and chosen with the
   const layout = {format:'opxy-layout/1', profile:'test', selected:['fx'], extensions:['capture'], machines:{}};
   assert.deepEqual(readLayout(kit, layout).selected, ['fx', 'capture']);
   assert.equal(readLayout(kit, {...layout, selected:undefined}).selected, null);
+});
+
+test('a packaged machine keeps what the catalog says of it: Core or community, tags, CPU and date', () => {
+  const source = {repository:'https://github.com/a/b', tag:'v1', commit:'a'.repeat(40), maintainer:'a'};
+  const facts = {updated:'2026-03-04', cpu:{peak_percent:9.5}, keywords:['bass']};
+  const pkg = (id, more) => ({id, kind:'synth', name:id, ...more});
+  const kit = {machines:[], packages:{packages:[pkg('own', {source, origin:'official', ...facts}), pkg('theirs', {source, origin:'catalog'}),
+    pkg('older', {source}), pkg('mine', {})]}};
+  const [own, ...rest] = allMachines(kit);
+  assert.deepEqual([own.origin, ...rest.map(m => m.origin)], ['official', 'catalog', 'catalog', 'personal']);
+  assert.deepEqual({updated:own.updated, cpu:own.cpu, keywords:own.keywords}, facts);
+  // A first visit has the site's own machines selected, as when they were linked in.
+  assert.deepEqual(allMachines(kit).filter(chosenByDefault).map(m => m.id), ['own', 'mine']);
 });
 
 test('an opened bundle takes the machines a saved selection holds and those it adds since', () => {

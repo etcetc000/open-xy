@@ -195,10 +195,10 @@ profiling it jumps straight to `sdk_track_mix` ([track mixing](#track-mixing)),
 which recomputes the first aux term and `P3` the timer code also set up and
 reads none of the registers it writes. Only stock's diagnostic exporter and
 its resets read slot 17; it simply stays at its reset values. On the BF707
-Functional-Sim (`tests/test_track_hooks.py`, 160 random cases, the hook
+Functional-Sim (160 random cases, the hook
 entered with junk in every register the timer code writes): memory and `P3`
 identical to stock's timer then mixes, 1,800 cycles against 1,039 a sounding
-track (`python tests/sim_cycles.py` prints them).
+track.
 
 The diagnostic runner calls stock's nine synth tests, then the selected SDK
 machines in build order. Synths reuse stock's benchmark-one routine,
@@ -690,7 +690,7 @@ and then completes the stock epilogue it replaced.
 | Table | Size | Never use | Notes |
 | --- | --- | --- | --- |
 | Engines | 256 (relocated) | 33 (stock "none"), IDs stock registers | IDs above 32 exist only with the relocated tables |
-| Screen pages | 256 (relocated) | 81 (stock "none") | Sample engines show stock page 2 or 7 instead |
+| Screen pages | 256 (relocated) | 81 (stock "none"), 255 (the shown mod's page) | Sample engines show stock page 2 or 7 instead |
 | Effects | 63 (relocated) | 19 (stock "none"), IDs stock registers, stock engine IDs (2–4, 6, 7, 20, 22, 29–33) | Free IDs: 1, 8, 11, 21, 23–28, 34–62; all effects use page 21 |
 
 Presets store the engine **name**. Projects store the engine **number**.
@@ -931,7 +931,9 @@ Stock paints the screen slots in ascending page order each frame, so page
 numbers are layers. The compositor's loop advance is hooked: when the selected
 page is an owned synth's, it is painted right after slot 0, beneath stock
 overlays such as the octave indicator. Every other slot keeps its order and
-page IDs are unchanged.
+page IDs are unchanged. The last slot is for the mod's page that shows, whose
+number is past the table ([pages](loadable.md#pages)): it is painted only
+out of order, never in its turn.
 
 The stock SVG parser **asserts (halts) on a number with five or more decimal
 places**, and parses exponents on a separate, unverified path. Every authored
@@ -1183,6 +1185,32 @@ applies none of its overlays and tells it (`Input.muted`).
 
 ### Aux tracks
 
+With the optional Four LFOs capability the Aux turn entry at `8c08fa0c`
+checks for the active controller and the shared LFO page (31). Other turns
+replay the prologue and continue through the usual Aux router. The audio loop
+gets each track's words at `8d5106e8` before testing the visible on flag.
+R7 points at its current phase in either memory layout. The three copies run
+through `8d50f3a4` with independent phases, reset alongside stock at
+`8d50f2f6`. The visible oscillator runs last. At `8d51072c` stock restores
+that slot, then the SDK unwinds just that track's three saves in reverse order.
+The calls at `8d50f422` and `11a04628` pass the visible slot to stock.
+For each background slot the renderer keeps the most recent destination
+and signed high 13 bits of waveform and depth in one word. At most once
+every 32 ms the audio service takes the selected track's three readings,
+clears them and tries one 42-byte B5 snapshot after machine telemetry.
+An empty set sends nothing. Service key `0x4002` uses wire track zero and
+the actual track plus one as generation. The GUI discards old sequences,
+multiplies the signed fractions and checks for stale knob readings every
+eight GUI ticks. Readings expire after 96 ms without a new frame.
+At `8d5aca48` it sums matching enabled slots with the visible amount and
+saturates before the stock base or live addition. A controller on the shared
+CV page bypasses this sum to avoid counting its modulation twice.
+
+For a shared CV controller, id 25 instead carries the combined engine-control
+deltas. Its high nibble selects controls 0-3. The other bits store signed
+amounts in index order with 28, 14, 9 or 7 bits each for one to four changed
+controls. This packing affects only the GUI-side controller input.
+
 One controller object serves the aux tracks (method table `0803fb6c`, object
 `08014db4`). The selected track is the byte at `840a0534`; its page tab, M1..M4
 as 0..3, is the word at `0801eae4`, which `8c08f74c(controller, tab)` sets. Its
@@ -1324,6 +1352,29 @@ start-up.
 adding one (`8d587d58`). The project (word `840a0524`) holds the current scene at +6, each scene's 33-byte record
 from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
 +0xd7c + t * 0x53f44 + 0x53f40.
+
+Four LFOs wraps the display task's draw call at 8c0b590a. The original
+renderer runs first. Only stock LFO pages 26 through 31 on the matching
+instrument or Aux M4 page receive markers. The GUI task checks the current
+buffer against the display pair and writes the empty left margin before
+stock flushes the frame. The selected slot uses the stock pattern's enable
+flag. The other three use their GUI enable flags. The display task caches
+four shapes for the on/off and selected/unselected combinations. Knob
+animation continues to use the modulation reports independently.
+
+Four LFOs reads the sound link mask at +0xc and source pattern indices
+at +0xe before consulting the scene. Its two full-pattern clipboard hooks
+replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
+record and mirror the corresponding companion row by pattern address.
+Partial paste across track groups leaves the destination LFOs in place.
+Sound copy and paste at 8d581d7c and 8d581f02 retain destination automation.
+Synth presets carry the optional open-xy.lfo-v1 hex row through the stock
+writer and apply calls at 8d4e5918 and 8d4e35bc. The selected oscillator
+remains in the ordinary preset. The step handlers at 8d5939b0 and 8d593b2c
+follow both native lock paths. The pattern refresh at 8d597682 sends the
+settings for all four oscillators in one processor-link message (type 0xe1). The dispatcher
+at 8d5b18c4 validates a complete row before publishing it to the renderer.
+Loadable builds share the dispatcher. The LFO service does not claim USB.
 
 ## Sample engines
 
@@ -1501,7 +1552,7 @@ not traced end to end). That call is hooked: the SDK calls stock `deserialize`, 
 succeeds opens the `.oxy` beside the `.xy`, measures the `.xy` as the writer
 does, and uses the companion only when its binding matches, its
 `open-xy.machines` section is version 1 for `opxy-1.2.1`, and the whole file
-is valid JSON of at most 64 KiB ([format](projects.md#format)). The reader
+is valid JSON of at most 144 KiB ([format](projects.md#format)). The reader
 streams the file through a 4 KiB buffer and keeps no document; its
 [limits](projects.md#reader-limits) are part of the format. Any problem
 leaves the project as saved, and the load never fails because of its
@@ -1852,13 +1903,17 @@ halves at once, leaving at the first nonzero word) and runs the same five
 mixes, skipping a loop whose gain is 0 (FX I only while its step is 0; the
 master only while its first gain and step are both 0) and every loop when the
 buffer is all zero, while still stepping the master ramp and storing FX I's
-last gain as stock does. It jumps back to `8d511182` with `P3` as stock
-leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
+last gain as stock does. A track with a key that sends its own amount
+([per-key sends](#per-key-sends)) in the block takes the aux and tape mixes
+there and then stock's own FX and master loops, from `8d511088`, whose three
+edits mix that key's sends and dry (`sdk_mixer_kept`, asked once a sounding
+track; `kit_absent` without the mixer). Otherwise it jumps back to `8d511182`
+with `P3` as stock leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
 register it uses is written before it is read there. On the BF707
 Functional-Sim, against stock's own relocated bytes from the same memory
-(`tests/test_track_hooks.py`, 400 random cases plus four named ones, no
+(400 random cases plus four named ones, no
 mismatch): stock spends 1,704 cycles a sounding track; the hook 402 on a
-silent buffer (`python tests/sim_cycles.py` prints both; a count moves by a few
+silent buffer (a count moves by a few
 cycles with where the harness places the code). The sim has no DDR model; the
 buses are in DDR on the device.
 
@@ -1928,8 +1983,8 @@ arithmetic and makes the same stores stock makes between and around the calls
 returns to `11a0451c` with `R0` the pass as stock leaves it (`R1` is written
 before it is read on every path from there). Functional-Sim, stock's relocated
 `11a044e6`..`11a0451c` against the hook from the same registers and frame
-(`tests/test_floor_hooks.py`, 3,000 random cases over every type, field value
-and engine, no mismatch): 58 cycles a call against 45 (`python tests/sim_cycles.py`). It runs only while
+(3,000 random cases over every type, field value
+and engine, no mismatch): 58 cycles a call against 45. It runs only while
 LFOs are on, up to 72 calls a block.
 
 ## Idle tape
@@ -1963,7 +2018,7 @@ replaced instruction did and returns to `8d50facc`. The start-up clear (16 KiB
 a block until `+4` reaches `0x80000`) and the record path are unchanged.
 
 Functional-Sim with stock OS 1.2.1 loaded at its own addresses and built by
-its own constructor table (`tests/test_floor_hooks.py`): 400 tape-track calls
+its own constructor table: 400 tape-track calls
 from the same memory (idle, filter on, fading, playing at gain 0, playing,
 random, with the same registers for both: stock's tape machine can read the
 caller's `R4` before setting it, which in the firmware is the audio loop's own
@@ -1971,7 +2026,7 @@ caller's `R4` before setting it, which in the firmware is the audio loop's own
 as stock's; the whole audio loop from start-up with and without the hooks (160
 blocks; a hash of the audio state after every block) differs only in
 `84c69918`, stock's smoothed CPU load, which follows `CYCLES`. A steady idle block costs
-32,563 cycles against 29,953 (`python tests/sim_cycles.py`).
+32,563 cycles against 29,953.
 
 ## Data moves
 
@@ -3367,7 +3422,7 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   reads it only when both match and its binding does; else its players stage nothing.
 - **Kept copies of other players.** The service measures the `kept` object and
   writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
-  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  leaves room too. The base budget is 64 KiB plus 80 KiB reserved for extra LFO patterns and their locks. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a
@@ -3470,7 +3525,9 @@ bit, read from stock:
 | A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
 
 Previews, stock machines' own notes and the SDK's track-control notes pass flags
-without bit 1 and never reach a player. Note start never writes its source
+without bit 1 and never reach a player. A key an aux page plays on another track
+(`play_keys_on`) gets the bits stock's key path sets for that track, less bit 0: bit 1
+while its player is on (`8d57f29c`) and bit 3 for a player with its own routing (`8d57f260`). Note start never writes its source
 (`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
 passes both through. So the service's stub, entered by the hooked call in note
 start's frame, writes `sdk_player_note_source` (one byte): source 0 is

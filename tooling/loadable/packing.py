@@ -200,11 +200,12 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
     its catalog defaults in the manifest; an extension, which has no values, its title where that is too long for a name."""
     from ..adapters import catalog_defaults
     from ..roles import preset_kind
+    from .eligible import player_room, unseen_services
     if m.kind == 'extension':
         own_page = m.master_processor is not None or m.sample_studio
-        more = {} if m.title == m.native_name else {'title': m.title}
+        uses = unseen_services(m)
+        more = {**({} if m.title == m.native_name else {'title': m.title}), **({'uses': uses} if uses else {})}
     else:
-        from .eligible import player_room, unseen_services
         own_page = m.display != 'stock'
         room, uses = player_room(m), unseen_services(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
@@ -281,10 +282,14 @@ def link_body(directory, tools, execute, m, objects, address, room, exports, sym
     # The manifest states the memory it takes on each processor (the file's own bytes as the load overhead), and a
     # player's big room the GUI processor's loader takes for its slot.
     memory = memory_of(summary)
+    from ..extensions import room_bytes
     from .eligible import player_room, room_block_bytes
     if whole and (room := player_room(m)) and room_block_bytes(room['project_bytes']):
         gui = memory['gui']
         memory['gui'] = {**gui, 'working': gui['working'] + room_block_bytes(room['project_bytes'])}
+    if m.kind == 'extension' and (taken := room_bytes(m.capabilities)):  # and an extension's (LoadFile.hpp turnLfosOn)
+        gui = memory['gui']
+        memory['gui'] = {**gui, 'working': gui['working'] + taken}
     data = package(memory)
     summary['file_bytes'] = len(data)
     (directory / f'{m.id}{EXTENSION}').write_bytes(data)

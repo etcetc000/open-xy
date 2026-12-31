@@ -1,6 +1,125 @@
 # SDK changelog
 
-## 2.0 beta
+## 0.9.5 beta
+
+- Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and
+  once 143 were given a further machine stayed off, even as the only one on ("Open-XY's mod numbers are damaged"). Pages
+  are now given for one start and need no room in stock's table.
+- When every engine, effect or player number is given out, a machine file gets one that the site reserves for its own
+  machines.
+
+## 0.9.4 beta
+
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
+
+## 0.9.3 beta
+
+- Offer Four LFOs as a file, off by default: up to four LFOs on every instrument and Aux LFO page,
+  including both sends. Every base has its hooks, which do nothing until the file is on. A project
+  saved while it is off keeps its other LFOs as they were. A project with many LFO patterns has a companion that 0.9.2 and older
+  ignore whole, its machine numbers included: back up both files before going back.
+- Duplicating a project that isn't open, or renaming one, takes its companion files along. Before, the copy lost what they
+  hold: extra LFOs, players' state, machines' own data.
+- A controller machine can tell that its project is a copy (`opxy::control::project_copied`), to make its own copy of a file
+  it keeps outside the project.
+- On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
+  first. Before, there was no way to the other aux tracks from there.
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
+- When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
+  "no room, copy failed".
+- Interface 1.8: `project_copied`.
+- Interface 1.7: an extension's file can turn Four LFOs on.
+- Interface 1.6: machine files can use the values a project's companion keeps, and a display can show what its processor
+  shares (`<opxy/ui/Companion.hpp>`).
+- Interface 1.5: a sample machine can take presses of encoders 1 and 4 with Shift, and single pad clicks on release
+  (`extraShiftPresses`, `padReleaseMask`). A sample machine's file packed with this SDK needs Open-XY 0.9.3 or later;
+  an older one refuses it by its interface version.
+- A synth can read the project's tempo and transport (`transport`, SDK 2).
+- List a machine file that plays on an Aux track with the Aux controllers, not the synths.
+- A sample machine on stock's page keeps its eight live values through a project load, as one with its own screen does.
+  Before, each load set them to the middle: Timestretch came back 6 dB quieter.
+- Draw the text of a machine's browser preview in sans-serif. Before, a browser without the device's font used serif.
+- Load an Aux controller's browser preview when it is opened before its card was on screen. Before, its screen stayed black.
+- Publish TX Kit 1.1.0 and eleven Found Motive machines.
+- Leave a drum machine's M3 and optional comparison runs out of its published CPU peak. The report still lists them.
+
+## 0.9.2 beta
+
+- Show a machine in grayscale on the device where its grayscale design has its own display code
+  (`graphics.grayscale.include`). Such a machine is packaged with a second file for that design, which the builder shows
+  and installs in grayscale. Before, a machine that came as a file stayed in colour.
+- `sdk.py catalog package` packages a catalog entry of the `controller` kind. Before, it left the entry out without
+  naming it.
+
+## 0.9.1 beta
+
+- Let an aux track machine's own page take keys (`trackControl.pageKeys`): the keyboard, the track, step, page and
+  transport keys and the encoders' presses.
+- Interface 1.4: an aux track machine can read the open project's name, which follows a rename
+  (`opxy::control::project_name`). A base also gives machine files the input stock's mic and line page uses.
+- Interface 1.3: a base can load a tape machine from its file, one that plays through the mixer, records tracks and the
+  master, and pastes onto samplers. It stays in memory until the restart. Files that use none of this load where they did.
+- Run a machine file's audio code from on-chip memory also where it divides 64-bit numbers, and package a machine whose
+  compiled code only names an arithmetic helper without calling it. Before, the first ran from slower memory and the
+  second could not be packaged.
+- CPU enables the full 1 MiB L2 mapping on supported processors in native and browser builds.
+  After an XY Forever warm start, each processor initializes unused L2 banks if needed.
+  The loader keeps 319 KiB for code and the two send buffers share 512 KiB.
+
+## 0.9.0 beta
+
+- Show machines that come as files by their names again, not their IDs, and so in the order they had.
+- Say in each section of the machines page how many of its machines are selected, and link each extension to its source.
+- The installer always opens at the first screen, also in a browser that has connected before, and Connect has
+  **I don’t have XY Forever**, back to it.
+- The betas 2.0.0 and 2.0.1 are continued as 0.9.0: the number says how far Open-XY is, and 2.0 stays the SDK's.
+- Let the artwork of a machine file's page take up to 640 KiB on the device, from 384 KiB. Only the page that shows has
+  its artwork in memory. With standard memory the pages of the loaded machines get 256 KiB less for it. An Open-XY
+  before 0.9.0, the betas 2.0.0 and 2.0.1 included, shows the generic page for artwork over 384 KiB.
+- Move **Use shared RAM** from the bar below the machines to the Extensions page, and say what it gives: about three
+  times the room for samples in a project. It stays on by default.
+- Start Open-XY by itself after the site has installed it, with a countdown of five seconds. **Change something else**
+  stops that, and it waits for **Start Open-XY** where another OS is set to start or something from an older Open-XY needs a look.
+
+- Keep an Open-XY whose update over USB is cut off. A cable pulled, or the OP–XY switched off, while the new one took the
+  place of the old could lose both: the next Install erased them. Connect now finishes the change or puts the old one
+  back ([XY Forever's client](docs/builder.md#xy-forever-client) from commit `8bcc432c`).
+
+- Say on the beta site that it is the beta, beside the version, and before an install to keep the cable connected.
+
+- Connect has **Disconnect**: the page lets go of the OP–XY so other apps and tabs can use it, and doesn't take it again
+  until **Connect** is clicked. Before, it held the port, and took it back by itself, until the tab was closed.
+
+- Mix each key's own FX I and FX II sends again in builds with the CPU speed-ups. Since 0.0.8, `block_trims` took the
+  place of the loops they are added in, so on Drumline's page 2 and in drum kits with per-key sends a key with its own
+  amount never reached the effects. Tracks without such a key keep the speed-up. Sample Studio also gets each track's
+  level again.
+
+- Fix a freeze at start, before the first screen, in some builds that load machines from files. Clearing the branch
+  predictor after code was written stopped the processor when the build happened to place that code badly.
+  It now has one fixed place in its cache lines, for the fast-memory loader too.
+
+- Show the screens and playable previews of machines installed from files again. `sdk.py catalog package` writes each
+  one's preview beside its package, and the builder fetches it when its card is seen or the machine is opened. The
+  grayscale switch now applies to installed machine files too: in grayscale the builder rewrites a file's artwork before
+  a ZIP or a Connect install writes it. A file it can't recolour exactly, or whose preview file is missing, installs in
+  colour, and the page says so. Connect updates a file for its look only where its machine is chosen.
+
+- Every section of the builder's machine list has **Select all** and **Deselect all**, not only an unlocked bundle's. An
+  extension's checkbox takes clicks on its icon and the space around it too.
+
+- Seal a site's encrypted bundle from machine files for a site whose OS loads machines from files
+  (`python -m tooling.site_bundle seal --packages <folder>`, [bundles of machine files](docs/catalog.md#bundles-of-machine-files)).
+  Unlocked, its machines are the site's own packages, never downloaded; a later release opens the same bundle while
+  its loader takes the files. Generated content leaves data symbols, artwork and presets out of the files. With
+  preview files, the bundle carries them too (`opxy-site-bundle/5`), and its machines show their screens and play
+  from it.
+
+- Show Open-XY's own machines as Core again, selected at first, where the site installs them from files. The list of
+  files didn't say which they were, so all counted as community machines; it also left out their tags, CPU figures
+  and release dates.
 
 - Say `not installed` on the page of a machine whose file was removed, where a project still uses it. It said `turned off`.
 
@@ -37,6 +156,10 @@
   The loader's interface is now 1.2, which adds the call that says which track's slot a player's `State` is in and
   the layout of a player's larger saved record (`PlayerSavedMore`); files packed for 1.0 and 1.1 keep loading.
 
+- Keep what a later version adds to [`state.json`](docs/loadable-standard.md#device-files). An entry the loader didn't
+  know made it set the whole file aside as damaged, which silenced every loaded machine, and it dropped fields it didn't
+  know. It now works with the rest, gives no machine a number such an entry may hold, and writes it back unchanged.
+
 - Load machines that run their float maths in the chip's [boot ROM](docs/api.md#rom-float) (`romFloat`) from
   [`.xymod` files](docs/loadable.md). Synths whose screen reads the
   [last control touched](docs/display.md#the-last-control-touched) load too, as do machines of any kind that read the
@@ -46,6 +169,11 @@
 - Accept a `.xymod` with its own samples in the builder, which refused it.
 - List the extensions that load from files on the builder's **Extensions** page, no longer among the machines there, on
   **All community machines** and on the landing page.
+- Install Open-XY [with XY Forever](docs/builder.md#with-xy-forever): the builder reads an OP-XY in XY Forever's menu,
+  sends only what changed and starts Open-XY. Installing without it stays as it was.
+- Replace an Open-XY without the loader when installing with XY Forever. Its machine numbers and open project are kept.
+- See in the builder which machines and extensions are on the connected OP-XY, also those turned off, and remove them.
+  Installing updates the ones that are off too; they stay off.
 - Load a `.xymod` built for an older minor version of the loader's interface. A file states the version it was built
   for: the major must be the base's and the minor not above it. A file that asks for more says `needs a newer Open-XY`,
   also in the status file (`needs-newer-open-xy`, before `interface-minor-differs`).

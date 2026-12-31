@@ -58,11 +58,17 @@ def fixture_environment(options, inherited):
     return env, True
 
 
-# A hang guard, not a budget: with every fixture the suite compiles and links whole collections and runs stock code
-# on a simulator. On the release host it once took about 31 minutes; with nothing to reuse it now runs past an hour,
-# so each step gets two. The parallel suite ends its processes, and whatever they started, a minute before.
+# The parallel suite needs a minute to stop its process trees before the outer guard expires.
 STEP_TIMEOUT = 7200
-SUITE_TIMEOUT = STEP_TIMEOUT - 60
+CLEANUP_SECONDS = 60
+SUITE_TIMEOUT = STEP_TIMEOUT - CLEANUP_SECONDS
+
+
+def suite_deadline(native):
+    """The Mac release fixtures rebuild several complete browser kits and their native counterparts."""
+    return 6 * 3600 if native and sys.platform == 'darwin' else STEP_TIMEOUT
+
+
 # The default number of processes at most: the tests' own subprocess timeouts were set for one module at a time,
 # and four is what the suite is checked with (a few modules dominate it beyond that).
 DEFAULT_JOBS = 4
@@ -231,29 +237,12 @@ def save_order(order, start, finished):
             pass
 
 
-# The skip reason of the BF707 simulator tests when CCES is installed but its licence has expired
-# (tests/test_floor_hooks.py SIMULATOR_UNLICENSED). Private qualification accepts that skip only when asked:
-# OPXY_ALLOW_UNLICENSED_SIMULATOR=1, each accepted skip named. Every other skip still fails it.
-SIMULATOR_UNLICENSED = 'CCES licence expired'
-
-
-def required_skips(skips):
-    """How many of the skips ('test id: reason') private qualification refuses."""
-    if os.environ.get('OPXY_ALLOW_UNLICENSED_SIMULATOR') == '1':
-        accepted = [s for s in skips if s.partition(': ')[2].startswith(SIMULATOR_UNLICENSED)]
-        for skip in accepted:
-            print(f'ACCEPTED SKIP (OPXY_ALLOW_UNLICENSED_SIMULATOR=1) {skip}', file=sys.stderr)
-        skips = [s for s in skips if s not in accepted]
-    return len(skips)
-
-
 def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False, fail_fast=False,
                    order=None, cache=None, report=None):
     """Every module matching pattern under start, each in a process of its own, jobs at a time. A module fails when
     its tests fail or its process does not end cleanly (a crash, an exit code, a hang past the timeout). At the
     timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report as
-    it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped
-    that private qualification refuses: required_skips).
+    it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
     fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
     with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
     (run_order) and records this run's (save_order). cache (check_cache.Cache): a module that passed earlier with
@@ -432,7 +421,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         print('Ended unfinished: ' + listed(m for m in finished if m.get('cut') and m['seconds']))
         print('Not run: ' + listed(m for m in finished if m.get('cut') and not m['seconds']))
     print('FAILED: ' + ', '.join(m['name'] for m in failures) if failures else 'OK')
-    return not failures, run_count, required_skips([skip for m in finished for skip in m['skipped']])
+    return not failures, run_count, skipped
 
 
 def write_report(path, finished, unrecorded, cache):
@@ -597,12 +586,13 @@ def suite_cache(kind, reuse, jobs):
 def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False, reuse=False, report=None):
     if jobs > 1:
         kind = 'native' if require_all else 'public'
-        ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, name_skips=require_all, fail_fast=fail_fast,
+        ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, timeout=suite_deadline(require_all) - CLEANUP_SECONDS,
+                                           name_skips=require_all, fail_fast=fail_fast,
                                            order=(ORDER, kind), cache=suite_cache(kind, reuse, jobs), report=report)
     else:  # one process: unittest's own failfast stops at the first failing test
         suite = unittest.TestLoader().discover(str(TESTS), pattern=pattern)
         result = unittest.TextTestRunner(verbosity=1, failfast=fail_fast).run(suite)
-        ok, skipped = result.wasSuccessful(), required_skips([f'{t}: {why}' for t, why in result.skipped])
+        ok, skipped = result.wasSuccessful(), len(result.skipped)
     if require_all and skipped:
         print('FAIL: private qualification may not skip tests.', file=sys.stderr)
         return 1
@@ -644,10 +634,10 @@ def main(argv=None, fresh_package=False, reuse=False):
             raise ValueError('A fresh package check requires all native qualification inputs')
         # Only a package just built and compared (sdk.py build) may skip the independent rebuild.
         require(fresh_package or not reuse, 'Reusing a native pass needs a freshly built package')
-        def run(label, command):
+        def run(label, command, timeout=STEP_TIMEOUT):
             print(f'\n{label}', flush=True)
             subprocess.run([str(x) for x in command], cwd=ROOT, env=env,
-                           check=True, timeout=STEP_TIMEOUT)
+                           check=True, timeout=timeout)
 
         if native and not args.compiler:
             raise ValueError('Native verification needs --compiler')
@@ -682,7 +672,8 @@ def main(argv=None, fresh_package=False, reuse=False):
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--jobs', str(args.jobs),
                               *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else []),
                               *([] if args.full else ['--reuse']),
-                              *(['--report', args.report.resolve()] if args.report else [])])
+                              *(['--report', args.report.resolve()] if args.report else [])],
+            timeout=suite_deadline(native))
         if record and suite_record(args) != record:
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this tree reuses it

@@ -15,6 +15,7 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
+| `settings.newer.json` | A manager that installs an older Open-XY keeps the newer settings here. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
@@ -26,7 +27,12 @@ letters, digits or underscores. The package's ID and file stem must agree.
 All JSON records have a `schema` and a `schema_version` of `1`. The loader
 reads settings, one-shot requests and state up to 32 KiB, 2,048 JSON values
 including keys, and 16 levels deep. Objects must have unique keys. Readers ignore
-unknown fields. Managers preserve a newer version of an existing record.
+unknown fields. Managers preserve a newer version of an existing record, except
+settings: a manager that installs an older Open-XY over newer settings copies them
+whole to `settings.newer.json`, then writes version 1 settings in which each module
+keeps its plain on or off and what it installs is on; the options start empty.
+Installing a newer Open-XY again doesn't read `settings.newer.json` back, so those
+options aren't restored.
 
 **`settings.json`**
 
@@ -79,8 +85,9 @@ numbers. The machines with [fixed numbers](rules.md#identity) get those, whateve
 the file says, and no other mod does, whether or not they are installed, except
 when its pool has no free number left: then a mod keeps the one it holds, and the
 machine whose number it is gets a free one. A number
-the site [reserves](catalog.md#reserved-machine-numbers) is never given, but a mod
-that holds one keeps it. A manager can seed unused numbers from its build layout and preserves
+the site [reserves](catalog.md#reserved-machine-numbers) is given only when no other
+is free, and a mod that holds one keeps it. A mod that finds no free page gets its number all the same: its entry has no
+`page`, until one is free. Only an Open-XY before 0.9.5 needs the page, and leaves such a mod off with reason 26. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. It seeds a machine on a stock page, which has no
 page of its own in a layout, with its number and a free page. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
@@ -89,8 +96,29 @@ log names the module and the status counts it (`numbers_moved`), as projects tha
 old number no longer find it. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a
 manager repairs or removes it. Until then the modules whose numbers can still be read from it
-stay registered with them and silent, the enabled ones with reason 26. A newer state file can contribute readable holds,
+stay registered with them and silent, the enabled ones with reason 26. A file with a newer `schema_version` can contribute readable holds,
 and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
+
+A later version may add to this file without raising `schema_version`. A loader that doesn't know an addition works
+with the rest and keeps the addition as it stands when it rewrites the file:
+
+| A later version may add | What an older loader does with it |
+| --- | --- |
+| A field of the file, or of an entry it otherwise knows | Uses the entry as before. The field goes when its entry does. |
+| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page` (before 0.9.5), or under a name that is no module ID | Gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
+| An entry of another form in `skipped`: without `crc32` or `reason`, or under a name that is no module ID | Loads the module. If it crashes, `crc32` and `reason` are added to the entry. |
+
+It must keep to this:
+
+- The fields above keep their meaning and range: `engine`, `effect`, `player` and `page` are whole numbers from 1 to
+  255, `crc32` is eight lowercase hexadecimal digits, `reason` is 1 to 23 of `a-z`, `0-9` and `-`. Anything else there is
+  damage.
+- A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so an older loader gives
+  it to no other module. Write one that isn't a held number as text, or outside `numbers`.
+- The file stays within 32 KiB, 2,048 JSON values, 256 modules in `numbers` and 32 skips. A rewrite past the first two isn't
+  written.
+
+Anything else needs a higher `schema_version`, and then an older loader gives out no numbers. A manager follows the same rules.
 
 A skip applies only to the package with the recorded CRC. A replacement
 package can load at the next start. The loader uses a temporary `.part` file
@@ -246,7 +274,7 @@ values of `uses` that a file can have since it (`package`). The packer reads fro
 | A section, or a new version of one | has it |
 | A manifest field that a base reads | has it |
 | A service that the base calls the mod for, with nothing else in the file to show it | names it in `uses`, a manifest field for the packer alone: `patternLoop` and `shiftButtons`, for a player that declares them |
-| A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. A synth in parts has none |
+| A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. Only sample engines carry the sample table. A synth in parts has none |
 | An enumerator, a field at the end of what the base fills, an entry of a part, a descriptor's record or display flag, or anything else | is packed with that version or a later one |
 | A kind or a capability | never by itself: a base that lacks it refuses the file whatever version it states (`kind`, `needs`) |
 

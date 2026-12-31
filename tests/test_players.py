@@ -1530,6 +1530,9 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         native.check_companion_room([saved] * 237, {'drum_locks'})
         with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
             native.check_companion_room([saved] * 238, {'drum_locks'})
+        native.check_companion_room([saved] * 219, {'drum_locks', 'multi_lfo'})
+        with self.assertRaisesRegex(Exception, '220 machines leave a project companion less room'):
+            native.check_companion_room([saved] * 220, {'drum_locks', 'multi_lfo'})
         native.check_companion_room([saved] * 256, set())  # no step locks to keep
 
     def test_a_big_rooms_memory_is_its_own_machines(self):
@@ -2046,7 +2049,7 @@ class PlayerShiftButtons(unittest.TestCase):
         patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
         self.assertEqual(patch['service'], 'control_keys')
         self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
-        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons', 'controlNotes'])
+        self.assertEqual(profile['services']['control_keys'], ['multi_lfo', 'extension', 'shiftButtons', 'controlNotes'])
         self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
         self.assertFalse(patch_active(patch, plain_services))
         self.assertTrue(patch_active(patch, services))

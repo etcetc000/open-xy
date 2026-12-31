@@ -4,6 +4,9 @@
 #pragma once
 
 #include "../audio/AudioOwner.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "../extension/MultiLfo.hpp"
+#endif
 #include "../benchmark/Benchmark.hpp"
 #include "../project/ProjectCompanion.hpp"
 #include "../runtime/Barrier.hpp"
@@ -119,6 +122,12 @@ int sdkLoaderRegisterEngine(const Record* record)
     offered_record = const_cast<Record*>(record);
     return 1;
 }
+/// The same for a tape machine's calls: activateMachine passes them on.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void sdkLoaderTapeAttach(const opxy::platform::TapeClient* client)
+{
+    offered_tape = client;
+}
 /// The same for an effect's record.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderRegisterEffect(const Record* record)
@@ -131,7 +140,8 @@ int sdkLoaderRegisterEffect(const Record* record)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen)
 {
-    return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
+    const u32 k = value(record->page) - opxy::platform::kFirstModPage;
+    return k < slot_count && page_objects[k] == screen->state;
 }
 /// Whether a machine's own screen has its place, asked where there are pages.
 /// @param record The machine's record.
@@ -159,12 +169,9 @@ int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* scr
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderOwned(u32 page)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].page == page && slots[k].pool != contract::Players && slots[k].registered) {
-            return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
-        }
-    }
-    return 0;
+    const u32 k = page - opxy::platform::kFirstModPage;
+    return k < slot_count && slots[k].pool != contract::Players && slots[k].registered &&
+           readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
 }
 /// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
 /// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is
@@ -417,6 +424,13 @@ void sdkLoaderFrame()
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
+#ifdef OPXY_MULTI_LFO
+    if (message && message[2] == opxy::platform::multi_lfo::frame_type &&
+        opxy::platform::multi_lfo::enabled()) {
+        opxy::platform::multi_lfo::receiveFrame(message + 4, message[3]);
+        return 0;
+    }
+#endif
     if (!message || message[2] != kBoardMessage) {
         return stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message);
     }
@@ -471,8 +485,9 @@ static void startupCompleteJob(void*)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderTick()
 {
-    // Only a registered owner can accept a snapshot request. Rows appear at activation.
-    if (sdk_audio_owner_count) {
+    // Only a registered owner can accept a snapshot request. Rows appear at activation; a tape
+    // machine has none here, but answers for its own key (TelemetryRegistry.cpp).
+    if (sdk_audio_owner_count || sdkTapeNumber()) {
         sdkTelemetryAudioService();
     }
     if (l2Enabled()) {

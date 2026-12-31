@@ -6,9 +6,12 @@
 // such as the octave indicator. An owned SDK page that is selected is painted
 // right after slot 0 instead. A sample engine's own screen, while its stock
 // sample page is selected, is painted right after that page, which it covers.
-// Every other slot keeps its relative order.
+// Every other slot keeps its relative order. A mod's page has a number past the
+// slots (ModPages.hpp) and is painted only so, from the last slot, where the
+// loader puts the one that shows.
 #pragma once
 #include <opxy/types.hpp>
+#include "ModPages.hpp"
 
 namespace opxy { namespace platform {
 /// The compositor's loop state: the page just painted and the address of the slot after it (stock's
@@ -60,12 +63,21 @@ template <u32 Slots> struct ScreenOrder {
     /// @return The encoded result `after ? promoted : 0`.
     u32 sample_screen() const { return after ? promoted : 0; }
 
-    // Moves the cursor to the next page to paint; false once every slot has
-    // been visited. owned(page) == 1 admits the selected page; sample(page)
+    /// @brief Whether a page can be painted out of order: one of the slots' or a mod's.
+    /// @param page Its number.
+    /// @return True when it can.
+    static bool paintable(u32 page) { return (page > 1 && page < Slots) || page >= kFirstModPage; }
+    /// @brief The slot that holds a page.
+    /// @param page Its number.
+    /// @return Its own, or the last for a mod's.
+    static u32 slot_of(u32 page) { return page < Slots ? page : Slots - 1; }
+
+    // Moves the cursor to the next page to paint; false once every slot but
+    // the last has been visited. owned(page) == 1 admits the selected page; sample(page)
     // names the own screen drawn over a selected stock sample page, or 0.
     // Both are asked once per frame, when the frame's first slot has been
     // painted, as is the substitute (a page, or 0) for the selected page.
-    /// @brief Moves the cursor to the next page to paint; false once every slot has been visited.
+    /// @brief Moves the cursor to the next page to paint; false once every slot but the last has been visited.
     /// @return The fixed value `0` in this implementation.
     static u32 no_sample(u32) { return 0; }
     /// @brief Advance binding the visible machine page for one service pass.
@@ -96,8 +108,8 @@ template <u32 Slots> struct ScreenOrder {
         const u32 painted = cursor.page;
         if (painted == 0) {
             base = cursor.slot - 4;
-            const bool valid = selected > 1 && selected < Slots;
-            from = valid && substitute > 1 && substitute < Slots && substitute != selected ? selected : 0;
+            const bool valid = paintable(selected);
+            from = selected < Slots && valid && paintable(substitute) && substitute != selected ? selected : 0;
             to = from ? substitute : 0;
             promoted = after = 0;
             if (valid && !from) {
@@ -105,7 +117,7 @@ template <u32 Slots> struct ScreenOrder {
                     promoted = selected;
                 } else {
                     const u32 own = sample(selected);
-                    if (own > selected && own < Slots) { promoted = own; after = selected; }
+                    if (own > selected && paintable(own)) { promoted = own; after = selected; }
                 }
             }
         }
@@ -117,8 +129,8 @@ template <u32 Slots> struct ScreenOrder {
         }
         if (to && next == to) ++next;
         cursor.page = next;
-        cursor.slot = base + 4 * (from && next == from ? to : next);
-        return next < Slots;
+        cursor.slot = base + 4 * slot_of(from && next == from ? to : next);
+        return next < Slots - 1 || next == promoted;
     }
 };
 }}

@@ -9,7 +9,7 @@ from ..formats import require, sha
 from ..loadable import loader_source, xymod
 from ..machines import FIXED_NUMBERS, layout_document
 from ..memory import EXPANDED, FULL, STANDARD, build_memory, mib_name as memory_label_size, summary as memory_label
-from ..pipeline import ROOT, child, config, document, fresh_output, read, save_json
+from ..pipeline import ROOT, child, config, document, fresh_output, host_platform, read, save_json
 from .artwork import prepare_assets
 from .loaded import loadable_files, with_loadable
 from .settings import ANALYSIS, TARGET, collection_inputs, subset
@@ -134,6 +134,10 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     from . import compile_collection, configuration, package_collection, package_layout
     manifest = document(package / 'manifest.json')
     require(manifest.get('schema') == 1 and manifest.get('target') == TARGET, 'Unexpected manifest')
+    provenance = document(package / 'analysis/compile-report.json')
+    require(isinstance(provenance, dict), 'Unexpected compile report')
+    built_on = provenance.get('host')
+    require(built_on == host_platform(), f'Verify this package on its original build platform ({built_on})')
     require(manifest.get('platformExtensions') == local_platform.evidence().get('platformExtensions'),
             'Local platform extension provenance differs from manifest')
     require(manifest.get('drum_probes') == benchmark.probe_manifest().get('drum_probes'),

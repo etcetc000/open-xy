@@ -175,26 +175,32 @@ def host_platform():
     return system + '-' + {'amd64': 'x86_64', 'aarch64': 'arm64'}.get(machine, machine)
 
 
+# The profile names the Windows reference build. Each additional release host
+# must reproduce its own bytes with its pinned tools (docs/toolchain.md).
+ADDITIONAL_RELEASE_HOSTS = ('darwin-arm64',)
+
+
 def check_toolchains(pins):
     require(pins['schema'] == 1, 'Incompatible toolchain pins')
     require(all('executable_suffix' in host for host in pins['hosts'].values()), 'Missing executable suffix')
-    release = pins['hosts'].get(pins['release'], {})
-    require('tools' in release and 'compiler' in release, 'The release host needs pinned tools and compiler')
+    for name in (pins['release'], *ADDITIONAL_RELEASE_HOSTS):
+        host = pins['hosts'].get(name, {})
+        require(host.get('tools') and host.get('compiler'), f'Release host {name} needs pinned tools and compiler')
     return pins
 
 
 def toolchains():
-    """Reviewed tool pins of every host; the release host builds published packages and kits."""
+    """Reviewed tool pins for each build host."""
     data = read(ROOT / TOOLCHAINS)
     require(sha(data) == TOOLCHAINS_SHA256, 'Reviewed toolchain pins changed')
     return check_toolchains(json.loads(data))
 
 
 def require_release_host():
-    """Only the release host reproduces the reference module bytes (docs/toolchain.md)."""
-    release = toolchains()['release']
-    require(host_platform() == release,
-            f'Release packages and browser kits are built and verified on {release}, not {host_platform()}')
+    """Publishing and independent verification use the same pinned host family."""
+    hosts = (toolchains()['release'], *ADDITIONAL_RELEASE_HOSTS)
+    host = host_platform()
+    require(host in hosts, f'Release packages and browser kits require {" or ".join(hosts)} (running on {host})')
 
 
 def host_pins(kind):

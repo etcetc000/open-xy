@@ -133,12 +133,18 @@ int main() {
     benchmark::deny_allocation = false;
     require(cp::command(Command::restore) == Result::empty, "empty recall");
     require(cp::command(Command::store) == Result::success && references() == 1, "store pins sample");
+#ifdef OPXY_MULTI_LFO
+    require(ml::set(2, 1, {1, 1, {123}}), "edit background oscillator");
+#endif
     for (u32 t = 0; t < 16; ++t) value(t, 0x258) = 500 + t;
     value(0, 0x3864, 1) = 333;
     std::strcpy(reinterpret_cast<char*>(pattern(0, 1) + 0x396c), "user/snare.wav");
     scene()[16] = 2; extra_state = 999; project[0] = 0x34; project[1] = 0x12;
     check_complete = true;
     require(cp::command(Command::restore) == Result::success, "recall complete scene");
+#ifdef OPXY_MULTI_LFO
+    require(!ml::get(2, 1).on, "checkpoint clears the edited background oscillator");
+#endif
     require(refreshes == 16 && publications == 16 && resets == 1, "one coherent publication");
     require(value(0, 0x3864, 1) == 0 && !scene()[16] && extra_state == 100, "linked sound, mute and SDK state");
     require(project[0] == 0x34 && project[1] == 0x12 && clock_position == 12345 && clipboard == 777, "unrelated state preserved");
@@ -155,6 +161,9 @@ int main() {
     value(15, 0x258) = 900;
     require(cp::command(Command::undo) == Result::success && value(15, 0x258) == 515 && extra_state == 999,
             "recovery survived redundant recall");
+#ifdef OPXY_MULTI_LFO
+    require(ml::get(2, 1).words[0] == 123, "recovery includes background oscillator edits");
+#endif
     require(cp::command(Command::undo) == Result::empty, "one recovery, no stale redo");
     require(!std::strcmp(reinterpret_cast<char*>(pattern(0, 1) + 0x396c), "user/snare.wav"), "sample recovery");
     // Recall can replace scene assignments and sound-link configuration. Its

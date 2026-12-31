@@ -4,11 +4,11 @@
 and selects patterns over USB MIDI ([docs/dev-tools.md](../docs/dev-tools.md)). It names one build capability,
 `dev_tools`. No release or published kit holds it. The rest of this page is about `cpu`.
 
-`cpu` ("CPU (experimental)") names nine CPU capabilities
+`cpu` ("CPU") names ten CPU capabilities
 ([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)):
 `block_trims`, `output_slack`, `load_governor`, `pitch_constants`, `fast_helpers`,
-`hot_code`, `l2_loader`, `l2_wide` and `fast_memory`, every one on. It has no
-settings: selecting it is the one switch. It is experimental, always.
+`hot_code`, `l2_loader`, `l2_wide`, `l2_data` and `fast_memory`, every one on. It has no
+settings: selecting it is the one switch.
 Like every settings extension it holds only `extension.json`: the SDK owns every
 patch site, and the extension only names capabilities. Add it to a collection's
 `extensions` (`{"path": ".../extensions/cpu"}`) and build with `sdk.py build`, or

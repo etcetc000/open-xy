@@ -4,8 +4,8 @@
   "maintainer": "lowlevelgamedev",
   "status": "published",
   "repository": "https://github.com/meemknight/OPXY-Tesla",
-  "tag": "v1.0.0",
-  "commit": "a03e42c57f7e62440c3e76c41120946bade75145",
+  "tag": "v1.1.0",
+  "commit": "a742ab1f927086dc28135d8f6a5070d337284fc8",
   "path": ".",
   "keywords": [
     "emulation",
@@ -16,17 +16,17 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "a03e42c57f7e62440c3e76c41120946bade75145",
-    "firmware_sha256": "dbd5d39e8d93668b86ab925ae834b031bcae0443ecd279eab08be4253a02fbb7",
+    "commit": "a742ab1f927086dc28135d8f6a5070d337284fc8",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
     "runs": 3,
-    "block_percent": 3.132677,
-    "peak_percent": 3.323415,
-    "midpoint_percent": 2.317845,
-    "combined_percent": 2.384985,
+    "block_percent": 3.068589,
+    "peak_percent": 3.24712,
+    "midpoint_percent": 2.246128,
+    "combined_percent": 2.348363,
     "worst_setting": {
       "control": 4,
       "label": "Crush",
-      "value": 268435455
+      "value": 536870911
     }
   }
 }

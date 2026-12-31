@@ -48,6 +48,21 @@ class OutsideExports(ValueError):
     """A machine that builds, but whose part needs a routine the export table doesn't have: it can't be a file yet."""
 
 
+def referenced(data):
+    """The symbols an object's relocations name. GCC declares a helper that it then expands in place, which leaves an
+    undefined symbol that nothing refers to and no link resolves."""
+    headers = [h for _at, h in elf_sections(data)]
+    names = set()
+    for h in headers:
+        if h[1] == 4:
+            symtab = headers[h[6]]
+            strings = headers[symtab[6]][4]
+            for pos in range(h[4], h[4] + h[5], 12):
+                at = strings + struct.unpack_from('<I', data, symtab[4] + (struct.unpack_from('<I', data, pos + 4)[0] >> 8) * 16)[0]
+                names.add(data[at:data.index(b'\0', at)].decode('ascii'))
+    return names
+
+
 def check_imports(m, bodies, part='audio', numbers=()):
     """A part may import only the export table's routines, and its own `numbers`. It reaches stock through the base alone, so no file holds a
     stock address, and one file serves every base of its interface version."""
@@ -56,7 +71,7 @@ def check_imports(m, bodies, part='audio', numbers=()):
     for data in bodies:
         own, imports = symbols(data)
         defined |= own
-        wanted |= imports
+        wanted |= imports & referenced(data)
     outside = sorted(wanted - defined - set(EXPORT_NAMES) - set(numbers))
     if outside:
         raise OutsideExports(f'{m.id}: its {part} part imports {", ".join(outside)}, outside the export table')
@@ -125,6 +140,26 @@ def image_of(elf, address):
             image[s['address'] - address:s['address'] - address + s['size']] = s['data']
     align = max([h[8] for _at, h in elf_sections(data) if h[2] & 2 and h[5]] + [4])
     return bytes(image), stop - end, align, symbols
+
+
+def data_places(elf, address, size):
+    """The data symbols of a part's image of `size` bytes linked at `address` (link_at's ELF): [name, image offset,
+    bytes] of each OBJECT symbol in an allocated, initialized, non-executable section, local ones included, which a
+    site bundle may leave out (tooling/site_bundle.py leave_out_packages)."""
+    data = Path(elf).read_bytes()
+    headers = [h for _at, h in elf_sections(data)]
+    out = []
+    for table in (h for h in headers if h[1] == 2):
+        strings = headers[table[6]][4]
+        for pos in range(table[4], table[4] + table[5], 16):
+            name_at, value, length, info, _other, index = struct.unpack_from('<IIIBBH', data, pos)
+            if info & 15 != 1 or not length or not 0 < index < len(headers):
+                continue
+            kind, flags = headers[index][1:3]
+            if kind == 1 and flags & 2 and not flags & 4 and address <= value and value + length <= address + size:
+                name = data[strings + name_at:data.index(b'\0', strings + name_at)].decode('ascii')
+                out.append([name, value - address, length])
+    return sorted(out, key=lambda p: (p[1], p[0]))
 
 
 def relocations(elf):

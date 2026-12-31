@@ -1,10 +1,13 @@
 """Track control: the definition resource, the generated table and the reviewed GUI-tick hook."""
 from tooling import platform_files
 import copy
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from platform_fixture import copy_unit
 
@@ -62,6 +65,21 @@ class TrackControl(unittest.TestCase):
         effect = fixture('probefx').definition
         with self.assertRaises(ValueError):
             validate_definition(with_control(effect, {'stateBytes': 8, 'stateAlignment': 4}), 'effect')
+
+    def test_page_keys_are_declared(self):
+        """A machine that names the page keys declares pageKeys, and its file then asks for a base that has them; any
+        other compiles without them, against the layout the first bases have."""
+        from tooling.native import units
+        header = (ROOT / 'sdk/include/opxy/track_control/TrackControl.hpp').read_text(encoding='utf-8')
+        shown = re.sub(r'#ifndef OPXY_NO_PAGE_KEYS.*?#endif', '', header, flags=re.DOTALL)
+        for name in ('own_keys', 'own_track_keys', 'own_page_keys', 'step_lights', 'page_shown', 'keys[key_capacity]'):
+            self.assertRegex(header, rf'\b{re.escape(name)}')
+            self.assertNotRegex(re.sub(r'//.*', '', shown), rf'\b{re.escape(name)}')
+        for declared in (False, True):
+            m = SimpleNamespace(kind='synth', definition={'resources': {'trackControl': {'pageKeys': declared}}})
+            self.assertEqual(units.page_keys(m), declared)
+        minors = json.loads((ROOT / 'sdk/abi/minors.json').read_text(encoding='utf-8'))
+        self.assertEqual(minors[3]['shown']['track_control/TrackControl.hpp Overlay, longer'], ['sdk_control_page_keys'])
 
     def test_collection_without_track_control_links_none_of_it(self):
         machines = [fixture(name) for name in ('probesynth', 'probefx')]
@@ -258,13 +276,13 @@ class TrackControl(unittest.TestCase):
         steering.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4}
         aux = copy.deepcopy(steering)
         aux.definition['resources']['trackControl'].update(unique=True, aux=[12])
-        hooks = [p for p in config()['patches'] if p.get('service') == 'control' and p['kind'] == 'hook']
+        hooks = [p for p in config()['patches'] if p.get('service') in ('control', 'control_or_lfo') and p['kind'] == 'hook']
         self.assertEqual(sorted(p['symbol'] for p in hooks),
                          ['sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook'] + ['sdk_param_step_set'] * 3 +
                          ['sdk_project_clear',
-                          'sdk_project_clear_random'])
+                          'sdk_project_clear_random', 'sdk_step_lights'])
         # Aux tracks are a service of their own: its hooks and MTP allowlist edits.
-        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu')]
+        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu', 'aux_lfo_report')]
         self.assertEqual(sorted(p.get('symbol', p['address']) for p in aux_edits),
                          ['0x840ae308', '0x840ae32c', '0x840aedfc', '0x840aee6c', 'sdk_aux_key_hook',
                           'sdk_aux_lfo_label_hook', 'sdk_aux_page_hook', 'sdk_aux_shift_m1_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_turn_hook', 'sdk_cv_gate_on',
@@ -299,7 +317,7 @@ class TrackControl(unittest.TestCase):
                  if p.get('symbol') in ('sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook')]
         self.assertEqual([(int(p['address'], 16), p['length'], p['call']) for p in hooks],
                          [(0x8c0baade, 8, True), (0x8d5ad5ae, 4, True), (0x8d5aca48, 4, False)])
-        self.assertTrue(all(p.get('service') == 'control' for p in hooks))
+        self.assertEqual([p['service'] for p in hooks], ['control', 'control', 'control_or_lfo'])
         # CC = R0 == 0; IF CC JUMP 8d5aca80: the getter's choice of live or base value.
         self.assertEqual(hooks[2]['before'], '000c1b18')
         for unit in ('track_control', 'track_control_hooks'):
@@ -375,6 +393,13 @@ class TrackControl(unittest.TestCase):
         offset = mapped_offset(ldr(stock), int(patch['address'], 16), patch['length'])
         self.assertEqual(offset, int(patch['file_offset'], 16))
         self.assertEqual(absolute_target(stock[offset:offset + 8]), 0x8d580074)
+        patch = next(p for p in profile['patches'] if p.get('symbol') == 'sdk_step_lights')
+        self.assertEqual((patch['address'], patch['length'], patch['call']), ('0x8c0bab32', 8, True))
+        offset = mapped_offset(ldr(stock), int(patch['address'], 16), patch['length'])
+        self.assertEqual(offset, int(patch['file_offset'], 16))
+        self.assertEqual(absolute_target(stock[offset:offset + 8]), 0x8d58b0e4)
+        # The second argument must still be the composed 72-key frame.
+        self.assertEqual(stock[offset - 16:offset - 8].hex(), '01da03087c4d0000')
         patch = next(p for p in profile['patches'] if p.get('symbol') == 'sdk_param_edit_set')
         address = int(patch['address'], 16)
         offset = mapped_offset(ldr(stock), address, patch['length'])

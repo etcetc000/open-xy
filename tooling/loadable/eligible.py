@@ -70,9 +70,9 @@ EXTENSION_REFUSED = {
 
 def disqualified_extension(e):
     """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
-    a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES)."""
-    from ..extensions import SITES
-    built_in = [c for c in e.capabilities if c not in SITES]
+    a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES, ROOMS)."""
+    from ..extensions import ROOMS, SITES
+    built_in = [c for c in e.capabilities if c not in SITES and c not in ROOMS]
     if built_in:
         return f'the {built_in[0]} capability (capabilities), which is part of the base'
     refused = [f'{text} ({field})' for field, text in EXTENSION_REFUSED.items() if getattr(e, field)]
@@ -119,6 +119,9 @@ def unseen_services(m):
                 return ['extensionControls']
         return []
     from ..adapters import player_buttons, player_pattern_loop
+    from ..extensions import ROOMS
+    if m.kind == 'extension':
+        return [name for name in ROOMS if name in m.capabilities]
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
 
 

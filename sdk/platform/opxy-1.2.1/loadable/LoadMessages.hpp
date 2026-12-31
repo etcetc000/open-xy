@@ -141,6 +141,9 @@ void compare()
         }
         emit(line);
     }
+#ifdef OPXY_MULTI_LFO
+    opxy::platform::multi_lfo::filesReady();
+#endif
     const unsigned char* c = assembly.tail;
     if (assembly.tailBytes == kCrashBytes && c[0] == 1 && c[1] < slot_count) {
         persistSkip(slots[c[1]].id, get32(c + 2));

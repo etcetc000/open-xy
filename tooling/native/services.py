@@ -104,6 +104,7 @@ def service_users(machines):
             (['drumline_page'] if any(e.drumline_page is not None for e in inputs) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            [c for e in getattr(machines, 'loaded_extensions', ()) for c in e.capabilities if c in extensions.ROOMS] +
             ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
 
@@ -229,10 +230,24 @@ def service_fallbacks(services, shared=False):
     the players' IDs and types the companion lists (PLAYER_MACHINE, ProjectCompanion.cpp): none
     without the players service. Without the loader, its players' IDs (LOADER_PLAYER_ID)."""
     fallbacks = {}
+    if 'multi_lfo' in services:
+        # Shared companion, controller and CPU units can outlive the selection.
+        fallbacks['multi_lfo'] = dict.fromkeys(
+            ('sdk_multi_lfo_' + name for name in ('enabled', 'any', 'save', 'load_begin', 'load_byte', 'load_end', 'tick',
+                                                    'clear', 'frame', 'capture', 'compare', 'can_restore', 'recall', 'animation_read', 'animation_receive', 'animation_amount',
+                                                    'save_buffer', 'save_done', 'section_version', 'checkpoint')),
+            'kit_absent')
+        fallbacks['multi_lfo']['sdk_lfo_reserve'] = 'kit_absent'
+        fallbacks['master_bus'] = {'sdk_master_receive': 'kit_absent'}
+        fallbacks['device_identity'] = {'sdk_identity_receive': 'kit_absent'}
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
     if 'aux' in services:
         fallbacks['aux'] = dict.fromkeys(('sdk_aux_startup', 'sdk_aux_machine_menu', 'sdk_aux_machine_turn'), 'kit_absent')
+        if 'multi_lfo' in services:
+            # Four LFOs calls it only while off (MultiLfoAudioStock.cpp). A loader base has the aux service, and any
+            # other build with Four LFOs has it built in, so always on.
+            fallbacks['aux']['sdk_lfo_aux_publish'] = 'kit_absent'
     if 'extensions' in services:
         fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
     if 'extensions' in services or 'aux_menu' in services:
@@ -277,6 +292,9 @@ def service_fallbacks(services, shared=False):
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')
     if 'track_stage' in services:
         fallbacks['mixer'] = {'sdk_mixer_begin': 'kit_absent'}
+    if 'block_trims' in services:
+        # The trimmed track mixes ask whether a key of the track sends its own amount (track_hooks.s): none without the mixer.
+        fallbacks.setdefault('mixer', {})['sdk_mixer_kept'] = 'kit_absent'
     # Also where the site declares them (site_features): its shared drum units then call them in every build.
     if 'kit_controls' in services or 'kit_controls' in site_features():
         fallbacks['kit_controls'] = dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent')
@@ -307,6 +325,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_project'].update(dict.fromkeys(('sdk_player_project_forget', 'sdk_player_state_track',
                                                           'sdk_player_project_spilled'), 'kit_absent'))
         fallbacks['track_stage'] = {'sdk_track_stages_changed': 'kit_absent'}
+        # A build with the loader that isn't a base for any file: no tape machine comes from one.
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_attach', 'sdk_tape_number'), 'kit_absent'))
         fallbacks['extensions'].update(dict.fromkeys(LOADER_EXTENSION_CALLS, 'kit_absent'))
         # What the first answer starts for an extension that monitors the input or processes the master bus.
         fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_startup'] = 'kit_absent'
@@ -319,10 +339,22 @@ def service_fallbacks(services, shared=False):
         fallbacks.setdefault(l2_loader.SERVICE, {}).update(
             dict.fromkeys(('sdk_l2_tick', 'sdk_l2_add', 'sdk_l2_remove', 'sdk_l2_where', 'sdk_l2_owner'), 'kit_absent'))
     if 'l2_loader' in services:
+        fallbacks.setdefault(l2_loader.SERVICE, {})['sdk_l2_startup'] = 'kit_absent'
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
         fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'
+    if 'extensions' in services:
+        fallbacks.setdefault('control', {}).update(dict.fromkeys(
+            ('sdk_control_key_offer', 'sdk_control_track_key', 'sdk_control_record_key'), 'kit_absent'))
+    if 'telemetry' in services:
+        fallbacks.setdefault('tape', {})['sdk_tape_owner'] = 'kit_absent'
+    if 'samples' in services:
+        # A pad copied or pasted is offered to a tape machine first (tape/TapeHost.cpp).
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_lift_paste', 'sdk_tape_lift_copied'), 'kit_absent'))
+    if 'track_stage' in services:
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(('sdk_tape_stage_play', 'sdk_tape_stage_track'), 'kit_absent'))
     if shared:
+        fallbacks.setdefault('tape', {}).update(dict.fromkeys(MASTER_TAPE_BUS, 'kit_absent'))
         fallbacks.setdefault('master_filter', {}).update(dict.fromkeys(MASTER_PROCESSOR_BUS, 'kit_absent'))
         fallbacks.setdefault('sample_studio', {}).update(dict.fromkeys(MASTER_STUDIO_BUS, 'kit_absent'))
     return fallbacks
@@ -330,12 +362,14 @@ def service_fallbacks(services, shared=False):
 
 # What Mixer.cpp calls at each of the mixer's sites: the per-key sends' entry points and
 # Sample Studio's player's.
-MIXER_SENDS = ('sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix')
+MIXER_SENDS = ('sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix',
+               'sdk_drum_send_kept')
 MIXER_STUDIO = ('sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level')
 # What the master bus's shared handler calls (MasterBus.cpp): the master processor's entries
 # and Sample Studio's player's.
 MASTER_PROCESSOR_BUS = ('sdk_processor_process', 'sdk_processor_receive')
 MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
+MASTER_TAPE_BUS = ('sdk_tape_source', 'sdk_tape_master', 'sdk_tape_receive')
 
 
 def absent_extension_symbols(e):
@@ -362,6 +396,8 @@ LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
 # open-xy.parts, naming the players' part or saying it went unwritten, with a margin
 # (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
 COMPANION_PARTS_BYTES = 200
+# Charge up to the v3 size. Additional v4 rows have a separate 80 KiB allowance.
+LFO_SECTION_MOST = ((16 * 106 + 2) // 3) * 4 + 96
 
 
 def check_companion_room(machines, services):
@@ -373,6 +409,8 @@ def check_companion_room(machines, services):
     if 'drum_locks' not in services:
         return
     need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
+    if 'multi_lfo' in services:
+        need += LFO_SECTION_MOST
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')
