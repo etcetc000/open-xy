@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <NoteActivity.cpp>
+#include <opxy/ui/MachineScreen.hpp>
 
 namespace {
 unsigned char gates[16 * 128];
@@ -67,6 +68,40 @@ int main() {
     require(!input.held_notes && !input.note_off_serial, "Invalid track read stock memory");
     for (unsigned note = 0; note < 128; ++note) gates[7*128+note] = 1;
     sdk_display_note_activity(7, &input); require(input.held_notes == 128, "Full polyphony truncated");
+
+    // Exercise the public synth view over successive frames sharing one input.
+    opxy::detail::abi::ScreenHistory history{};
+    auto keyboard = [&](opxy::u32 track) {
+        input.track = track;
+        input.trigger_controls[detail::kHeldPitchWords] = detail::kRequestHeldPitches;
+        sdk_display_note_activity(track, &input);
+        return opxy::detail::abi::screen<opxy::SynthScreenInput, 0>(input, history);
+    };
+    const auto full = keyboard(7);
+    for (unsigned pitch = 0; pitch < 128; ++pitch) {
+        require(full.pitchHeld(pitch), "Full keyboard lost a pitch");
+    }
+    gates[3*128 + 40] = gates[3*128 + 64] = 1;
+    const auto chord = keyboard(3);
+    require(chord.pitchHeld(40) && chord.pitchHeld(64) && !chord.pitchHeld(60),
+            "Keyboard leaked pitches across tracks");
+    sdk_note_off(3, 40);
+    const auto partial = keyboard(3);
+    require(!partial.pitchHeld(40) && partial.pitchHeld(64) && partial.releaseSerial() == 1,
+            "Release changed the wrong gate");
+    sdk_note_off(3, 64);
+    const auto empty = keyboard(3);
+    require(empty.hasHeldPitches() && !empty.pitchHeld(64) && empty.heldNotes().value() == 0,
+            "An empty keyboard is still available");
+    require(!keyboard(8).hasHeldPitches(), "Aux track exposed a keyboard");
+
+    // A kit uses the same storage for the played pad, not a keyboard request.
+    auto& words = input.trigger_controls;
+    for (int i = 0; i < 8; ++i) words[i] = 10 + i;
+    sdk_display_note_activity(7, &input);
+    for (int i = 0; i < 8; ++i) {
+        require(words[i] == 10 + i, "Keyboard replaced a drum control");
+    }
 
     // Each pitch's gate and release count, for the screen's pad attribution.
     opxy::u8 held[128], released[128];

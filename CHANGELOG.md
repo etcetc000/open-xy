@@ -1,5 +1,10 @@
 # SDK changelog
 
+## Unreleased
+
+- Native extended synth screens can [highlight individual held keys](docs/display.md#note-activity)
+  with `hasHeldPitches()` and `pitchHeld()` in SDK 2.x.
+
 ## 0.9.4 beta
 
 - On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and

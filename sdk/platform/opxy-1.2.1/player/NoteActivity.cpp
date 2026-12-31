@@ -32,16 +32,31 @@ extern "C" opxy::u32 sdk_note_off(opxy::u32 track, opxy::u32 note) {
     return result;
 }
 
-/// @brief Collect note counters and held state for a display frame.
-/// @param track Zero-based stock track index.
-/// @param input Live input used by note changes between display frames.
+/// @brief Collect note counters and any requested held pitches in one GUI scan.
+/// @param track Zero-based instrument track. Other tracks have no gate snapshot.
+/// @param input Initialized frame input. Extended synths set kRequestHeldPitches before the call.
 extern "C" void sdk_display_note_activity(opxy::u32 track, opxy::draw::Input* input) {
     using namespace opxy::platform;
+    using namespace opxy::draw::detail;
+    auto& words = input->trigger_controls;
+    const bool capture = words[kHeldPitchWords] == kRequestHeldPitches;
+    if (capture) {
+        for (opxy::u32 i = 0; i < kHeldPitchWords; ++i) {
+            words[i] = 0;
+        }
+        words[kHeldPitchWords] = track < kTracks ? 1 : 0;
+    }
     input->held_notes = 0;
     input->note_off_serial = track < kTracks ? releases[track] : 0;
     if (track >= kTracks) return;
-    for (opxy::u32 note = 0; note < 128; ++note)
-        if (byte(kNoteMap + track * 128 + note)) ++input->held_notes;
+    for (opxy::u32 note = 0; note < 128; ++note) {
+        if (byte(kNoteMap + track * 128 + note)) {
+            ++input->held_notes;
+            if (capture) {
+                words[note / 32] |= opxy::u32(1) << (note % 32);
+            }
+        }
+    }
 }
 
 /// @brief Copy held and released note information for the selected track.

@@ -78,14 +78,24 @@ struct Input {
     // when neutral, not declared, and for other machines.
     /// Selected key's two pad controls followed by send overrides.
     i8 pad[4];
-    // Played pad on a drum kit (drawing ABI 7); zero otherwise.
+    // Played pad on a drum kit (drawing ABI 7); key and model are zero otherwise.
     // Latest played drum pad; zero when unavailable. Read when note_serial changes.
     // Controls reflect the GUI snapshot and current offsets, not past step locks.
     u32 trigger_key,   ///< Most recent played pad, 53 through 76 or zero if unavailable.
         trigger_model; ///< Model resolved for the played pad.
     /// Eight controls captured for the latest played pad.
+    /// Native extended synths reuse words 0..3 for 128 gates, low pitch first.
+    /// Word 4 is 1 for a valid snapshot, including an empty keyboard.
     i32 trigger_controls[parameter_slots];
 };
+
+namespace detail {
+/// Number of 32-bit gate masks, also the index of the snapshot status word.
+constexpr u32 kHeldPitchWords = 4;
+/// Request a snapshot in the existing note scan. Drum controls are nonnegative.
+constexpr i32 kRequestHeldPitches = -1;
+} // namespace detail
+
 /// Value outside the valid held-note count range.
 const u32 notes_unavailable = 0xffffffffu;
 /// Sentinel used when stock envelope words cannot be read.

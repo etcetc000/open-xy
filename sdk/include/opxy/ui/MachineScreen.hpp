@@ -209,6 +209,7 @@ public:
 
 private:
     friend class KitScreenInput;
+    friend struct SynthScreenInput;
     friend struct detail::abi::ScreenAccess;
     /// Backing record borrowed until this callback returns.
     const draw::Input& raw_;
@@ -219,6 +220,21 @@ private:
 /// Input for a synthesized instrument.
 struct SynthScreenInput final : ScreenInput {
     using ScreenInput::ScreenInput;
+
+    /// @return True if this frame includes the track's held pitches, even when none are down.
+    bool hasHeldPitches() const
+    {
+        return raw_.trigger_key == 0 && raw_.trigger_controls[draw::detail::kHeldPitchWords] == 1;
+    }
+
+    /// @brief Read a gate, not the voice's release tail.
+    /// @param pitch MIDI note number, 0 through 127.
+    /// @return False for an unavailable snapshot or a pitch outside the MIDI range.
+    bool pitchHeld(u32 pitch) const
+    {
+        return pitch < 128 && hasHeldPitches() &&
+               (static_cast<u32>(raw_.trigger_controls[pitch / 32]) & (1u << (pitch % 32)));
+    }
 };
 /// Input for a sample engine.
 struct SampleScreenInput final : ScreenInput {
