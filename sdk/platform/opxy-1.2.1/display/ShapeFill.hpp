@@ -96,7 +96,8 @@ extern "C" void stockShapeFill(Shape* shape, const FillColour* colour,
 /// @param shape The outline.
 void stockShapeBlock(Shape* shape);
 
-/// Rows an outline can be sorted by at once; a taller one is sorted by comparing.
+/// Rows an outline can be sorted by at once; a taller one, or one of over 65535 cells, is sorted by
+/// comparing.
 constexpr u32 kSortRows = 2048;
 /// @param cell A cell.
 /// @return Its place in the order: by row, then by column.
@@ -161,7 +162,7 @@ inline void sortRow(const Cell** cells, u32 count)
 /// Put an outline's cells in order, a row at a time: count each row's, place them, and sort each
 /// row.
 /// @param blocks The cells as made, 256 to a block.
-/// @param count How many, at most 65535.
+/// @param count How many.
 /// @param sorted Room for them and a null.
 /// @param rows kSortRows zeros, left zero.
 inline void sortCells(Cell* const* blocks, u32 count, const Cell** sorted, u16* rows)
@@ -189,7 +190,7 @@ inline void sortCells(Cell* const* blocks, u32 count, const Cell** sorted, u16* 
             bottom = y > bottom ? y : bottom;
         }
     }
-    if (bottom - top >= static_cast<i32>(kSortRows)) {
+    if (count > 0xffff || bottom - top >= static_cast<i32>(kSortRows)) {
         for (u32 i = 0; i < kSortRows; ++i) {
             rows[i] = 0;
         }

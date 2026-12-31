@@ -1014,7 +1014,7 @@ A build with the machine loader hooks those six entries
   more than 60 corners, or another painter get their cells: the corners go through stock's own functions,
   and the outline keeps cells until its next reset (bit 9).
 - An outline with cells is sorted by rows: its cells are counted by row, placed, and each row put in order.
-  One over 2,048 rows tall is sorted by comparing.
+  One over 2,048 rows tall or 65,535 cells is sorted by comparing.
 
 Every pixel is stock's: `tests/test_shape_fill.py` compares both with stock's way, done pixel by pixel, on
 random outlines. A build without the loader has stock's bytes there.

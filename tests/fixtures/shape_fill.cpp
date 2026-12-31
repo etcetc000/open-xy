@@ -156,6 +156,9 @@ static bool sorts()
                 y = pick(-tall, tall);
             }
         }
+        for (u32 n = round < 3 ? 70000 : 0; n; --n) { // more than a row count's halfword holds
+            cells.push_back({static_cast<i16>(pick(-wide, wide)), static_cast<i16>(pick(-300, 300)), 1, 1});
+        }
         if (round % 3) {
             cells.push_back({0, 0x7fff, 1, 1});
         }
