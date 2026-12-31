@@ -210,6 +210,7 @@ bool gui_loaded;
 void guiLoadAll()
 {
     if (gui_loaded) {
+        leavePage(art_slot); // stock then reads the artwork of every page in its table
         for (u32 k = 0; k < slot_count; ++k) {
             guiReregister(k);
         }

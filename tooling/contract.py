@@ -424,7 +424,7 @@ def seed(state_data, numbers):
     holds keeps its numbers, and a given number the device holds for another id is not seeded
     (the loader numbers that mod itself), nor one that may be another's in what this version doesn't
     know (kept). A page of None (machines on a stock page have none of their own in a layout), or one
-    not seeded, becomes a free one: projects find a machine by its number."""
+    not seeded, becomes a free one, or none when none is free: projects find a machine by its number."""
     held, skipped, how, other = read_state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
@@ -438,8 +438,8 @@ def seed(state_data, numbers):
         if given.page is None or (PAGE, given.page) in used:
             start = fnv1a(id) % len(pages)
             given = given._replace(page=next((p for p in pages[start:] + pages[:start]
-                                              if (PAGE, p) not in used), given.page))
-        if given.page is None or used & given.slots():
+                                              if (PAGE, p) not in used), None))
+        if used & given.slots():
             continue
         added[id] = given
         used |= given.slots()
