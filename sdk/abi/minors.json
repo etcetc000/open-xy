@@ -129,5 +129,72 @@
         "__ZN4opxy8platform9tone_stepEPv"
       ]
     }
+  },
+  {
+    "exports": 281,
+    "detectable": true,
+    "links": [
+      "tape"
+    ],
+    "shown": {
+      "tape": [
+        "sdk_tape_attach"
+      ],
+      "track_control/TrackControl.hpp Input, longer": [
+        "sdk_control_page_keys"
+      ],
+      "track_control/TrackControl.hpp Overlay, longer": [
+        "sdk_control_page_keys"
+      ],
+      "const u32 key_capacity": [
+        "sdk_control_page_keys"
+      ],
+      "sdk/include/opxy/track_control/TrackControl.hpp Key": [
+        "sdk_control_page_keys"
+      ],
+      "sdk/include/opxy/track_control/TrackControl.hpp const key_capacity": [
+        "sdk_control_page_keys"
+      ],
+      "sdk/platform/opxy-1.2.1/tape/TapeHost.hpp TapeClient": [
+        "sdk_tape_attach"
+      ]
+    }
+  },
+  {
+    "exports": 286,
+    "detectable": true
+  },
+  {
+    "exports": 286,
+    "detectable": true
+  },
+  {
+    "exports": 287,
+    "detectable": true
+  },
+  {
+    "exports": 287,
+    "detectable": true,
+    "package": [
+      "uses multi_lfo"
+    ],
+    "links": [
+      "multi_lfo"
+    ],
+    "shown": {
+      "multi_lfo": [
+        "uses multi_lfo"
+      ],
+      "common/extension/ExtensionRecord.hpp ExtensionRecord, longer": [
+        "uses multi_lfo"
+      ],
+      "common/extension/ExtensionRecord.hpp const lfo_room_bytes": [
+        "uses multi_lfo"
+      ]
+    }
+  },
+  {
+    "exports": 288,
+    "detectable": true
   }
 ]

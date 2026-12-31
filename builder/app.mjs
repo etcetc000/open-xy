@@ -1,12 +1,13 @@
 import {createGraphicsConfiguration} from './graphics-configuration.mjs';
 import {createSnapshotService} from './machine-snapshots.mjs';
 import {createGraphicsDialog} from './graphics-dialog.mjs';
+import {createBrowseControls} from './browse-controls.mjs';
 import * as Core from './core.mjs';
 import * as Wizard from './wizard.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
 import {HARDWARE, editedShown, shownControls} from '../sdk/browser/controls.mjs';
-import {supportsDeviceApis} from './browser.mjs';
+import {siteChannel, supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
 // Pointer, button and typed inputs may hold the same preview note. Only the first
@@ -32,16 +33,24 @@ export function createPreviewKeyOwners(press, lift) {
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
-  audition, supportsBrowser = supportsDeviceApis, generatedStore = null,
+  audition, supportsBrowser = supportsDeviceApis, generatedStore = null, connect = null,
   fetchPackage = url => fetch(url, {cache: 'no-store'})} = {}) {
   const $ = id => document.getElementById(id);
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
   document.querySelectorAll('[data-device-art]').forEach(el => el.append(visuals.device()));
   // Preview links can show the guide immediately; using the builder still needs acknowledgement.
-  let acknowledged = false;
+  let acknowledged = false, cameBack = false;
   let builderPreview = false, loadCollection, expertMode = false, building = false;
   try { expertMode = localStorage.getItem('open-xy-expert') === 'true'; } catch {}
   const browserAllowed = supportsBrowser();
+  // At #connect the site's Connect mode (connect.mjs, null in the single-file builder) takes the place of steps 1 and 4,
+  // and keeps it while the machines are browsed from there. It needs other browser features than the guide. Elsewhere
+  // step 1 first asks which way to install (`guide`: without XY Forever).
+  let connecting = false, guide = false;
+  const allowed = () => connecting ? connection.supported : browserAllowed;
+  // Expert mode is for installing without XY Forever only.
+  const expertOffered = () => !connecting && (guide || !connection?.supported);
+  const homeUrl = () => location.pathname + location.search + (connecting ? '#connect' : '');
   $('browser-blocked').hidden = browserAllowed;
   $('risk-acknowledgement').checked = false;
   $('risk-acknowledgement').disabled = !browserAllowed;
@@ -79,7 +88,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
 
   const graphicsConfiguration = createGraphicsConfiguration();
   // Experimental larger module memory (about 3.84 MiB, core.memoryKit) and shared RAM
-  // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen on the machines page.
+  // (machines and one heap share about 220 MiB, core.fullMemoryKit), chosen under Extensions.
   // New selections use shared RAM when available, then expanded or standard memory (a base with the startup
   // loader never offers expanded). A saved selection keeps its own choice, and restoring a build or its
   // layout sets it.
@@ -125,8 +134,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = (then, target = 'expanded') => target === 'full'
-    ? ` Turn on “Use shared RAM (${fullTotalSize()})” (experimental) ${then}.`
-    : ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+    ? ` Turn on “Use shared RAM (${fullTotalSize()})” (experimental) in Extensions ${then}.`
+    : ` Turn on “Use ${expandedSize()} for machines” (experimental) in Extensions ${then}.`;
   // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
   // message, naming every machine's size, is for the tools); any other capacity error as it is.
   const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
@@ -134,7 +143,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const target = !checkingOs && fitsLarger(...selection);
     return sentence(message) + (target ? largerHint(then, target) : '');
   };
-  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, builtMeta = null, layout, revision = 0;
+  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, builtZip = null, builtMeta = null, layout, revision = 0;
   const packageCache = new Map();
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
@@ -148,10 +157,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // on, as it has no settings); a saved selection keeps its own extensions.
   const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
+  // Connect mode: the mod files on the OP–XY (IDs), and those of them the next Install removes, each with whether it
+  // was ticked before. Ticking one keeps it.
+  let installed = new Set();
+  const removing = new Map();
+  const keepSelected = () => { for (const id of selected) removing.delete(id); };
+  const installedState = m => !m?.loadable || !installed.has(m.id) ? ''
+    : removing.has(m.id) ? 'Will be removed' : selected.includes(m.id) ? 'Installed' : 'Installed, off';
+  // The last machine on an OP–XY can go too: a loader base builds without any.
+  const needsMachine = () => !selected.length && !(kit?.loader && installed.size);
   // Each unlocked bundle's machines, as its listing names them.
   const bundleMachines = bundles => bundles.map(b => b.listing.machines.map(m => m.id));
   function rememberSelection() {
-    selectionRemembered = true;
+    selectionRemembered = true; keepSelected();
     try {
       let saved = null;
       try { saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null'); } catch { /* none to carry */ }
@@ -176,6 +194,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const browsing = {query: '', kind: 'all', keywords: [], favoritesOnly: false, sort: 'featured', sources: []};
   // The sources toggled on and the sections folded, kept for this browser session only.
   const GALLERY_KEY = 'open-xy-gallery-view';
+  const ACCEPTED_KEY = 'open-xy-risks-accepted';
   let folded = new Set();
   try {
     const stored = JSON.parse(sessionStorage.getItem(GALLERY_KEY) ?? '{}');
@@ -225,7 +244,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const fail = error => status(error.message || String(error), true);
   function invalidate(stopWizard = true) {
     if (stopWizard) wizard.invalidate();
-    revision++; layout = built = builtMeta = null;
+    revision++; layout = built = builtMeta = builtZip = null;
     if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; }
     $('download').removeAttribute('href');
     $('flow-download').removeAttribute('href');
@@ -236,19 +255,24 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if ($('selected-previews').open) $('selected-previews').close();
     if (builderPreview && ![2, 3, 5].includes(step)) {
       builderPreview = false;
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(null, '', homeUrl());
       ready();
       if (!acknowledged) { showEntryGate(); return; }
     }
     wizard.navigate(step);
     closeDrawer(false);
-    if ([2, 3].includes(step)) $(step === 2 ? 'machine-memory-host' : 'extension-memory-host').append($('memory-choice'));
-    document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== step);
+    const page = connecting && [1, 4].includes(step) ? 6 : step === 1 && connection?.supported && !guide ? 7 : step;
+    document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== page);
     document.querySelectorAll('.steps button').forEach(b => {
       if (Number(b.dataset.step) === step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
     });
-    document.querySelector(`[data-page="${step}"] h1`).focus();
-    visuals.reveal(document.querySelector(`[data-page="${step}"]`));
+    $('expert-mode').hidden = !expertOffered();
+    document.querySelector(`[data-page="${page}"] h1`).focus();
+    visuals.reveal(document.querySelector(`[data-page="${page}"]`));
+    if (page !== 6) { connection?.leave(); return; }
+    $('connect-eyebrow').textContent = step === 1 ? 'Step 1 of 4 · OP–XY' : 'Step 4 of 4 · Install';
+    $('connect-step').textContent = step === 1 ? 'Connect' : 'Install';
+    connection.start(step, cameBack);
   }
   function ready() {
     $('choose').disabled = !(kit && stock);
@@ -259,11 +283,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     document.querySelector('.steps [data-step="3"]').disabled = stock ? $('choose-extensions').disabled : !kit;
     const reason = builderPreview ? 'You are in audition preview. Open the builder and load your OS to build firmware.'
       : !stock ? 'Load your OS in Step 1 before building. Your selections will be kept.'
-      : !selected.length ? 'Choose at least one machine.'
+      : needsMachine() ? 'Choose at least one machine.'
       : !linked ? 'This selection cannot be built. ' + (selectionError || 'Choose fewer machines.') : '';
     $('build').disabled = !!reason || building;
+    // Connect mode builds in step 4; the guide opens it with a finished build.
+    document.querySelector('.steps [data-step="4"]').disabled = connecting ? !!reason : !built;
     $('expert-mode').disabled = builderPreview || !acknowledged || !kit;
-    $('just-browsing').hidden = builderPreview;
+    $('just-browsing').hidden = builderPreview || !!stock;
     $('expert-build').disabled = !!reason || building;
     $('expert-run').disabled = !!reason || building || !wizard.supportsQuickInstall();
     $('expert-save').disabled = !kit || builderPreview;
@@ -284,23 +310,131 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     onFirmware: (file, isCurrent) => acceptFirmware(file, isCurrent),
     onQuickExit() { navigate(5); },
     onPreviewExit() {
-      history.replaceState(null, '', location.pathname + location.search);
+      history.replaceState(null, '', homeUrl());
       if (acknowledged) navigate(1); else showEntryGate();
     },
   });
+  const connection = connect?.({
+    // The kit as this page installs it: each file in the look chosen for it, once worked out (prepare).
+    kit: () => kit && core.lookedKit(kit, fileLooks.current(packageRows())),
+    // Works out, before Connect compares them with what the OP–XY holds (`held`: CRC-32 by ID), the file of each chosen
+    // machine in its look, and every look of a file there that isn't chosen and isn't the published one, so that a copy in
+    // either look of this release counts as up to date. `onProgress(done, total)`. Null when there is nothing to fetch.
+    prepare(held, chosen, onProgress = () => {}) {
+      const work = packageRows().flatMap(pkg => {
+        const m = fileMachine(pkg);
+        if (!m) return [];
+        const look = chosen.includes(pkg.id) ? graphicsConfiguration.modeFor(m)
+          : held.has(pkg.id) && held.get(pkg.id) !== pkg.crc32 ? 'grayscale' : null;
+        return look && !fileLooks.known(pkg, look) ? [[pkg, look]] : [];
+      });
+      if (!work.length) return null;
+      onProgress(0, work.length);
+      return core.inTurns(work, LOOKS_AT_ONCE, ([pkg, look]) => fileLooks.look(pkg, look), onProgress);
+    },
+    selection: () => selected, numbers: () => numbers, hasOs: () => stock != null,
+    // Whether a choice was made in this browser, now or before.
+    remembered: () => selectionRemembered,
+    // One OS file, or an Open-XY made from it: whether it was accepted.
+    async loadOs(bytes) {
+      const accepted = await acceptFirmware(new File([bytes], 'os.ldr'), () => connecting);
+      if (!accepted) status();
+      return accepted;
+    },
+    // The loadable machines and extensions that are on there (null: this page's choice stays), and the machine numbers.
+    use({on, numbers: held}) {
+      const next = on ? [...core.partitionSelection(kit, selected).builtIn, ...on] : selected;
+      const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+      // Nothing new (the OP–XY came back): a finished build stays.
+      if (same(next, selected) && same(Object.entries(held), Object.entries(numbers ?? {}))) return;
+      selected = next; numbers = held; keepSelected();
+      invalidate(); renderMachines(); renderExtensions(); recalculate();
+    },
+    // The mod files on the OP–XY (IDs), after each read of it.
+    present(ids) {
+      // The same files as before: the lists stay, so a read never takes a row from under a click.
+      const same = installed.size === new Set(ids).size && ids.every(id => installed.has(id));
+      installed = new Set(ids);
+      for (const id of [...removing.keys()]) if (!installed.has(id)) removing.delete(id);
+      if (kit && !same) { showInspected(); renderExtensions(); recalculate(); }
+    },
+    removing: () => [...removing.keys()],
+    next() { navigate(2); recalculate(); },
+    extensions() { navigate(3); recalculate(); },
+    install,
+    // The first screen, with every way to install.
+    other() { guide = false; location.hash = ''; },
+    loadable: () => core.partitionSelection(kitFor(memoryMode()), selected).loadable,
+    // It counts what goes on the OP–XY as files, as Connect counts what is there: not the extensions linked into the OS.
+    summary() {
+      const files = this.loadable(), extensions = core.loadableExtensions(kit).filter(({id}) => files.includes(id)).length;
+      return {version: kit.version + (siteChannel() === 'beta' ? ' beta' : ''), machines: files.length - extensions, extensions};
+    },
+    // The build's ZIP; throws what stops it.
+    async build() {
+      let why = null;
+      if (await build(false, {say() {}, failed(error) { why = error; }})) return builtZip;
+      throw why ?? new Error(selectionError || 'The build was stopped.');
+    },
+    // This site's files of these mods, by ID, whether they are selected or not, each in its look. A selected one whose
+    // look couldn't be worked out stops the install rather than go as published (one not selected goes as published).
+    async modFiles(ids) {
+      const files = new Map();
+      await core.inTurns(packageRows().filter(({id}) => ids.includes(id)), LOOKS_AT_ONCE, async pkg => {
+        files.set(pkg.id, await lookedBytes(pkg, selected.includes(pkg.id)) ?? await publishedBytes(pkg));
+      });
+      return files;
+    },
+    // While it builds and writes, nothing else on the page can be used, and the address stays (openPreviewLink).
+    installing(on) {
+      writing = on;
+      if (on) rememberSelection();
+      for (const id of ['phase-nav', 'just-browsing']) $(id).inert = on;
+      window[on ? 'addEventListener' : 'removeEventListener']('beforeunload', stayOpen);
+    },
+  });
+  const stayOpen = event => event.preventDefault();
+  let writing = false;
+  // Step 4 of Connect mode, already under way.
+  function install() { navigate(4); connection.install(); }
+  // Whether the address asks for the Connect screen; a preview opened from it leads back to it.
+  function setConnecting(on) {
+    if (!connection || on === connecting) return false;
+    connecting = on;
+    if (!on) connection.stop();
+    document.querySelector('.steps [data-step="1"]').lastElementChild.lastChild.data = on ? 'OP–XY' : 'OS';
+    document.querySelector('.machine-tray [data-step="1"]').textContent = on ? '← OP–XY' : '← OS';
+    $('build-setup').textContent = on ? 'Connect your OP–XY' : 'Go to OS setup';
+    $('build').textContent = on ? 'Continue →' : 'Build firmware →';
+    return true;
+  }
   function showEntryGate() {
     stopPreview();
     ++previewRevision;
+    if (connecting && !connection.supported) {
+      $('browser-gate').hidden = $('risk-gate').hidden = $('phase-nav').hidden = true;
+      $('builder-workspace').hidden = $('builder-workspace').inert = false;
+      status(); navigate(1);
+      return;
+    }
+    $('risk-acknowledgement').disabled = !allowed();
     wizard.navigate(1);
-    $('browser-gate').hidden = browserAllowed;
-    $('risk-gate').hidden = !browserAllowed;
+    $('browser-gate').hidden = allowed();
+    $('risk-gate').hidden = !allowed();
     $('phase-nav').hidden = true;
     $('builder-workspace').hidden = true;
     $('builder-workspace').inert = true;
   }
   function openPreviewLink() {
+    // Leaving #connect closes the port: while Open-XY is written, Back or another address is undone.
+    if (writing && location.hash !== '#connect') {
+      history.pushState(null, '', location.pathname + location.search + '#connect');
+      return status('Wait until Open-XY is installed: leaving now would cut it short.');
+    }
+    if (/^#preview\/expert\b/.test(location.hash) && !expertOffered()) history.replaceState(null, '', homeUrl());
     const match = /^#preview\/(machines|extensions|settings|expert)(?:\/([a-z0-9_-]+))?$/.exec(location.hash);
     const leavingMachines = builderPreview && !match;
+    const moved = setConnecting(location.hash === '#connect' || connecting && location.hash.startsWith('#preview/'));
     builderPreview = !!match;
     if (builderPreview || wizard.previewLink(location.hash)) {
       $('browser-gate').hidden = true;
@@ -323,13 +457,23 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         }
       } else {
         $('phase-nav').hidden = !acknowledged;
+        guide = true;
         navigate(wizard.previewPage());
       }
     } else if (!acknowledged) showEntryGate();
-    else if (leavingMachines) navigate(1);
-    if (builderPreview || leavingMachines) ready();
+    else if (leavingMachines || moved) navigate(1);
+    if (connecting && acknowledged && kit) connection.start(1, cameBack);
+    if (builderPreview || leavingMachines || moved) ready();
   }
   window.addEventListener('hashchange', openPreviewLink);
+  if (connection?.supported) {
+    $('ways-get').href = connection.getXyForever;
+    $('ways-connect').onclick = () => {
+      history.pushState(null, '', location.pathname + location.search + '#connect');
+      openPreviewLink();
+    };
+    $('ways-without').onclick = () => { guide = true; navigate(expertMode ? 5 : 1); };
+  }
   openPreviewLink();
   // Machine previews may load the collection without acknowledging the notice.
   // Leaving a preview still returns to the gate; installing requires acknowledgement.
@@ -337,20 +481,31 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     loadCollection = resolve;
     if (builderPreview) resolve();
     $('risk-acknowledgement').onchange = () => {
-      $('risk-continue').disabled = !browserAllowed || !$('risk-acknowledgement').checked;
+      $('risk-continue').disabled = !allowed() || !$('risk-acknowledgement').checked;
     };
-    $('risk-form').onsubmit = event => {
-      event.preventDefault();
-      if (!browserAllowed || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
+    const enter = () => {
       acknowledged = true;
       $('risk-gate').hidden = true;
       $('phase-nav').hidden = false;
       $('builder-workspace').hidden = false;
       $('builder-workspace').inert = false;
-      navigate(expertMode ? 5 : 1);
+      navigate(expertMode && expertOffered() ? 5 : 1);
       if (kit) ready();
       resolve();
     };
+    $('risk-form').onsubmit = event => {
+      event.preventDefault();
+      if (!allowed() || !$('risk-acknowledgement').checked || !$('risk-form').reportValidity()) return;
+      try { sessionStorage.setItem(ACCEPTED_KEY, 'true'); } catch { /* asked again next time */ }
+      enter();
+    };
+    // Back from XY Forever's site in the same tab: the notice was accepted on the way there.
+    let accepted = false;
+    try { accepted = sessionStorage.getItem(ACCEPTED_KEY) === 'true'; } catch { /* asked again */ }
+    if (accepted && connecting && allowed()) {
+      cameBack = document.referrer.startsWith(new URL(connection.getXyForever).origin + '/');
+      enter();
+    }
   });
 
   async function readBounded(file, limit) {
@@ -364,6 +519,65 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!$('preview-controls-panel').open) stopAudio();
   };
   const catalogMachines = () => core.allMachines(kit);
+  // A machine in its own file: its preview file beside its package, fetched when its screen shows or it is inspected
+  // (core.loadPackagePreview). Without it, its card keeps its icon.
+  const fetchBytes = async url => {
+    const response = await fetchPackage(url);
+    // The status goes with the error: a 4xx answer means the site has no such file (core.loadPackagePreview).
+    if (!response?.ok) throw Object.assign(new Error(`missing ${url} (HTTP ${response?.status ?? 'error'})`), {status: response?.status});
+    return new Uint8Array(await response.arrayBuffer());
+  };
+  // A bundle machine's comes from the unlocked bundle (Bundles.bundledPreview), never from the site, even once forgotten.
+  // `row`: the machine, or its grayscale design's own file (core.loadPackagePreview).
+  const previewBytes = m => async (url, row = m) => {
+    if (!row.previewFile?.bundled) return fetchBytes(url);
+    const bundled = Bundles.bundledPreview(unlockedBundles, row);
+    core.requireThat(bundled instanceof Uint8Array, `${m.id}: no unlocked bundle holds its preview`);
+    return bundled;
+  };
+  // A preview found missing for good (a card or the side panel may find it first) changes what the note says.
+  const loadPreview = m => core.loadPackagePreview(m, previewBytes(m)).then(found => {
+    if (!found && core.previewMissing(m) && selected.includes(m.id)) updateOverrideCount();
+    return found;
+  });
+  // Each machine file in the look chosen for it (core.createFileLooks), as this page installs it. A refusal found later
+  // changes what the summary says.
+  const LOOKS_AT_ONCE = 4;
+  const packageRows = () => kit?.packages?.packages ?? [];
+  const fileMachine = pkg => catalogMachines().find(m => m.id === pkg.id);
+  const fileLooks = core.createFileLooks({machineFor: fileMachine, modeFor: m => graphicsConfiguration.modeFor(m), loadPreview,
+    publishedBytes, settled(pkg, look, {refused}) { if (refused) keptInColour(pkg.id); }});
+  // A file found to install as published: the summary says so at once; its card and side panel show it in colour, those
+  // found together redrawn once.
+  let keptIds = null;
+  function keptInColour(id) {
+    updateOverrideCount();
+    if (keptIds) { keptIds.add(id); return; }
+    keptIds = new Set([id]);
+    setTimeout(() => {
+      const ids = keptIds; keptIds = null;
+      if (!kit) return;
+      redrawMachines();
+      if (ids.has(inspected)) inspect(inspected, {retry: false});
+    }, 0);
+  }
+  // The machine list drawn again, its focused card or checkbox focused again.
+  function redrawMachines() {
+    const focused = document.activeElement, list = $('machines');
+    const id = focused?.dataset?.id, label = focused?.getAttribute?.('aria-label');
+    const again = focused && list.contains?.(focused) ? id ? `.card-open[data-id="${CSS.escape(id)}"]`
+      : label ? `[aria-label="${CSS.escape(label)}"]` : null : null;
+    renderMachines();
+    if (again) list.querySelector?.(again)?.focus();
+  }
+  const refusedLook = m => { const pkg = m.loadable && packageRows().find(row => row.id === m.id); return Boolean(pkg && fileLooks.refused(pkg)); };
+  // A file's bytes in its look now, or null for the published file. `required`: a look that couldn't be worked out (a
+  // fetch failed) throws instead, so a file isn't installed in colour while the page says grayscale.
+  async function lookedBytes(pkg, required) {
+    const {file, sure, error} = await fileLooks.look(pkg);
+    if (!sure && required) throw new Error(`${core.machineTitle(fileMachine(pkg))}: its file couldn’t be prepared in grayscale (${error}). Try again.`);
+    return file?.bytes ?? null;
+  }
   const selectedBuiltIns = () => kit?.machines.filter(machine => selected.includes(machine.id)) ?? [];
   const selectedMachines = () => catalogMachines().filter(machine => selected.includes(machine.id));
   // The Extensions page's: those linked into the OS, whose choice is selectedExtensions, then those the loader loads
@@ -374,12 +588,30 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // The memory chosen, for the summaries, where this kit offers a choice.
   const memoryFact = () => !expandedKit && !fullKit ? {} : {Memory: fullMemory() ? 'Shared RAM, ' + fullTotalSize() + ' (experimental)'
     : expandedMemory() ? expandedSize() + ' (experimental)' : 'Standard'};
+  const GRAPHICS_NOTE = $('graphics-note').textContent;
+  // The selected machine files whose grayscale design has its own display code and no file of its own: a file can't swap
+  // it, so they stay in colour (core.keepsColour).
+  // So are those whose file can't be rewritten exactly (FileLooks.refused), once tried.
+  const filesKeptInColour = () => selectedMachines().filter(m => m.loadable && (core.keepsColour(m) || refusedLook(m)));
+  // The look a machine is installed in, as the summary says it and its card and side panel show it.
+  const installedLook = m => refusedLook(m) ? 'colorful' : graphicsConfiguration.modeFor(m);
+  // What a build does to machine screens, from the looks of the selected machines with screens (`modes`), as the summary
+  // and the download page say it.
+  function graphicsWords(modes, count = 0) {
+    const set = new Set(modes);
+    return (set.size > 1 ? 'Per-machine settings' : set.has('grayscale') ? 'Grayscale' : set.size ? 'Original designs' : 'Stock screens unchanged') +
+      (count ? ' · ' + count + ' customized' : '');
+  }
   function updateOverrideCount() {
     const {enabled:grayscale, customized:count} = graphicsConfiguration.summary(selectedMachines());
     $('grayscale-graphics').checked = grayscale;
     graphicsExamples.setGraphics(grayscale ? 'grayscale' : 'colorful');
     $('graphics-overrides-count').textContent = count ? `${count} machine${count === 1 ? '' : 's'} customized` : 'All machines use the default.';
     $('graphics-extension').className = 'machine graphics-extension' + (grayscale ? ' selected' : '');
+    const kept = grayscale ? filesKeptInColour() : [];
+    $('graphics-note').textContent = GRAPHICS_NOTE + (kept.length
+      ? ' ' + kept.map(core.machineTitle).join(', ') + ' stay in colour: ' + (kept.every(core.keepsColour)
+        ? 'a machine file can’t change the display code of its grayscale design.' : 'their files can’t be recoloured here, so they install as published.') : '');
     if (!kit) return;
     const enabled = chosenExtensions().length + Number(grayscale);
     $('extension-count').textContent = enabled ? enabled + ' selected' : 'None selected';
@@ -387,7 +619,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       Machines: selectedMachines().map(m => m.title ?? m.name).join(', ') || 'None',
       Extensions: chosenExtensions().map(e => e.name).join(', ') || 'None',
       ...memoryFact(),
-      'Machine graphics': (grayscale ? 'Grayscale' : 'Original designs') + (count ? ' · ' + count + ' customized' : ''),
+      'Machine graphics': graphicsWords(selectedMachines().filter(core.hasScreen).map(installedLook), count),
     });
   }
   function graphicsChanged(machine) {
@@ -402,10 +634,22 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const graphicsDialog = createGraphicsDialog({
     elements:Object.fromEntries(['selected-previews', 'selected-previews-list', 'selected-previews-count',
       'close-selected-previews', 'graphics-all-grayscale', 'graphics-all-original'].map(id => [id, $(id)])),
-    configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(),
+    configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(), keptInColour:m => refusedLook(m),
   });
   window.addEventListener('pagehide', graphicsDialog.clear);
-  $('preview-selected').onclick = () => graphicsDialog.open({machines:selectedMachines(), screenTemplate:kit?.screenTemplate});
+  // The screens of machines in their own files are fetched first (one that fails shows as it would without), the button
+  // saying so meanwhile; the dialog then opens on the selection as it is by then, for the last click only.
+  let configuring = 0;
+  $('preview-selected').onclick = async () => {
+    const mine = ++configuring, button = $('preview-selected'), pending = selectedMachines().filter(core.pendingPreview);
+    if (pending.length) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = 'Loading screens…'; }
+    try { await Promise.all(pending.map(loadPreview)); }
+    finally {
+      if (mine === configuring) { button.removeAttribute('aria-busy'); button.textContent = 'Configure'; ready(); }
+    }
+    if (mine !== configuring || !kit || !selectedMachines().length) return;
+    graphicsDialog.open({machines:selectedMachines(), screenTemplate:kit.screenTemplate});
+  };
   // osApplied counts OS loads that set the memory and selection (layout restores wait for them).
   let ticket = 0, checkingOs = false, osApplied = 0;
   // An OS check is over (or abandoned): the option and layouts can change memory again.
@@ -547,11 +791,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       summary.parentElement.append(sizing);
     }
   }
-  async function inspect(id) {
+  // `retry`: fetch again a preview file that failed before (not when the panel shows again after a fetch).
+  async function inspect(id, {retry = true} = {}) {
     stopPreview();
     const ticket = ++previewRevision;
     inspected = id; inspectedLocked = null; const m = catalogMachines().find(x => x.id === id);
     if (!m) return;
+    if (retry) core.retryPackagePreview(m);
     describeMachine($('machine-summary'), m); renderInspectorUnlock();
     $('preview-controls-panel').hidden = $('machine-details').hidden = false;
     showInspected();
@@ -560,7 +806,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     stopAudio = () => {};
     const controller = core.browseKind(m) === 'controller';
     const track = controller ? HARDWARE.tracks.ExternalCv : HARDWARE.tracks.Track1;
-    if (controller) {
+    if (core.pendingPreview(m)) {
+      // Its preview file, then the panel again: with its preview, or saying it has none.
+      $('art-preview').append(node('span', 'Loading the preview…', 'art-placeholder'));
+      $('art-caption').textContent = '';
+      loadPreview(m).then(() => { if (ticket === previewRevision && inspected === id) inspect(id, {retry: false}); });
+    } else if (controller) {
       $('art-caption').textContent = 'Select this controller on Aux track 12 (CV) with Shift + M1. The browser cannot control other tracks.';
     } else if (m.preview) {
       $('art-caption').textContent = m.preview.kit
@@ -568,6 +819,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
         : 'Audition the sound and screen. The OP–XY’s own envelopes and effects aren’t included.';
       $('art-caption').textContent += ' Your computer keyboard plays too: A to ’, with Z and X for octaves.';
+    } else if (m.artwork) {
+      // Its screen as drawn, as its card shows it: the browser has no module of it to play.
+      $('art-caption').textContent = 'Its screen as drawn. The browser has no preview of this machine to play.';
+      snapshots.screen(m, core.selectArtwork(m, installedLook(m)), kit.screenTemplate).then(svg => {
+        if (ticket !== previewRevision) return;
+        const image = node('img'); image.alt = core.machineTitle(m) + ' screen';
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        $('art-preview').replaceChildren(image);
+      }).catch(error => { if (ticket === previewRevision) $('art-caption').textContent = 'Screen unavailable: ' + error.message; });
     } else {
       $('art-preview').append(node('span', 'No browser preview for this machine yet.', 'art-placeholder'));
       $('art-caption').textContent = '';
@@ -595,13 +855,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (m.preview) {
       try {
         // A grayscale design with its own display code runs its own module under its artwork.
-        const module = core.previewModule(m, graphicsConfiguration.modeFor(m));
+        const module = core.previewModule(m, installedLook(m));
         const wasm = core.decode64(module.wasm);
         core.requireThat(await core.sha256(wasm) === module.sha256, 'Preview module hash mismatch');
         const compiled = await WebAssembly.compile(wasm);
         if (ticket !== previewRevision) return;
         const display = new retained.PreviewDisplay(compiled);
-        const renderer = new retained.SvgDisplay(core.selectArtwork(m, graphicsConfiguration.modeFor(m)), m.preview.graphics);
+        const renderer = new retained.SvgDisplay(core.selectArtwork(m, installedLook(m)), m.preview.graphics);
         const ns = 'http://www.w3.org/2000/svg', canvas = document.createElementNS(ns, 'svg');
         canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', core.machineTitle(m) + ' display preview');
         // The device page: the stock four-control header under the machine's drawing,
@@ -844,84 +1104,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       } catch (error) { if (ticket === previewRevision) $('art-caption').textContent = 'Display preview unavailable: ' + error.message; }
     }
   }
-  // The browsing controls, matched to `browsing`.
+  // The browsing controls (browse-controls.mjs), matched to `browsing`; favorites are the installer's own.
+  const browseControls = createBrowseControls({search: $('machine-search'), sort: $('machine-sort'), kinds: $('kind-filters'),
+    keywords: $('keyword-filters')}, browsing, {document, lines: 3, onChange: () => renderMachines()});
   function syncBrowsing() {
-    $('machine-search').value = browsing.query;
-    $('machine-sort').value = browsing.sort;
-    document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === browsing.kind)));
     $('favorites-filter').setAttribute('aria-pressed', String(browsing.favoritesOnly));
-    for (const chip of $('keyword-filters').querySelectorAll('.keyword-filter')) chip.setAttribute('aria-pressed', String(browsing.keywords.includes(chip.dataset.keyword)));
-    fitKeywords();
+    browseControls.sync();
   }
-  // Keyword filters take at most three lines, still in alphabetical order: the least used
-  // (core.keywordsByUse) give way first, a keyword in use as a filter always shows, and
-  // "+N more" shows the rest. Fitted again when the row's width changes, including when the
-  // Machines step first appears (a hidden row has no width to measure).
-  const KEYWORD_LINES = 3;
-  let keywordsExpanded = false, keywordsWidth = 0;
-  function fitKeywords() {
-    const row = $('keyword-filters'), more = row.querySelector?.('.keyword-more');
-    if (!more) return;
-    const chips = [...row.querySelectorAll('.keyword-filter')];
-    chips.forEach(chip => chip.hidden = false);
-    more.hidden = true;
-    keywordsWidth = row.clientWidth;
-    if (!keywordsWidth || !chips.length) return;
-    const gap = parseFloat(getComputedStyle(row).rowGap) || 0;
-    const limit = KEYWORD_LINES * chips[0].offsetHeight + (KEYWORD_LINES - 1) * gap + 1;
-    if (row.offsetHeight <= limit) return;
-    // Least used first, keeping the ones filtering the list.
-    const giving = core.keywordsByUse(catalogMachines()).map(k => k.keyword).reverse()
-      .filter(keyword => !browsing.keywords.includes(keyword));
-    const hidden = [];
-    more.hidden = false;
-    const label = () => {
-      more.textContent = keywordsExpanded ? 'Fewer' : '+' + hidden.length + ' more';
-      more.setAttribute('aria-expanded', String(keywordsExpanded));
-      more.setAttribute('aria-label', keywordsExpanded ? 'Show fewer keywords' : 'Show ' + hidden.length + ' more keywords');
-    };
-    label();
-    for (const keyword of giving) {
-      if (row.offsetHeight <= limit && hidden.length) break;
-      chips.find(chip => chip.dataset.keyword === keyword).hidden = true;
-      hidden.push(keyword);
-      label();
-    }
-    if (keywordsExpanded) { chips.forEach(chip => chip.hidden = false); label(); }
-  }
-  if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
-    if ($('keyword-filters').clientWidth !== keywordsWidth) fitKeywords();
-  }).observe($('keyword-filters'));
   function clearBrowsing() {
-    Object.assign(browsing, {query: '', kind: 'all', keywords: [], favoritesOnly: false, sources: []});
-    rememberGallery(); syncBrowsing(); renderMachines();
+    Object.assign(browsing, {favoritesOnly: false, sources: []});
+    browseControls.clear(); rememberGallery(); syncBrowsing(); renderMachines();
   }
-  // Kinds and keywords this kit has: the others are not offered as filters.
-  function renderBrowsing() {
-    const all = catalogMachines();
-    const kinds = new Set([...all, ...Bundles.lockedMachines(siteBundles, unlockedBundles)].map(core.browseKind));
-    document.querySelectorAll('[data-filter]').forEach(b =>
-      b.hidden = b.dataset.filter !== 'all' && !kinds.has(b.dataset.filter));
-    if (!kinds.has(browsing.kind)) browsing.kind = 'all';
-    const counts = new Map(core.MACHINE_KEYWORDS.map(keyword => [keyword, all.filter(m => m.keywords?.includes(keyword)).length]));
-    const offered = core.MACHINE_KEYWORDS.filter(keyword => counts.get(keyword));
-    browsing.keywords = browsing.keywords.filter(keyword => offered.includes(keyword));
-    $('keyword-filters').hidden = !offered.length;
-    $('keyword-filters').replaceChildren(...offered.map(keyword => {
-      const chip = node('button', keyword, 'keyword-filter'); chip.type = 'button'; chip.dataset.keyword = keyword;
-      const count = node('span', String(counts.get(keyword)), 'keyword-count'); count.setAttribute('aria-hidden', 'true');
-      chip.append(count); chip.setAttribute('aria-label', keyword + ', ' + counts.get(keyword) + (counts.get(keyword) === 1 ? ' machine' : ' machines'));
-      chip.onclick = () => {
-        browsing.keywords = browsing.keywords.includes(keyword) ? browsing.keywords.filter(t => t !== keyword) : [...browsing.keywords, keyword];
-        syncBrowsing(); renderMachines();
-      };
-      return chip;
-    }));
-    const more = node('button', undefined, 'keyword-more'); more.type = 'button'; more.hidden = true;
-    more.onclick = () => { keywordsExpanded = !keywordsExpanded; fitKeywords(); more.focus(); };
-    $('keyword-filters').append(more);
-    syncBrowsing();
-  }
+  // Kinds and keywords this kit has: the others are not offered as filters. Locked machines have a kind alone.
+  const renderBrowsing = () => browseControls.offer(catalogMachines(), [...catalogMachines(), ...Bundles.lockedMachines(siteBundles, unlockedBundles)]);
   // The machines as a gallery: a section per source (Core, each site bundle, Community, then your own), each a grid
   // of cards, its heading folding it away. Clicking a card shows it in the side panel; only its check box, or the panel's button, selects it.
   // Cards are cheap to make; their screen previews render one at a time as they scroll into view.
@@ -956,9 +1151,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function lazyScreen(element, m) {
     element.append(visuals.icon(core.browseKind(m), m.icon));
-    if (!m.preview) return;
-    const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
-    if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
+    // A machine with its own screen: drawn by its preview module, or its artwork as it is without one (a player or
+    // effect that draws nothing of its own), as the landing page shows it (cards.mjs createScreens).
+    if (!m.artwork && !core.pendingPreview(m)) return;
+    const kept = screens.get(m);
+    // Artwork the chosen look cannot convert is left to drawScreen, which keeps the icon.
+    if (kept && kept.artwork === (() => { try { return core.selectArtwork(m, installedLook(m)); } catch { return null; } })())
+      return showScreen(element, m, kept.url);
     waiting.set(element, m);
     screenObserver?.observe(element);
   }
@@ -966,10 +1165,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const m = waiting.get(element);
     if (!m) return;
     waiting.delete(element);
+    // A machine in its own file fetches its preview first, beside the screens being drawn.
+    const ready = core.pendingPreview(m) ? loadPreview(m) : Promise.resolve(true);
     screenQueue = screenQueue.then(async () => {
-      if (!element.isConnected || !kit.machines.includes(m)) return;
-      const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m));
-      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.render(m, artwork));
+      if (!await ready || !m.artwork || !element.isConnected || !catalogMachines().includes(m)) return;
+      const artwork = core.selectArtwork(m, installedLook(m));
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.screen(m, artwork, kit.screenTemplate));
       screens.set(m, {artwork, url});
       if (element.isConnected) showScreen(element, m, url);
       // A turn of the event loop between screens, so scrolling and clicks are never held up.
@@ -978,7 +1179,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // A card's face, the button that shows the machine in the side panel: its screen, name, author, kind and size,
   // and its tags.
-  function cardFace(m, {bundle = null, size = '', locked = false, source = false} = {}) {
+  function cardFace(m, {bundle = null, size = '', locked = false, source = false, state = null} = {}) {
     const face = node('button', undefined, 'card-open'); face.type = 'button'; face.dataset.id = m.id;
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
@@ -990,6 +1191,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     meta.append(...[core.machineAuthor(m), KIND_NAMES[core.browseKind(m)], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
+    if (state) tags.append(state);
     const status = !locked && news.get(m.id);
     if (status) tags.append(node('span', status === 'new' ? 'New' : 'Updated', 'tag card-news'));
     const high = !locked && core.cpuHigh(m);
@@ -1027,8 +1229,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function machineCard(m) {
     const card = node('article', undefined, 'machine-card'), bundle = bundleOf(m.id);
     card.dataset.card = m.id; card.dataset.origin = m.origin;
-    const source = linksSource(m, bundle);
-    const face = cardFace(m, {bundle, size: kib(m.loadable ? m.bytes : (ownSizes.get(m.id) ?? 0)), source});
+    const source = linksSource(m, bundle), state = node('span', '', 'tag');  // its state on the OP–XY (showInspected)
+    const face = cardFace(m, {bundle, size: kib(m.loadable ? m.bytes : (ownSizes.get(m.id) ?? 0)), source, state});
     face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
     const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
     check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
@@ -1044,7 +1246,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     showFavorite();
     star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
     card.append(face, ...(source ? [cardSource(m)] : []), star, infoButton(m, () => inspect(m.id)), check);
-    cards.set(m.id, {card, check, face});
+    cards.set(m.id, {m, card, check, face, state});
     return card;
   }
   // Where a locked bundle's unlock file goes: its section's banner and the side panel, each taking the file dropped
@@ -1149,12 +1351,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
     $('inspector-unlock').hidden = !shown.length;
   }
-  // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
-  // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
+  // One source's section: its heading, which folds it, its count, and Select all and Deselect all, which take the whole
+  // section whatever the filters show; for a locked bundle one unlock banner instead, the whole section taking the
+  // dropped file; for an unlocked one, Forget unlock too.
   function machineSection(source, rows, closed) {
     const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
-    // An unlocked bundle's machines, all of them, as Select all takes them.
-    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    // The section's machines, all of them, linked into the OS or loaded from files; a locked bundle has none yet.
+    const ids = catalogMachines().filter(m => sourceOf(m) === source).map(m => m.id);
     const count = rows.length + closed.length;
     const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
     const open = !folded.has(source);
@@ -1170,17 +1373,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     const title = node('h2', undefined, 'section-heading'); title.append(fold);
     head.append(title,
-      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
-        : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
+      node('span', plural(count, 'machine') + ' · locked', 'section-count'));
     section.append(head);
+    if (ids.length) {
+      // Whatever memory they need: the memory warning says when they do not fit.
+      const [all, none] = [['Select all ' + ids.length, true], ['Deselect all', false]].map(([text, on]) => {
+        const button = node('button', text, 'secondary section-select'); button.type = 'button';
+        button.setAttribute('aria-label', text + ' in ' + (bundle ? bundle.listing.title : SOURCE_NAMES[source]));
+        // Dimmed, it changes nothing, so a finished build stays.
+        button.onclick = () => { if (ids.some(id => selected.includes(id) !== on)) setSelected(ids, on); };
+        return button;
+      });
+      head.append(all, none);
+      const shown = !closed.length && count < ids.length ? ' · ' + count + ' shown' : '';
+      sectionSelects.push({all, none, ids, count: head.children[1], shown});
+    }
     if (unlocked) {
-      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
-      const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
-      choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
       forget.onclick = () => forgetBundle(bundle);
-      head.append(choose, forget);
-      sectionSelects.push({choose, ids});
+      head.append(forget);
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
@@ -1237,7 +1448,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       (browsing.kind === 'all' || browsing.kind === core.browseKind(m)) && showsSource('bundle:' + m.bundle.id) &&
       words.every(word => [m.title ?? '', m.name, m.description, KIND_TITLES[core.browseKind(m)], m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
         .join('\n').toLocaleLowerCase().includes(word)));
-    const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
+    const filtered = browseControls.filtering() || browsing.favoritesOnly || shownSources.length > 0;
     const hiddenSelected = selectedMachines().filter(({id}) => !rows.some(({m}) => m.id === id)).length;
     $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
       plural(catalogList.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
@@ -1248,11 +1459,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         closed.length || unlockedBundles.includes(sourceBundle(source)))
       .map(([source, own, closed]) => machineSection(source, own, closed));
     if (!rows.length && !locked.length) {
-      const empty = node('p', browsing.favoritesOnly && !favorites.size ? 'No favorites yet. Star a machine to keep it here.'
-        : 'No machines match.', 'machine-empty');
-      const clear = node('button', 'Clear filters', 'text-button'); clear.type = 'button';
-      clear.onclick = () => { clearBrowsing(); $('machine-search').focus(); };
-      empty.append(' ', clear); sections.unshift(empty);
+      sections.unshift(browseControls.noMatches({onClear: () => { clearBrowsing(); $('machine-search').focus(); },
+        ...(browsing.favoritesOnly && !favorites.size ? {message: 'No favorites yet. Star a machine to keep it here.'} : {})}));
     }
     $('machines').replaceChildren(...sections);
     showInspected();
@@ -1260,20 +1468,42 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // The cards, section buttons and side panel, matched to the selection and the machine shown.
   function showInspected() {
-    for (const [id, {card, check, face}] of cards) {
+    for (const [id, {m, card, check, face, state}] of cards) {
       const on = selected.includes(id);
       check.checked = on; card.dataset.selected = String(on);
-      check.title = on ? 'Remove from selection' : 'Add to selection';
+      check.title = selectLabel(m);
+      state.textContent = installedState(m); state.hidden = !state.textContent;
       face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
     for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
-    for (const {choose, ids} of sectionSelects)
-      choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
+    // aria-disabled, not disabled: the button just pressed keeps the keyboard's focus.
+    for (const {all, none, ids, count, shown} of sectionSelects) {
+      const chosen = ids.filter(id => selected.includes(id)).length;
+      count.textContent = chosen + '/' + plural(ids.length, 'machine') + ' selected' + shown;
+      all.setAttribute('aria-disabled', String(chosen === ids.length)); none.setAttribute('aria-disabled', String(!chosen));
+    }
     const button = $('inspect-select'), on = selected.includes(inspected);
-    button.hidden = Boolean(inspectedLocked) || !inspected;
-    button.textContent = on ? 'Remove from selection' : 'Add to selection';
+    const m = !inspectedLocked && inspected ? catalogMachines().find(m => m.id === inspected) : null;
+    button.hidden = !m || removing.has(m.id);
+    button.textContent = selectLabel(m);
     button.className = (on ? 'secondary' : 'primary') + ' inspect-select';
+    showRemove($('inspect-remove'), m);
   }
+  function selectLabel(m) {
+    const on = selected.includes(m?.id);
+    return installedState(m) ? on ? 'Turn off' : 'Turn on' : on ? 'Remove from selection' : 'Add to selection';
+  }
+  function showRemove(button, m) {
+    button.hidden = !installedState(m);
+    button.textContent = removing.has(m?.id) ? 'Don’t remove' : 'Remove';
+  }
+  // Has the next Install remove a machine or extension from the OP–XY, or keeps it after all, ticked as it was.
+  function toggleRemoval(id) {
+    const ticked = removing.get(id) ?? false;
+    if (!removing.delete(id)) removing.set(id, selected.includes(id));
+    setSelected([id], ticked);
+  }
+  $('inspect-remove').onclick = () => toggleRemoval(inspected);
   function setSelected(ids, on) {
     selected = on ? [...selected, ...ids.filter(id => !selected.includes(id))] : selected.filter(id => !ids.includes(id));
     rememberSelection(); invalidate(); recalculate(); showInspected();
@@ -1360,6 +1590,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const meta = node('span', undefined, 'machine-meta');
       meta.append(node('span', extension.source ? core.machineAuthor(extension) : 'Extension'), node('span', kib(ownBytes), 'machine-memory'),
         node('span', {official: 'Core', catalog: 'Community', personal: 'Yours'}[extension.origin], 'machine-origin'));
+      const state = installedState(extension);
+      if (state) meta.append(node('span', state, 'machine-origin machine-state'));
       button.append(node('span', extension.name, 'machine-name'), meta);
       button.onclick = () => inspectExtension(extension.id);
       const conflict = entries.find(e => e.id !== extension.id && extensionChosen(e) &&
@@ -1381,19 +1613,24 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         document.querySelector('#extensions input[aria-label="Include ' + CSS.escape(extension.name) + '"]')?.focus();
       };
       const glyph = node('span', undefined, 'machine-icon'); glyph.append(visuals.icon('controls'));
-      row.append(label, glyph, button); $('extensions').append(row);
+      row.append(label, glyph, button, ...(linksSource(extension) ? [cardSource(extension)] : [])); $('extensions').append(row);
     }
     inspectExtension(entries.find(e => e.id === inspectedExtension)?.id ?? entries[0]?.id);
   }
+  $('extension-remove').onclick = () => { toggleRemoval(inspectedExtension); renderExtensions(); };
+  // Extensions whose details no longer wear the Experimental tag.
+  const settledExtensions = new Set(['cpu', 'multi_lfo']);
   function inspectExtension(id) {
     const extension = offeredExtensions().find(e => e.id === id);
     inspectedExtension = extension?.id;
     $('extension-details').hidden = !extension;
     if (!extension) return;
     $('extension-name').textContent = extension.name;
+    $('extension-tag').hidden = settledExtensions.has(extension.id);
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;
+    showRemove($('extension-remove'), extension);
     $('extension-source').hidden = !extension.source;
     $('extension-source').replaceChildren(...(extension.source ? sourceLinks(extension.source) : []));
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
@@ -1414,7 +1651,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selectedMachines().length + ' selected';
     try {
-      if (!selected.length) { warnSelection(); ready(); return; }
+      if (needsMachine()) { status(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       const {builtIn, loadable} = core.partitionSelection(memory, selected);
       const result = core.linkKit(memory, builtIn, numbers, selectedExtensions);
@@ -1440,10 +1677,30 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     warnSelection();
     ready();
   }
-  async function build(showOutput = true) {
+  // A package's published bytes, checked against its listing.
+  async function publishedBytes(pkg) {
+    const bytes = await packageBytes(pkg);
+    core.requireThat(await core.sha256(bytes) === pkg.sha256, `${pkg.id}: package artifact ${pkg.file} SHA-256 mismatch.`);
+    packageCache.set(`${pkg.file}:${pkg.sha256}`, bytes);
+    return bytes;
+  }
+  // A package's bytes: an unlocked bundle's file, held in this page (Bundles.bundledFile), else this page's copy, else
+  // the site's packages/ folder. Every use of a package's bytes comes here, so a bundle's files are never fetched.
+  async function packageBytes(pkg) {
+    const bundled = Bundles.bundledFile(unlockedBundles, pkg);
+    if (bundled) return bundled;
+    const cached = packageCache.get(`${pkg.file}:${pkg.sha256}`);
+    if (cached) return cached;
+    let response;
+    try { response = await fetchPackage('packages/' + pkg.file); }
+    catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
+    core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  async function build(showOutput = true, {say = status, failed = fail} = {}) {
     if (builderPreview || !acknowledged || building || !stock || !linked) return false;
     invalidate(false); building = true; ready();
-    const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
+    const ticket = revision; $('build').disabled = true; say('Linking and checking your build…');
     try {
       const selection = [...selected], settings = graphicsConfiguration.settings(selectedBuiltIns()), extensions = core.extensionSelection(kit, selectedExtensions);
       const mode = memoryMode(), memory = kitFor(mode);
@@ -1452,17 +1709,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const checked = core.checkLoadableSelection(memory, result, loadable);
       const artifacts = {};
       if (checked.packages.length) {
-        status(`Downloading ${plural(checked.packages.length, 'package')}…`);
+        say(`Downloading ${plural(checked.packages.length, 'package')}…`);
         for (const pkg of checked.packages) {
-          const cacheKey = `${pkg.file}:${pkg.sha256}`;
-          let bytes = packageCache.get(cacheKey);
-          if (!bytes) {
-            let response;
-            try { response = await fetchPackage('packages/' + pkg.file); }
-            catch (error) { throw new Error(`${pkg.id}: could not download packages/${pkg.file} (${error.message || String(error)}).`); }
-            core.requireThat(response && response.ok, `${pkg.id}: missing package artifact packages/${pkg.file} (HTTP ${response?.status ?? 'error'}).`);
-            bytes = new Uint8Array(await response.arrayBuffer());
-          }
+          const bytes = await packageBytes(pkg);
           if (ticket !== revision) return false;
           artifacts[pkg.file] = bytes;
         }
@@ -1470,6 +1719,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const validated = await core.validateLoadableSelection(memory, result, loadable, artifacts);
       if (ticket !== revision) return false;
       for (const pkg of validated.packages) packageCache.set(`${pkg.file}:${pkg.sha256}`, artifacts[pkg.file]);
+      // Each file in the look chosen for its machine, a few fetched at a time; one that can't be read back as a file
+      // stays as published (lookedXymod has read each back already).
+      const lookedFiles = await core.inTurns(validated.packages, LOOKS_AT_ONCE, pkg => lookedBytes(pkg, true));
+      if (ticket !== revision) return false;
+      for (const [i, pkg] of validated.packages.entries()) {
+        const looked = lookedFiles[i];
+        if (looked) try {
+          validated.xymods[i] = await core.readXymod(looked, {expectedId: pkg.id,
+            baseInterface: memory.loader.interface, offeredCapabilities: core.offeredLoadableCapabilities(memory, result)});
+        } catch {}
+      }
       const files = await core.buildAssets(memory, builtIn, catalog, result.numbers, settings, result.extensions, {loadablePackages: validated.xymods});
       for (const mod of validated.xymods) files[`open-xy/modules/${mod.id}.xymod`] = mod.data;
       files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
@@ -1483,28 +1743,28 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ...(mode === 'full' ? {memory: 'full'} : mode === 'expanded' ? {memory: 'expanded', reserved_bytes: memory.profile.reserved_bytes} : {})};
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
-      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
+      files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, channel: siteChannel(), ...(memory.loader && {interface: memory.loader.interface}), source_sha256: kit.profile.stock_sha256,
         settings, sizes: result.sizes, ...(mode === 'full' ? {memory: 'full', pool_base: pool.poolBase, pool_bytes: pool.poolSize}
           : mode === 'expanded' ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
-      layout = nextLayout; built = files;
+      layout = nextLayout; built = files; builtZip = zip;
       builtMeta = {loadableIds: memory.loader ? loadable : null, hasLoader: Boolean(memory.loader),
         packagedIds: (memory.packages?.packages ?? []).map(p => p.id), numbers: result.numbers, numberRules: kit.profile.identities, numberPages: core.ownPages(kit)};
       rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
       $('download').href = $('flow-download').href = downloadUrl;
-      const modes = new Set(kit.machines.filter(machine => selection.includes(machine.id) && machine.artwork).map(machine => core.graphicsForMachine(machine, settings)));
+      const looks = selectedMachines().filter(core.hasScreen).map(installedLook);
+      const modes = new Set(looks);
       $('download-summary').textContent = selectionNames().concat(modes.has('grayscale') ? ['Grayscale machine graphics'] : [],
         mode === 'full' ? ['Shared RAM, ' + fullTotalSize() + ' (experimental)']
           : mode === 'expanded' ? [expandedSize() + ' experimental memory (may be unstable)'] : []).join(' + ');
-      $('download-graphics').textContent = modes.size > 1 ? 'Machine graphics: per-machine settings' : modes.has('grayscale')
-        ? 'Machine graphics: grayscale' : modes.size ? 'Machine graphics: original designs' : 'Machine graphics: stock screens unchanged';
+      $('download-graphics').textContent = 'Machine graphics: ' + graphicsWords(looks).replace(/^./, c => c.toLowerCase());
       $('bundle-art').replaceChildren(visuals.bundle(Object.keys(files)));
       $('output-hash').textContent = 'OS (os.ldr) SHA-256: ' + hashes['os.ldr'];
       document.querySelector('.steps [data-step="4"]').disabled = false;
-      status(); if (showOutput) navigate(4);
+      say(); if (showOutput) navigate(4);
       return true;
-    } catch (error) { if (ticket === revision) fail(error); return false; } finally { building = false; ready(); }
+    } catch (error) { if (ticket === revision) failed(error); return false; } finally { building = false; ready(); }
   }
   document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
     const step = Number(b.dataset.step);
@@ -1520,7 +1780,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     else updateOverrideCount();
   };
   $('choose-extensions').onclick = () => { navigate(3); recalculate(); };
-  $('build').onclick = () => build();
+  $('build').onclick = () => connecting ? navigate(4) : build();
   // Browsing opens the machine preview: no OS file, nothing to install.
   $('just-browsing').onclick = () => { location.hash = '#preview/machines'; };
   $('show-notices').onclick = () => $('notices-dialog').showModal();
@@ -1593,12 +1853,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     e.preventDefault(); drop.dataset.drag = String(type === 'dragover');
     if (type === 'drop') acceptFirmware(e.dataTransfer.files[0]);
   });
-  document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
-    browsing.kind = b.dataset.filter; syncBrowsing(); renderMachines();
-  });
   $('favorites-filter').onclick = () => { browsing.favoritesOnly = !browsing.favoritesOnly; syncBrowsing(); renderMachines(); };
-  $('machine-search').oninput = e => { browsing.query = e.target.value; renderMachines(); };
-  $('machine-sort').onchange = e => { browsing.sort = e.target.value; renderMachines(); };
   // Each saved preset: choose it, update it to the current selection, or delete it. A machine
   // this collection lacks is counted apart, since choosing the preset cannot select it here.
   // Rendered again whenever the menu opens, so Update reflects the selection made since.
@@ -1686,6 +1941,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       core.requireThat(!checkingOs && osApplied === applied && kit === collection && memoryMode() === memoryBefore,
         'Your OS file, the machines or the memory choice changed meanwhile. Load the layout again if you still want it.');
       const loaded = core.readLayout(kit, saved);
+      core.requireThat(core.numbersFit(kit, loaded.machines),
+        'The machine numbers in this file can’t be used here. Load the one saved with your last build.');
       // A layout keeps its machine numbers even when an extension it names is no
       // longer offered; that extension is left out and named.
       const requested = Array.isArray(saved.extensions) ? saved.extensions : [];
@@ -1788,6 +2045,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';
     }
     kit = value; unlockedBundles = unlocked; noteNews();
+    // The copies of packages this kit no longer lists (a locked bundle's files) go.
+    const listed = new Set((kit.packages?.packages ?? []).map(p => `${p.file}:${p.sha256}`));
+    for (const key of [...packageCache.keys()]) if (!listed.has(key)) packageCache.delete(key);
     // A loader base offers full memory alone.
     expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
@@ -1888,6 +2148,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
         if (epoch !== bundleEpoch) return;
         useBundledKit(value, unlocked);
+        delete bundle.payload;  // its machines, files included, leave this page
         $('bundle-result').textContent = bundle.listing.title + ' is locked again. Saved machine numbers are kept.';
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
@@ -1960,7 +2221,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';  // the same os.ldr can be chosen again
     }
     // A tap opens the memory breakdown on screens without hover.
-    $('builder-version').textContent = 'v' + kit.version;
+    $('builder-version').textContent = 'v' + kit.version + (siteChannel() === 'beta' ? ' beta' : '');
     expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     fullKit = core.offersFullMemory?.(kit) ? core.fullMemoryKit(kit) : null;
     offerMemory();
@@ -1970,7 +2231,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     selected = all.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
-      if (remembered) numbers = core.readLayout(kit, {format: 'opxy-layout/1', ...remembered}).machines;
+      if (remembered) numbers = core.usableNumbers(kit, core.readLayout(kit, {format: 'opxy-layout/1', ...remembered}).machines);
     } catch { numbers = null; }
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');

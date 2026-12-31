@@ -68,7 +68,7 @@ const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
 const stock = new Uint8Array(readFileSync(stockFile));
 const ids = kit.machines.map(m => m.id), extensions = kit.extensions.map(e => e.id), out = [];
 for (const value of [0, 1]) {
-  const chosen = {l2_loader: value, l2_wide: value};
+  const chosen = {l2_loader: value, l2_wide: value, l2_data: value};
   const linked = linkKit(kit, ids, null, extensions, chosen);
   const image = await patchFirmware(kit, linked, stock, {profiling: false, settings: chosen});
   const found = await recoverFirmware(kit, image);

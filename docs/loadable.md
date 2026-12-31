@@ -42,7 +42,7 @@ kit's collection. Each links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `reference_loader.checked`, `reference_loader.place` and `reference_loader.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
-source pin, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
+source pin, whether it is Core or community, its tags, CPU figures and release date, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
 figures. `python -m tooling.loadable verify <folder>` re-checks every package in a folder
 against its `index.json`.
 
@@ -50,6 +50,60 @@ against its `index.json`.
 python sdk.py catalog package --cache local/catalog --out <folder>
 python -m tooling.loadable verify <folder>
 ```
+
+### Browser previews
+
+Beside each machine's package, `catalog package` writes `<id>.preview.json`
+(`open-xy.package-preview`, schema version 1): the machine's artwork, its controls' positions, whether a press
+pages, and the browser preview a kit gives a machine it links in, built with `--cxx` (Clang++ with wasm32; default
+`clang++`). Its index row lists the file as `preview` (`file`, `bytes`, `sha256`) with the labels of the machine's
+`controls` and its `icon`, which the builder's lists show without the file. The builder fetches the file only when
+the machine's card scrolls into view, the machine is inspected or Configure opens with it selected, checks its size and
+hash, and otherwise shows the machine's icon; inspecting the machine again fetches a failed file again. The site's
+landing page plays the machine from it. A machine on a stock page and an extension have no
+file; one whose preview fails to build is listed without, and named (`NO PREVIEW`). The file holds a developer's
+grayscale design without its own display code (`grayscaleArtwork`), and marks one with it (`grayscaleCode`).
+`--no-previews` writes none. An index without previews opens as before.
+
+`sdk.py catalog previews --packages <folder> --out <new folder>` copies a packages folder with the preview files
+added, each built from the catalog release its package was packaged from (a package from another release gets none).
+
+### A grayscale design with its own display code
+
+A page can recolour a file's artwork, not its code. So `catalog package` builds a machine whose grayscale design
+[carries its own display headers](display.md#a-grayscale-design-with-its-own-display-headers) twice: `<id>.xymod` as
+ever, and `<id>.grayscale.xymod` with the design's headers and artwork in place of the machine's, and a preview file of
+that (`<id>.grayscale.preview.json`). Its index row lists them as `grayscale` (`file`, `bytes`, `sha256`, `crc32`,
+`memory`, `preview`). Both files are the same machine to the device: the same ID, name, version, needs and imports. The
+builder shows the second preview and installs the second file, as `modules/<id>.xymod`, while the machine is set to
+grayscale. A design of artwork alone has no second file.
+
+### Looks
+
+The builder installs a machine file in the look chosen for its machine, as it does a linked machine: in grayscale,
+before a ZIP or a Connect install writes the file, it replaces the artwork in the file's display (`CONT`) with the one
+`selectArtwork` gives (a developer's grayscale design, or the automatic conversion) and packs the file again as
+`container.pack` and `packing.with_content` do: the same sections but `CONT`, the manifest's `content` sizes and
+`load_overhead`, `SUMS`, size and CRC-32. The automatic conversion changes only colours, so the page the device counts
+(`svgBytes`) stays the same. A developer's design can be larger: it is used only while the page stays within the artwork
+room and has no more `<text>` elements than the published page, as the device checks each page's texts against its
+kernel heap when it shows the page (`parseSvg`); otherwise the device would show the generic page. It needs the
+machine's preview file (its artwork). A file it cannot rewrite (one not packed as `container.pack` packs one, whose
+display doesn't hold that artwork once, or whose design doesn't fit as above) is installed as published, and so is a
+grayscale design with its own display code that lists no `grayscale` file: that machine stays in colour, as the page
+says. One that lists it installs that file as published, checked against its listing; its preview files need to be
+listed, as for any look, but not fetched. Packaging lists both previews of such a machine or neither.
+The original look installs the published bytes. A preview file the site doesn't have (a 4xx answer) or that isn't the
+one listed keeps its machine in colour, installed as published, as the page says. One that couldn't be fetched
+(offline, a timeout, a 5xx answer), like a machine file that couldn't be fetched, is tried again the next time; a
+build or install that needs it in grayscale stops and says so rather than install it in colour. A wrong or missing
+machine file always stops it.
+
+Connect compares each chosen machine's file on the OP–XY with the one the page would install in the chosen look: a
+file sent in that look is up to date, and the published file, or one in another look, is updated. A file there that
+isn't chosen is updated only for a newer release: a copy of this release in either look is up to date. A rewritten
+file is the same for the same published file and look, and a refusal is not tried again while the page is open. While
+step 4 fetches and rewrites the files it needs, a few at a time, it says so.
 
 ### Changing a loaded synth
 
@@ -66,14 +120,16 @@ python sdk.py device push <builds>/loader/candidate
 
 `device push` merges the build's enabled modules and seeded numbers into the existing
 records. When the records already agree, it transfers the changed package. Exit file
-transfer and restart to load the new part.
+transfer and restart to load the new part. With XY Forever, start the first build with
+[`xyf dev`](build.md#with-xy-forever) instead of writing it to the boot partition. Some versions of `xyf` refuse a
+folder that holds machine files (`candidate/content/open-xy/`).
 
 ## What the base holds
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
 The base provides stock callbacks and a voice pool pointer for each of 144 slots
-(`xymod.SLOTS`). An empty base has 143 available page numbers. The startup plan determines
+(`xymod.SLOTS`). The startup plan determines
 how many slots need storage. Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
@@ -264,7 +320,7 @@ stock fails later, when it allocates. The machines and extensions loaded at one 
 
 | Memory | Audio processor | GUI processor |
 | --- | --- | --- |
-| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 5.125 MiB (`budgets.GUI_BUDGET`) |
+| Standard | 5.5 MiB (`budgets.HEAP_BUDGET`) | 4.875 MiB (`budgets.GUI_BUDGET`) |
 | Full | 16 MiB (`budgets.FULL_BUDGET`) | 16 MiB |
 
 Development builds replace them all with `--loadable-heap-budget`. The audio processor's counts
@@ -322,6 +378,14 @@ makes the GUI role, where stock's diagnostic runs, place every enabled file's au
 and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
 engine number and factory, only once it is active; it reads no file).
 
+### Pages
+
+Stock's table has room for 256 pages, but only compares their numbers. So a mod's page has a number past the table,
+`0x10000` and its slot, for one start ([`ModPages.hpp`](../sdk/platform/opxy-1.2.1/runtime/ModPages.hpp)), and a table of
+the mods' own holds it. The one that shows is also in the last place of stock's table, which nothing else has
+(`Registration.cpp add_screen`, `ScreenOrder.hpp`, `showPage`). Pages never run out: projects store none, and the `page` in
+`state.json` is only for an Open-XY before 0.9.5, which shows the mod there.
+
 ### A page's artwork
 
 Stock parses the artwork of all pages when it starts and keeps the result for good. For a mod's page that took 19 to
@@ -331,7 +395,7 @@ included, used it up and the start halted, with either memory layout.
 
 So a slot's page has its artwork only while it shows, and a start spends none of the kernel's heap on a mod:
 
-- `sdk_loader_page` (at `0x8d520d50`) leaves the slots' pages out of stock's pass.
+- Its page is in stock's table only while it shows ([pages](#pages)), so stock's pass doesn't see it.
 - A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
   the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page. The checks of a
   whole machine and an effect (`sdk_engine_ready`, `sdk_effect_ready`) are bound the same way, as the shared tables ask
@@ -340,7 +404,7 @@ So a slot's page has its artwork only while it shows, and a start spends none of
   Generic pages share one text cache, rebound on every artwork load.
   When that is another slot's, `showPage` frees the artwork of the last one, then has stock load this one's, set its
   letter spacing and set up the page, as at a start. The log names each (`page slot= us=`).
-- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (384 KiB, more than any
+- A page whose artwork wouldn't fit shows the generic page: over `budgets.ARTWORK_ROOM` (640 KiB, more than any
   published mod's), or leaving the kernel's heap less than 64 KiB
   (`kKernelReserve`). Stock keeps the lowest its kernel's heap has been (`0x11800048`): with all 111 published mods
   enabled, it stayed at 198,320 bytes or more on both layouts while every synth, kit and sample engine showed its page
@@ -502,7 +566,7 @@ versioned: a runtime loads a file that states its own major version and its mino
 [what each may change](loadable-standard.md#package-manifest-and-interface)). A fix in the base that leaves the
 interface alone keeps the number, so loaded mods take it up with no rebuild. Version 1.0 is the first that later ones keep to; files of
 the 0.x versions before it are built again. The runtime defines `___muldi3` itself (`sdk_muldi3`; `defined_by` in
-`sdk/abi/exports.json`), since only the Windows compiler pin carries libgcc.
+`sdk/abi/exports.json`).
 
 Every loader base (`sdk.py build --loader-base`, and every builder build with a machine from a file) links the services
 behind the exports that a packaged machine can use, so a file does not name them in `needs`. In a build made with
@@ -595,6 +659,10 @@ its number and its settings, and plays it again when the file is back.
 An effect that shows its own audio (`audioTransport`) keeps its snapshot banks in its part, and its row joins
 `sdk_audio_owners` with its other rows, as a whole synth's does.
 
+With [L2 buffers](cpu-capabilities.md#l2_data), the base binds the existing scratch import to the
+send buffer service. A file built before this change uses the same import and needs no rebuild.
+Only the two audio sends can take a region. A miss or a failed bank check keeps stock scratch.
+
 In a build with the deprecated [`idle`](cpu-capabilities.md#idle) capability a loaded effect gets stock's 6 s hold, so a
 longer tail is cut off.
 
@@ -650,6 +718,19 @@ use, its `hooks`, and its motion callback, live input processor, master processo
   [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
 
 A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
+
+### Four LFOs
+
+`multi_lfo` is a part of every loader base, off: its hooks ask first and otherwise do what stock does. An extension's file
+only turns it on (`ExtensionRecord::lfos`, `uses` in the manifest). The GUI processor's loader then takes the memory it works
+in, `lfo_room_bytes`, from the slot's heap budget. The audio processor needs no slot heap for Four LFOs.
+The base chooses [fast memory](cpu-capabilities.md#l2_data) automatically. A second such file conflicts with the first
+(29). Only firmware without the startup loader can have the capability built in.
+
+While it is off, the GUI processor keeps a project's `open-xy.lfo-copies` section as it was read, and a save writes it back.
+
+Several tasks of the GUI processor change the feature's state, so each takes it in turn (`multi_lfo::Turn`). The sequencer
+never waits: a step it reaches meanwhile runs when the turn ends.
 
 ### Note players
 
@@ -862,3 +943,20 @@ status file and then its log once nothing has been loaded, left or changed for
 2 seconds, and 30 seconds after the first change at the latest. So a failed load is in both files 2 to 30 seconds later.
 The same worker loads modules: a write gives way to a waiting load, keeps the old file and starts again after it. One that
 is 30 seconds late doesn't.
+
+### Finding a hang at start
+
+A start that hangs leaves no log: each is kept in RAM and written once its processor gets that far. To find the place:
+
+1. Don't start the OS again before copying `open-xy/logs`: the next start rewrites the files.
+2. Don't conclude that the last change is at fault because the build without it starts. Any change moves the code after
+   it. Take the change's call out in place, so nothing moves, and start that image.
+3. In a test image, write the log after every line, under another name so a normal start keeps it. Its last line names
+   the step.
+4. Compare where that step's code sits in an image that hangs and one that starts, within its 32-byte cache lines too.
+
+One such hang came from clearing the branch predictor after code is written
+([`CodeCache.hpp`](../sdk/platform/opxy-1.2.1/runtime/CodeCache.hpp)). In one image the `CSYNC` that follows switching
+the predictor off was the last instruction of its cache line, and the audio processor stopped there at every start. Why
+isn't known. The sequence is now aligned to stay in one line, and `test_the_predictor_is_off_within_one_cache_line`
+checks it. An emulator didn't show the hang, so start a loader build on a device several times before sharing it.

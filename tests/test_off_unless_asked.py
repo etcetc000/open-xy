@@ -41,7 +41,7 @@ for name, folders in plan.items():
             # Only the checkout prefix differs between the two temporary trees.
             root = Path.cwd()
             try:
-                prefix = Path(os.path.relpath(root, folder)).as_posix()
+                prefix = Path(os.path.relpath(root, folder.resolve())).as_posix()
             except ValueError:
                 # Like boundary.internal_includes, use the absolute SDK path across Windows drives.
                 prefix = root.as_posix()

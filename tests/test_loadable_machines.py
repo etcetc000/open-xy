@@ -982,6 +982,74 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
         self.assertIn('site_switch', base)
         self.assertFalse(base & {'aux_brain', 'long_samples'})  # their sites keep stock's bytes
 
+    def test_four_lfos_file_turns_them_on_and_asks_for_the_base_that_has_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, made = Path(temporary), {}
+            for name, capability in (('lfos', 'multi_lfo'), ('longer', 'long_samples')):
+                (root / name).mkdir()
+                (root / name / 'extension.json').write_text(json.dumps(
+                    {'id': name, 'name': name, 'description': 'Text', 'claims': [], 'actions': [], 'capabilities': [capability]}), encoding='utf-8')
+                made[name] = extensions.extension_at(root / name)
+                self.assertIsNone(eligible.disqualified(made[name]))
+            source = extensions.generate_extension(root, made['lfos']).read_text(encoding='utf-8')
+            self.assertIn('nullptr, nullptr, 1};', source)
+            tools = blackfin_compiler()
+            if not tools:
+                self.skipTest('No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+            folder = Path(tools).parent
+            index = native.package_machines(root / 'out', folder, folder.parent, list(made.values()))
+            rows = {p['id']: p for p in index['packages']}
+            self.assertEqual(rows['lfos']['interface'], '1.7')
+            memory = rows['lfos']['memory']  # the GUI processor's loader takes it, and the audio processor needs none
+            self.assertEqual([memory[role]['working'] for role in ('gui', 'audio')], [452 * 1024, 0])
+            self.assertLess(memory['gui']['data'] + memory['gui']['page'], 4096)
+            self.assertEqual(rows['longer']['memory']['gui']['working'], 0)
+            self.assertLess(int(rows['longer']['interface'].split('.')[1]), 7)
+            manifest = container.unpack((root / 'out/lfos.xymod').read_bytes())['manifest']
+            self.assertEqual(manifest['uses'], ['multi_lfo'])
+        base = native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True}))
+        self.assertIn('multi_lfo', native.active_services(native.config(), base))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_loader_takes_four_lfos_memory_on_the_gui_processor_alone(self):
+        function = re.search(r'^u32 turnLfosOn\(.*?^\}\n', loadable_source.unit(), re.S | re.M)[0]
+        harness = '''typedef unsigned u32;
+namespace contract { const u32 kConflict = 29; }
+const u32 kOverBudget = 18;
+bool audio_role, fits = true, heap = true, on;
+u32 cleared, counted;
+struct Slot { const void* extension; u32 counted, countedGui; };
+bool counts(Slot& s, u32, u32 gui) { counted = s.countedGui = gui; return fits; }
+u32 take(Slot&, u32 bytes, u32) { return heap ? 0x20000000 + bytes : 0; }
+void clear(u32 from, u32 to) { cleared = to - from; }
+void* atAddress(u32 at) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(at)); }
+namespace op {
+const u32 lfo_room_bytes = 4096;
+namespace multi_lfo {
+void* memory;
+bool enabled() { return on; }
+bool turnOn(const void*, void* m) { memory = m; return on = true; }
+}
+}
+''' + function + '''
+int main() {
+    Slot s = {&s, 100, 200};
+    audio_role = true;
+    if (turnLfosOn(s) || !on || op::multi_lfo::memory || cleared || counted) return 1;
+    if (turnLfosOn(s) != contract::kConflict) return 2;
+    audio_role = on = fits = false;
+    if (turnLfosOn(s) != kOverBudget || on) return 3;
+    fits = true, heap = false, s.countedGui = 200;
+    if (turnLfosOn(s) != 17 || on) return 4;
+    heap = true, s.countedGui = 200;
+    if (turnLfosOn(s) || !on || !op::multi_lfo::memory || cleared != 4096 || counted != 4296) return 5;
+}'''
+        with tempfile.TemporaryDirectory() as temporary:
+            source, binary = Path(temporary) / 'lfos.cpp', Path(temporary) / 'lfos.exe'
+            source.write_text(harness, encoding='utf-8')
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-DOPXY_MULTI_LFO', str(source), '-o', str(binary)], check=True, timeout=60)
+            self.assertEqual(subprocess.run([str(binary)], timeout=30).returncode, 0)
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_start_names_the_one_left_out_or_how_many(self):
         harness = '''#include <cstdio>
@@ -1331,6 +1399,8 @@ BYPASS_HARNESS = r'''#include <cstdio>
 namespace opxy { namespace platform { void barrier() {} } }
 opxy::u32 sdk_drum_send_kit_count, sdk_track_stage_count, sdk_mixer_bypass;
 struct { const void *page, *player; } sdk_extension_parts;
+opxy::u32 tape;
+opxy::u32 sdkTapeNumber() { return tape; }
 bool linked = true;
 bool extensionsLinked() { return linked; }
 #include "section.cpp"
@@ -1345,6 +1415,8 @@ int main() {
     sdk_extension_parts.page = nullptr; sdk_extension_parts.player = "player"; show();
     sdk_extension_parts.player = nullptr; show();
     linked = false; sdk_extension_parts.page = "code"; show();
+    tape = 9; show();                             // it takes the stages' calls without a stage row
+    tape = 0; show();
 }
 '''
 
@@ -1597,7 +1669,7 @@ class RuntimeMachines(unittest.TestCase):
     def test_the_mixer_bypass_follows_what_comes_and_goes(self):
         # Nothing, a track stage, a kit with sends too, the kit alone, nothing, a Drumline page, Sample Studio, nothing;
         # and nothing in a base without the extensions' runtime, whatever is at its parts' address.
-        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('210020022'))
+        self.assertEqual(self.program('mixer bypass', BYPASS_HARNESS)().split(), list('21002002212'))
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.

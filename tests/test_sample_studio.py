@@ -245,7 +245,8 @@ class Sites(unittest.TestCase):
         mixer = code(PLATFORM / 'audio/Mixer.cpp')
         for name in native.MIXER_STUDIO:
             self.assertRegex(code(AUDIO), r'\nvoid ' + name + r'\([^)]*\) \{', name)
-            self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 1, name)
+            # Once each, at its site; the level also where the trimmed mixes pass that site by (sdk_mixer_kept).
+            self.assertEqual(len(re.findall(r'\n    ' + name + r'\(', mixer)), 2 if name == 'sdk_studio_level' else 1, name)
         self.assertEqual(native.service_fallbacks({'mixer'})['sample_studio'], dict.fromkeys(native.MIXER_STUDIO, 'kit_absent'))
         self.assertNotIn('sample_studio', native.service_fallbacks({'drum_sends', 'drums'}))
         for path in (PLATFORM / 'drum/DrumSend.cpp', PLATFORM / 'audio/Mixer.cpp', AUDIO):

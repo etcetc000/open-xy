@@ -22,7 +22,7 @@ from .stock_tables import EFFECT_COUNT, ENGINE_COUNT
 FORMAT = 'open-xy-project'
 VERSION = 1
 SUFFIX = '.oxy'
-LIMIT = 64 * 1024
+LIMIT = 144 * 1024
 MACHINES = 'open-xy.machines'
 MACHINES_VERSION = 1
 # What track control machines keep with a project, base64 by machine ID, and
@@ -356,11 +356,13 @@ def translation(saved, layout):
     return {key: None if key[0] != 'page' and claims[key] > 1 else number for key, number in result.items()}
 
 
-def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
+def companion(data, layout, previous=None, profile=None, kept=None, aux=None, home=None, copies=None):
     """The companion for project bytes `data` saved with `layout`, what track control
     machines `kept` (bytes by machine ID) and the role's eight controls kept for `aux`
     track patterns machines held (by track and pattern index), as the firmware writes
-    it. Other sections are kept from `previous` only while it still describes the same bytes."""
+    it. `home` is the project's path on the device and its stamp, `copies` the numbers of the
+    machines yet to hear that it is a copy. Other sections are kept from `previous` only while it
+    still describes the same bytes."""
     sections = {}
     if previous and describes(previous, data):
         sections = {name: section for name, section in previous['sections'].items() if name not in (MACHINES, PLAYER_TYPES)}
@@ -377,6 +379,11 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None):
         sections[CONTROL] = {'version': CONTROL_VERSION}
     if kept:
         sections[CONTROL]['machines'] = {name: base64.b64encode(value).decode() for name, value in kept.items()}
+        if home:
+            sections[CONTROL]['home'] = base64.b64encode(home[0].encode()).decode()
+            sections[CONTROL]['home-stamp'] = '%08x' % home[1]
+        if copies:
+            sections[CONTROL]['copies'] = {name: '%08x' % number for name, number in copies.items()}
     if aux:
         sections[CONTROL]['aux'] = {str(track): {str(pattern): base64.b64encode(struct.pack('<8i', *controls)).decode()
                                                  for pattern, controls in patterns.items()}

@@ -44,6 +44,10 @@ struct SampleMachine {
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by sample voice playback.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(engine_id)); }
+    /// Deliver Shift presses on encoders 1 and 4. Older files leave both options zero.
+    u8 extra_shift_presses;
+    /// Mask of unshifted clicks to deliver on release instead of press.
+    u8 release_mask;
 };
 }}
 
@@ -56,6 +60,13 @@ extern opxy::u32 sdk_sample_machine_count __asm__("sdk_sample_machine_count");
 // The machine registered as `engine`, when its stock record and name are still
 // ours; null for stock, absent and conflicting registrations.
 const opxy::platform::SampleMachine* sdk_sample_machine(opxy::u32 engine) __asm__("sdk_sample_machine");
+// The stock engine a track's engine number plays as on the sampler pages (documented in SampleMachines.cpp).
+opxy::u32 sdk_sample_alias(opxy::u32 engine) __asm__("sdk_sample_alias");
+/// @brief Paste stock's copied pad onto a track's key.
+/// @param track The track.
+/// @param key The key.
+/// @return Nonzero when something was pasted.
+opxy::u32 sdk_sample_pad_paste(opxy::u32 track, opxy::u32 key) __asm__("sdk_sample_pad_paste");
 // Each track's keyboard octave as last stored or looked up on the GUI
 // (DrumControlsStock.cpp); audio maps drum notes with it instead of calling
 // GUI project getters.

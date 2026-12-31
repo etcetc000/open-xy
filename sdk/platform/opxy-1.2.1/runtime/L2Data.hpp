@@ -1,16 +1,13 @@
 /// @file
 
 // The l2_data capability (experimental; docs/cpu-capabilities.md#l2_data): machine data in the spare on-chip L2 that
-// stock leaves unmapped, placed at run time. Step 1: send effects' buffers only. Its types; the planner is the end of
+// stock leaves unmapped, placed at run time. The planner for send buffers lives at the end of
 // L2Loader.hpp (it lives in the loader's state), the device side L2Loader.cpp. Free of stock addresses so a host
 // test drives it (tests/fixtures/l2_data.cpp).
 //
-// Memory: a fixed split at kFloor (0x08070000). Code keeps the loader's ranges, 255 KiB in all: the 63 KiB arena inside
-// stock's 256 KB and the first 192 KiB of l2_wide's page, 0x08040000-0x0806FFFF. Data gets one range of 576 KiB,
-// 0x08070000-0x080FFFFF: the rest of the wide page (cached, as l2_wide maps it) and the 512 KB the l2_data page edits
-// map, 0x08080000-0x080FFFFF (banks 4-7) as two cached 256 KB data pages (DDR's four 64 MB data pages merged into one
-// 256 MB page free the entries). Data is placed from the top. The two never meet, so neither placement reads the other's
-// records and no machine's size moves the boundary (8 KB-aligned: a cache way).
+// Code keeps 319 KiB, comprising the 63 KiB arena and the full 256 KiB wide page.
+// Send buffers grow down from the top of the two cached data pages (banks 4-7).
+// An optional 24 KiB Multi LFO reservation raises the buffer floor on the DSP board only.
 //
 // A send's buffer. The hook on stock's engine-change function (message thread, before stock stores the number, so
 // before the audio task builds the effect) offers the send a region for the selected effect's declared bufferBytes:
@@ -38,7 +35,7 @@ namespace opxy { namespace platform { namespace l2_loader { namespace data {
 typedef unsigned u32;
 
 /// The data range's start, the code's end (tooling/l2_loader.py CODE_END).
-const u32 kFloor = 0x08070000;
+const u32 kFloor = 0x08080000;
 /// The l2_data pages' start, the wide page's end (tooling/l2_loader.py DATA_START).
 const u32 kUpper = 0x08080000;
 /// The spare L2's end (tooling/l2_loader.py DATA_END).
@@ -55,7 +52,8 @@ enum : u32 {
     kFree = 0, /**< Select free for L2 data. */
         kOffered = 1, /**< Select offered for L2 data. */
         kLeaving = 2, /**< Select leaving for L2 data. */
-        kBorrowed = 3  /**< Select borrowed for L2 data. */
+        kBorrowed = 3, /**< The GUI benchmark owns this region. */
+        kFile = 4      /**< A file effect owns this region until its send object changes. */
 };
 
 // A region: its state, the send track (14, 15; kBench) and effect number it is for, where, how big; taken: the
@@ -64,7 +62,7 @@ enum : u32 {
 struct Region {
     u32 state, /**< Current ownership and drain status. */
         track, /**< Stock track index for this operation. */
-        number, /**< Send assignment whose delay buffer occupies this region. */
+        number, /**< Effect number, or the owning method table for a file effect. */
         base, /**< Origin for relative addressing. */
         bytes, /**< Size of the payload in bytes. */
         taken, /**< Space reserved by the current selection. */
@@ -124,6 +122,23 @@ struct Data {
     u32 asked[2];
     /// Number of elements accounted for by this operation.
     Counters count;
+#ifdef OPXY_MULTI_LFO_FAST
+    /// Only set once, on the audio board before the first offer.
+    bool lfo_reserved;
+#endif
 };
+
+#ifdef OPXY_MULTI_LFO_FAST
+const u32 kLfoBytes = 24 * 1024;
+/// Reserve the low end of the data pages without consuming an effect record.
+inline bool reserve_lfo(Data& d) {
+    if (d.ready != 1 || d.lfo_reserved) return false;
+    for (u32 i = 0; i < kRegions; ++i)
+        if (d.region[i].state != kFree) return false;
+    d.lfo_reserved = true;
+    return true;
+}
+inline u32 buffer_floor(const Data& d) { return kFloor + (d.lfo_reserved ? kLfoBytes : 0); }
+#endif
 
 }}}}

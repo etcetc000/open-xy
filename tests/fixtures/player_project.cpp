@@ -146,10 +146,13 @@ unsigned long short_left = 0;
 bool short_used = false;
 void* open_file(const char* path, const char* mode) {
     std::FILE* file = std::fopen(path, mode);
-    const char* limit = std::getenv("FIXTURE_SHORT_PART");
-    const std::size_t length = std::strlen(path), name = std::strlen("@players.oxy");
+    // FIXTURE_SHORT_COMPANION=<n>: the same for the companion.
+    const bool whole = std::getenv("FIXTURE_SHORT_COMPANION") != nullptr;
+    const char* limit = std::getenv(whole ? "FIXTURE_SHORT_COMPANION" : "FIXTURE_SHORT_PART");
+    const char* const ending = whole ? "song.oxy" : "@players.oxy";
+    const std::size_t length = std::strlen(path), name = std::strlen(ending);
     if (file && limit && !short_used && mode[0] == 'w' && length >= name &&
-        !std::strcmp(path + length - name, "@players.oxy")) {
+        !std::strcmp(path + length - name, ending)) {
         short_used = true;
         short_file = file;
         short_left = std::strtoul(limit, nullptr, 10);

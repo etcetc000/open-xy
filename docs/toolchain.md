@@ -5,7 +5,7 @@
 | Browser preview (`sdk.py preview`, `new`) | Python 3.11+, NumPy, Node 22.12+, Clang with the wasm32 target | Any |
 | SDK checks (`sdk.py check`) | Python 3.11+, Node 22.12+ | Any |
 | Native firmware (`sdk.py compile`, `build`) | The pinned Blackfin+ binutils and GCC 8 bundle below | Pinned hosts below |
-| Release browser kit (`sdk.py kit`) | The same, on the release host | Windows x86_64 |
+| Release checks, kits and site deploys | Pinned tools, host C++17 and [site tools](builder.md#web-development) | Windows x86_64 or Apple-silicon macOS |
 
 `python sdk.py doctor --preview` checks the preview tools, and
 `python sdk.py doctor --toolchain [<dir>]` checks the native binutils.
@@ -49,15 +49,17 @@ a rebuild reproduces the pinned files wherever the checkouts live
 | Host | Compiler built by | Output |
 | --- | --- | --- |
 | `windows-x86_64` (release) | `build-gcc.sh` | Reference module bytes |
-| `darwin-arm64` | `build-macos.sh` | Valid module; not byte-identical to the reference |
+| `darwin-arm64` (release) | `build-macos.sh` | Independently reproducible on Apple silicon |
 | `linux-x86_64` | `build-linux.sh` | Valid module; not byte-identical to the reference |
 
 GCC 8 sorts with the host C library's `qsort`, which orders equal elements
 differently on each host, so some units get a different but equally valid
 instruction order. The binutils produce identical bytes on Windows and macOS.
-Published browser kits therefore come only from the release host named in
-[`profiles/toolchains.json`](../profiles/toolchains.json); `sdk.py kit` refuses
-on any other host.
+The `release` entry in [the tool pins](../profiles/toolchains.json) names
+the Windows reference build. Windows x86_64 and Apple-silicon macOS can
+each build a release from source. Verify a package on the platform that
+built it. The independent rebuild checks the recorded host, compiler, tools
+and output bytes. To switch platforms, start a fresh build.
 
 Every tool file is hash-checked before it runs. Source and install paths are
 compiled into the tools, so a rebuild matches its pins only at the same paths.

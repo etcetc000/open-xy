@@ -11,7 +11,7 @@ from tooling import native
 from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False, capabilities=()) for i in ('page', 'master'))
 
 
 class LinkerArguments(unittest.TestCase):
@@ -87,6 +87,15 @@ class LinkedMachines(unittest.TestCase):
                                      (['fm2op', 'macroosc', 'extension:master'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page', 'extension:master'], 'module')])
 
+    def test_buffered_units_keep_their_loader_in_each_fit_link(self):
+        cpu = SimpleNamespace(id='cpu', sample_studio=False, capabilities=('l2_loader', 'l2_wide', 'l2_data'))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, cpu])
+        self.assertEqual(list(result), [FM, MACRO])
+        self.assertEqual(calls[1:], [(['big', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'module')])
+
     def test_an_extension_too_big_beside_the_official_ones_fails_by_name(self):
         with self.assertRaisesRegex(ValueError, 'The page extension does not fit beside the official machines'):
             linked([FM, MACRO, SMALL], lambda ids: 'extension:page' in ids, [PAGE])
@@ -94,6 +103,20 @@ class LinkedMachines(unittest.TestCase):
     def test_official_machines_alone_with_extensions_may_still_overflow_together(self):
         with self.assertRaisesRegex(ValueError, 'The official machines and the extensions exceed'):
             linked([FM, MACRO], lambda ids: len(ids) == 4, [PAGE, MASTER])
+
+    def test_an_extension_whose_file_brings_its_memory_is_left_out_when_all_are_too_much(self):
+        lfos = SimpleNamespace(id='lfos', sample_studio=False, capabilities=('multi_lfo',))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, MASTER, lfos])
+        self.assertEqual((list(result), list(result.extensions)), ([FM, MACRO], [PAGE, MASTER]))
+        # It fits beside the official machines, as each extension must.
+        self.assertIn((['fm2op', 'macroosc', 'extension:lfos'], 'fit'), calls)
+        with self.assertRaisesRegex(ValueError, 'The lfos extension does not fit beside the official machines'):
+            linked([FM, MACRO, BIG], lambda ids: 'extension:lfos' in ids, [PAGE, lfos])
+        # Kept while there is room, and the others are never left out.
+        result, _calls = linked([FM, MACRO, BIG], lambda ids: 'big' in ids and len(ids) > 1, [PAGE, lfos])
+        self.assertEqual(list(result.extensions), [PAGE, lfos])
+        with self.assertRaisesRegex(ValueError, 'The official machines and the extensions exceed'):
+            linked([FM, MACRO], lambda ids: len(ids) > 3, [PAGE, MASTER, lfos])
 
     def test_a_collection_without_official_machines_must_fit_at_once(self):
         with self.assertRaisesRegex(ValueError, 'Machines exceed the shared module memory, 2100.0 of 2032 KiB'):

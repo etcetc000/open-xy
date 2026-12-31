@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .. import (
-    audio_telemetry, data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, release_floor,
+    data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, release_floor,
     rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
@@ -166,7 +166,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
         profile = stage.profile(profile)
     place = full_memory.place_for(profile)
     definitions = {k: place(v) for k, v in DEFINITIONS.items()}
-    if loader_base or audio_telemetry.users(machines):
+    if loader_base or 'telemetry' in active_services(profile, service_users(machines)):
         definitions.update({k: place(v) for k, v in TELEMETRY_DEFINITIONS.items()})
     if loader_base or rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))

@@ -3,6 +3,9 @@
 /// and the changes to stock's code that come and go with an extension.
 #pragma once
 
+#ifdef OPXY_MULTI_LFO
+#include "../extension/MultiLfo.hpp"
+#endif
 #include "../runtime/CodeCache.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
@@ -202,6 +205,11 @@ void giveBack(Slot& s)
     if (!audio_role) {
         forgetPage(&s - slots);
     }
+#ifdef OPXY_MULTI_LFO
+    if (s.extension && s.extension->lfos) {
+        opxy::platform::multi_lfo::turnOff(s.extension);
+    }
+#endif
     const bool switched = s.extension && s.extension->sites;
     s.extension = nullptr;
     if (switched) {
@@ -212,6 +220,7 @@ void giveBack(Slot& s)
     s.made = nullptr;
     s.player = nullptr;
     s.own = nullptr;
+    s.tape = nullptr;
     s.l2 = s.l2Entry = 0;
     while (s.taken) {
         giveLast(s);
@@ -253,3 +262,18 @@ bool memoryReadAt(void* memory, u32 at, unsigned char* to, u32 n)
     return true;
 }
 } // namespace
+
+#ifdef OPXY_MULTI_LFO
+/// Memory for a project's extra LFOs while Four LFOs is off (extension/MultiLfoState.cpp).
+/// @param bytes Its size.
+/// @return The block, or null.
+void* opxy::platform::multi_lfo::keepBlock(u32 bytes)
+{
+    return heapKeep(bytes);
+}
+/// @param block A block from keepBlock.
+void opxy::platform::multi_lfo::giveBlock(void* block)
+{
+    heapGiveKept(block);
+}
+#endif

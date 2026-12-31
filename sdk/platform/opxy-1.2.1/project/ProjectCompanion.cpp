@@ -38,7 +38,13 @@
 #include "ProjectCompanion.hpp"
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
+#include "FileDelete.hpp"
 #include "MasterProcessor.hpp"
+#ifdef OPXY_MULTI_LFO
+#include "MultiLfo.hpp"
+namespace multi_lfo = opxy::platform::multi_lfo;
+#endif
+
 namespace master_processor = opxy::platform::master_processor;
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
@@ -53,6 +59,8 @@ using opxy::platform::stock;
 
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
+extern "C" u32 sdk_project_copy(const char* from, const char* to, u32 over) __asm__("sdk_project_copy");
+extern "C" u32 sdk_project_rename(const char* from, const char* to) __asm__("sdk_project_rename");
 /// @brief The control service's sections, or nothing: generated in startup.cpp.
 /// @param file Open stream owned by the caller.
 /// @return Whether the project still has state to persist.
@@ -367,8 +375,23 @@ public:
         do { digits[count++] = static_cast<char>('0' + v % 10); v /= 10; } while (v);
         while (count) byte(digits[--count]);
     }
-    /// @brief Write a fixed hexadecimal representation.
-    /// @param v Input to the current conversion.
+#ifdef OPXY_MULTI_LFO
+    /// Write a complete binary section as base64.
+    /// @param data Bytes to encode.
+    /// @param count Number of input bytes.
+    void base64(const unsigned char* data, u32 count) {
+        const char* digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (u32 i = 0; i < count; i += 3) {
+            const u32 n = count - i < 3 ? count - i : 3;
+            u32 bits = static_cast<u32>(data[i]) << 16;
+            if (n > 1) bits |= static_cast<u32>(data[i + 1]) << 8;
+            if (n > 2) bits |= data[i + 2];
+            for (u32 k = 0; k < 4; ++k) byte(k <= n ? digits[(bits >> (18 - 6 * k)) & 63] : '=');
+        }
+    }
+#endif
+    /// Write a fixed hexadecimal representation.
+    /// @param v Unsigned value to write as eight digits.
     void hex(u32 v) {
         for (int shift = 28; shift >= 0; shift -= 4) byte("0123456789abcdef"[(v >> shift) & 15]);
     }
@@ -584,6 +607,10 @@ bool is_part(const char* path, u32 bytes, u32 crc) {
 const char kPlayersNotSaved[] = "players not saved";
 /// Profile constant for other players lost in project companion serialization.
 const char kOtherPlayersLost[] = "players overwritten";
+/// The companion didn't all reach the card: the project would open without what is in it. It is all still there to save.
+const char kDiskFull[] = "disk full, save again";
+/// Likewise a copied project's.
+const char kDiskFullCopy[] = "no room, copy failed";
 /// No longer than stock's longest popup text (tests/test_projects.py).
 const char* volatile notice;
 /// Delay before displaying the project status.
@@ -612,7 +639,24 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // fits beside the locks, else all of it in the players' part (song@players.oxy), never a
     // part of it left out. open-xy.control, written first, leaves room for what the companion keeps.
     const u32 whole = locks_budget();
-    const u32 budget = whole > kPartsRoom ? whole - kPartsRoom : 0;
+#ifdef OPXY_MULTI_LFO
+    // Include the LFO section once, before sizing locks, players and control.
+    // Match tooling/native/services.py, including the margin for JSON framing.
+    unsigned char* const copies = multi_lfo::saveBuffer(project);
+    const struct Done {
+        ~Done() { multi_lfo::saveDone(); }
+    } done;
+    const u32 saved = copies ? multi_lfo::save(copies) : 0;
+    // Preserve the v3 share of the original 64 KiB. Extra pattern rows
+    // have dedicated space and never displace drum locks or player data.
+    static_assert(((multi_lfo::save_bytes + 2) / 3) * 4 + 96 <= 80 * 1024,
+                  "pattern companion allowance");
+    const u32 charged = saved < multi_lfo::v3_bytes ? saved : multi_lfo::v3_bytes;
+    const u32 lfoBytes = saved ? ((charged + 2) / 3) * 4 + 96 : 0;
+#else
+    const u32 lfoBytes = 0;
+#endif
+    const u32 budget = whole > kPartsRoom + lfoBytes ? whole - kPartsRoom - lfoBytes : 0;
     const u32 locks = sdk_project_locks_size(project, budget);
     const u32 room = budget > locks ? budget - locks : 0;
     const u32 players = sdk_project_players_size();
@@ -627,7 +671,7 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     const bool inline_players = players && (!in_part || (!parted && players <= room));
     const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
     const bool unwritten = in_part && !parted && ((how & kSayUnwritten) || !(inline_players && kept == all_kept));
-    sdk_companion_reserved = locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
+    sdk_companion_reserved = lfoBytes + locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
@@ -639,6 +683,16 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // Track control's section goes here, before open-xy.machines, written to the file directly.
     w.flush();
     sdk_project_kept(file);
+#ifdef OPXY_MULTI_LFO
+    if (lfoBytes) {
+        w.put("    \"open-xy.lfo-copies\": {\n      \"copies\": \"");
+        w.base64(copies, saved);
+        w.put("\",\n      \"version\": ");
+        w.number(multi_lfo::sectionVersion(copies, saved));
+        w.put("\n    },\n");
+        w.flush();
+    }
+#endif
     if (locks) sdk_project_locks_write(file);
     sdk_companion_reserved = 0;
     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
@@ -700,10 +754,10 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
 }
 
 // Reading, as tooling/projects.py parse() and translation() do. The document streams
-// through read_chunk, so a companion of up to 64 KiB needs no buffer of its size. A
+// through read_chunk, so a companion of up to 144 KiB needs no buffer of its size. A
 // repeated key counts once, its last value deciding, as Python's json reads it.
 /// Reading, as tooling/projects.py parse() and translation() do.
-const u32 kCompanionLimit = 64 * 1024;
+const u32 kCompanionLimit = 144 * 1024;
 /// The relocated engine and effect records (docs/abi-1.2.1.md, tooling/stock_tables.py): no registered
 ///     engine or effect number lies outside its table.
 const u32 kNumbers = 256;
@@ -763,7 +817,7 @@ public:
     /// @param file Live file used by project companion serialization.
     /// @param limit Exclusive upper bound.
     Source(File* file, u32 limit) : file_(file), limit_(limit) {}
-    // The next byte, or -1 at the end or past the 64 KiB limit.
+    // The next byte, or -1 at the end or past the 144 KiB limit.
     /// @brief Inspect the next character without consuming it.
     /// @return Next byte without advancing, negative at end of input.
     int peek() {
@@ -1493,8 +1547,35 @@ NamedPlayer named_players[kPlayerTracks];
 
 /// The master processor's choice in the companion file, and whether it has a valid one.
 master_processor::Saved master_saved;
-/// Whether master_saved holds a complete, valid choice from the project being read, to give the
-/// master processor.
+#ifdef OPXY_MULTI_LFO
+// open-xy.lfo-copies: like open-xy.locks, the bytes of versions 1-5 go one by
+// one to the LFOs' staged section; lfo_ok says it was read whole, lfo_version
+// which version it is.
+bool lfo_ok, lfo_applies;
+u32 lfo_version;
+bool lfo_section(Parser& p, bool& ok) {
+    ok = lfo_ok = false;
+    lfo_version = 0;
+    multi_lfo::loadBegin();
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, copies_ok = false;
+    u32 version = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (!key.is("copies")) return p.skip();
+        multi_lfo::loadBegin();
+        copies_ok = false;
+        if (p.peek() != '"') return p.skip();
+        return p.base64([](u32 byte) { multi_lfo::loadByte(byte); }, copies_ok);
+    });
+    ok = version_ok && version >= 1;
+    lfo_ok = ok && version <= multi_lfo::save_version && copies_ok;
+    if (lfo_ok) lfo_version = version;
+    return read;
+}
+
+#endif
+/// Whether the project carries a complete master processor selection.
 bool master_applies;
 /// @brief Copy a name a companion may give a processor or parameter (tooling/definitions.py identifier), which a save
 ///     writes back as it is.
@@ -1765,6 +1846,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         // Only the last sections object counts.
         applies = false;
         master_applies=false;
+#ifdef OPXY_MULTI_LFO
+        lfo_ok = false;
+        lfo_version = 0;
+        multi_lfo::loadBegin();
+#endif
         locks_ok = false;
         players_ok = false;
         players_listed = players_parted = false;
@@ -1807,6 +1893,13 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
                 if (!note_section(name, ok)) valid = false;
                 return true;
             }
+#ifdef OPXY_MULTI_LFO
+            if (name.is("open-xy.lfo-copies")) {
+                if (!lfo_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
+#endif
             if(name.is("open-xy.master-filter")) {
                 if(!master_section(p,ok))return false;
                 if(!note_section(name,ok))valid=false;
@@ -2010,6 +2103,9 @@ bool apply_companion(void* project, const char* path) {
         return false;
     sdk_companion_outcome = machines_apply ? 4 : 3;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
+#ifdef OPXY_MULTI_LFO
+    lfo_applies = lfo_ok;
+#endif
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_saved);
     // Its players in its part: they load only from the part this companion names (its size and
     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
@@ -2033,11 +2129,38 @@ bool apply_companion(void* project, const char* path) {
 }
 }
 
+namespace {
+/// @brief Whether a companion all reached the card: a card that fills leaves out its end.
+/// @param path The companion.
+/// @return Whether it is there and ends as it should.
+bool companion_whole(const char* path) {
+    const u32 end = sizeof kEnvelopeClose - 1;
+    char tail[end] = {};
+    File* const file = file_open(path, "rb");
+    if (!file) return false;
+    for (u32 count; (count = file_read(chunk, 1, kChunkBytes, file)) != 0;)
+        for (u32 i = count > end ? count - end : 0; i < count; ++i) {
+            for (u32 k = 1; k < end; ++k) tail[k - 1] = tail[k];
+            tail[end - 1] = static_cast<char>(chunk[i]);
+        }
+    file_close(file);
+    for (u32 k = 0; k < end; ++k)
+        if (tail[k] != kEnvelopeClose[k]) return false;
+    return true;
+}
+}
+
+extern "C" {
+/// The project being saved, for the sections that say which one it is; null outside a save.
+const char* sdk_project_saving;
+}
+
 /// @brief Write the companion for the current stock project.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
 /// @return Value of `saved` on completion.
 u32 sdk_project_save(void* project, const char* path) {
+    sdk_project_saving = path;
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
     u32 bytes, crc;
@@ -2055,8 +2178,213 @@ u32 sdk_project_save(void* project, const char* path) {
         for (u32 how = 0, writes = 0; writes < 3; ++writes)
             if (!(how = write_companion(project, bytes, crc, partable, how))) break;
         if (takes_part) notice = kOtherPlayersLost;
+        if (!companion_whole(companion)) notice = kDiskFull;
     }
+    sdk_project_saving = nullptr;
     return saved;
+}
+
+namespace {
+/// A copied or renamed project's companion.
+char other_companion[kPathBytes];
+/// A companion on its way to another name, with the lines of open-xy.control that say which project it is of
+/// (TrackControlProject.cpp begin_machines) changed.
+class Moved {
+public:
+    /// @brief One write of a companion.
+    /// @param out The new file.
+    /// @param stamp The copy's own stamp, or 0 to leave the one there.
+    /// @param home The project it now is of, or null to leave the one there.
+    Moved(File* out, u32 stamp, const char* home) : out_(out), stamp_(stamp), home_(home) {}
+    /// @brief Where a companion from before "home" would have it, which an earlier Open-XY wrote.
+    /// @param in The companion, read from its start.
+    /// @return Bytes before the line it goes in front of, or 0: it has one, or no machine keeps anything.
+    static u32 homeless(File* in) {
+        u32 at_control = 0, at_home = 0, at_machines = 0, at_end = 0, read = 0;
+        bool inside = false;
+        for (u32 count; (count = file_read(chunk, 1, kChunkBytes, in)) != 0;)
+            for (u32 i = 0; i < count; ++i) {
+                const char c = static_cast<char>(chunk[i]);
+                ++read;
+                if (!inside) {
+                    inside = match("\n    \"open-xy.control\": {", c, at_control);
+                    continue;
+                }
+                if (match(kHomeLine, c, at_home) || match("\n    }", c, at_end)) return 0;
+                if (match(kMachinesLine, c, at_machines)) return read - (sizeof kMachinesLine - 1);
+            }
+        return 0;
+    }
+    /// @brief Adds the lines such a companion lacks.
+    /// @param project The project it is of.
+    void add_home(const char* project) {
+        puts(kHomeLine);
+        base64(project);
+        puts("\",");
+        puts(kStampLine);
+        for (u32 k = 8; k--;) put(kHex[stamp_ >> (4 * k) & 15]);
+        puts("\",");
+        stamp_ = 0;
+    }
+    /// @brief One byte of the old companion.
+    /// @param c The byte.
+    void take(char c) {
+        if (skipping_) {
+            if (c != '"') return;
+            skipping_ = false;
+        }
+        if (digits_) c = kHex[stamp_ >> (4 * --digits_) & 15];
+        put(c);
+        if (stamp_ && match(kStampLine, c, at_stamp_)) digits_ = 8;
+        if (home_ && match(kHomeLine, c, at_home_)) {
+            base64(home_);
+            skipping_ = true;
+        }
+    }
+    /// @brief Writes what is left.
+    /// @return Whether every write went through.
+    bool end() {
+        if (count_ && file_write(text, 1, count_, out_) != count_) whole_ = false;
+        count_ = 0;
+        return whole_;
+    }
+
+private:
+    static constexpr char kHex[] = "0123456789abcdef"; ///< Digits.
+    static constexpr char kStampLine[] = "\n      \"home-stamp\": \""; ///< As the canonical form has it, up to the value.
+    static constexpr char kHomeLine[] = "\n      \"home\": \"";        ///< Likewise.
+    static constexpr char kMachinesLine[] = "\n      \"machines\": {";  ///< Likewise.
+    /// @brief Follows the text for a line.
+    /// @param line The line, which begins with its only line end.
+    /// @param c The next byte.
+    /// @param at How much of it has gone by.
+    /// @return Whether that was its last byte.
+    static bool match(const char* line, char c, u32& at) {
+        at = c == line[at] ? at + 1 : c == line[0];
+        if (line[at]) return false;
+        at = 0;
+        return true;
+    }
+    /// @brief One byte of the new companion.
+    /// @param c The byte.
+    void put(char c) {
+        text[count_++] = c;
+        if (count_ == kTextBytes) end();
+    }
+    /// @brief Some text.
+    /// @param s It.
+    void puts(const char* s) { while (*s) put(*s++); }
+    /// @brief A project's path.
+    /// @param project It.
+    void base64(const char* project) {
+        static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        for (const char* p = project; *p;) {
+            u32 v = 0, n = 0;
+            for (u32 i = 0; i < 3; ++i) {
+                v <<= 8;
+                if (*p) v |= static_cast<unsigned char>(*p++), ++n;
+            }
+            put(digits[v >> 18]);
+            put(digits[v >> 12 & 63]);
+            put(n > 1 ? digits[v >> 6 & 63] : '=');
+            put(n > 2 ? digits[v & 63] : '=');
+        }
+    }
+    File* out_;                 ///< The new file.
+    u32 stamp_;                 ///< The copy's stamp.
+    const char* home_;          ///< The project.
+    u32 at_stamp_ = 0;          ///< Of kStampLine.
+    u32 at_home_ = 0;           ///< Of kHomeLine.
+    u32 digits_ = 0;            ///< Of the stamp, still to replace.
+    u32 count_ = 0;             ///< Bytes in text.
+    bool skipping_ = false;     ///< In the old project's path.
+    bool whole_ = true;         ///< No write fell short.
+};
+constexpr char Moved::kHex[];
+constexpr char Moved::kStampLine[];
+constexpr char Moved::kHomeLine[];
+constexpr char Moved::kMachinesLine[];
+/// @brief Writes a companion under another name.
+/// @param from The companion there is; without one nothing is done.
+/// @param to The new one, replaced.
+/// @param stamp As Moved.
+/// @param home As Moved.
+/// @param was The project the old one is of, for a copy of one that doesn't say; or null.
+/// @return Whether the new one is whole. A reader refuses one that isn't, as on a full card.
+bool move_companion(const char* from, const char* to, u32 stamp, const char* home, const char* was) {
+    File* in = file_open(from, "rb");
+    if (!in) return false;
+    u32 add = 0, at = 0;
+    if (was) {
+        add = Moved::homeless(in);
+        file_close(in);
+        in = file_open(from, "rb");
+        if (!in) return false;
+    }
+    File* const out = file_open(to, "wb");
+    bool whole = false;
+    if (out) {
+        Moved moved(out, stamp, home);
+        for (u32 count; (count = file_read(chunk, 1, kChunkBytes, in)) != 0;)
+            for (u32 i = 0; i < count; ++i) {
+                if (add && at++ == add) moved.add_home(was);
+                moved.take(static_cast<char>(chunk[i]));
+            }
+        whole = moved.end();
+        file_close(out);
+    }
+    file_close(in);
+    return whole && companion_whole(to);  // what the last write held back may not have fitted
+}
+/// @brief Whether two files hold the same.
+/// @param a,b The files.
+/// @return False as well when one doesn't open.
+bool same_files(const char* a, const char* b) {
+    u32 bytes = 0, crc = 0, other_bytes = 0, other_crc = 0;
+    return measure(a, chunk, bytes, crc) && measure(b, chunk, other_bytes, other_crc) && bytes == other_bytes && crc == other_crc;
+}
+}
+
+/// @brief Stock duplicates a project that isn't open by copying its file (8d56e4a6): its companion and players' part go
+///     with it. The open one is saved under the new name instead, companion and all.
+/// @param from The original.
+/// @param to The copy.
+/// @param over Whether stock may replace a file there.
+/// @return Stock's answer.
+u32 sdk_project_copy(const char* from, const char* to, u32 over) {
+    const u32 copied = stock<u32(const char*, const char*, u32)>(OPXY_STOCK(8c040a6c))(from, to, over);
+    if (!copied) return copied;
+    // Two copies of one project differ by their stamp, whatever they are called.
+    u32 stamp = static_cast<u32>(stock<__UINT64_TYPE__(u32, u32)>(OPXY_STOCK(8d5be290))(0, 0)) * 2654435761u;
+    for (const char* c = to; *c; ++c) stamp = (stamp ^ static_cast<unsigned char>(*c)) * 16777619u;
+    notice = nullptr;
+    // Stock's copy doesn't look at whether its writes went through.
+    if (!same_files(from, to)) notice = kDiskFullCopy;
+    if (companion_path(from, companion) && companion_path(to, other_companion) && exists(companion) &&
+        !move_companion(companion, other_companion, stamp | 1, nullptr, from))
+        notice = kDiskFullCopy;
+    if (part_path(from, companion) && part_path(to, other_companion) && exists(companion) &&
+        !(stock<u32(const char*, const char*, u32)>(OPXY_STOCK(8c040a6c))(companion, other_companion, 1) &&
+          same_files(companion, other_companion)))
+        notice = kDiskFullCopy;
+    return copied;
+}
+
+/// @brief Stock renames the open project's file (8d572966): its companion and players' part follow.
+/// @param from The project.
+/// @param to Its new name.
+/// @return Stock's answer.
+u32 sdk_project_rename(const char* from, const char* to) {
+    const auto rename = stock<u32(const char*, const char*)>(OPXY_STOCK(8c040c78));  // removes what is at `to` first
+    const u32 renamed = rename(from, to);
+    if (!renamed) return renamed;
+    // It says the new name, so a project that takes the old one later doesn't make this one a copy of it.
+    if (companion_path(from, companion) && companion_path(to, other_companion) && exists(companion)) {
+        if (move_companion(companion, other_companion, 0, to, nullptr)) opxy::platform::delete_file(companion);
+        else rename(companion, other_companion);  // no room for a second one: as it is
+    }
+    if (part_path(from, companion) && part_path(to, other_companion) && exists(companion)) rename(companion, other_companion);
+    return renamed;
 }
 
 /// @brief Present pending companion warnings on the GUI thread.
@@ -2084,10 +2412,17 @@ u32 sdk_project_load(void* project, const char* path) {
     master_processor::clear_pending();
     sdk_project_locks_begin();
     sdk_project_players_begin();
+#ifdef OPXY_MULTI_LFO
+    lfo_ok = lfo_applies = false;
+    multi_lfo::loadBegin();
+#endif
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
         sdk_project_locks_loaded(project, apply_companion(project, path));
         sdk_project_loaded(path);
     }
+#ifdef OPXY_MULTI_LFO
+    multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path, project);
+#endif
     return loaded;
 }

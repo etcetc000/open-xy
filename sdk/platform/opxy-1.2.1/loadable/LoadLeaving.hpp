@@ -43,7 +43,7 @@ void setMixerBypass()
     const bool mixes =
         sdk_drum_send_kit_count ||
         (extensionsLinked() && (sdk_extension_parts.page || sdk_extension_parts.player));
-    sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count ? 1 : 2;
+    sdk_mixer_bypass = mixes ? 0 : sdk_track_stage_count || sdkTapeNumber() ? 1 : 2;
 }
 
 // END mixer bypass
@@ -69,7 +69,8 @@ const u32 kRest = OPXY_LOAD_REST; // of sdk_voice_ticks, on each role
 /// @return True for a placed one that isn't an extension's, in a build without --loadable-preload.
 bool leaves(const Slot& s)
 {
-    return !kPreload && s.placed && s.pool != contract::Extensions;
+    // A tape machine's disk task runs in its part until the restart.
+    return !kPreload && s.placed && s.pool != contract::Extensions && !s.tape;
 }
 
 // BEGIN leaving

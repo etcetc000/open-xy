@@ -1,0 +1,30 @@
+{
+  "id": "brassophone",
+  "kind": "synth",
+  "maintainer": "nvmsocool",
+  "status": "published",
+  "repository": "https://github.com/meemknight/brassophone",
+  "tag": "v1.0.0",
+  "commit": "241c817e19db903cd641678f71fa13cfb3d21c48",
+  "path": ".",
+  "keywords": [
+    "emulation",
+    "pad",
+    "bass"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "664e6446a01d64d854fcb261d03c65dbac376c7b",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
+    "runs": 3,
+    "block_percent": 3.941405,
+    "peak_percent": 5.73434,
+    "midpoint_percent": 3.83917,
+    "combined_percent": 3.941405,
+    "worst_setting": {
+      "control": 1,
+      "label": "Sweep",
+      "value": 0
+    }
+  }
+}

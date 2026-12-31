@@ -45,7 +45,8 @@ if (!config.setAll([machine], 'colorful') || config.summary([machine]).enabled)
   throw new Error('Offline bulk configuration differs');
 if (HARDWARE.tracks.ExternalCv !== 11 || Core.browseKind({kind:'synth', features:['auxTrack']}) !== 'controller')
   throw new Error('Offline controller metadata differs');
-if (typeof createSnapshotService !== 'function' || typeof createGraphicsDialog !== 'function')
+if (typeof createSnapshotService !== 'function' || typeof createGraphicsDialog !== 'function' ||
+    typeof createBrowseControls !== 'function')
   throw new Error('Offline preview factories missing');
 ''', text=True, encoding='utf-8', check=True, capture_output=True, timeout=30)
             # The file:// installer must expose the same converter its app and

@@ -18,7 +18,7 @@ from tooling.native import config, package
 from tooling.stock_tables import decode
 from test_loadable import HOST_CXX
 
-OBJDUMP = xymod.ROOT / 'local/toolchain/bin/bfin-elf-objdump'
+OBJDUMP = xymod.ROOT / f'local/toolchain/bin/bfin-elf-objdump{".exe" if os.name == "nt" else ""}'
 STOCK = os.environ.get('OPXY_TEST_STOCK_OS')
 # Each site, its length, and the start of stock's function it is in.
 FUNCTIONS = {0x8d4fc00e: (8, 0x8d4fbd48), 0x8d50711a: (8, 0x8d507112), 0x8d508418: (8, 0x8d50831c),

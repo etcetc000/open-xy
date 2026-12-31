@@ -200,6 +200,11 @@ class Validation(unittest.TestCase):
 
 
 class Official(unittest.TestCase):
+    def test_tx_kit_is_a_core_drum_machine(self):
+        kit = next(e for e in catalog.load() if e['id'] == 'txkit')
+        self.assertEqual(kit['kind'], 'drum')
+        self.assertTrue(catalog.official(kit))
+
     def test_only_listed_ids_are_open_xys_own_whoever_hosts_them(self):
         karplus = next(e for e in catalog.load() if e['id'] == 'karplus')
         self.assertTrue(catalog.official(karplus))
@@ -335,6 +340,24 @@ class Fetching(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.cache.iterdir()),
                          sorted(['collection.json', m.root.relative_to(self.cache.resolve()).parts[0]]))
         self.assertEqual(catalog.fetch(self.entry, self.cache).root, m.root)
+
+    def test_overlapping_fetches_never_replace_the_enclosing_checkout(self):
+        self.cache.mkdir(parents=True, exist_ok=True)
+        catalog.git('init', '-q', cwd=self.cache)
+        network = catalog.over_network
+
+        def overlap(*args, cwd):
+            with mock.patch.object(catalog, 'over_network', network):
+                winner = catalog.fetch(self.entry, self.cache)
+            self.assertTrue((cwd / '.git').is_dir())
+            self.assertNotEqual(cwd, winner.root)
+            return network(*args, cwd=cwd)
+
+        with mock.patch.object(catalog, 'over_network', overlap):
+            machine = catalog.fetch(self.entry, self.cache)
+        self.assertIsNone(catalog.head(self.cache))
+        self.assertEqual(catalog.head(machine.root), self.entry['commit'])
+        self.assertEqual(list(self.cache.glob('*.partial*')), [])
 
     def test_an_interrupted_fetch_is_started_again(self):
         broken = self.cache / f"probe-{self.entry['commit'][:12]}"
@@ -749,12 +772,15 @@ class CatalogPackaging(unittest.TestCase):
         entries = [dict(PUBLISHED, id=f'synth{i}') for i in range(40)] + [
             dict(PUBLISHED, id='draft_synth', status='draft'),
             dict(PUBLISHED, id='retired_synth', status='retired'),
+            dict(PUBLISHED, id='aux_one', kind='controller'),  # packed as the synth it is built as
         ]
         listed = [dict(PUBLISHED, id='ext_one', kind='extension'),
                   dict(PUBLISHED, id='ext_old', kind='extension', status='retired')]
         captured, refusals, unlinkable = {}, {}, {}
 
-        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None):
+        def fake_package_machines(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, refused=None,
+                                  preview_cxx=None, no_preview=None):
+            captured['preview_cxx'] = preview_cxx
             for id in unlinkable:
                 machines = [m for m in machines if m.id != id]
                 refused[id] = unlinkable[id]
@@ -771,6 +797,7 @@ class CatalogPackaging(unittest.TestCase):
             with (mock.patch.object(catalog, 'load', lambda: entries),
                   mock.patch.object(catalog, 'load_extensions', lambda: listed),
                   mock.patch.object(catalog, 'fetch', lambda entry, c: SimpleNamespace(id=entry['id'], root=c / entry['id'])),
+                  mock.patch.object(catalog, 'commit_date', lambda m: '2026-03-04'),
                   mock.patch.object(catalog, 'resolve_toolchain', lambda tc, comp: (root / 'bin', root / 'tc')),
                   mock.patch('tooling.native.package_refusal', lambda m: refusals.get(m.id)),
                   mock.patch('tooling.native.package_machines', side_effect=fake_package_machines) as packaging):
@@ -778,10 +805,12 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'out'), '--overwrite'])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'ext_one'])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40)), 'aux_one', 'ext_one'])
                 self.assertEqual(set(captured['entries']), set(captured['ids']))
+                self.assertEqual({e['updated'] for e in captured['entries'].values()}, {'2026-03-04'})
                 self.assertTrue(captured['overwrite'])
-                self.assertIn('PASS: packaged 41 modules (format 4, interface 1.2)', out.getvalue())
+                self.assertEqual(captured['preview_cxx'], 'clang++')  # each package with its browser preview file
+                self.assertIn('PASS: packaged 42 modules (format 4, interface 1.2)', out.getvalue())
 
                 # Filtering with --id selects only the named published machines; any other name fails.
                 out = io.StringIO()
@@ -802,9 +831,9 @@ class CatalogPackaging(unittest.TestCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'skip')])
                 self.assertEqual(status, 0, out.getvalue())
-                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'ext_one'])
+                self.assertEqual(captured['ids'], [*(f'synth{i}' for i in range(40) if i != 7), 'aux_one', 'ext_one'])
                 self.assertIn('SKIPPED: synth7: cannot be loadable: a track stage\n', out.getvalue())
-                self.assertIn('PASS: packaged 40 modules', out.getvalue())
+                self.assertIn('PASS: packaged 41 modules', out.getvalue())
 
                 # So is one that only its link shows the export table can't serve.
                 unlinkable['synth8'] = 'cannot be loadable: it calls sdk_other'
