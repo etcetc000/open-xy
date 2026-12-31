@@ -1,5 +1,10 @@
 # SDK changelog
 
+## 0.9.6 beta
+
+- The loader now has room for every saved machine and all extension rows. Previously a start could leave mods
+  off after the first 144. An extension that runs out of room now reports a capacity error.
+
 ## 0.9.5 beta
 
 - Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and

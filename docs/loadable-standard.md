@@ -97,7 +97,9 @@ old number no longer find it. A damaged state file hands out no numbers and is m
 `state.damaged.json`, which continues to hold off new number assignment until a
 manager repairs or removes it. Until then the modules whose numbers can still be read from it
 stay registered with them and silent, the enabled ones with reason 26. A file with a newer `schema_version` can contribute readable holds,
-and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
+and the loader leaves it as-is. The start plans enabled IDs first, then disabled machines with saved numbers.
+There is room for all 256 saved machines and 16 extension rows. Built-in extensions count toward
+the 16 rows. An extension without a free row stays off with reason 19.
 
 A later version may add to this file without raising `schema_version`. A loader that doesn't know an addition works
 with the rest and keeps the addition as it stands when it rewrites the file:
