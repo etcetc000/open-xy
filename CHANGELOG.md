@@ -1,5 +1,10 @@
 # SDK changelog
 
+## Unreleased
+
+- Experimental linked extensions can claim MIX to record the stereo output
+  and play finished takes after master dynamics on a native loader build.
+
 ## 0.9.5 beta
 
 - Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and

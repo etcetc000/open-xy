@@ -46,6 +46,15 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_linked_recorder_does_not_create_a_drumline_page(self):
+        from tooling.loadable.eligible import disqualified_extension
+        with Folder() as folder, tempfile.TemporaryDirectory() as output:
+            owner = extensions.extension_at(folder.declare(claims=['mix_recorder'], actions=[]))
+            self.assertIn('linked native recorder', disqualified_extension(owner))
+            source = extensions.generate_extension(Path(output), owner).read_text()
+            self.assertIn('sdkRecorderPanel', source)
+            self.assertNotIn('&sdk_drumline_page_table', source)
+
     def test_extension_only_link_has_an_empty_machine_record_table(self):
         _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
         selected = native.subset(machines, [])
@@ -138,7 +147,9 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys[] = {50, 1, 5}', source)
+                self.assertIn('claim_chords[] = {0x0ull, 0x64000000000000ull, 0x4000000000000ull}', source)
+                self.assertIn('claim_keys, 3, action_claims, 4, claim_chords', source)
             source = extensions.generate_extension(Path(output), configured).read_text()
             self.assertIn('sdk_extension_probe_record = {opxy::platform::extension_kind, "probe", 0x2u, 0x8u, 0x0u, ', source)
 

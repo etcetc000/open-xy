@@ -182,6 +182,22 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   before its next key. Shift, extra held controls and modal screens keep stock
   dispatch. With no owner selected, there is no deferral. The
   `metronome_checkpoint` claim owns Metronome + plus/minus/Record.
+  The experimental linked `mix_recorder` claim reserves MIX + Record for stereo
+  capture. Hold MIX for 300 ms for the full view. A shorter unused tap
+  replays MIX. The service requires the loader worker, output slack,
+  the Aux output callback and the Multi LFO frame callback. Playback reads
+  finished takes on the worker, then mixes each 64-frame block after
+  master dynamics and before the output split. While holding MIX,
+  encoder 3 sets playback volume from 0 to 100. It starts at 12 on boot. Recording copies only
+  the two main output planes. The worker writes a 24-bit 44.1 kHz WAV to
+  `/fat32/album/takeNNNN/mix.part`, then closes and renames it to `mix.wav`.
+  Wait for SAVED before restarting. A disk error or overrun can leave a
+  partial file. This service is unavailable to standalone loadable modules.
+  Include `<opxy/extension/Recorder.hpp>` and define three callbacks in the
+  extension namespace. Return a `recorder::Operation` from `recorderKey(u32 key)`
+  for transport keys 51 through 54 and `recorderTurn(u32 position)` for a
+  zero-based encoder index. Draw with `void recorderPanel(const recorder::Panel&)`
+  during the frame only. The callbacks must not block or retain the panel.
 - **An action** is permission to change stock state. The runtime grants an
   extension's actions inside its `queued_control` callback for a key it claims,
   once stock accepted the event; an action's `requires` limits that to one

@@ -425,6 +425,9 @@ sdk_loader_file_size_hook:
 )");
 
 namespace {
+/// How many sdk_voice_ticks there are in a second.
+const u32 kTicksPerSecond = 3049; // of sdk_voice_ticks
+
 namespace loaded = opxy::platform::loaded;
 /// Makes an engine's or an effect's object. The words are the voice index and the note's track, or
 /// for an effect its storage first.

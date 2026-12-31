@@ -398,6 +398,9 @@ void sdkLoaderPresetEnd(void* json)
 
 // END preset hold
 
+#ifdef OPXY_RECORDER
+#include "RecorderIO.hpp"
+#endif
 /// Once a GUI frame.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 void sdkLoaderFrame()
@@ -414,6 +417,9 @@ void sdkLoaderFrame()
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
+#ifdef OPXY_RECORDER
+    if (startup_agreed) recorder_io::frame();
+#endif
     noteRoomsLost();
     postGui();
 }
@@ -436,6 +442,9 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     }
     const u32 size = message[3];
     const unsigned char* m = message + 4;
+#ifdef OPXY_RECORDER
+    if (recorder_io::receive(m, size, audio_role)) return 0;
+#endif
     if (size && m[0] == kResults) {
         if (!results_heard && contract::take(assembly, m, size, received, kResultBytes, kSlots)) {
             opxy::platform::barrier();
@@ -497,13 +506,22 @@ void sdkLoaderTick()
     if (prepared) {
         look(now);
     }
+#ifdef OPXY_RECORDER
+    if (prepared) recorder_io::tick(now);
+#endif
     if (!prepared || job_posted) {
         return;
     }
     void (*job)(void*) = nullptr;
     if (results_heard && (!compared || newest.heard != handled || leave_due)) {
         job = &wantJob;
-    } else if (startupSettles()) {
+    }
+#ifdef OPXY_RECORDER
+    else if (recorder_io::pending()) {
+        job = &recorder_io::work;
+    }
+#endif
+    else if (startupSettles()) {
         job = &startupCompleteJob;
     } else if (writesDue(now)) {
         job = &writeJob;

@@ -71,6 +71,8 @@ EXTENSION_REFUSED = {
 def disqualified_extension(e):
     """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
     a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES, ROOMS)."""
+    if 'mix_recorder' in getattr(e, 'claims', ()):
+        return 'the mix_recorder claim requires a linked native recorder'
     from ..extensions import ROOMS, SITES
     built_in = [c for c in e.capabilities if c not in SITES and c not in ROOMS]
     if built_in:

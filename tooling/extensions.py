@@ -650,6 +650,11 @@ def generate_extension(folder, extension):
     if extension.master_processor is not None:
         master = '#include "' + generate_processor_panel(folder / ('panel_' + extension.id), extension).as_posix() + '"\n'
     page = generate_drumline_page(extension) if extension.drumline_page is not None else ''
+    if 'mix_recorder' in extension.claims:
+        extra += ('#include <opxy/extension/Recorder.hpp>\n'
+                 f'opxy::recorder::Operation sdkRecorderKey(opxy::u32 key) {{ return {namespace}::recorderKey(key); }}\n'
+                 f'opxy::recorder::Operation sdkRecorderTurn(opxy::u32 position) {{ return {namespace}::recorderTurn(position); }}\n'
+                 f'void sdkRecorderPanel(const opxy::recorder::Panel& panel) {{ {namespace}::recorderPanel(panel); }}\n')
     prefix = 'sdk_extension_' + extension.id
     record = 'extern "C" const opxy::platform::ExtensionRecord '
     fields = ', '.join(['opxy::platform::extension_kind', f'"{extension.id}"', *('0x%xu' % m for m in record_masks(extension)),

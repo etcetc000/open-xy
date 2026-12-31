@@ -91,6 +91,11 @@ def sdk_unit_defines(profile, machines):
     from . import active_services, service_users
     kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
+    if any('mix_recorder' in getattr(e, 'claims', ()) for e in linked_extensions(machines)):
+        needs = active_services(profile, service_users(machines))
+        require(all(name in needs for name in ('output_slack', 'loadable', 'multi_lfo', 'aux')),
+                'The stereo recorder requires the loader base, output slack, aux output and shared screen callback')
+        defines += ('-DOPXY_RECORDER',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 

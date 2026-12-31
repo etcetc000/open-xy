@@ -62,8 +62,6 @@ static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 254, "Board messa
 void writeStatus(bool (*stop)() = nullptr);
 /// The reason for a slot the two processors prepared differently.
 const u32 kDisagree = 23;
-/// How many sdk_voice_ticks there are in a second.
-const u32 kTicksPerSecond = 3049; // of sdk_voice_ticks
 /// Development (--loadable-disagree): the GUI role reports this machine's CRC wrong.
 const char kForceDisagree[] = OPXY_LOAD_DISAGREE;
 /// Development (--loadable-drop): the first message of this type is not sent (0: none).
