@@ -31,7 +31,9 @@ namespace platform {
 namespace odd_meter {
 namespace {
 
+/// @brief Track index byte in a player object.
 constexpr u32 kTrackOffset = 0x194;
+/// @brief Position word in a player object, in fixed-point position units.
 constexpr u32 kPositionOffset = 0x198;
 
 /// @brief The live project's time signature.

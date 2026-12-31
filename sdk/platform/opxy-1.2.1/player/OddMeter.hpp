@@ -24,11 +24,17 @@ constexpr u8 kTimeSignatureMask = 0x0f;
 
 /// Stock 1.2.1 time signature enum in the live project header's low nibble.
 enum Signature : u8 {
+    /// 3/4 time: 12 played steps per bar.
     ThreeFour = 0,
+    /// 4/4 time: stock's 16-step bar.
     FourFour = 1,
+    /// 5/4 time: 10 played steps per bar, with the 1/2 scale when the track has 1/1.
     FiveFour = 2,
+    /// 6/8 time: 12 played steps per bar.
     SixEight = 3,
+    /// 7/8 time: 14 played steps per bar.
     SevenEight = 4,
+    /// 12/8 time: 12 played steps per bar, with the 1/2 scale when the track has 1/1.
     TwelveEight = 5,
 };
 
