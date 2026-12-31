@@ -1020,7 +1020,7 @@ when it changed.
 `8c0baacc`, the GUI's per-tick update, calls the void leaf `8d580074` just
 before the sequencer tick. That call at `8c0baade` routes through
 `sdk_gui_tick` ([`TrackControl.cpp`](../sdk/platform/opxy-1.2.1/track/TrackControl.cpp)),
-which makes the original call first. The rest waits until 2.5 ms have passed
+which makes the original call first. The rest waits until 2.9 ms have passed
 since it last ran, unless a key, a turn, a note or one of the SDK's own presses
 waits, the selected track or the sequencer's state changed, or a live value
 differs from the one written. Then it treats any live value that

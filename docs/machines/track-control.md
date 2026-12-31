@@ -58,8 +58,8 @@ calls it needs interface 1.8.
 
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
 `control` runs on the GUI side while its machine holds
-an aux track ([aux tracks](#aux-tracks)): on a stock GUI tick at least 2.5 ms after
-the last run (the audio side takes values once a block, 2.9 ms), or on the next
+an aux track ([aux tracks](#aux-tracks)): on a stock GUI tick 2.9 ms after
+the last run (once an audio block, on average), or on the next
 tick when a key, a turn or a note waits, another track is selected, the sequencer
 starts or stops, or stock sets a value a machine overlays. `input.elapsed_us` is
 the time since the last run. Currently only track 12 is supported,

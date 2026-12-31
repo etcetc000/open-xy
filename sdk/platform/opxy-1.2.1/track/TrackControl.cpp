@@ -1436,7 +1436,7 @@ __attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
 }
 /// Microseconds between two passes over the machines with nothing waiting: stock's update runs more often than the audio
 /// side takes values, a block of 2.9 ms, and what a pass finds in between is what the one before did.
-const u32 kPassUs = 2500;
+const u32 kPassUs = 2900;
 /// Microseconds the last pass came late, taken off the wait for the next: passes keep their pace whatever stock's is.
 static u32 pass_late;
 /// @brief Whether something waits for the machines: a key, a turn, a note, a press of the SDK's own under way, another

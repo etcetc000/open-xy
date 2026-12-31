@@ -305,7 +305,7 @@ void plan_stored(std::initializer_list<control::Entry> entries) {
 /// One of stock's updates, a pass over the machines' time after the last at least.
 void pass() {
     static u32 last;
-    if (cycles - last < 400 * 2500) cycles = last + 400 * 2500;
+    if (cycles - last < 400 * 2900) cycles = last + 400 * 2900;
     last = cycles;
     sdk_gui_tick();
 }
@@ -517,11 +517,11 @@ int main() {
 
     // Each tick carries the time since the last, from the 400 MHz core clock
     // (0 after a reset, at most a second), and the tempo and song position.
-    cycles += 400 * 2500;
+    cycles += 400 * 2900;
     ticks96 = 480;
     playing[1] = 1;
     tick(0, "Timing rewrote the overlay");
-    require(seen_elapsed == 2500 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
+    require(seen_elapsed == 2900 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
     cycles += 400u * 5000000u;
     playing[1] = 0;
     tick(0, "Timing rewrote the overlay");
@@ -803,7 +803,7 @@ int main() {
     tick(0, "Nothing to write");
     require(runs == ready_runs + 1, "Machine not back in place");
 
-    // Between two passes, 2.5 ms apart, a tick with nothing waiting runs no machine; one with another track selected or
+    // Between two passes, 2.9 ms apart, a tick with nothing waiting runs no machine; one with another track selected or
     // a value stock has set under an overlay runs them at once, and so does the next tick once the time is up.
     plan({{0, 1, 0, 1000}});
     tick(1, "Overlay not written");
@@ -823,17 +823,17 @@ int main() {
     selected_byte = static_cast<unsigned char>(selected_was);
     sdk_gui_tick();
     const u32 timed_runs = runs;
-    cycles += 400 * 2500;
+    cycles += 400 * 2900;
     sdk_gui_tick();
     require(runs > timed_runs, "Machines didn't run once the time was up");
     plan({});
-    cycles += 400 * 2500;
+    cycles += 400 * 2900;
     tick(1, "Overlay not released");
 
     // Passes keep their pace whatever stock's is: as many as the time holds, though stock's ticks never meet it.
     for (u32 period : {700u, 1000u, 1900u, 2400u}) {
         pass();
-        const u32 before = runs, count = 5000000 / period;
+        const u32 before = runs, count = 5800000 / period;
         for (u32 n = 0; n < count; ++n) { cycles += 400 * period; sdk_gui_tick(); }
         require(runs - before >= 1980 && runs - before <= 2020, "Passes fell behind their time");
     }
