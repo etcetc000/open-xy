@@ -279,7 +279,7 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         }
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine) +
-                              static_cast<Address>(kSynthTables) * (rows + 8));
+                              kSynthTables * (rows * sizeof(RowOwner) + 8));
         u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);

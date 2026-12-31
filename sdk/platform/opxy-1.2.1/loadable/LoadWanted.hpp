@@ -17,11 +17,27 @@ inline constexpr u32 kActive = 0, kResting = 64, kLeaving = 65;
 /// A set not settled this long after it was sent is sent again (voice ticks, about 1 s).
 inline constexpr u32 kRepeatTicks = 3049;
 
+// Keep sets and answers atomic. The header is type, count (little endian), payload bytes.
+// Only large plans need packing: every allowed state fits in seven bits.
+/// @var kSetHead
+/// Bytes for the message type, slot count and payload length.
+/// @var kSetTail
+/// Bytes for the set number after the payload.
+/// @var kSetRoom
+/// Payload bytes available in one board message.
+inline constexpr u32 kSetHead = 4, kSetTail = 2, kSetRoom = kBoardBytes - kSetHead - kSetTail;
+/// @param count Slots in a set or answer.
+/// @return Payload bytes, without the header and set number.
+constexpr u32 setBytes(u32 count)
+{
+    return count <= kSetRoom ? count : (count * 7 + 7) / 8;
+}
+
 /// The newest set or answer the other processor sent: its number and a byte a slot. The board
 /// receiver alone writes it. It has a higher priority than the reader, so the reader finds a
 /// message whole.
 template <u32 Slots> struct Newest {
-    static_assert(Slots <= (kBoardBytes - kChunkHead - kTailBytes), "One chunk a message");
+    static_assert(setBytes(Slots) <= kSetRoom && kLeaving < 128, "One chunk a message");
     volatile u32 heard; ///< Messages taken, repeats too.
     /// The set's number, 16 bits: a later one is ahead by less than 0x8000.
     volatile u32 number;
@@ -31,13 +47,16 @@ template <u32 Slots> struct Newest {
     volatile unsigned char rows[Slots];
 
     /// Take a message of `size` bytes, unless it is damaged or older than the one here.
-    /// @param m The message: its head, a byte a slot, then its number in two bytes, low first.
+    /// @param m The message: its head, the states, then its number in two bytes, low first.
     /// @param size Its bytes.
     /// @return Whether it was taken.
     bool take(const unsigned char* m, u32 size)
     {
-        const u32 count = size > kChunkHead ? m[1] : 0;
-        if (size != kChunkHead + count + 2 || count > Slots || m[2] || m[3] != count) {
+        if (size < kSetHead + kSetTail || size > kBoardBytes) {
+            return false;
+        }
+        const u32 count = m[1] | m[2] << 8;
+        if (count > Slots || m[3] != setBytes(count) || size != kSetHead + m[3] + kSetTail) {
             return false;
         }
         const u32 sent = m[size - 2] | m[size - 1] << 8;
@@ -45,8 +64,18 @@ template <u32 Slots> struct Newest {
             return false;
         }
         total = count;
-        for (u32 k = 0; k < count; ++k) {
-            rows[k] = m[kChunkHead + k];
+        const unsigned char* payload = m + kSetHead;
+        if (count <= kSetRoom) {
+            for (u32 k = 0; k < count; ++k) {
+                rows[k] = payload[k];
+            }
+        } else {
+            for (u32 k = 0; k < count; ++k) {
+                const u32 bit = 7 * k;
+                const unsigned char* p = payload + bit / 8;
+                // The number follows the payload, so even the last pair is in bounds.
+                rows[k] = static_cast<unsigned char>(((p[0] | p[1] << 8) >> (bit % 8)) & 127);
+            }
         }
         number = sent;
         heard = heard + 1;
@@ -62,9 +91,36 @@ template <u32 Slots> struct Newest {
 /// @return The message's bytes, 0 when it can't be one chunk.
 static u32 numbered(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 number)
 {
-    const unsigned char tail[2] = {static_cast<unsigned char>(number),
-                                   static_cast<unsigned char>(number >> 8)};
-    return chunk(out, type, rows, total, 1, 0, tail, sizeof tail);
+    if (total > kSetRoom * 8 / 7) {
+        return 0;
+    }
+    out[0] = static_cast<unsigned char>(type);
+    out[1] = static_cast<unsigned char>(total);
+    out[2] = static_cast<unsigned char>(total >> 8);
+    out[3] = static_cast<unsigned char>(setBytes(total));
+    u32 at = kSetHead;
+    if (total <= kSetRoom) {
+        for (u32 k = 0; k < total; ++k) {
+            out[at++] = rows[k];
+        }
+    } else {
+        u32 bits = 0, used = 0;
+        for (u32 k = 0; k < total; ++k) {
+            bits |= (rows[k] & 127u) << used;
+            used += 7;
+            if (used >= 8) {
+                out[at++] = static_cast<unsigned char>(bits);
+                bits >>= 8;
+                used -= 8;
+            }
+        }
+        if (used) {
+            out[at++] = static_cast<unsigned char>(bits);
+        }
+    }
+    out[at++] = static_cast<unsigned char>(number);
+    out[at++] = static_cast<unsigned char>(number >> 8);
+    return at;
 }
 
 /// GUI processor: what it wants, and the set it sent last. Any task may call want; one task sends.

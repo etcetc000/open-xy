@@ -1064,7 +1064,7 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('loaded::bySlot[k] =', register)  # prepared, not activated
+        self.assertNotIn('loaded::byEngine[s.number] =', register)  # prepared, not activated
         self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
@@ -1411,8 +1411,8 @@ int main(int argc, char** argv) {
     readState(s, saved, read_all(argv[2], saved, sizeof saved), tokens);
 @NUMBERS@
     assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
-    Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, package, [](const char*, void*) { return true; }, nullptr);
+    static Planned slots[@SLOTS@];
+    const u32 count = plan(s, slots, @SLOTS@, no_crc, package, [](const char*, void*) { return true; }, nullptr);
     std::printf("%s %u %u\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
@@ -1483,9 +1483,9 @@ int startup_policy() {
 // "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
 // every chunk but the second, the message then sent again whole.
 int chunks() {
-    static unsigned char rows[255 * 7], got[255 * 7], m[kBoardBytes];
+    static unsigned char rows[@SLOTS@ * 7], got[@SLOTS@ * 7], m[kBoardBytes];
     const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
-    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254};
+    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, @SLOTS@};
     const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
     for (u32 per : pers)
         for (u32 total : totals) {
@@ -1499,12 +1499,12 @@ int chunks() {
                     if (!bytes) break;
                     ++count;
                     largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, 254);
+                    if (index != drop) whole += take(a, m, bytes, got, per, @SLOTS@);
                 }
                 if (drop != ~0u && count > 1) {
                     if (whole) return 3;
                     for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
-                        whole += take(a, m, bytes, got, per, 254);
+                        whole += take(a, m, bytes, got, per, @SLOTS@);
                 }
                 const bool same = !std::memcmp(rows, got, a.got * per);
                 const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
@@ -1512,9 +1512,9 @@ int chunks() {
                             drop == ~0u ? "all" : "lost", whole, a.got, same, tailed);
             }
         }
-    unsigned char bad[kBoardBytes] = {1, 3, 2, 2};  // two rows from row 2 of 3: past the end
+    unsigned char bad[kBoardBytes] = {1, 3, 0, 2, 0, 2};  // two rows from row 2 of 3: past the end
     Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254), take(a, bad, 3, got, 7, 254));
+    std::printf("bad %d %d\n", take(a, bad, kChunkHead + 14, got, 7, @SLOTS@), take(a, bad, 3, got, 7, @SLOTS@));
     return 0;
 }
 
@@ -1523,6 +1523,9 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
+    if (leftReason(start, "xt1", true, packageKind, nullptr) != 19 ||
+        leftReason(start, "xt1", false, packageKind, nullptr) != 17 ||
+        leftReason(start, "en1", true, packageKind, nullptr) != 26) return 4;
     static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(start, text, read(argv[1], text, sizeof text), tokens);
@@ -1552,8 +1555,8 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < start.heldCount; ++i)
         if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
-    static Planned slots[144];
-    const u32 count = plan(start, slots, 144, packageCrc, packageKind, isInstalled, nullptr);
+    static Planned slots[@SLOTS@];
+    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, isInstalled, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
@@ -1583,7 +1586,7 @@ class RuntimeContractTests(unittest.TestCase):
                            for id, pool in (kinds or {}).items())
         source = root / 'start.cpp'
         program = source.with_suffix('.exe' if os.name == 'nt' else '')
-        source.write_text(START_HARNESS.replace('@PACKAGES@', packages).replace(
+        source.write_text(START_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)).replace('@PACKAGES@', packages).replace(
             '@NUMBERS@', f'{rows}    const Pool pools[] = {{{pools}}};\n'
                          f'    const Fixed fixed[] = {{{loader_source.fixed_rows()}}};'), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(source)], check=True, capture_output=True)
@@ -1592,7 +1595,7 @@ class RuntimeContractTests(unittest.TestCase):
     @staticmethod
     def build_contract(root):
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
-        harness.write_text(CONTRACT_HARNESS, encoding='utf-8')
+        harness.write_text(CONTRACT_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
         return program
 
@@ -1616,7 +1619,7 @@ class RuntimeContractTests(unittest.TestCase):
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
         overflow = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
-        too_many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(150)})
+        over_old_limit = document('settings', modules={f'en{i:03d}': {'enabled': True} for i in range(164)})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
         fixed = document('settings', modules={id: {'enabled': True} for id in ('enfix', 'fxfix', 'fxa', 'enbase')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
@@ -1636,7 +1639,7 @@ class RuntimeContractTests(unittest.TestCase):
             'unsorted held and skipped with interleaved new IDs': (enabled, None, document(
                 'state', numbers={k: dict(engine=i, page=i) for i, k in enumerate(('zzz', 'off', 'crashy', 'bbb'), 101)},
                 skipped={k: dict(crc32='9f3a12bc', reason='crashed') for k in ('zzz', 'crashy', 'aaa')})),
-            'reverse order with more held than slots': (many, None, document(
+            'reverse order with more held than enabled': (many, None, document(
                 'state', numbers={f'm{i:03d}': dict(engine=i, page=i) for i in range(150, 0, -1)})),
             'missing state assigns fresh numbers': (enabled, None, None),
             'damaged state holds no new numbers': (enabled, None, b'{not json'),
@@ -1658,7 +1661,9 @@ class RuntimeContractTests(unittest.TestCase):
             'held numbers the base has now': (enabled, None, C.write_state({'a': (64, 100), 'zeta': (101, 82), 'off': (102, 103)}, {})),
             'oversized settings': (overflow, None, held),
             'more than 64 slots': (many, None, None),
-            'more than the slots': (too_many, None, None),
+            'past the former slot limit': (over_old_limit, None, None),
+            'more extensions than rows': (document('settings', modules={
+                f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
             'more effects than numbers': (effects, None, None),
             'held numbers of every kind': (kinds, None, kinds_held),
@@ -1760,6 +1765,35 @@ class RuntimeContractTests(unittest.TestCase):
                         after = C.write_state(numbers, skipped, state)
                         expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
                     self.assertEqual(out, expected)
+
+    def test_every_saved_machine_and_extension_fits_even_when_the_last_machine_is_disabled(self):
+        from tooling import contract as C
+        pools, taken = loader_source.base_numbers(())
+        from tooling.pipeline import config
+        fixed = C.fixed_numbers(config()['identities'])
+        kinds = {id: n.pool for id, n in fixed.items()}
+        kinds.update({f'm{i:03d}': pool for i, pool in enumerate(
+            [C.ENGINE] * 193 + [C.EFFECT] * 33 + [C.PLAYER] * 26)})
+        held = C.assign(sorted(kinds), {}, pools, taken, kinds, fixed=fixed)
+        self.assertEqual(len(held), C.MAX_HELD)
+        extensions = [f'xt{i:02d}' for i in range(C.MAX_EXTENSIONS)]
+        enabled = sorted([*list(held)[:C.MAX_ENABLED - len(extensions)], *extensions])
+        kinds.update(dict.fromkeys(extensions, 'extension'))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            program = self.start_program(root, dict(pools=pools, taken=taken), kinds)
+            settings, state, after = (root / s for s in ('settings', 'state', 'after'))
+            state.write_bytes(C.write_state(held, {}))
+            for ids in (sorted(held), enabled):
+                settings.write_bytes(C.merge_settings(None, ids))
+                lines = subprocess.run([program, settings, state, after], check=True, timeout=10,
+                                       capture_output=True, text=True).stdout.splitlines()
+                plan, left = C.plan(ids, held, {}, C.OK, kinds, False, extensions=extensions)
+                self.assertFalse(left)
+                self.assertEqual(len(plan), len(set(held) | set(ids)))
+                self.assertEqual(lines, [f'ok 0 {len(plan)}', *[
+                    f'{id} {number} {page} {0 if outcome == "load" else 22}' for id, number, page, outcome in plan]])
+                self.assertFalse(after.exists())
 
     def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
         # Regression: a fresh device (state.json absent, e.g. WebUSB/ZIP loader-base install)
@@ -1926,12 +1960,12 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
                                    timeout=10).stdout.splitlines()
         expected = []
         for per in (7, 1):
-            rows = (249 - 4 - 6) // per
-            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254):
+            rows = (249 - 6 - 6) // per
+            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, xymod.SLOTS):
                 count = max(1, -(-total // rows))
-                largest = 4 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
+                largest = 6 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
                 if per == 7 and count > 1:
-                    largest = max(largest, 4 + (total - (count - 1) * rows) * per + 6)
+                    largest = max(largest, 6 + (total - (count - 1) * rows) * per + 6)
                 expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
                              for case in ('all', 'lost')]
         expected.append('bad 0 0')
@@ -2250,8 +2284,7 @@ class StandalonePackaging(unittest.TestCase):
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)
-        # The page numbers an empty base leaves free are what limit a start, not the slots.
-        self.assertGreaterEqual(xymod.SLOTS, len(contract.own_pages()))
+        self.assertEqual(xymod.SLOTS, contract.MAX_HELD + contract.MAX_EXTENSIONS)
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()

@@ -16,6 +16,8 @@ inline constexpr u32 kIdBytes = 20;
 /// @var kMaxIds
 /// The most enabled mods the settings may name.
 inline constexpr u32 kJsonBytes = 32768, kMaxHeld = 256, kMaxSkipped = 32, kMaxIds = 256;
+/// All the device's extension rows, even if the base already occupies some.
+inline constexpr u32 kExtensionRows = 16;
 /// How reading a contract file went.
 enum How : u32 {
     /// Read, with a schema version this runtime knows.
@@ -902,6 +904,29 @@ static void assign(Start& o, const Numbering& g,
         ++o.given;
     }
 }
+/// No machine number available.
+inline constexpr u32 kNoNumber = 26;
+/// No extension row available.
+inline constexpr u32 kNoSlot = 19;
+/// Why an enabled mod could not be planned. An extension never needs a number.
+/// @param o The start after number assignment.
+/// @param id An enabled ID left out of the plan.
+/// @param taken Whether the slot block fit on the heap.
+/// @param kindOf Returns an installed package's kind, or null.
+/// @param context Passed to kindOf.
+/// @return 19 when full, 17 without memory, or 26 without a machine number.
+static u32 leftReason(const Start& o, const char* id, bool taken,
+                      const Kind* (*kindOf)(const char*, void*), void* context)
+{
+    if (!heldOf(o, id)) {
+        const Kind* kind = kindOf(id, context);
+        if (!kind || kind->pool != Extensions) {
+            return kNoNumber;
+        }
+    }
+    return taken ? kNoSlot : 17;
+}
+
 /// The start's slots (contract.plan): the enabled mods with numbers and the enabled extensions,
 /// then the held mods not enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not
 /// enabled), 1 that with no file installed, 24 skipped (its package's CRC is the one state.json
@@ -926,6 +951,7 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
                 bool (*isInstalled)(const char* id, void* context), void* context)
 {
     u32 n = 0;
+    u32 extensions = 0;
     // Merge the two ordered lists twice. Enabled mods have first claim on slots.
     u32 k = 0;
     for (u32 e = 0; e < o.enabledCount && n < slots; ++e) {
@@ -941,6 +967,10 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
             if (!h.kind || h.kind->pool != Extensions) {
                 continue; // no number
             }
+            if (extensions == kExtensionRows) {
+                continue; // excess extensions must not displace machines with numbers
+            }
+            ++extensions;
             copyId(h.id, id);
             h.pool = Extensions;
         }
@@ -1125,7 +1155,7 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
                : 0;
 }
 // Board messages between the roles (LoadMessages.hpp kResults, kWant, kAnswer): a message of
-// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total, first,
+// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total16, first16,
 // n] and n rows; the last chunk adds the message's tail. A role takes a message's chunks in order
 // (take): with one out of order or lost, the message is not whole, and the next one starts anew.
 /// @var kBoardBytes
@@ -1134,7 +1164,7 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
 /// The bytes before a chunk's rows.
 /// @var kTailBytes
 /// The most bytes a message's tail has.
-inline constexpr u32 kBoardBytes = 249, kChunkHead = 4, kTailBytes = 6;
+inline constexpr u32 kBoardBytes = 249, kChunkHead = 6, kTailBytes = 6;
 /// How many rows fit in one chunk beside the longest tail.
 /// @param per Bytes in a row.
 /// @return The rows.
@@ -1145,7 +1175,7 @@ static u32 chunkRows(u32 per)
 /// Chunk `index` of the message: its bytes in `out` (kBoardBytes), or 0 past its last chunk.
 /// @param type The message's type, its first byte.
 /// @param rows All the message's rows.
-/// @param total How many rows, at most 255.
+/// @param total How many rows, at most 65535.
 /// @param per Bytes in a row.
 /// @param index Which chunk, from 0.
 /// @param tail What the last chunk ends with.
@@ -1155,16 +1185,25 @@ static u32 chunkRows(u32 per)
 static u32 chunk(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 per,
                  u32 index, const unsigned char* tail, u32 tailBytes)
 {
+    if (!per || per > kBoardBytes - kChunkHead - kTailBytes || total > 65535 ||
+        tailBytes > kTailBytes) {
+        return 0;
+    }
     const u32 most = chunkRows(per);
+    if (index > total / most) {
+        return 0;
+    }
     const u32 first = index * most;
-    if (total > 255 || tailBytes > kTailBytes || first > total || (first == total && total)) {
+    if (first == total && total) {
         return 0;
     }
     const u32 n = total - first < most ? total - first : most;
     out[0] = static_cast<unsigned char>(type);
     out[1] = static_cast<unsigned char>(total);
-    out[2] = static_cast<unsigned char>(first);
-    out[3] = static_cast<unsigned char>(n);
+    out[2] = static_cast<unsigned char>(total >> 8);
+    out[3] = static_cast<unsigned char>(first);
+    out[4] = static_cast<unsigned char>(first >> 8);
+    out[5] = static_cast<unsigned char>(n);
     u32 bytes = kChunkHead;
     for (u32 i = 0; i < n * per; ++i) {
         out[bytes++] = rows[first * per + i];
@@ -1201,10 +1240,10 @@ static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* r
     if (size < kChunkHead || size > kBoardBytes || !per) {
         return false;
     }
-    const u32 total = m[1];
-    const u32 first = m[2];
-    const u32 n = m[3];
-    if (total > most || first > total || n > total - first || size < kChunkHead + n * per ||
+    const u32 total = m[1] | m[2] << 8;
+    const u32 first = m[3] | m[4] << 8;
+    const u32 n = m[5];
+    if (total > most || first > total || n > total - first || n > (size - kChunkHead) / per ||
         size - kChunkHead - n * per > kTailBytes) {
         return false;
     }

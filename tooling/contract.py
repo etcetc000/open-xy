@@ -34,6 +34,9 @@ ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters
 SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
+# One place for every saved machine, including disabled ones, plus all extension rows.
+MAX_EXTENSIONS = 16
+SLOTS = MAX_HELD + MAX_EXTENSIONS
 MAX_SKIPPED = 32
 # The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
 # its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
@@ -474,7 +477,7 @@ def merge_settings(settings_data, enable):
     return result
 
 
-def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
+def plan(enabled, held, skipped, how, crcs, no_modules, slots=SLOTS, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
     enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
     are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'not-installed' (that,
@@ -484,10 +487,16 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
     (state damaged, too-new or full). `crcs`: each installed package's CRC. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
     out = []
+    excess = []
+    rows = 0
     for id in enabled:
         if id in held:
             number, page = held[id][0], held[id][1] or 0
         elif id in extensions:
+            if rows == MAX_EXTENSIONS:
+                excess.append((id, 0, 0, 'load'))
+                continue
+            rows += 1
             number = page = 0
         else:
             out.append((id, 0, 0, 'no-number'))
@@ -504,4 +513,4 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
     for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
         out.append((id, held[id][0], held[id][1] or 0, 'off' if id in crcs else 'not-installed'))
     numbered = [x for x in out if x[3] != 'no-number']
-    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]
+    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:] + excess
