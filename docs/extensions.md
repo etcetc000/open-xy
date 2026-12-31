@@ -602,8 +602,9 @@ namespace edit = opxy::extensions::player_editor;
 constexpr edit::Strip kStrip{{{}, {"copy", edit::Operation::Copy, true},
                               {"paste", edit::Operation::Paste, true}, {}}};
 
-extern constexpr edit::Controls playerEditor{
-    300000, [](bool, bool) { return &kStrip; }, nullptr};
+constexpr const edit::Strip* layout(bool, bool) { return &kStrip; }
+
+extern constexpr edit::Controls playerEditor{300000, layout, nullptr};
 extern constexpr Hooks hooks{};
 }
 ```
