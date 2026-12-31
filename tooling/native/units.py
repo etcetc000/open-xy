@@ -440,6 +440,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
              rom_float.UNIT, 'loadable', 'tape_host',
+             'third_send', 'third_send_hooks', 'third_send_table',
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
              'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
@@ -594,6 +595,10 @@ UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switc
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
 UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))
+# The third send (docs/extensions.md#third-send): Aux 5's send, its effect host and pages, linked only
+# with an extension declaring third_send. Its startup fills in sdk_third_send, through which the aux
+# controller's shared handlers (AuxTracks.cpp, AuxMenu.cpp) and the send pages reach it.
+UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_hooks', 'third_send_table'), 'third_send'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it or in a loader base, for the
 # machines loaded from files.
@@ -686,6 +691,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'third_send_table':
+            from ..adapters import generate_third_send_table
+            return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
         if step == 'extension_runtime':
             return extension_cxx('sdk/platform/common/extension/ExtensionRuntime.cpp')
         if 'multi_lfo' in services:
@@ -728,7 +736,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services, loadable='loadable' in services,
-                                        l2=l2_loader.SERVICE in services))
+                                        l2=l2_loader.SERVICE in services, third_send='third_send' in services))
         if step == 'loadable':
             if 'multi_lfo' in services:
                 return 'cxx', str(loader_source.generate(folder)), includes(), (*defines, '-DOPXY_MULTI_LFO')
