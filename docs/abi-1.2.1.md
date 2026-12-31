@@ -619,7 +619,7 @@ and then completes the stock epilogue it replaced.
 | Table | Size | Never use | Notes |
 | --- | --- | --- | --- |
 | Engines | 256 (relocated) | 33 (stock "none"), IDs stock registers | IDs above 32 exist only with the relocated tables |
-| Screen pages | 256 (relocated) | 81 (stock "none") | Sample engines show stock page 2 or 7 instead |
+| Screen pages | 256 (relocated) | 81 (stock "none"), 255 (the shown mod's page) | Sample engines show stock page 2 or 7 instead |
 | Effects | 63 (relocated) | 19 (stock "none"), IDs stock registers, stock engine IDs (2–4, 6, 7, 20, 22, 29–33) | Free IDs: 1, 8, 11, 21, 23–28, 34–62; all effects use page 21 |
 
 Presets store the engine **name**. Projects store the engine **number**.
@@ -860,7 +860,9 @@ Stock paints the screen slots in ascending page order each frame, so page
 numbers are layers. The compositor's loop advance is hooked: when the selected
 page is an owned synth's, it is painted right after slot 0, beneath stock
 overlays such as the octave indicator. Every other slot keeps its order and
-page IDs are unchanged.
+page IDs are unchanged. The last slot is for the mod's page that shows, whose
+number is past the table ([pages](loadable.md#pages)): it is painted only
+out of order, never in its turn.
 
 The stock SVG parser **asserts (halts) on a number with five or more decimal
 places**, and parses exponents on a separate, unverified path. Every authored

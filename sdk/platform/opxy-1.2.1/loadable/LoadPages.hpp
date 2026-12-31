@@ -288,6 +288,7 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
             desc_bytes = carve<u32>(at, count);
             descs = carve<const unsigned char*>(at, count);
             pages = carve<Page>(at, count);
+            page_objects = carve<char*>(at, count);
             screens = carve<opxy::platform::Screen>(at, count);
             displays = carve<Display>(at, count);
             kept = carve<const DisplayRecord*>(at, count);
@@ -299,6 +300,8 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
                 tablesStart(tables, rows);
             }
             machineTablesStart(moreTables, machines);
+            sdk_mod_pages = page_objects;
+            sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
         }
     }
     emit(

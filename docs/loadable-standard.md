@@ -85,8 +85,9 @@ numbers. The machines with [fixed numbers](rules.md#identity) get those, whateve
 the file says, and no other mod does, whether or not they are installed, except
 when its pool has no free number left: then a mod keeps the one it holds, and the
 machine whose number it is gets a free one. A number
-the site [reserves](catalog.md#reserved-machine-numbers) is never given, but a mod
-that holds one keeps it. A manager can seed unused numbers from its build layout and preserves
+the site [reserves](catalog.md#reserved-machine-numbers) is given only when no other
+is free, and a mod that holds one keeps it. A mod that finds no free page gets its number all the same: its entry has no
+`page`, until one is free. Only an Open-XY before 0.9.5 needs the page, and leaves such a mod off with reason 26. A manager can seed unused numbers from its build layout and preserves
 numbers the device already holds. It seeds a machine on a stock page, which has no
 page of its own in a layout, with its number and a free page. When `state.json` is missing on a fresh
 device, the loader assigns numbers from the pools and writes the initial
@@ -104,7 +105,7 @@ with the rest and keeps the addition as it stands when it rewrites the file:
 | A later version may add | What an older loader does with it |
 | --- | --- |
 | A field of the file, or of an entry it otherwise knows | Uses the entry as before. The field goes when its entry does. |
-| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page`, or under a name that is no module ID | Gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
+| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page` (before 0.9.5), or under a name that is no module ID | Gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
 | An entry of another form in `skipped`: without `crc32` or `reason`, or under a name that is no module ID | Loads the module. If it crashes, `crc32` and `reason` are added to the entry. |
 
 It must keep to this:

@@ -129,7 +129,7 @@ folder that holds machine files (`candidate/content/open-xy/`).
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
 The base provides stock callbacks and a voice pool pointer for each of 144 slots
-(`xymod.SLOTS`). An empty base has 143 available page numbers. The startup plan determines
+(`xymod.SLOTS`). The startup plan determines
 how many slots need storage. Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
@@ -378,6 +378,14 @@ makes the GUI role, where stock's diagnostic runs, place every enabled file's au
 and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
 engine number and factory, only once it is active; it reads no file).
 
+### Pages
+
+Stock's table has room for 256 pages, but only compares their numbers. So a mod's page has a number past the table,
+`0x10000` and its slot, for one start ([`ModPages.hpp`](../sdk/platform/opxy-1.2.1/runtime/ModPages.hpp)), and a table of
+the mods' own holds it. The one that shows is also in the last place of stock's table, which nothing else has
+(`Registration.cpp add_screen`, `ScreenOrder.hpp`, `showPage`). Pages never run out: projects store none, and the `page` in
+`state.json` is only for an Open-XY before 0.9.5, which shows the mod there.
+
 ### A page's artwork
 
 Stock parses the artwork of all pages when it starts and keeps the result for good. For a mod's page that took 19 to
@@ -387,7 +395,7 @@ included, used it up and the start halted, with either memory layout.
 
 So a slot's page has its artwork only while it shows, and a start spends none of the kernel's heap on a mod:
 
-- `sdk_loader_page` (at `0x8d520d50`) leaves the slots' pages out of stock's pass.
+- Its page is in stock's table only while it shows ([pages](#pages)), so stock's pass doesn't see it.
 - A page counts as ready without its artwork, a player's and a sample engine's own too: `sdk_screen_ready` is bound to
   the loader's `sdk_loader_screen_ready` for a part, as the compositor asks it before it names the page. The checks of a
   whole machine and an effect (`sdk_engine_ready`, `sdk_effect_ready`) are bound the same way, as the shared tables ask
