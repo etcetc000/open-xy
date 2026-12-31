@@ -1170,6 +1170,8 @@ TABLE(SynthControls, sdk_synth_controls, sdk_synth_control_count)
 TABLE(LfoMachine, sdk_lfo_machines, sdk_lfo_machine_count)
 #include "section.cpp"
 const u32 kTables = sizeof row_tables / sizeof *row_tables, kMachines = 5;
+// Include the last enabled slot and two saved machines. A byte owner would collide at 0 and 256.
+const u32 ownerSlot[kMachines] = {0, 0, 255, 256, 271};
 // Table t's row of machine k (0: the built-in one): every byte its own, so half of one row in another's place shows.
 alignas(8) u8 made[kTables][kMachines][256];
 bool started, shown[kMachines];
@@ -1194,7 +1196,7 @@ void add(u32 k) {
     MachineRecord m = {};
     for (u32 t = 0; t < kTables; ++t)
         *reinterpret_cast<const void**>(reinterpret_cast<u8*>(&m) + row_tables[t].member) = made[t][k];
-    addMachineRows(k, m);
+    addMachineRows(ownerSlot[k], m);
     for (u32 t = 0; t < kTables; ++t) {
         place[t][k] = -1;
         for (u32 i = 0; i < *row_tables[t].count; ++i)
@@ -1205,7 +1207,7 @@ void add(u32 k) {
 }
 void hide(u32 k) {
     shown[k] = false;
-    hideRows(k);
+    hideRows(ownerSlot[k]);
     observe();
     for (u32 t = 0; t < kTables; ++t)  // still whole behind its first word, for a reader that had found it
         broken += std::memcmp(rowAt(row_tables[t], place[t][k]) + sizeof(Address), made[t][k] + sizeof(Address),
@@ -1240,14 +1242,14 @@ int main(int argc, char**) {
     add(1); add(2); add(3); print("three join");
     hide(2); print("the second hides");
     add(4); print("its place is not taken yet");
-    freeRows(2); print("free");
+    freeRows(ownerSlot[2]); print("free");
     add(2); print("back in it");
-    hide(4); freeRows(4); print("the last one leaves");
-    hide(1); freeRows(1); print("the first leaves");
+    hide(4); freeRows(ownerSlot[4]); print("the last one leaves");
+    hide(1); freeRows(ownerSlot[1]); print("the first leaves");
     add(4); print("another takes its place");
-    hide(3); hide(2); freeRows(2); print("a hidden one last");
-    freeRows(3); print("then free");
-    hide(4); freeRows(4); print("none");
+    hide(3); hide(2); freeRows(ownerSlot[2]); print("a hidden one last");
+    freeRows(ownerSlot[3]); print("then free");
+    hide(4); freeRows(ownerSlot[4]); print("none");
 }
 '''
 
