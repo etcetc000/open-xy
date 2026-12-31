@@ -137,6 +137,7 @@ static_assert(sdk_voice_hook::declared<probe::Voice, probe::Shared>(), "missing 
                           'void note(Voice&, const Shared&, opxy::u32)',
                           'int note(Voice&, Shared&, opxy::u32)',
                           'void note(Voice&, Shared&, opxy::u32&)',
+                          'void note(Voice&, Shared&, const opxy::u32&)',
                           'void note(Voice&, Shared&, opxy::u32&&)'):
             with self.subTest(signature=signature):
                 engine = ENGINE + f'namespace probe {{ {signature}; }}\n'

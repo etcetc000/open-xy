@@ -203,7 +203,7 @@ above. Argument-dependent lookup must find `note` in a namespace associated
 with the underlying `Voice` or `Shared` type. If you alias both types from
 elsewhere, a `note` defined only in the aliasing namespace is invisible.
 The compiler rejects near matches such as `const Shared&`, `int` velocity
-or a velocity passed by mutable or rvalue reference. A function with the
+or a velocity passed by reference, including `const opxy::u32&`. A function with the
 wrong number of arguments can look like no callback.
 
 Storage begins zeroed; `owner` is a stable nonzero voice ID, the stock voice

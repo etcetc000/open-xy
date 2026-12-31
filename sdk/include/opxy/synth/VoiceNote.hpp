@@ -83,6 +83,10 @@ template <class V, class S> void call(V& voice, S& shared, opxy::u32 velocity = 
 {
     if constexpr (sdk_voice_hook::declared<V, S>()) {
         using Result = decltype(note(voice, shared, velocity));
+        // A const reference accepts both ordinary forms, but not a volatile word.
+        // Probe it without reading or qualifying the actual velocity.
+        using Word = volatile opxy::u32;
+        using ByValue = decltype(note(voice, shared, sdk_voice_hook::argument<Word>()));
         // A by-value overload can also beat the fallback, but only changes a copy.
         // Neither state argument may bind to a const object.
         constexpr bool kMutableState =
@@ -90,7 +94,8 @@ template <class V, class S> void call(V& voice, S& shared, opxy::u32 velocity = 
         constexpr bool kBothForms =
             sdk_voice_hook::viable<V, S>(0) && sdk_voice_hook::viableLvalue<V, S>(0);
         static_assert(
-            kBothForms && kMutableState && opxy::core::IsSame<Result, void>::kValue,
+            kBothForms && kMutableState && opxy::core::IsSame<Result, void>::kValue &&
+                opxy::core::IsSame<ByValue, void>::kValue,
             "note must be void note(Voice&, Shared&, opxy::u32) in the machine namespace");
         note(voice, shared, velocity);
     }
