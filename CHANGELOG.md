@@ -1,5 +1,11 @@
 # SDK changelog
 
+## Unreleased
+
+- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
+  for strike velocity in previews, built-in synths and machine files. Enable
+  the experimental `synthVelocity` feature in the machine manifest.
+
 ## 0.9.8 beta
 
 - Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first
