@@ -82,7 +82,7 @@ inline void SdkVoices::render(Slot& held, opxy::u32 owner, opxy::i32* output, co
 @AUDIO_END@@IDLE_FOLLOW@    }
 }
 extern "C" {
-// Experimental: treat stock slot 4's third word (R2) as velocity, pending hardware confirmation.
+// On OS 1.2.1, stock slot 4 supplies the MIDI strike in its third word (R2).
 int @PREFIX@_start(void* self, opxy::u32 /*key*/ = 0, opxy::u32 velocity = sdk_voice_note::kFullVelocity) {
     Handle* handle = static_cast<Handle*>(self);
 #if defined(OPXY_SYNTH_VELOCITY)

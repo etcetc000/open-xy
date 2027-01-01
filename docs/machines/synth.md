@@ -193,8 +193,8 @@ when it starts. A note cancelled while waiting gets no callback.
 Store the strike in each `Voice`. The adapter clamps velocity to 1–127.
 The host CPU estimate and starter sound tests supply 127. Use it to shape
 the attack or timbre. Stock already applies velocity to gain after `render`.
-The OS 1.2.1 velocity input has been measured in an emulator. Its exact
-values still need confirmation on hardware.
+On OS 1.2.1, a built-in synth that mapped velocity to pitch reproduced
+all six tested MIDI velocities on an OP-XY (16, 32, 56, 80, 104 and 127).
 
 Use the exact signature above. Argument-dependent lookup must find `note` in a namespace associated
 with the underlying `Voice` or `Shared` type. If you alias both types from

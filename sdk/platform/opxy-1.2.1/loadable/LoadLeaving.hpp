@@ -329,8 +329,9 @@ bool leave(Slot& s)
 /// @param s The slot, placed.
 void activate(Slot& s)
 {
-    const u32 k = &s - slots;
-    loaded::bySlot[k] = s.machine;
+    if (s.machine) {
+        loaded::byEngine[s.number] = s.machine;
+    }
     if (s.made) {
         activateMachine(s);
     }
@@ -354,7 +355,7 @@ void rest(Slot& s)
     if (s.extension) {
         return;
     }
-    s.running = s.active = false; // bySlot stays: the methods of its sounding voices go through it
+    s.running = s.active = false; // byEngine stays: the methods of its sounding voices go through it
 }
 /// One slot, wanted or not: its state then (LoadWanted.hpp work). One refused for now is tried
 /// again whenever it is asked for.
