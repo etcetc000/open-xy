@@ -403,11 +403,11 @@ def extension_at(folder):
     if not linked:
         # A settings extension only turns on SDK capabilities: nothing of its own runs.
         sources = [p for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts and
-                   p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE')]
+                   p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE', 'HOWTO.txt')]
         require(declared and not data['claims'] and not data['actions'] and master_filter is None and
                 drumline_page is None and input_spec is None and not sources,
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
-                'and no other files than README.md and LICENSE')
+                'and no other files than README.md, LICENSE and HOWTO.txt')
     for path in root.rglob('*'):
         if local_platform.private_source(path):
             continue

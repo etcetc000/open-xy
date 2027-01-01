@@ -332,8 +332,8 @@ capabilities are fixed firmware edits, unlike the master-processor and
 `drumline_page` capabilities below, which link an extension's code.) An
 extension turns capabilities on with `"capabilities": [...]` in `extension.json`.
 
-A settings extension holds only `extension.json` (and optionally README.md and
-LICENSE): capabilities, no claims or actions, no `extension.cpp` and no tests.
+A settings extension holds only `extension.json` (and optionally `README.md`,
+`LICENSE` and [`HOWTO.txt`](loadable.md#how-to-use)): capabilities, no claims or actions, no `extension.cpp` and no tests.
 It appears in the builder's Extensions step and the catalog like any extension,
 but links no code: selecting only settings extensions leaves the extension
 runtime out. An extension with code may declare capabilities too.
