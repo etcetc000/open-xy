@@ -70,13 +70,15 @@ class Wiring(unittest.TestCase):
                                  ({'fx_chain', 'idle'}, ('-DOPXY_FX_CHAIN', '-DOPXY_FX_CHAIN_IDLE'))):
             source = native.sdk_unit_source([], (), (), services, '2.0.0')
             with tempfile.TemporaryDirectory() as folder:
-                for step in ('send_fx', 'synth_controls', 'extension_stock'):
+                for step in ('send_fx', 'synth_controls', 'extension_stock', 'loadable', 'l2_loader'):
                     self.assertEqual(tuple(o for o in source(folder, step)[3] if 'FX_CHAIN' in o), wanted, step)
 
     def test_a_selection_without_it_still_links_shared_units(self):
-        absent = native.service_fallbacks(active_services(PROFILE, ['effect', 'fx_chain']))['fx_chain']
+        fallbacks = native.service_fallbacks(active_services(PROFILE, ['effect', 'fx_chain']))
+        absent = fallbacks['fx_chain']
+        self.assertEqual(fallbacks['loadable']['sdk_load_effect_waits'], 'kit_absent')
         self.assertEqual(set(absent.values()), {'kit_absent'})
-        self.assertLessEqual({'sdk_fx_chain_second', 'sdk_fx_chain_hold'}, set(absent))
+        self.assertLessEqual({'sdk_fx_chain_second', 'sdk_fx_chain_hold', 'sdk_fx_chain_uses'}, set(absent))
         self.assertNotIn('fx_chain', native.service_fallbacks(active_services(PROFILE, ['effect'])))
 
 

@@ -41,6 +41,9 @@
 #include "L2Loader.hpp"
 #include "CodeCache.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_FX_CHAIN
+#include "FxChainUse.hpp"
+#endif
 
 namespace ll = opxy::platform::l2_loader;
 /// Local name for `unsigned` in residency of relocated machine code in L2.
@@ -181,6 +184,9 @@ bool in_use(const ll::Blob& b) {
     if (b.cls)
         for (u32 t = 0; t < kTracks; ++t)
             if (word(kRequested + 4 * t) == b.number || word(kCurrent + 4 * t) == b.number) return true;
+#ifdef OPXY_FX_CHAIN
+    if (b.cls && sdkFxChainUses(b.number)) return true;
+#endif
     return false;
 }
 /// Target-specific cache and synchronization operations.

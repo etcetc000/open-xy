@@ -154,8 +154,18 @@ int main() {
     CHECK(pixel(45, 20) == 0x1234 && pixel(45, 59) == 0x1234 && pixel(83, 40) == 0x1234 && pixel(6, 40) == 0x1234);
     CHECK(sdkFxChainClick(0, 1)); link::update(); CHECK(words[42] == 0x4658003e);
     patterns[1][0].words[42] = 0; pattern = 0; positions[1] = nothing();
-    link::send_key(1, true); selected = 1; CHECK(sdkFxChainClick(1, 1) && !positions[1].slot.parallel && !positions[1].unsent);
-    link::send_key(1, false); selected = 0;                                          // it never held an effect
+    // A send that never held a second effect changes too, and its pattern keeps the mode alone.
+    link::send_key(1, true); selected = 1; CHECK(sdkFxChainClick(1, 1)); link::update();
+    const i32* const alone = patterns[1][0].words;
+    CHECK(positions[1].slot.parallel && alone[42] == 0x46580221 && !alone[43] && !alone[47]);
+    CHECK(mailbox.read(1, got) && got.parallel && got.effect == fx_chain::empty);
+    positions[1] = nothing(), seen[1].words = nullptr; link::update();               // as read from a project
+    CHECK(positions[1].slot.parallel && sdkFxChainEngine(1) == fx_chain::empty && alone[42] == 0x46580221);
+    CHECK(sdkFxChainClick(1, 0)); link::update(); CHECK(alone[42] == 0x46580221);    // nothing to restore
+    sdkFxChainLoad(1, 62, set); link::update(); CHECK(alone[42] == 0x4658023e);      // an effect starts in that mode
+    patterns[1][0].words[42] = 0x46580221; for (u32 i = 43; i < 48; ++i) patterns[1][0].words[i] = 0;
+    link::update(); CHECK(sdkFxChainClick(1, 1)); link::update(); CHECK(!alone[42] && !positions[1].slot.parallel);
+    link::send_key(1, false); selected = 0;
     // A paste over the open pattern, and words that are not the link's.
     patterns[0][0] = patterns[0][1]; link::update(); CHECK(sdkFxChainEngine(0) == 62);
     patterns[0][0].words[42] = 0x4658003f; link::update(); CHECK(sdkFxChainEngine(0) == fx_chain::empty);

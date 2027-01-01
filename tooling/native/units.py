@@ -598,7 +598,7 @@ UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switc
 # The fx_chain capability (docs/extensions.md#fx-chain): a second effect on each FX send.
 UNIT_SERVICES.update(dict.fromkeys(('fx_chain_audio', 'fx_chain_control', 'fx_chain_stock', 'fx_chain_hooks'), 'fx_chain'))
 # The units whose source it changes, besides its own.
-FX_CHAIN_USERS = ('fx_chain_audio', 'fx_chain_stock', 'send_fx', 'synth_controls', 'extension_stock')
+FX_CHAIN_USERS = ('fx_chain_audio', 'fx_chain_stock', 'send_fx', 'synth_controls', 'extension_stock', 'loadable', 'l2_loader')
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
 UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))

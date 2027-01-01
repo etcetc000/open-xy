@@ -43,6 +43,10 @@
 #include "LoadWanted.hpp"
 #include "InputMonitor.hpp"
 #include "MasterProcessor.hpp"
+#ifdef OPXY_FX_CHAIN
+#include "FxChainUse.hpp"
+#include <opxy/detail/abi/SendChain.hpp>
+#endif
 #include "LoadSites.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).

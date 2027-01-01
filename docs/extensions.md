@@ -484,7 +484,7 @@ Hold the FX I or FX II track key (7 or 8). Then use an encoder:
 - **Turn encoder 2** to move the effect that the page shows. The two effects change places with their settings. If the
   second position is empty, nothing happens.
 - **Click encoder 1** while the page shows the second position to empty it. Click again to restore its effect.
-- **Click encoder 2** to change between series and parallel. If the send never had a second effect, nothing happens.
+- **Click encoder 2** to change between series and parallel. This also works while the second position is empty.
 
 The page, the header and the effect list (Shift + the FX key) are those of the position shown. A row at the top left of the
 page shows both positions. The white square is the position shown, and a hollow square is empty.

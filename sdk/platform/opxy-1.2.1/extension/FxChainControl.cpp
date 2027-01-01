@@ -83,14 +83,10 @@ void toggle(Position& p)
     p.kept = effect;
     p.unsent = p.edited = true;
 }
-/// @brief Changes between series and parallel. A send that never held a second effect stays in
-/// series, since its pattern keeps nothing.
+/// @brief Changes between series and parallel, with or without a second effect.
 /// @param p The position.
 void turnParallel(Position& p)
 {
-    if (p.slot.effect == fx_chain::empty && p.kept == fx_chain::empty) {
-        return;
-    }
     p.slot.parallel = !p.slot.parallel;
     p.unsent = p.edited = true;
 }
@@ -182,8 +178,8 @@ void read(u32 send, Position& p, const i32* words)
     const bool off = name & send_chain::off;
     fx_chain::Slot next = fx_chain::initialSlot();
     next.epoch = p.slot.epoch;
+    next.parallel = send_chain::used(name) && (name & send_chain::parallel);
     if (used) {
-        next.parallel = name & send_chain::parallel;
         if (!off) {
             next.effect = effect;
         }
@@ -222,6 +218,8 @@ void write(u32 send, const Position& p, i32* words)
             next[1 + i / 2] |= packed(p.slot.values[i]) << (i % 2 * 16);
         }
         next[5] = p.row;
+    } else if (p.slot.parallel) { // the mode alone, with stock's number for no effect
+        next[0] = static_cast<i32>(send_chain::mark | send_chain::parallel | fx_chain::empty);
     }
     if (next[5] != words[fx_chain::kSecondRow]) {
         sdkFxChainPlay(send, fx_chain::kSecondRow, next[5]);

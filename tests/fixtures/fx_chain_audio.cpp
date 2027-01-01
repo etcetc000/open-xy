@@ -26,6 +26,8 @@ template <u32 Word> const void* const Table<Word>::methods[8] = {
     nullptr, nullptr, nullptr, nullptr, reinterpret_cast<const void*>(&process), nullptr, nullptr,
     reinterpret_cast<const void*>(&dry_word<Word>)};
 static int built[2], starts;
+static bool loading;
+bool sdkLoadEffectWaits(u32 effect) { return loading && effect == 62; }
 static void* make(void* storage, const void* const* table, i32 gain) {
     for (u32 i = 0; i < 480; ++i) CHECK(!static_cast<unsigned char*>(storage)[i]);  // cleared, as stock's slot is
     Small* s = static_cast<Small*>(storage);
@@ -159,10 +161,35 @@ int main() {
     fx_chain::mixRamp(level_in, level_out, 0, q31::maximum / 8);
     CHECK(level_out[0] == 0 && level_out[block_frames - 1] < 1 << 27);
     for (u32 i = 1; i < block_frames; ++i) CHECK(level_out[i] > level_out[i - 1]);
+    // Parallel without a second effect: the first one's output alone, and an effect then starts in parallel.
+    want.effect = fx_chain::empty, want.parallel = true, count = 0;
+    fx_chain::publish(record, 0, want, 8); deliver(10);
+    fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0);
+    fading = false; CHECK(block(0, 10) == 11 && block(0, 0) == 1);
+    want.parallel = false, count = 0;
+    // An effect from a file: until the loader has it the position is empty, and then it is built, once.
+    want.effect = 0, count = 0;
+    fx_chain::publish(record, 0, want, 6); deliver(10);
+    fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0);
+    CHECK(sdkFxChainUses(0) == fx_chain::Built && sdkFxChainUses(62) == fx_chain::Built);  // 62 is the other send's
+    loading = true, want.effect = 62, count = 0;
+    const int before_load = built[1], started = starts;
+    fx_chain::publish(record, 0, want, 7); deliver(10);
+    for (u32 i = 0; i < 20; ++i) block(0, 0);
+    fading = false;
+    CHECK(built[1] == before_load && starts == started && !seconds[0].object && block(0, 10) == 11);
+    CHECK(chained(0, 50) == 50);                              // the send can idle while it waits
+    Second other = seconds[1]; seconds[1].object = nullptr, seconds[1].next.effect = fx_chain::empty;
+    CHECK(sdkFxChainUses(62) == fx_chain::Requested && sdkFxChainUses(0) == fx_chain::Unused);
+    seconds[1].object = other.object, seconds[1].next = other.next;
+    loading = false; CHECK(chained(0, 50) == fx_chain::endless);
+    fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0);
+    fading = false;
+    CHECK(built[1] == before_load + 1 && starts == started + 1 && seconds[0].object && block(0, 0) == 3);
     want.epoch = 1, count = 0;                       // a cleared tail: the same effect afresh
     fx_chain::publish(record, 0, want, 3); deliver(10);
     fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0); fading = false;
-    CHECK(built[1] == rebuilt + 1);
+    CHECK(built[1] == rebuilt + 2);
     want.effect = fx_chain::empty, count = 0;        // empty: the first effect alone
     fx_chain::publish(record, 0, want, 4); deliver(10);
     fading = true; for (u32 i = 0; i < 20; ++i) block(0, 0); fading = false;

@@ -41,7 +41,7 @@ class SendChain(unittest.TestCase):
             self.assertEqual(self.load((track, words), companion(PROJECT, SAVED)), moved)
 
     def test_other_words_and_tracks_stay(self):
-        words = [36, 0x46590000 | 36, 0x7fffffff, MARK | 63]
+        words = [36, 0x46590000 | 36, 0x7fffffff, MARK | 63, MARK | PARALLEL | 33]
         self.assertEqual(self.load((14, words), companion(PROJECT, SAVED)), words)
         for track in (0, 11, 13):
             self.assertEqual(self.load((track, [MARK | 36]), companion(PROJECT, SAVED)), [MARK | 36])

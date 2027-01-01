@@ -6,6 +6,7 @@
 #include "FxChainAudio.hpp"
 
 #include "FxChainLink.hpp"
+#include "FxChainUse.hpp"
 
 using opxy::i32;
 using opxy::u32;
@@ -63,6 +64,7 @@ struct Second {
     u32 level;           ///< Its fade, 0 to fade_blocks.
     u32 blend;           ///< 0 in series, fade_blocks in parallel, and between them while it moves.
     bool ready;          ///< Set once now and next hold a slot.
+    bool waits;          ///< Empty only until the loader has the effect of now.
     alignas(8) unsigned char storage[kObjectBytes]; ///< The effect object.
 };
 /// FX I's and FX II's.
@@ -77,8 +79,9 @@ void build(u32 send, Second& second)
     second.blend = second.now.parallel ? fx_chain::fade_blocks : 0;
     second.object = nullptr;
     second.hold = 0;
+    second.waits = sdkLoadEffectWaits(second.now.effect);
     void* (*const factory)(void*) = sdkFxChainFactory(second.now.effect);
-    if (!factory) {
+    if (!factory || second.waits) { // the loader's stand-in is made for the first position
         return;
     }
     u32* const words = reinterpret_cast<u32*>(second.storage);
@@ -88,12 +91,14 @@ void build(u32 send, Second& second)
     second.object = factory(second.storage);
     second.hold = sdkFxChainStart(send, second.object);
 }
-/// @brief Whether the slot is to become another effect, or to start afresh.
+/// @brief Whether the slot is to become another effect, or to start afresh, or has an effect that
+/// the loader has brought since.
 /// @param second The send's second slot.
 /// @return True until the new effect is built.
 bool changing(const Second& second)
 {
-    return second.now.effect != second.next.effect || second.now.epoch != second.next.epoch;
+    return second.now.effect != second.next.effect || second.now.epoch != second.next.epoch ||
+           (second.waits && !sdkLoadEffectWaits(second.now.effect));
 }
 /// @brief Takes the controller's last request.
 /// @param send 0 for FX I, 1 for FX II.
@@ -117,6 +122,20 @@ void refresh(u32 send, Second& second)
 bool sdkFxChainTake(u32 id, i32 value)
 {
     return mailbox.receive(id, value);
+}
+
+u32 sdkFxChainUses(u32 effect)
+{
+    u32 use = fx_chain::Unused;
+    for (const Second& second : seconds) {
+        if (second.object && second.now.effect == effect) {
+            return fx_chain::Built;
+        }
+        if (second.ready && second.next.effect == effect) {
+            use = fx_chain::Requested;
+        }
+    }
+    return use;
 }
 
 /// @brief Before each send's block, in a build whose sends idle (SendFx.cpp): takes the

@@ -2274,7 +2274,8 @@ A build with [FX chain](extensions.md#fx-chain) runs a second effect after or be
 
 **Storage.** A pattern keeps the second effect in words 42 to 47 of the 58 stored words of the send track
 ([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)): the effect number, eight settings at 15 bits each, and
-the shift row. In word 42, bit 8 marks an emptied position and bit 9 marks parallel. Stock leaves these words 0 on the sends. They were 0 in all 119 send patterns of 47 projects examined. Words
+the shift row. In word 42, bit 8 marks an emptied position and bit 9 marks parallel.
+A pattern in parallel without a second effect names stock's empty effect, 33. Stock leaves these words 0 on the sends. They were 0 in all 119 send patterns of 47 projects examined. Words
 49 to 51 and 53 to 56 were 0 there too.
 
 **Scratch memory.** `84a50b90` holds the scratch base of FX II, then of FX I, 1 MiB each. The stock scratch calls give out at
