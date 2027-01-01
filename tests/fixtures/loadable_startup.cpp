@@ -66,7 +66,8 @@ u32 sdkLoaderRetx() { return fault; }
 const void* sdkL2Owner(u32 pc) { return pc >> 16 == 0x0801 ? reinterpret_cast<const void*>(Address(copy_of)) : nullptr; }
 const u32 kStockReporter = 0;
 template <class F> void (*stock(u32))(u32, u32) { return [](u32, u32) {}; }
-u32 crash_blamed_slot = 255, crash_blamed_crc;
+constexpr u32 kPendingCrash = ~1u;
+u32 crash_blamed_slot = ~0u, crash_blamed_crc;
 char crash_blamed_id[contract::kIdBytes];
 bool crash_skip_added;
 

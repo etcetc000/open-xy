@@ -189,14 +189,17 @@ template <class F> static inline bool extended_valid(const F& frame)
     }
     for (u32 i = 0; i < F::node_count; ++i) {
         const typename F::node_type& node = frame.nodes[i];
-        if (!node_valid(node)) {
-            return false;
-        }
+        // Hidden, its place is never read: most nodes of a large frame, every frame.
         if (node.paint == Paint::hidden) {
             if (node.shade != 0) {
                 return false;
             }
-        } else if (F::rgba) {
+            continue;
+        }
+        if (!node_valid(node)) {
+            return false;
+        }
+        if (F::rgba) {
             if (node.paint == Paint::keep
                     ? node.shade != 0
                     : node.paint < Paint::rgba_stroke || node.paint > Paint::rgba_fill) {

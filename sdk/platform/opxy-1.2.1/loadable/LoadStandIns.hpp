@@ -519,7 +519,7 @@ bool isKit(const Slot& s);
 void* factoryOf(u32 k, u32 index, u32 track)
 {
     if (k < slot_count && slots[k].active) {
-        if (loaded::Machine* const m = loaded::bySlot[k]) {
+        if (loaded::Machine* const m = slots[k].machine) {
             return loaded::factory(*m, index);
         }
         return slots[k].ownFactory(index, track);

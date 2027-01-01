@@ -2,15 +2,16 @@
 #include <LiveInputStock.cpp>
 #include <AuxMenu.cpp>
 #include <cstring>
+#include <initializer_list>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 namespace {
 using namespace opxy;
 using namespace opxy::platform;
-u8 selected_track_byte, manual_flags[9], resolved_flags[9];
+u8 selected_track_byte, manual_flags[9], resolved_flags[9], play_flags[2];
 u32 page, shift, project_state[2] = {1, 0};
 u32 manual_scale[3] = {0, 0, 0}, resolved_scale[3] = {2, 0, 1};
-u32 gui_word, audio_word, writes, reset_count, process_count, audio_values[4];
+u32 gui_word, audio_word, written[2], writes, reset_count, process_count, audio_values[4];
 bool extra_installed;
 u32 tilt_menu_count, tilt_turn_count;
 live_input::Parameters audio_parameters;
@@ -20,7 +21,11 @@ u32 held() { return shift; }
 
 void publish(u32 parameters, u32 track, u32 index, i32 value) {
     bad |= parameters != 0x86bd027c || track != 12 || index != 57;
-    gui_word = static_cast<u32>(value);
+    // Stock does not publish an unchanged word.
+    if (gui_word == static_cast<u32>(value)) return;
+    gui_word = audio_word = static_cast<u32>(value);
+    written[0] = written[1];
+    written[1] = gui_word;
     ++writes;
 }
 }
@@ -43,6 +48,8 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     case 0x86bd027c + 0x4080 + (12 * 58 + 57) * 4: return reinterpret_cast<Address>(&gui_word);
     case 0x84eab39c + (12 * 58 + 57) * 4: return reinterpret_cast<Address>(&audio_word);
     case 0x8d5acea8: return reinterpret_cast<Address>(&publish);
+    case kPlaying: return reinterpret_cast<Address>(&play_flags[0]);
+    case kPlaying + 1: return reinterpret_cast<Address>(&play_flags[1]);
     case 0x11903600: return reinterpret_cast<Address>(input_block);
     default: bad = true; return 0;
     }
@@ -95,7 +102,9 @@ void prepare_input(const live_input::Parameters& values) {
 }
 // The active extension's processor: none until its file is active.
 bool processor_active;
+bool monitor_present = true;
 namespace opxy { namespace platform {
+bool extensions_monitor_available() { return monitor_present; }
 const LiveInput* extensions_live_input() {
     static LiveInput live;
     live = {input_controls(), reset_input, prepare_input, process_input};
@@ -222,4 +231,55 @@ int main() {
     CHECK(live.choices[3] == 1 && live.performance == 0xfffffu && (gui_word & ~option_mask) == tag);
     CHECK(sdk_live_input_turn(0, &down));
     CHECK(parameters(controls, gui_word).choices[3] == 0 && brain(gui_word) == 0xcd6u);
+
+    // Stock can leave the audio copy stale when the sequencer starts or stops.
+    // On the tick the play state changes and the next, the word reaches the
+    // audio copy again through a stand-in; otherwise nothing is sent.
+    const u32 published = tag | sdk_live_input_option_bits();
+    const auto kept = parameters(controls, published);
+    for (const u32 current : {published, input_monitor::mark | 3u | sdk_live_input_option_bits()}) {
+        gui_word = audio_word = current;
+        for (u32 tick = 0; tick < 64; ++tick) sdk_live_input_publish();
+        CHECK(gui_word == current && audio_word == current);
+        for (u8* flag : {&play_flags[0], &play_flags[1]}) for (u8 state : {u8(1), u8(0)}) {
+            *flag = state;
+            audio_word = 0;
+            const u32 sent = writes;
+            sdk_live_input_publish();
+            CHECK(writes == sent + 2 && gui_word == current && audio_word == current);
+            const u32 stand_in = written[0];
+            const auto read = parameters(controls, stand_in);
+            for (u32 row = 0; row < live_input::row_count; ++row) CHECK(read.choices[row] == kept.choices[row]);
+            CHECK(stand_in != current && tagged(stand_in) && brain(stand_in) == kept.brain &&
+                  (monitoring(current) ? (stand_in & ~input_monitor::mask) == (current & ~input_monitor::mask)
+                                       : stand_in == (current ^ 1u)));
+            audio_word = 0;
+            sdk_live_input_publish();
+            CHECK(writes == sent + 4 && audio_word == current);
+            audio_word = 0;
+            for (u32 tick = 0; tick < 64; ++tick) sdk_live_input_publish();
+            CHECK(writes == sent + 4 && audio_word == 0 && gui_word == current);
+        }
+        const auto now = parameters(controls, gui_word);
+        for (u32 row = 0; row < live_input::row_count; ++row) CHECK(now.choices[row] == kept.choices[row]);
+        CHECK(now.brain == kept.brain);
+    }
+
+    // Stock writes its own values to the word too; one seen on the device
+    // began 0x3ff, which has the monitor mark's top bits. Without an input monitor the audio side keeps
+    // the last settings through it, and the GUI side puts the tag form back.
+    monitor_present = false;
+    const u32 stock_value = 0x3fffffffu;
+    gui_word = audio_word = published;
+    sdk_live_input_rendered(0);
+    const auto before = audio_parameters;
+    audio_word = stock_value;
+    sdk_live_input_rendered(0);
+    for (u32 row = 0; row < live_input::row_count; ++row) CHECK(audio_parameters.choices[row] == before.choices[row]);
+    CHECK(audio_parameters.brain == before.brain);
+    gui_word = audio_word = stock_value;
+    sdk_live_input_publish();
+    CHECK(gui_word == published && audio_word == published);
+    sdk_live_input_finish();
+    CHECK(!bad);
 }

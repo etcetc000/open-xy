@@ -33,6 +33,7 @@ Use distinct names and include only features the code actually needs.
 | `hidePages` | Hide selected stock pages |
 | `step` | Timed step callback |
 | `globalState` | Player storage shared across projects |
+| `heldRootUpdates` | Players can resume [held keys after rests](machines/player.md#held-keys-after-rests) |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
