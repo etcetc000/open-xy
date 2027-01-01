@@ -10,6 +10,11 @@ namespace platform {
 namespace telemetry {
 struct Owner;
 }
+/// The B3 global parameters a tape machine has for itself, from its GUI side to its audio side.
+/// @{
+constexpr u32 kTapeFirstMessage = 161;
+constexpr u32 kTapeLastMessage = 222;
+/// @}
 /// A tape machine's calls, which it hands over as it registers (sdkTapeAttach). Every one is set.
 struct TapeClient {
     /// The machine's engine number, a link-time address.
@@ -18,7 +23,8 @@ struct TapeClient {
     void (*source)(i32* left, i32* right);
     /// Audio processor: the master bus after it, once a block, after source.
     void (*master)(i32* left, i32* right);
-    /// Audio processor: a global parameter; nonzero when it was the tape's.
+    /// Audio processor: a global parameter, kTapeFirstMessage to kTapeLastMessage; nonzero when it
+    /// was the tape's. Those sent before the machine was there come first, in order.
     u32 (*receive)(u32 id, i32 value);
     /// Audio processor: an instrument track's sum before its stage; the machine's number on the
     /// track it plays into, whether it rolls or not (a number that comes and goes would restart

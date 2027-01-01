@@ -3780,7 +3780,8 @@ vtable method while Shift is held. Keys 10–13 are encoder clicks. Stock
 continuous stepping is `8d4d6cc8`; an actual edit uses dirty marker `8d585ee8`.
 B3 virtual IDs 128–137, and in a build with the [device identity](#device-identity)
 138–145, are consumed before stock's unbounded parameter setter
-`8d50eb8c`, including malformed values. ID 128 begins a parameter transaction:
+`8d50eb8c`, including malformed values. A tape machine's IDs 161–222 are its own in a loader base, and
+never reach that setter: until its audio part is there, `TapeHost.cpp` keeps them, in order. ID 128 begins a parameter transaction:
 selection in bits 0–4 (0 is EQ, 1–16 the extension's row plus one), count in bits
 5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
 IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence

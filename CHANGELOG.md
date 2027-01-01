@@ -1,5 +1,12 @@
 # SDK changelog
 
+## 0.9.8 beta
+
+- Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first
+  messages came before its audio part was loaded and were stored over the OP-XY's own audio state: once the drive's gain
+  changed, a little mix turned loud and noisy until the next start. They now wait for the machine, in order, so the
+  settings saved with the project also apply from the start.
+
 ## 0.9.7 beta
 
 - Busy screens draw faster, with the same picture: bars and other rectangles are drawn from their corners, other shapes'
