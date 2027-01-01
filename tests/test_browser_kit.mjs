@@ -1934,7 +1934,7 @@ test('loader base links empty and built-in selections, installs nothing below co
   ];
   kit.loader = {
     interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
-    slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+    slots: 272, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
     exports: [

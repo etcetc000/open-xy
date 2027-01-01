@@ -124,6 +124,25 @@ around the input keyboard and every emitted note. This preserves octaves
 under voicing, spread and simultaneous chords. MIDI endpoints use partial
 octaves. Hidden nodes move beyond the display.
 
+### Held keys after rests
+
+An experimental SDK 2 player can resume a held key after a silent
+step. Add `"experimental": ["heldRootUpdates"]` to `machine.json` and set
+`lifecycle` and `heldRootUpdates` to `1` in the definition's resources.
+Keep the player stepping during rests with `running()`. The package requires the
+`player.heldRoots` capability so older loader bases that cannot clear these
+keys on a rebuild will reject it.
+
+A valid press that the player takes owns that key even if its first plan is
+empty. An empty `UpdateMode::Replace` silences the key. Another replacement
+can restart it. `Add` still needs a sounding or queued chord. The limit of
+eight chord records is unchanged.
+
+Release revokes ownership before pending updates run. For an intentional
+latch, return true from both `release` and `bool retain_root(const State&, u32 root)`.
+To end a latch, send `UpdateMode::EndRoot` with an empty plan. A rebuild,
+reset or all-notes-off forgets every key. Project data never restores a held key.
+
 ### A player's own drawn page
 
 A player may instead draw its page as a synth draws its screen: declare

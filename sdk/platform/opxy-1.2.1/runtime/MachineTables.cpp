@@ -75,8 +75,6 @@ const DrumMachine* sdk_drum_machines = nullptr;
 u32 sdk_drum_machine_count = 0;
 /// Engines the stock drum predicate asks about, marked before publishing the rows.
 u8 sdk_drum_possible[256]{};
-/// Marks made in the adjacent storage.
-u32 sdk_drum_mark_count = 0;
 /// Reference to SDK drum model edits used by binding machine IDs to firmware layout slots.
 const DrumModelEdit* sdk_drum_model_edits = nullptr;
 /// Valid SDK drum model edit entries in the adjacent storage.

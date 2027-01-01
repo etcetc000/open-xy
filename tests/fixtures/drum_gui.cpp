@@ -253,7 +253,6 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
 const opxy::platform::DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 opxy::u32 sdk_drum_machine_count = sizeof(sdk_drum_machines_rows) / sizeof(sdk_drum_machines_rows[0]);
 opxy::u8 sdk_drum_possible[256] = {};
-opxy::u32 sdk_drum_mark_count = 0;
 #if OPXY_MODEL_EDIT
 static const opxy::platform::DrumModelEdit sdk_drum_model_edits_rows[] = {
     {reinterpret_cast<const char*>(45), dial_edit},

@@ -174,9 +174,6 @@ extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
 /// By an engine's low byte, what kits may have it (DrumMark): zero rules one out.
 /// @return The table's address: a byte of DrumMark bits for each value of the low byte.
 extern opxy::u8 sdk_drum_possible[256] __asm__("sdk_drum_possible");
-/// How many marks were made; none is ever taken back.
-/// @return The count's address, on this processor.
-extern opxy::u32 sdk_drum_mark_count __asm__("sdk_drum_mark_count");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
 /// @brief Whether an engine is a kit's: one that plays, or a loadable one that is out of memory or refused, whose
 ///     pads stock must go on reading as Drumline's in projects and presets. Only sdk_drum_machine gives its callbacks.
@@ -251,7 +248,6 @@ namespace opxy { namespace platform {
 /// @param marks DrumMark bits, added to those it has.
 inline void drum_mark_engine(u32 engine, u32 marks) {
     sdk_drum_possible[engine & 255] = static_cast<u8>(sdk_drum_possible[engine & 255] | marks);
-    ++sdk_drum_mark_count;
 }
 /// @brief Whether a loadable machine's file may state these marks for its number.
 /// @param marks DrumMark bits, 0 for a machine that is neither a kit nor a sample engine.

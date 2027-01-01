@@ -128,8 +128,8 @@ folder that holds machine files (`candidate/content/open-xy/`).
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
-The base provides stock callbacks and a voice pool pointer for each of 144 slots
-(`xymod.SLOTS`). The startup plan determines
+The base provides stock callbacks for every possible slot (256 saved machines and 16 extension rows).
+The startup plan determines
 how many slots need storage. Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
@@ -422,12 +422,15 @@ one, the GUI role's page the generic one. What runs is then the GUI role's choic
 has [loaded](#loading) because a project or a track named it.
 
 The roles exchange board messages (stock's sender `11a00ec0` on the board link `841460b4`, type `0xe0`, which
-no stock handler takes) within the link's 249-byte payload: `[type, total, first row, rows]`, the rows, and a tail
-after the last chunk (`contract::chunk`).
+no stock handler takes) within the link's 249-byte payload. Each results chunk starts with the type, total and
+first row (both 16-bit little endian), and row count. The last chunk ends with the slot blamed for a crash
+plus one (16-bit little endian, zero if none) and the file CRC. Each set or answer fits in a single message.
+It starts with the type, 16-bit slot count and payload length, and ends with the 16-bit set number. The payload
+uses a byte per slot through 243 slots, then packs seven bits per slot, low bits first.
 
 | Message | Rows | When |
 |---|---|---|
-| results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 34 slots a chunk; the crash record as the tail | once a start |
+| results (1), GUI to audio | reason, number, page and file CRC, 7 bytes a slot, up to 33 slots a chunk; the crash record as the tail | once a start |
 | set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
 | answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 64 resting, 65 leaving; the number of the set it is for | after working on a set |
 
@@ -529,8 +532,8 @@ reclaimed as needed. The background monitor uses the index returned at registrat
 that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
-stereo output and output gain. Each voice handle uses its last byte for the slot index.
-The factory and the shared methods use `loaded::bySlot` to find the pool. A slot
+stereo output and output gain. Each voice handle uses its last byte for the engine number.
+The factory takes the pool from the active slot. Shared methods find it by engine number. A slot
 publishes it when it first becomes active, and keeps it while it rests, as voices that still sound use it. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
@@ -542,8 +545,8 @@ different bases on the same runtime interface.
 ## The records
 
 See the [runtime contract](loadable-standard.md#device-files) for enablement, one-shot
-requests, held numbers and crash records. The loader places enabled IDs with held numbers
-first, followed by held but disabled IDs, up to 144 slots. Each group is sorted bytewise.
+requests, held numbers and crash records. The loader places enabled machines with numbers and enabled
+extensions first, followed by held but disabled IDs. Each group is sorted bytewise.
 `LoadContract.hpp` keeps the held and skipped records in this order as it reads them
 and assigns new IDs. Planning and writing the state reuse those records directly.
 
