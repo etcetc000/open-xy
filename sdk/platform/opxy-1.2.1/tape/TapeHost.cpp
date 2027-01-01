@@ -8,6 +8,8 @@
 
 using opxy::i32;
 using opxy::u32;
+using opxy::platform::kTapeFirstMessage;
+using opxy::platform::kTapeLastMessage;
 using opxy::platform::stock;
 using opxy::platform::TapeClient;
 
@@ -29,7 +31,7 @@ void sdkTapeMaster(i32* left, i32* right) __asm__("sdk_tape_master");
 /// @brief A global parameter.
 /// @param id The parameter.
 /// @param value Its value.
-/// @return Nonzero when it was the tape's.
+/// @return 1 for every number of the tape's, whether or not it is there yet; else 0.
 u32 sdkTapeReceive(u32 id, i32 value) __asm__("sdk_tape_receive");
 /// @brief A track's sum before its stage.
 /// @param track The instrument track.
@@ -55,6 +57,40 @@ u32 sdkTapeLiftCopied() __asm__("sdk_tape_lift_copied");
 /// @return Nonzero when the lift pastes.
 u32 sdkTapeLiftPaste(u32 track, u32 key) __asm__("sdk_tape_lift_paste");
 }
+
+namespace {
+/// A global parameter that arrived.
+struct Message {
+    u32 id;    ///< Its number.
+    i32 value; ///< Its value.
+};
+/// Most messages kept: a project's settings and its tape's name take about half.
+constexpr u32 waiting_most = 64;
+/// Audio processor, its receiver alone: what the tape's GUI side sent before its audio side was
+/// there, in order.
+Message waiting[waiting_most];
+/// How many of them.
+u32 waiting_count;
+
+/// @brief Keep a message for a tape that is not there yet. A repeat of its number's last value (the
+/// open tape is named again and again) needs no room; once full, later ones are dropped.
+/// @param id The parameter.
+/// @param value Its value.
+void keepMessage(u32 id, i32 value)
+{
+    for (u32 i = waiting_count; i--;) {
+        if (waiting[i].id == id) {
+            if (waiting[i].value == value) {
+                return;
+            }
+            break;
+        }
+    }
+    if (waiting_count < waiting_most) {
+        waiting[waiting_count++] = {id, value};
+    }
+}
+} // namespace
 
 void sdkTapeAttach(const TapeClient* c)
 {
@@ -85,8 +121,21 @@ void sdkTapeMaster(i32* left, i32* right)
 }
 u32 sdkTapeReceive(u32 id, i32 value)
 {
+    if (id < kTapeFirstMessage || id > kTapeLastMessage) {
+        return 0;
+    }
+    // Never on to stock's setter: it stores by number without a bound, over the master's own state.
     const TapeClient* const c = client;
-    return c ? c->receive(id, value) : 0;
+    if (!c) {
+        keepMessage(id, value);
+        return 1;
+    }
+    for (u32 i = 0; i < waiting_count; ++i) {
+        c->receive(waiting[i].id, waiting[i].value);
+    }
+    waiting_count = 0;
+    c->receive(id, value);
+    return 1;
 }
 u32 sdkTapeStagePlay(u32 track, i32* sum, u32 engine)
 {
