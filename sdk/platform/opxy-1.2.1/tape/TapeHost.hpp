@@ -10,11 +10,11 @@ namespace platform {
 namespace telemetry {
 struct Owner;
 }
-/// The B3 global parameters a tape machine has for itself, from its GUI side to its audio side.
-/// @{
+/// The first of the B3 global parameters a tape machine has for itself, from its GUI side to its
+/// audio side.
 constexpr u32 kTapeFirstMessage = 161;
+/// The last of them.
 constexpr u32 kTapeLastMessage = 222;
-/// @}
 /// A tape machine's calls, which it hands over as it registers (sdkTapeAttach). Every one is set.
 struct TapeClient {
     /// The machine's engine number, a link-time address.
