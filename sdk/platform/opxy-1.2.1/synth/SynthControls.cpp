@@ -57,12 +57,6 @@ using opxy::u8;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
-// Tracks 0..7 show the instrument track controller (GUI screen 0); its page
-// word is 0 on the engine page and 1..3 on the other three pages.
-/// Its vtable.
-OPXY_STOCK_AT(kInstrumentController, 8400dff8);
-/// Stock address for instrument page in this firmware profile.
-const u32 kInstrumentPage = 0x080238bc;
 /// The auxiliary-track controller, which shows a send track's FX page: its vtable, laid out as the
 ///     instrument controller's (its turn handler at entry 6).
 const u32 kAuxController = 0x0803fb6c;
@@ -76,9 +70,6 @@ const u32 kAllTracks = 16;
 /// @param track Zero-based stock track index.
 /// @return The encoded result `sdk_aux_engine ? sdk_aux_engine(track) : 0`.
 u32 aux_engine(u32 track) { return sdk_aux_engine ? sdk_aux_engine(track) : 0; }
-/// @brief The controller on top of the GUI stack, which receives key events.
-/// @return Top controller vtable in the representation used by the active synth control bank.
-u32 top_controller_vtable() { return *stock<const u32*()>(OPXY_STOCK(8c0944b0))(); }
 
 /// @brief Resolve owned for the active synth control bank.
 /// @param engine Firmware engine assigned by this layout.

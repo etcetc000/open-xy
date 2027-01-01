@@ -103,31 +103,50 @@ template <u32 Slots> struct ScreenOrder {
     /// @param substitute Replacement if the requested value is unavailable.
     /// @param owned Whether the SDK registered this object.
     /// @param sample Assigned source material.
-    /// @return Whether the advance check succeeded.
-    template <class Owned, class Sample> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute, Owned owned, Sample sample) {
+    /// @param instrument Replace the selected page at its normal instrument layer.
+    /// @return True while there are still slots to paint.
+    template <class Owned, class Sample> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute,
+                                                      Owned owned, Sample sample, bool instrument = false) {
         const u32 painted = cursor.page;
         if (painted == 0) {
             base = cursor.slot - 4;
             const bool valid = paintable(selected);
-            from = selected < Slots && valid && paintable(substitute) && substitute != selected ? selected : 0;
+            // A loaded page is a logical identifier. Its transient slot belongs to the loader.
+            const bool dynamic = selected >= kFirstModPage;
+            const bool registered = dynamic && owned(selected) == 1;
+            const bool replaceable = (selected < Slots - 1 && (valid || (instrument && selected == 1))) ||
+                                     (instrument && registered);
+            from = replaceable && paintable(substitute) && substitute != selected ? selected : 0;
             to = from ? substitute : 0;
             promoted = after = 0;
-            if (valid && !from) {
-                if (owned(selected) == 1) {
+            if (valid && (!from || instrument)) {
+                if (dynamic ? registered : owned(selected) == 1) {
                     promoted = selected;
-                } else {
+                } else if (!from) {
                     const u32 own = sample(selected);
                     if (own > selected && paintable(own)) { promoted = own; after = selected; }
                 }
             }
         }
+        return nextSlot(cursor);
+    }
+
+    /// @brief Continue a frame without polling any providers again.
+    /// @param cursor Post-incremented cursor from the slot just drawn.
+    /// @return True while the frame has another slot.
+    bool nextSlot(ScreenCursor& cursor) const {
+        const u32 painted = cursor.page;
         u32 next = painted + 1;
         if (promoted) {
             if (painted == after) next = promoted;
             else if (painted == promoted) next = after + 1;
             else if (next == promoted) next = promoted + 1;
         }
-        if (to && next == to) ++next;
+        if (to && next == to) {
+            ++next;
+            // An adjacent promoted source was already painted at the beginning.
+            if (promoted && next == promoted) ++next;
+        }
         cursor.page = next;
         cursor.slot = base + 4 * slot_of(from && next == from ? to : next);
         return next < Slots - 1 || next == promoted;
