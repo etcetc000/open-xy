@@ -4,7 +4,7 @@
   "maintainer": "carlosedp",
   "status": "published",
   "repository": "https://github.com/carlosedp/open-xy-fx-chain",
-  "tag": "v0.2.0",
-  "commit": "953af3995b0e0a8a3c4acea2049d3eeeaefb774e",
+  "tag": "v0.3.0",
+  "commit": "4ee5394d7484e8f96186ae9cdbc0da6533f440c2",
   "path": "extensions/fx_chain"
 }
