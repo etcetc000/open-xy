@@ -279,7 +279,7 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         }
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine) +
-                              static_cast<Address>(kSynthTables) * (rows + 8));
+                              kSynthTables * (rows * sizeof(RowOwner) + 8));
         u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);
@@ -466,14 +466,12 @@ bool frameValid(const DisplayRecord& r, const unsigned char* frame)
         const unsigned char* data = frame + f.nodes + static_cast<Address>(f.nodeBytes * i);
         if (affine) {
             const draw::AffineNode& node = *reinterpret_cast<const draw::AffineNode*>(data);
-            if (!draw::detail::node_valid(node)) {
-                return false;
-            }
+            // Hidden, its place is never read, as in extended_valid.
             if (node.paint == draw::hidden) {
                 if (node.shade != 0) {
                     return false;
                 }
-            } else if (node.paint > draw::fill_and_stroke ||
+            } else if (!draw::detail::node_valid(node) || node.paint > draw::fill_and_stroke ||
                        (r.palette ? node.shade >= r.palette
                                   : node.paint != draw::keep || node.shade != 0)) {
                 return false;

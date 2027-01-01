@@ -81,9 +81,13 @@ bool owned(const volatile u32* record, const Record& r, u32 page) {
         record[3] != page)
         return false;
     const volatile unsigned char* name = reinterpret_cast<const volatile unsigned char*>(record) + kNameAt;
+    // Asked at every control pass: the name by the character, the zeros after it by the word.
     const u32 length = name_length(r.name);
-    for (u32 i = 0; i < kNameBytes; ++i)
+    u32 i = 0;
+    for (; i < length || i & 3; ++i)
         if (name[i] != (i < length ? static_cast<unsigned char>(r.name[i]) : 0)) return false;
+    for (; i < kNameBytes; i += 4)
+        if (record[(kNameAt + i) / 4]) return false;
     return true;
 }
 

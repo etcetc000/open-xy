@@ -99,7 +99,7 @@ ROLES = {
                    presets=PresetKind.INSTRUMENT),
     'effect': Role('effect', optional=('bufferBytes', 'transport', 'display', 'busShift', 'tailFrames'),
                    derived=('audioTransport',), extended=True),
-    'player': Role('player', optional=('display', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes'),
+    'player': Role('player', optional=('display', 'heldRootUpdates', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes'),
                    linked=('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState',
                            'patternLoop', 'globalState', 'noteSource'), pitch='tonePitch', extended=True),
     # Controllers share the synth record and compiler. They have no instrument output.
