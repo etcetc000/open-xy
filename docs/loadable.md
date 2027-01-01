@@ -758,6 +758,9 @@ number opens with it.
   the copies a track keeps of others.
 - **Where a note came from** (`noteSource`). Every loader base links the `player_source` service, so a player's press
   reads where its note came from as it does built in.
+- **Track mute.** Rebuild both the player file and the base to play live notes on a muted track.
+  New player files require `player.liveMute`. Older bases refuse them (21). Older files still
+  load on the new base but do not identify live roots, so mute still drops all their tones.
 - **Pattern loops** (`patternLoop`). Every loader base links the `player_loops` service, which tells the track's player
   of each new pass through its pattern and each transport start, whichever player it is.
 - **Shift buttons** (`shiftButtons`). Every loader base links the `player_buttons` service, which counts the presses of

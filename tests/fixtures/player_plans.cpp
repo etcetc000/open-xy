@@ -61,7 +61,7 @@ int main() {
     player::Plan mixed = {3,{{60,90,0},{64,80,0},{67,70,5}}};
     player_store(muted,kept,60,mixed,false,false,off);
     muted[0].tones[1].delay=-2;
-    player_park_due(muted,kept);
+    player_park_due(muted,kept,{});
     require(kept==1 && muted[0].count==3 && muted[0].root==60);
     require(muted[0].tones[0].delay==kPlayerParked && muted[0].tones[1].delay==-2 && muted[0].tones[2].delay==5);
     muted[0].tones[0].delay -= 1000;  // stock counts a parked tone down: still parked
@@ -70,7 +70,7 @@ int main() {
     player_store(muted,kept,60,again,true,true,off);
     require(muted[0].count==4 && muted[0].tones[0].delay==0 && muted[0].tones[0].velocity==99);
     require(muted[0].tones[1].delay==-2 && muted[0].tones[1].velocity==80 && muted[0].tones[3].pitch==72);
-    player_park_due(muted,kPlayerChords+5);  // a count beyond the records is bounded
+    player_park_due(muted,kPlayerChords+5,{});  // a count beyond the records is bounded
     require(muted[0].tones[0].delay==kPlayerParked);
     player_activity(muted,kept,played);
     require(!(played[1]&(1u<<28)) && (played[2]&1u)); // a parked tone is not shown as sounding

@@ -1,5 +1,12 @@
 # SDK changelog
 
+## Unreleased
+
+- Muting a track no longer silences live keyboard or MIDI notes transformed
+  by a player. Sequenced notes and free-running output still follow track mute.
+  For loadable players, update the base before installing new player files:
+  they require `player.liveMute`.
+
 ## 0.9.8 beta
 
 - Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first

@@ -215,7 +215,9 @@ characters without quotes or backslashes. A mod whose own name is longer, as an
 extension's may be, has its ID there, cut to 15 characters, and that name in `title`, which the builder
 shows and the runtime does not read. `needs` lists up to 32 capabilities a
 base may lack: `memory.voices` and `memory.shared`, and `content.artwork`, `content.presets` and
-`content.catalog` when the base serves `CONT` directly from the package. The memory record describes
+`content.catalog` when the base serves `CONT` directly from the package. Players require
+`player.liveMute` for live input on muted tracks, and `player.heldRoots` if they use
+`heldRootUpdates`. A base missing a required capability refuses the file (21). The memory record describes
 per-processor costs including temporary space. Heap allocation determines
 whether a module fits when it is loaded. `start_marks` lets a start register a machine from the head and manifest
 alone: `2` for a kit, `6` for one with `padMix`, `8` for a sample engine on the sampler's page, `16` for one there with its own

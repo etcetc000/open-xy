@@ -24,7 +24,7 @@ struct PlayerRoots {
     void clear() { for (u32 i = 0; i < 4; ++i) bits[i] = 0; }
 };
 // The stock object ends below 0x480, and State starts at 0x800 (Players.cpp).
-// The transient ledger is outside both and outside all lifecycle kept copies.
+// Neither transient ledger is part of a lifecycle kept copy.
 /// Start of the transient notes in the player slot.
 const u32 kPlayerRootsOffset = 0x7f0;
 static_assert(kPlayerRootsOffset >= 0x480 && kPlayerRootsOffset + sizeof(PlayerRoots) <= 0x800,
@@ -33,6 +33,14 @@ static_assert(kPlayerRootsOffset >= 0x480 && kPlayerRootsOffset + sizeof(PlayerR
 /// @return Temporary root ownership for this track slot.
 inline PlayerRoots& player_roots(void* object) {
     return *reinterpret_cast<PlayerRoots*>(static_cast<char*>(object) + kPlayerRootsOffset);
+}
+/// Live input by root, independent of the optional held-root ownership ledger.
+const u32 kPlayerLiveOffset = kPlayerRootsOffset - sizeof(PlayerRoots);
+static_assert(kPlayerLiveOffset >= 0x480, "Live roots overlap the stock object");
+/// @param object Current player slot.
+/// @return Roots whose tones can sound on a muted track.
+inline PlayerRoots& player_live_roots(void* object) {
+    return *reinterpret_cast<PlayerRoots*>(static_cast<char*>(object) + kPlayerLiveOffset);
 }
 // A player's shift row: its enums' choice counts and default words.
 // Entry i sits under page i / 4, encoder i % 4, as in a synth's Shift row.
@@ -293,12 +301,9 @@ void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
 void update_plan(void* object, const opxy::player::v1::Update& update);
 // GUI snapshot of notes stock has emitted and still holds.
 void player_output(void* object, opxy::player::Display& display);
-// Track mute, on the sequencer right before stock's step: while the object's track is muted in
-// the current scene, the tones that step would start are dropped (PlayerPlans.hpp
-// player_park_due). Stock's sequencer and its arpeggiator ask the same scene flags of the
-// track (8d584474, muted when they are 2) before each note-on, and neither stops on a mute:
-// the player keeps running, its sounding notes end at their own release, and it sounds again
-// from the first tone due after the unmute.
+// Right before stock's step, drop tones due on a muted track (scene flags 2,
+// 8d584474) except those of live roots. The player keeps time and sounding
+// notes end at their own release (PlayerPlans.hpp player_park_due).
 void player_mute_gate(void* object);
 #if OPXY_PLAYER_NOTE_SOURCE
 // SDK 1.46, the player_source service (player_source_hooks.s), linked only with a player

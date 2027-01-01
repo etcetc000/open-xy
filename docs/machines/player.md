@@ -80,14 +80,17 @@ new pitches, up to eight total. A change never starts a root with no current
 record. Invalid MIDI values or counts discard the update without changing
 the chord. Cleared records are immediately reusable, including at capacity.
 
-On a track muted in the current scene, the SDK drops every tone that comes due,
-as stock drops a muted track's sequenced notes and its arpeggiator's notes (stock's
-arpeggiator still plays the keys pressed live; a player's tones are dropped either way): the player
-still gets its presses, releases, updates and steps (a free-running or held
-player keeps its time), tones already sounding end at their own release, and a
-dropped tone is never started or ended. From the unmute the player sounds again
-from its next tone due, in time. An `UpdateMode::Add` of a pitch dropped this way asks for it
-again. This applies to every player and needs no declaration.
+On a muted track you can still play through the player from the keyboard or
+MIDI. The SDK remembers the input for each root, so a transposed note, a chord
+or a delayed tone follows the key that triggered it. A replacement press sets
+the source again. An empty duplicate press does not change it.
+
+The SDK drops sequenced tones and free-running output as they come due.
+Releasing a key ends its live exception, even if the player consumes the
+release, unless it explicitly retains the root with `retain_root`. The player
+keeps time, and sounding tones end at their usual release. Unmuting plays
+the next tone due, without replaying dropped tones. An `UpdateMode::Add` of
+a dropped pitch asks for it again. No `noteSource` declaration is needed.
 
 Optional `void reset(State&)` clears held inputs after stock reset or
 all-notes-off; it can preserve machine settings. Without it, the SDK zeroes

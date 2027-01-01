@@ -473,8 +473,15 @@ class PlayerOptions(unittest.TestCase):
             m = self.player(root, 'probeplain', dict(lifecycle=1, encoderTurns=1))
             files = self.packaged(root, [m, fixture('probekittone')])
         self.assertIn('sdk_tone_voice_offset', files['probekittone'][2])
-        for id, (manifest, _data, _imports) in files.items():
+        old = tuple(c for c in xymod.CAPABILITIES if c != 'player.liveMute')
+        for id, (manifest, data, _imports) in files.items():
             self.assertEqual((manifest['imports'], {'player', 'uses'} & manifest.keys()), ({'open-xy': '1.0'}, set()), id)
+            raw = json.dumps(manifest).encode()
+            code = xymod.HEADER.unpack_from(data)[-1]
+            self.assertEqual(reference_loader.manifest_reason(raw, id, code), (0, ''), id)
+            with mock.patch.object(reference_loader, 'CAPABILITIES', old):
+                self.assertEqual(reference_loader.manifest_reason(raw, id, code),
+                                 (21, 'player.liveMute') if id == 'probeplain' else (0, ''), id)
 
     def test_a_player_counts_the_buttons_it_takes_with_shift(self):
         with tempfile.TemporaryDirectory() as temporary:

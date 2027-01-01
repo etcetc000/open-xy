@@ -67,7 +67,8 @@ int main() {
             controls.value[0] = latch ? 0x7fffffff : 0;
             opxy::platform::sdk_player_note_source = static_cast<u8>(source);
             plays = 0;
-            require(on(slot, 60 + source, 0, source == 1, 99) == 1);
+            const bool live = source == opxy::player::KeyboardNote || source == opxy::player::MidiNote;
+            require(on(slot, 60 + source, 0, live, 99) == 1);
             require(state->last_source == source);
             const bool ignored = latch && source == opxy::player::KeyboardNote;
             require(plays == (ignored ? 0u : 1u));

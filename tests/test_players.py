@@ -2385,13 +2385,11 @@ class PlayerInstrumentParity(unittest.TestCase):
 
 
 class PlayerTrackMute(unittest.TestCase):
-    """A muted track's player (Players.hpp player_mute_gate): stock's sequencer and its
-    arpeggiator start no note on a muted track and stop nothing, so a player keeps running, the
-    tones due while its track is muted are dropped, its sounding notes end at their own release
-    and it plays again from the first tone due after the unmute. Every player's step runs the
-    gate; tests/fixtures/player_mute.cpp runs it through the generated adapter over a model of
-    stock's Maestro step and release, for a free-running player (stepped by running(), as a
-    physics engine) and for one that keeps its key's record after the release (a hold)."""
+    """A muted track passes live player chords, including delayed tones, but drops sequenced
+    and autonomous starts. Sounding tones end at their own release and the player stays in
+    time through unmute. The generated adapter receives the live flag even without noteSource.
+    tests/fixtures/player_mute.cpp drives it over a model of stock's Maestro step and release,
+    both for a free-running player and for one kept active by a chord record after release."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -2399,7 +2397,7 @@ class PlayerTrackMute(unittest.TestCase):
         self.root = Path(self.temp.name).resolve()
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
-    def test_mute_drops_due_notes_lets_sounding_ones_end_and_unmute_resumes_in_time(self):
+    def test_mute_passes_live_roots_drops_sequenced_and_autonomous_starts_and_keeps_time(self):
         source = (ROOT / 'tests/fixtures/mute_probe_player.cpp').read_text(encoding='utf-8')
         running = re.compile(r'#ifdef PROBE_RUNNING\n(.*?)#endif\n', re.S)
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}

@@ -25,9 +25,7 @@
 // likewise conditional.
 #include "player.cpp"
 #include "Players.hpp"
-#if OPXY_PLAYER_HELD_ROOTS
 #include "PlayerPlans.hpp"
-#endif
 #include "Stock.hpp"
 extern "C" {
 const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
@@ -246,8 +244,10 @@ void held_update(void* object, const opxy::player::Update& change) {
         OPXY_PLAYER_UPDATE(object, wire);
         return;
     }
-    if (change.mode == Mode::EndRoot && !change.plan.count) roots.forget(root);
-    else if (change.mode != Mode::Replace) return;
+    if (change.mode == Mode::EndRoot && !change.plan.count) {
+        roots.forget(root);
+        player_live_roots(object).forget(root);
+    } else if (change.mode != Mode::Replace) return;
     if (player_has_root(records, held, root)) stock<void(void*, u32)>(kMaestroRelease)(object, root);
     // Re-scan after release in case stock compacted the records. Keep the normal pitch-offset path.
     if (change.plan.count && player_records_valid(records, held) && !player_has_root(records, held, root))
@@ -308,9 +308,9 @@ static u32 type(void*) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE
 // only to that machine (Chords uses it for spread). Keep ordinary routing.
 static u32 routing_mode(void*) { return 0; }
 #endif
-// +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
-// or played back. Returning 1 takes the note; 0 lets the instrument play it.
-static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+// +0x14: stock supplies live = 1 for keyboard and MIDI, 0 for playback.
+// Returning 1 takes the note; 0 lets the instrument play it.
+static u32 press(void* object, u32 note, u32, u32 live, u32 velocity) {
     OPXY_PLAYER_WRITING(object);
     OPXY_PLAYER_TAKE_GLOBAL(object);
     opxy::player::Plan plan;
@@ -340,15 +340,26 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
         static_cast<volatile opxy::u8*>(object)[8] = 0;
 #endif
-#if OPXY_PLAYER_HELD_ROOTS
+    // A replacement takes the new source. A silent duplicate leaves the
+    // previous chord (or a held root resting between chords) alone.
     if (note < 128 && opxy::platform::valid_player_plan(plan)) {
-        opxy::platform::player_roots(object).take(note);
-        // A silent duplicate press must not interrupt the record it already owns.
-        if (plan.count) held_update(object, opxy::player::Update{note, opxy::player::UpdateMode::Replace, plan});
-    }
-#else
-    OPXY_PLAYER_PLAY(object, note, plan);
+        bool new_root = plan.count != 0;
+#if OPXY_PLAYER_HELD_ROOTS
+        auto& roots = opxy::platform::player_roots(object);
+        new_root = new_root || !roots.owns(note);
+        roots.take(note);
 #endif
+        if (new_root) {
+            auto& inputs = opxy::platform::player_live_roots(object);
+            if (live == 1) inputs.take(note);
+            else inputs.forget(note);
+        }
+#if OPXY_PLAYER_HELD_ROOTS
+        if (plan.count) held_update(object, opxy::player::Update{note, opxy::player::UpdateMode::Replace, plan});
+#else
+        OPXY_PLAYER_PLAY(object, note, plan);
+#endif
+    }
     apply_updates(object);
     return 1;
 }
@@ -362,10 +373,13 @@ static void release(void* object, u32 note) {
     const bool latch = consumed && owned && retains_root(static_cast<const State&>(state(object)), note, 0);
     if (!latch) {
         roots.forget(note);  // before any update() can try to resume this root
+        opxy::platform::player_live_roots(object).forget(note);
         if (!consumed || (owned && player_has_root(player_root_records(object), player_root_count(object), note)))
             opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     }
 #else
+    // A consumed release can leave a free-running player using this record.
+    opxy::platform::player_live_roots(object).forget(note);
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
 #endif
@@ -381,6 +395,7 @@ static void loop_player(void* object, u32 start) {
 #endif
 static void reset_player(void* object) {
     OPXY_PLAYER_WRITING(object);
+    opxy::platform::player_live_roots(object).clear();
 #if OPXY_PLAYER_HELD_ROOTS
     opxy::platform::player_roots(object).clear();
 #endif
@@ -394,6 +409,7 @@ static void reset_player(void* object) {
 }
 static void all_off(void* object) {
     OPXY_PLAYER_WRITING(object);
+    opxy::platform::player_live_roots(object).clear();
 #if OPXY_PLAYER_HELD_ROOTS
     opxy::platform::player_roots(object).clear();
 #endif
@@ -470,8 +486,7 @@ static void step_player(void* object) {
     if (!opxy::platform::player_life(object)->quiet) timed_step(state(object), 0);
 #endif
     apply_updates(object);
-    // A muted track's player keeps running; only the tones this step would start are dropped,
-    // as stock drops its own notes on a muted track (Players.hpp).
+    // Mute filters due tones by root, without stopping the player's clock.
     opxy::platform::player_mute_gate(object);
     OPXY_PLAYER_STOCK_STEP(object);
 }
