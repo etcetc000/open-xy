@@ -196,7 +196,12 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   `.xymod` requires `recorder.stereo`. Older loaders refuse the file.
   Include `<opxy/extension/Recorder.hpp>` and define three callbacks in the
   extension namespace. Return a `recorder::Operation` from `recorderKey(u32 key)`
-  for transport keys 51 through 54 and `recorderTurn(u32 position)` for a
+  for transport keys 51 through 54. Return `Operation::DeleteMenu` for
+  `recorder::kHeldStop` to opt into stopped-take deletion. Render `ConfirmCancel`
+  and `ConfirmDelete` with the take number and duration. Hold STOP for two
+  seconds with MIX held, select with encoder 1 or the arrows and press PLAY.
+  STOP or releasing MIX cancels. The worker rechecks the ID and WAV length
+  before removing only the finished WAV. Return an operation from `recorderTurn(u32 position)` for a
   zero-based encoder index. Draw with `void recorderPanel(const recorder::Panel&)`
   during the frame only. The callbacks must not block or retain the panel.
 - **An action** is permission to change stock state. The runtime grants an

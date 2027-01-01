@@ -107,12 +107,20 @@ static bool pending()
 /// @return True for a recognized recorder message.
 static bool receive(const u8* p, u32 n, bool dsp)
 {
+    if (dsp && n == 6 && p[0] == kRequest && p[1] && p[2] == EraseTake && p[3] == 0x71) {
+        const u32 id = p[4] | (u32(p[5]) << 8);
+        if (!id || id > 9999) {
+            return false;
+        }
+        incoming.store(p[1] | (u32(EraseTake) << 8) | (id << 16));
+        return true;
+    }
     if (dsp && n == 5 && p[0] == kRequest && p[1] && p[3] == 0x71 &&
         ((p[2] <= Ahead && p[4] && p[4] <= 60) || (p[2] == SetLevel && p[4] <= 100))) {
         incoming.store(p[1] | (u32(p[2]) << 8) | (u32(p[4]) << 16));
         return true;
     }
-    if (!dsp && n == 16 && p[0] == kReport && p[2] <= Underrun && p[3] == 0x71) {
+    if (!dsp && n == 16 && p[0] == kReport && p[2] <= DeleteFailed && p[3] == 0x71) {
         samples.store(p[4] | (u32(p[5]) << 8) | (u32(p[6]) << 16) | (u32(p[7]) << 24));
         takeNo.store(p[8] | (u32(p[9]) << 8));
         meter.store(p[10] | (u32(p[11]) << 8));
@@ -138,7 +146,12 @@ static void tick(u32 now)
             phase = Finishing;
         }
         if (!active && phase != Opening && action != EndTake && action != SetLevel) {
-            if (action == StartTake) {
+            if (action == EraseTake) {
+                if (phase == Stopped && !source && !output.load() && selected == (c >> 16)) {
+                    taskSteps = c >> 16;
+                    task = EraseTake;
+                }
+            } else if (action == StartTake) {
                 if (!output.load() && !source && phase != Buffering) {
                     phase = Opening;
                 }
@@ -175,7 +188,7 @@ static void tick(u32 now)
 }
 /// Keep knob bursts bounded and give transport stop priority over queued seeks.
 /// @param action Transport opcode.
-/// @param steps Unsigned magnitude from 1 through 60.
+/// @param steps Magnitude 1..60 or the confirmed take ID 1..9999 for EraseTake.
 static void enqueue(u32 action, u32 steps = 1)
 {
     if (action == RewindTake) {
@@ -193,10 +206,34 @@ static void enqueue(u32 action, u32 steps = 1)
         commands[(first + queued++) & 15] = action | (steps << 8);
     }
 }
+/// GUI only. A nonzero target pins a stopped take throughout the gesture.
+static u32 target;
+/// GUI tick count on the eligible STOP press.
+static u32 stopAt;
+/// Show the choice only after the hold. Default to Cancel on each new prompt.
+static bool prompt;
+/// True only for an explicit selection of Delete in the current prompt.
+static bool destructive;
+/// Drop the entire hold or confirmation without changing the selection.
+static void cancelErase()
+{
+    target = 0;
+    prompt = destructive = false;
+}
+/// @return Whether an accepted confirmation is awaiting the disk worker.
+static bool erasing()
+{
+    return (waiting && (sending & 255) == EraseTake) ||
+           (queued && (commands[first & 15] & 255) == EraseTake);
+}
 /// Request the opposite capture state on MIX plus Record.
 static void toggle()
 {
     chord = true;
+    if (target || erasing()) {
+        cancelErase();
+        return;
+    }
     if (shown == Finishing || shown == Opening || shown == Playing || shown == Buffering) {
         return;
     }
@@ -224,6 +261,18 @@ static void frame()
             shownSince = now;
         }
     }
+    if (target) {
+        if (!held || chord || shown != Stopped || takeNo.load() != target || waiting || queued) {
+            cancelErase();
+        } else if (!prompt && now - stopAt >= 2 * kTicksPerSecond) {
+            if (sdk_extension_parts.recorder &&
+                sdk_extension_parts.recorder->key(kHeldStop) == Operation::DeleteMenu) {
+                prompt = true;
+            } else {
+                cancelErase();
+            }
+        }
+    }
     if (!waiting && (levelDirty || queued)) {
         if (levelDirty && (!queued || (commands[first & 15] & 255) != RewindTake)) {
             sending = SetLevel | (percent << 8);
@@ -237,8 +286,9 @@ static void frame()
         sentAt = now - kTicksPerSecond;
     }
     if (waiting && now - sentAt >= kTicksPerSecond / 4) {
-        const u8 command[] = {kRequest, u8(sequence), u8(sending), 0x71, u8(sending >> 8)};
-        boardSend(command, sizeof command);
+        const u8 command[] = {kRequest, u8(sequence),     u8(sending),
+                              0x71,     u8(sending >> 8), u8(sending >> 16)};
+        boardSend(command, (sending & 255) == EraseTake ? 6 : 5);
         sentAt = now;
     }
 }
@@ -272,6 +322,9 @@ void sdkRecorderHold(bool down)
         chord = false;
         inspected = false;
     }
+    if (!down) {
+        cancelErase();
+    }
     held = down;
 }
 /// @return Whether MIX passed the hold threshold without a chord.
@@ -290,6 +343,12 @@ static u32 sdkRecorderDisplay(u32& seconds, u32& track)
     using namespace recorder_io;
     seconds = samples.load() / 44100;
     track = takeNo.load();
+    if (prompt && target == track && sdkRecorderExpanded()) {
+        return destructive ? ConfirmDelete : ConfirmCancel;
+    }
+    if (erasing()) {
+        return Deleting;
+    }
     if (waiting && (sending & 255) <= StartTake) {
         return shown == Recording ? Finishing : Opening;
     }
@@ -313,6 +372,16 @@ static u32 sdkRecorderLevels()
     return recorder_io::shown == recorder_io::Recording ? recorder_io::meter.load() : 0;
 }
 
+/// End a short STOP hold without dismissing an open prompt.
+/// @param key Released transport key number.
+// NOLINTNEXTLINE(misc-definitions-in-headers) Included by the single loader translation unit.
+void sdkRecorderRelease(u32 key)
+{
+    if (key == 52 && recorder_io::target && !recorder_io::prompt) {
+        recorder_io::enqueue(recorder_io::RewindTake);
+        recorder_io::cancelErase();
+    }
+}
 /// Player controls are local to the held MIX page.
 /// @param key Physical key number from 51 through 54.
 // NOLINTNEXTLINE(misc-definitions-in-headers) Included by the single loader translation unit.
@@ -322,12 +391,34 @@ void sdkRecorderTransport(u32 key)
     if (shown == Recording || shown == Finishing || shown == Opening) {
         return;
     }
+    if (erasing()) {
+        return;
+    }
+    if (prompt) {
+        if (key == 53 || key == 54) {
+            destructive = key == 54;
+            return;
+        }
+        if (key == 51 && destructive && target && target == takeNo.load() && shown == Stopped &&
+            !waiting && !queued && sdkRecorderExpanded()) {
+            enqueue(EraseTake, target);
+        }
+        cancelErase();
+        return;
+    }
+    cancelErase();
     const Operation op = sdk_extension_parts.recorder->key(key);
     if (op == Operation::PlayPause) {
         enqueue(PlayPause);
     }
     if (op == Operation::Stop) {
-        enqueue(RewindTake);
+        if (key == 52 && shown == Stopped && takeNo.load() && !waiting && !queued && !levelDirty &&
+            inspected && sdkRecorderExpanded()) {
+            target = takeNo.load();
+            stopAt = sdk_voice_ticks();
+        } else {
+            enqueue(RewindTake);
+        }
     }
     if (op == Operation::Select) {
         enqueue(key == 53 ? Previous : NextTake);
@@ -342,6 +433,15 @@ bool sdkRecorderTurn(u32 position, const opxy::i32* event)
     using namespace recorder_io;
     if (!sdkRecorderExpanded()) {
         return false;
+    }
+    if (prompt || erasing()) {
+        if (prompt && position == 0 && event && event[1]) {
+            destructive = event[1] > 0;
+        }
+        return true;
+    }
+    if (event && event[1]) {
+        cancelErase();
     }
     if (event && event[1] && shown != Recording && shown != Opening && shown != Finishing) {
         const bool right = event[1] > 0;

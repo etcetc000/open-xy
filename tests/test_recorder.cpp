@@ -43,11 +43,23 @@ bool fileExists(const char*)
 {
     return false;
 }
-bool truncateRead;
+bool truncateRead, removed, deny;
+u32 attempts;
+bool fileUnlink(const char* path)
+{
+    if (std::strcmp(path, "/fat32/album/take0004/mix.wav") || !file.closed) {
+        std::abort();
+    }
+    ++attempts;
+    return removed = !deny;
+}
 File corrupt;
 File* fileOpen(const char* path, const char* mode)
 {
     if (mode[0] == 'r' && (!file.published || std::strstr(path, "take0003"))) {
+        return nullptr;
+    }
+    if (removed && std::strstr(path, "take0004")) {
         return nullptr;
     }
     if (std::strstr(path, "take0005")) {
@@ -110,6 +122,9 @@ template <> auto stock<int(File*, u32, u32)>(int) -> int (*)(File*, u32, u32)
 using opxy::recorder::Operation;
 Operation sdkRecorderKey(u32 key)
 {
+    if (key == opxy::recorder::kHeldStop) {
+        return Operation::DeleteMenu;
+    }
     if (key == 51) {
         return Operation::PlayPause;
     }
@@ -131,7 +146,7 @@ void sdkRecorderPanel(const opxy::recorder::Panel& p)
 void boardSend(const u8* b, u32 n)
 {
     for (int repeat = 0; repeat < 2; ++repeat) {
-        if (!recorder_io::receive(b, n, n == 5)) {
+        if (!recorder_io::receive(b, n, n == 5 || n == 6)) {
             std::abort();
         }
     }
@@ -268,6 +283,65 @@ int main()
     sdkRecorderRender(stereo);
     run();
     require(shown == Stopped && !cursor.load() && !source);
+    sdkRecorderTransport(54);
+    run();
+    if (selected != 4) {
+        sdkRecorderTransport(54);
+        run();
+    }
+    require(selected == 4 && shown == Stopped);
+    auto hold = [&]() {
+        sdkRecorderTransport(52);
+        now += 2100;
+        step();
+        sdkRecorderRelease(52);
+    };
+    sdkRecorderTransport(52);
+    run();
+    sdkRecorderRelease(52);
+    now += 2100;
+    run();
+    require(!prompt && !attempts);
+    hold();
+    require(prompt && !destructive);
+    sdkRecorderTransport(51);
+    run();
+    require(!prompt && !attempts);
+    hold();
+    sdkRecorderTurn(0, turn);
+    require(destructive);
+    sdkRecorderTransport(52);
+    require(!prompt && !attempts);
+    hold();
+    sdkRecorderTurn(0, turn);
+    sdkRecorderHold(false);
+    require(!prompt && !attempts);
+    sdkRecorderHold(true);
+    now += 350;
+    run();
+    hold();
+    sdkRecorderTurn(0, turn);
+    takeNo.store(1);
+    sdkRecorderTransport(51);
+    run();
+    require(!prompt && !attempts);
+    takeNo.store(4);
+    taskSteps = 1;
+    require(!eraseSelected() && !attempts);
+    deny = true;
+    hold();
+    sdkRecorderTurn(0, turn);
+    sdkRecorderTransport(51);
+    run();
+    require(attempts == 1 && !removed && shown == DeleteFailed && selected == 4);
+    deny = false;
+    enqueue(Browse);
+    run();
+    hold();
+    sdkRecorderTransport(54);
+    sdkRecorderTransport(51);
+    run();
+    require(attempts == 2 && removed && shown == Stopped && selected == 1);
     truncateRead = true;
     sdkRecorderTransport(51);
     run();

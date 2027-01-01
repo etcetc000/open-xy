@@ -15,6 +15,7 @@ enum Command : u32 {
     Back,       ///< Seek backward.
     Ahead,      ///< Seek forward.
     SetLevel,   ///< Set playback level.
+    EraseTake,  ///< Remove the explicitly confirmed stopped take.
 };
 /// Session-only level in percent on GUI. The audio side reads a Q8 amplitude.
 constexpr u32 kInitialPercent = 12;
@@ -183,10 +184,40 @@ static void refill()
         output.store(1);
     }
 }
+/// Worker only. Match the confirmed ID and revalidate the header and duration.
+/// Only the finished WAV is removed. Never unlink the folder or a partial file.
+/// @return True only after a successful unlink.
+static bool eraseSelected()
+{
+    if (!selected || selected > 9999 || selected != taskSteps || !blocks || active ||
+        phase != Stopped || source || output.load()) {
+        return false;
+    }
+    u32 count = 0;
+    File* f = inspect(selected, count);
+    if (!f) {
+        return false;
+    }
+    fileClose(f);
+    Disk target{};
+    target.number = selected;
+    target.name(target.path, "/mix.wav");
+    return count == blocks && fileUnlink(target.path);
+}
 /// Worker only. The audio side owns cursor until output returns to zero.
 static void playWork()
 {
     if (task) {
+        if (task == EraseTake) {
+            if (!eraseSelected()) {
+                task = 0;
+                phase = DeleteFailed;
+                halt.store(0);
+                return;
+            }
+            task = Previous;
+            remaining = 0;
+        }
         closeSource();
         halt.store(0);
         if (task == Browse || task == Previous || task == NextTake) {

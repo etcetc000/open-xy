@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Experimental built-in and loadable extensions can claim MIX to record the stereo output
-  and play finished takes after master dynamics on a native loader build.
+  and play finished takes after master dynamics on a native loader build. A panel
+  can also offer confirmed deletion of a stopped take.
 
 ## 0.9.5 beta
 

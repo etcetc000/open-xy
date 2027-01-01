@@ -323,6 +323,7 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
 #ifdef OPXY_RECORDER
 void sdkRecorderToggle();
 void sdkRecorderTransport(u32);
+void sdkRecorderRelease(u32);
 void sdkRecorderHold(bool down);
 bool sdkRecorderExpanded();
 #endif
@@ -376,7 +377,10 @@ void sdk_extensions_key(const u32* event) {
         static u32 captured;
         const u32 bit = 1u << (event[0] - 51);
         if (captured & bit) {
-            if (!event[1]) captured &= ~bit;
+            if (!event[1]) {
+                captured &= ~bit;
+                sdkRecorderRelease(event[0]);
+            }
             return;
         }
         if (mix && event[1] && sdkRecorderExpanded() && normal_controls() && byte(kInputEnabled)) {
