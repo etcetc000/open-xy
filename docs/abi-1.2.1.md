@@ -76,6 +76,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
 | Audio floor | 3 | The LFO evaluator's pass check without its two DDR calls ([LFO pass check](#lfo-pass-check)); the tape track's playback and mixing skipped while the tape is silent ([idle tape](#idle-tape)); exact, with [`block_trims`](cpu-capabilities.md#block_trims) |
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
+| FX chain | 9 | Runs a second effect on each send and gives it the FX page, the header and the effect list ([FX chain](#fx-chain)). |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
@@ -2252,6 +2253,33 @@ still a positive int. On import the same bits go into the record's `+0x19` and
 24 entries (`8d4e3690`) carries them to the pattern. A preset without them (any
 before SDK 1.15, or stock's) leaves both 0, so its keys play their steps as
 before; older firmware reading a new preset plays each amount's nearest step.
+
+### FX chain
+
+A build with [FX chain](extensions.md#fx-chain) runs a second effect after or beside the one a send holds
+([`FxChainAudio.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainAudio.cpp),
+[`FxChainControl.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainControl.cpp),
+[`FxChainStock.cpp`](../sdk/platform/opxy-1.2.1/extension/FxChainStock.cpp)). Its hooks:
+
+| Site | Stock there | Use |
+|---|---|---|
+| `8d50f6c8` | The effect call in the send call `8d50f594` | Runs the second effect after it, on its output or on a copy of its input |
+| `8d50f28a` | The call before the init loop of an engine reset | Restarts the second effects too |
+| `8d5b144e` | The global parameter receiver | Takes messages 240 to 249 |
+| `8d51f204` | The record of a moved encoder | Takes a turn made while a send key is held |
+| `8d4e2092` | The load of a choice from the effect list | Loads it into the position shown |
+| `8c08f65c` | The call for the effect that the list opens at | Gives the second effect |
+| `8d527d64`, `8d53b83e` | The page and the header name of a send | Those of the second effect |
+| `8d5214d8` | The end of the page loop of the display task | Draws the row of positions |
+
+**Storage.** A pattern keeps the second effect in words 42 to 47 of the 58 stored words of the send track
+([`SendChain.hpp`](../sdk/include/opxy/detail/abi/SendChain.hpp)): the effect number, eight settings at 15 bits each, and
+the shift row. In word 42, bit 8 marks an emptied position and bit 9 marks parallel.
+A pattern in parallel without a second effect names stock's empty effect, 33. Stock leaves these words 0 on the sends. They were 0 in all 119 send patterns of 47 projects examined. Words
+49 to 51 and 53 to 56 were 0 there too.
+
+**Scratch memory.** `84a50b90` holds the scratch base of FX II, then of FX I, 1 MiB each. The stock scratch calls give out at
+most the first 512 KiB. While the init of a second effect runs, the base points to the upper half.
 
 ### Per-key sends
 

@@ -20,17 +20,19 @@ class LeavingTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         root = xymod.ROOT
-        for name, parts in (('leaving', ('leaving', 'work slots')), ('unused', ('unused',)), ('follow_use', ('follow use',))):
+        for name, parts in (('leaving', ('leaving', 'work slots')), ('unused', ('unused',)), ('follow_use', ('second effect', 'follow use'))):
             (Path(folder.name) / f'{name}.inc').write_text(''.join(map(loadable_source.piece, parts)) + ('}\n' if name == 'unused' else ''),
                                                            encoding='utf-8')
-        cls.program = Path(folder.name) / ('leaving.exe' if os.name == 'nt' else 'leaving')
-        subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-fno-strict-aliasing', '-I' + folder.name,
+        cls.programs = [Path(folder.name) / (name + ('.exe' if os.name == 'nt' else '')) for name in ('leaving', 'leaving_fx_chain')]
+        for program, flags in zip(cls.programs, ([], ['-DOPXY_FX_CHAIN'])):
+            subprocess.run([HOST_CXX, PORTABLE_STD, *flags, '-O1', '-Wall', '-Werror', '-fno-strict-aliasing', '-I' + folder.name,
                         '-I' + str(root / 'sdk/include'), *platform_files.FLAGS,
-                        str(root / 'tests/fixtures/loadable_leaving.cpp'), '-o', str(cls.program)], check=True, timeout=120)
+                        str(root / 'tests/fixtures/loadable_leaving.cpp'), '-o', str(program)], check=True, timeout=120)
 
     def run_case(self, name):
-        run = subprocess.run([str(self.program), name], capture_output=True, text=True, timeout=60)
-        self.assertEqual(run.stdout, 'ok\n')
+        for program in self.programs:
+            run = subprocess.run([str(program), name], capture_output=True, text=True, timeout=60)
+            self.assertEqual(run.stdout, 'ok\n', program.stem)
 
     def test_the_audio_processor_frees_it_when_nothing_can_reach_it(self):
         self.run_case('audio')

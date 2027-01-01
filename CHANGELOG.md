@@ -1,5 +1,11 @@
 # SDK changelog
 
+## 0.9.9 beta
+
+- Add FX chain (`fx_chain`), an opt-in, experimental extension capability: two effects on each FX send, in series or in
+  parallel, kept with each pattern. Hold key 7 or 8 to select, empty or swap them, or to change the mode. The second
+  effect stays the same machine when a project opens in a build with different machine numbers.
+
 ## 0.9.8 beta
 
 - Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first

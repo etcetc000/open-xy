@@ -202,6 +202,9 @@
     "multi_lfo": [
       "multi_lfo"
     ],
+    "fx_chain": [
+      "fx_chain"
+    ],
     "aux_lfo_report": [
       "auxTrack",
       "multi_lfo"
@@ -232,11 +235,13 @@
     ],
     "extensions": [
       "multi_lfo",
+      "fx_chain",
       "extension",
       "controlNotes"
     ],
     "control_keys": [
       "multi_lfo",
+      "fx_chain",
       "extension",
       "shiftButtons",
       "controlNotes"
@@ -6426,6 +6431,105 @@
       "symbol": "sdk_page_turn",
       "call": false,
       "service": "multi_lfo"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: after the effect a send holds, its second effect",
+      "address": "0x8d50f6c8",
+      "file_offset": "0x146924",
+      "length": 4,
+      "before": "61007ab9",
+      "symbol": "sdk_fx_chain_hook",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: an engine reset restarts the second effects too",
+      "address": "0x8d50f28a",
+      "file_offset": "0x1464e6",
+      "length": 4,
+      "before": "00e3bf6a",
+      "symbol": "sdk_fx_chain_reset",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: global parameter receiver: the second effects' messages first",
+      "address": "0x8d5b144e",
+      "file_offset": "0x1e86a6",
+      "length": 4,
+      "before": "2d6c2a91",
+      "symbol": "sdk_fx_chain_receive_hook",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: a moved encoder while a send key is held",
+      "address": "0x8d51f204",
+      "file_offset": "0x156460",
+      "length": 4,
+      "before": "00602168",
+      "symbol": "sdk_fx_chain_turn_hook",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: the finished frame: the send's row of positions",
+      "address": "0x8d5214d8",
+      "file_offset": "0x158734",
+      "length": 4,
+      "before": "ffe368ef",
+      "symbol": "sdk_fx_chain_frame",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: a choice from the effect list, for the position shown",
+      "address": "0x8d4e2092",
+      "file_offset": "0x1192ee",
+      "length": 4,
+      "before": "7260866f",
+      "symbol": "sdk_fx_chain_choose_hook",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: the effect list opens at the effect shown",
+      "address": "0x8c08f65c",
+      "file_offset": "0xc6898",
+      "length": 8,
+      "before": "00de588d1c780000",
+      "symbol": "sdk_fx_chain_listed",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: the page of the effect shown",
+      "address": "0x8d527d64",
+      "file_offset": "0x15efc0",
+      "length": 4,
+      "before": "fee388ea",
+      "symbol": "sdk_fx_chain_page",
+      "call": true,
+      "service": "fx_chain"
+    },
+    {
+      "kind": "hook",
+      "name": "FX chain: the name of the effect shown",
+      "address": "0x8d53b83e",
+      "file_offset": "0x172a9a",
+      "length": 4,
+      "before": "ffe37efe",
+      "symbol": "sdk_fx_chain_name",
+      "call": true,
+      "service": "fx_chain"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

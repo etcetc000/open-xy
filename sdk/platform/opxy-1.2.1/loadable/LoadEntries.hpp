@@ -517,3 +517,15 @@ void sdkLoaderTick()
     job_posted = true;
     stock<void(void*, u32, void (*)(void*), u32)>(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);
 }
+
+#ifdef OPXY_FX_CHAIN
+bool sdkLoadEffectWaits(u32 effect)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].pool == contract::Effects && slots[k].number == effect) {
+            return !slots[k].running;
+        }
+    }
+    return false;
+}
+#endif

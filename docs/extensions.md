@@ -473,6 +473,44 @@ or a [personal kit](builder.md#export-a-kit) with at least one machine, use
 `--extension ../open-xy-core-machines/extensions/multi_lfo`. It cannot load from
 a file: its stock hooks and project storage are part of the firmware.
 
+## FX chain
+
+The `fx_chain` settings extension runs two effects on each FX send, in series or in parallel. It is experimental. Each
+pattern keeps its own second effect and mode, as it keeps its first effect. A build without the extension does not change.
+
+Hold the FX I or FX II track key (7 or 8). Then use an encoder:
+
+- **Turn encoder 1** to select the position that the FX page shows. Left is the first position. Right is the second.
+- **Turn encoder 2** to move the effect that the page shows. The two effects change places with their settings. If the
+  second position is empty, nothing happens.
+- **Click encoder 1** while the page shows the second position to empty it. Click again to restore its effect.
+- **Click encoder 2** to change between series and parallel. This also works while the second position is empty.
+
+The page, the header and the effect list (Shift + the FX key) are those of the position shown. A row at the top left of the
+page shows both positions. The white square is the position shown, and a hollow square is empty.
+In series the squares are side by side. In parallel the first position is above the second.
+
+In series, the first effect feeds the second effect. The Dry control of the second effect sets how much of the first effect passes
+around it.
+
+In parallel, both effects receive the same signal from the send, and their outputs are added. The Dry control of the second
+effect then does nothing. The Dry control of the first effect sets the direct sound of the tracks, as in stock. Two outputs
+can be louder than one.
+
+In both modes the stock filter, level and pan follow, and they act on both effects together.
+
+- A new first effect does not stop the tail of the second effect. A project change stops both.
+- With the [`idle`](cpu-capabilities.md#idle) capability, a send idles only after both tails end.
+- A second effect gets the upper 512 KiB of the scratch region of its send.
+- A second effect must not use audio snapshots or `l2_data`. The effect list can still offer such an effect.
+- Step locks and LFOs reach only the first effect. If a send has no first effect, its second effect does not run.
+- A second effect leaves less CPU time for voices.
+
+To build it, give `sdk.py build` a [settings extension](#settings-extensions) with `"capabilities": ["fx_chain"]`, such as
+[FX chain](https://github.com/carlosedp/open-xy-fx-chain). It cannot load from a file yet.
+
+The hooks and the pattern words are in the [firmware contract](abi-1.2.1.md#fx-chain).
+
 ## Aux Brain
 
 The `aux_brain` build capability gives the MIDI aux track and the CV aux track the

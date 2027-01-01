@@ -62,6 +62,11 @@
 /// @param track Zero-based stock track index.
 /// @param bus Borrowed bus for this call.
 extern "C" void sdk_send_fx(opxy::u32 engine, opxy::u32 track, opxy::i32* bus) __asm__("sdk_send_fx");
+#ifdef OPXY_FX_CHAIN
+#include "FxChainAudio.hpp"
+/// The tail of a send's second effect, 0 without one (FxChainAudio.cpp).
+extern "C" opxy::u32 sdkFxChainHold(opxy::u32 send) __asm__("sdk_fx_chain_hold");
+#endif
 /// Each send's bus-shifted effect, as its init last recorded it (SendBus.hpp).
 opxy::platform::send_bus::Slot sdk_send_bus[opxy::platform::send_bus::sends];
 
@@ -248,7 +253,11 @@ void sdk_send_fx(u32 engine, u32 track, i32* bus) {
         return;
     }
     Send& send = sends[index];
+#ifdef OPXY_FX_CHAIN
+    const u32 hold = platform::fx_chain::chainedHold(hold_of(track, index), sdkFxChainHold(index));
+#else
     const u32 hold = hold_of(track, index);
+#endif
     if (hold == platform::send_bus::endless) {
         // An effect with an unbounded tail never idles: no scan can change that, so
         // none runs. Its count stays 0 and an idle send wakes, as below. The count

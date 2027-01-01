@@ -56,9 +56,33 @@ u32 poolOf(u32 track)
 {
     return track < 14 ? contract::Engines : contract::Effects;
 }
+// BEGIN second effect
+/// A number no slot has.
+const u32 kNoNumber = 0xffffffffu;
+/// The effect of a send pattern's second position (FX chain), emptied ones too: a click brings them
+/// back.
+/// @param track The track the pattern is for.
+/// @param block The pattern.
+/// @return An effect number, or kNoNumber.
+u32 secondOf([[maybe_unused]] u32 track, [[maybe_unused]] const u32* block)
+{
+#ifdef OPXY_FX_CHAIN
+    namespace send_chain = opxy::platform::send_chain;
+    const u32 kPatternWords = 0x3864; // of a pattern: the track's 58 stored words (abi: projects)
+    if (track >= 14) {
+        const u32 name = block[kPatternWords / 4 + send_chain::word];
+        if (send_chain::used(name)) {
+            return name & send_chain::effect_mask;
+        }
+    }
+#endif
+    return kNoNumber;
+}
+// END second effect
 /// Its slots: a track's engine or effect, and an instrument track's player (abi: projects).
 /// @param track The track the pattern is for.
-/// @param block The pattern: word 6 is its engine or effect, word 13 its player.
+/// @param block The pattern: word 6 is its engine or effect, word 13 its player. A send's can name
+/// a second effect.
 /// @param each Called with each slot it names.
 template <class Each> void eachNamed(u32 track, const u32* block, const Each& each)
 {
@@ -66,8 +90,10 @@ template <class Each> void eachNamed(u32 track, const u32* block, const Each& ea
         return;
     }
     const u32 pool = poolOf(track);
+    const u32 second = secondOf(track, block);
     for (u32 k = 0; k < slot_count; ++k) {
-        if ((slots[k].pool == pool && slots[k].number == block[6]) ||
+        if ((slots[k].pool == pool &&
+             (slots[k].number == block[6] || (second != kNoNumber && slots[k].number == second))) ||
             (track < 8 && slots[k].pool == contract::Players && slots[k].number == block[13])) {
             each(k);
         }
@@ -75,7 +101,8 @@ template <class Each> void eachNamed(u32 track, const u32* block, const Each& ea
 }
 // Once a frame: a track whose engine, effect, controller or player changed, by any hand, asks for
 // it, and all of them do then, so one that was refused for want of memory is tried again.
-/// Each track's engine or effect and its player, as the last frame found them.
+/// Each track's engine or effect and its player, or a send's second effect, as the last frame found
+/// them.
 u32 named[opxy::control::all_tracks][2];
 /// Once a frame on the GUI processor: ask for what every track names, when any of them changed.
 void followTracks()
@@ -84,9 +111,11 @@ void followTracks()
     bool changed = false;
     for (u32 t = 0; t < opxy::control::all_tracks; ++t) {
         blocks[t] = stock<const u32*(u32)>(OPXY_STOCK(8d587708))(t); // its current pattern
-        changed = changed || named[t][0] != blocks[t][6] || named[t][1] != blocks[t][13];
+        const u32 second = secondOf(t, blocks[t]);
+        const u32 other = second == kNoNumber ? blocks[t][13] : second;
+        changed = changed || named[t][0] != blocks[t][6] || named[t][1] != other;
         named[t][0] = blocks[t][6];
-        named[t][1] = blocks[t][13];
+        named[t][1] = other;
     }
     for (u32 t = 0; changed && t < opxy::control::all_tracks; ++t) {
         eachNamed(t, blocks[t], ask);
@@ -202,6 +231,9 @@ void followUse()
         eachPattern(atAddress(project), [&](u32 track, const u32* block) {
             if (holdsNumber(track)) {
                 note(poolOf(track), block[6]);
+#ifdef OPXY_FX_CHAIN
+                note(poolOf(track), secondOf(track, block));
+#endif
             }
             if (track < 8) {
                 note(contract::Players, block[13]);

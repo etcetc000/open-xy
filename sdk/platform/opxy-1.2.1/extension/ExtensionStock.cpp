@@ -11,6 +11,9 @@
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
+#ifdef OPXY_FX_CHAIN
+#include "FxChain.hpp"
+#endif
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
 /// @brief Publish the external-input controls once per controller tick.
@@ -214,6 +217,9 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
 #ifdef OPXY_MULTI_LFO
     multi_lfo::tick();
 #endif
+#ifdef OPXY_FX_CHAIN
+    sdkFxChainTick(word(kProject));
+#endif
     stock<void(u32, u32)>(OPXY_STOCK(8d5986b8))(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
@@ -336,6 +342,9 @@ void forward_control(const u32* event) {
     // Stock records Record's held state; other keys are accepted while input is enabled.
     control.accepted = enabled && (control.key != extensions::keys::record ||
         (control.pressed ? extension_record_held() : was_held && !extension_record_held()));
+#ifdef OPXY_FX_CHAIN
+    sdkFxChainKey(control.key, control.pressed);
+#endif
     extensions_queued_control(control);
 }
 /// @brief Handle claimed control during permission-checked extension events.

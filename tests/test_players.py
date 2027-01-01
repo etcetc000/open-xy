@@ -2049,7 +2049,7 @@ class PlayerShiftButtons(unittest.TestCase):
         patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
         self.assertEqual(patch['service'], 'control_keys')
         self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
-        self.assertEqual(profile['services']['control_keys'], ['multi_lfo', 'extension', 'shiftButtons', 'controlNotes'])
+        self.assertEqual(profile['services']['control_keys'], ['multi_lfo', 'fx_chain', 'extension', 'shiftButtons', 'controlNotes'])
         self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
         self.assertFalse(patch_active(patch, plain_services))
         self.assertTrue(patch_active(patch, services))

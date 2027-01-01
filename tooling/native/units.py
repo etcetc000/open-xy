@@ -426,6 +426,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'voice_recount', 'audio_relief', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'dev_tools', 'stock_browser',
              'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
+             'fx_chain_audio', 'fx_chain_control', 'fx_chain_stock', 'fx_chain_hooks',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
@@ -594,6 +595,10 @@ UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes. Also
 # in every build with the startup loader, which points stock's code at it for an extension's file that asks.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'site_switch'))
+# The fx_chain capability (docs/extensions.md#fx-chain): a second effect on each FX send.
+UNIT_SERVICES.update(dict.fromkeys(('fx_chain_audio', 'fx_chain_control', 'fx_chain_stock', 'fx_chain_hooks'), 'fx_chain'))
+# The units whose source it changes, besides its own.
+FX_CHAIN_USERS = ('fx_chain_audio', 'fx_chain_stock', 'send_fx', 'synth_controls', 'extension_stock', 'loadable', 'l2_loader')
 # The dev_tools capability (docs/dev-tools.md): a developer's requests over USB MIDI. No other build links it.
 UNIT_SERVICES['dev_tools'] = 'dev_tools'
 UNIT_SERVICES.update(dict.fromkeys(('multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks'), 'multi_lfo'))
@@ -751,7 +756,15 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if (ROOT / TEMPLATES / source).is_file():
             return cxx(TEMPLATES + source)
         return 'as', TEMPLATES + platform_files.relative(step + '.s')
-    return source
+
+    if 'fx_chain' not in services:
+        return source
+    flags = ('-DOPXY_FX_CHAIN', *(('-DOPXY_FX_CHAIN_IDLE',) if 'idle' in services else ()))
+
+    def chained(folder, step):
+        made = source(folder, step)
+        return (*made[:3], (*made[3], *flags)) if step in FX_CHAIN_USERS else made
+    return chained
 
 
 def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):

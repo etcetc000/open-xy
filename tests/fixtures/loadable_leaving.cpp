@@ -6,6 +6,8 @@
 #include <vector>
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "LoadWanted.hpp"
+#include "FxChainUse.hpp"
+#include <opxy/detail/abi/SendChain.hpp>
 
 typedef opxy::u32 u32;
 typedef __UINTPTR_TYPE__ Address;
@@ -17,6 +19,9 @@ void check(bool ok, int line, const char* what)
     std::exit(1);
 }
 #define CHECK(x) check(x, __LINE__, #x)
+/// What a second effect is of slot 0's number, 200 (FxChainAudio.cpp).
+opxy::u32 second_use;
+opxy::u32 sdkFxChainUses(opxy::u32 effect) { return effect == 200 ? second_use : 0; }
 namespace opxy {
 typedef int i32;
 namespace control { const u32 all_tracks = 16; }
@@ -270,6 +275,21 @@ void effect_leaves()
         effect(track, 200, 200, stocks), ticks(150);
         CHECK(workSlot(0, true) == contract::kActive && loads == 2 && l2_calls == 1);
     }
+#ifdef OPXY_FX_CHAIN
+    namespace fx_chain = opxy::platform::fx_chain;
+    // A send's second effect keeps it too, requested or built.
+    for (u32 use : {u32(fx_chain::Requested), u32(fx_chain::Built)}) {
+        start(), s.pool = contract::Effects, effect(14, 3, 3, stocks), effect(15, 3, 3, stocks);
+        second_use = use, workSlot(0, false);
+        ticks(3 * kMs), CHECK(!leave_due && s.active && workSlot(0, false) == contract::kLeaving && !stops);
+        second_use = 0, ticks(kMs - 100), CHECK(!leave_due), ticks(200), CHECK(leave_due);
+        CHECK(workSlot(0, false) == contract::kLeaving && !s.active && s.hidden);
+        // Once it is off an object of it still holds the memory; a request waits for it to come again.
+        second_use = fx_chain::Built, ticks(600), CHECK(workSlot(0, false) == contract::kLeaving && s.placed);
+        second_use = fx_chain::Requested, ticks(600), CHECK(workSlot(0, true) == contract::kActive && loads == 2);
+        second_use = 0;
+    }
+#endif
 }
 // A kit's free voices get the silent object of a kit, which the drum renderer can call too.
 void kit_leaves()
@@ -338,6 +358,23 @@ void gui()
             engine(at, 0) = 200, run(400), CHECK(wants.wanted[0] && s.active);  // used again: wanted again, nothing else happened
             engine(at, 0) = engine(other, 0) = 0;
         }
+#ifdef OPXY_FX_CHAIN
+    // A send's pattern keeps its second effect, an emptied one too. Without the mark, and on another track, it is no name.
+    s.pool = contract::Effects;
+    for (u32 at : {14u, 15u})
+        for (u32 pattern : {0u, 5u}) {
+            u32& name = word(0xd7c + at * 0x53f44 + pattern * 0x53f4 + 0x3864 + 4 * 42);
+            word(0xd7c + at * 0x53f44 + 0x53f40) = pattern + 1;
+            for (u32 value : {0x46580000u + 200 - 192, 0x46580308u}) {
+                s.number = 8, name = value, run(400), forget(), run(3 * kMs), CHECK(wants.wanted[0] && !s.away);
+                name = 8, run(kMs + 400), CHECK(!wants.wanted[0]);
+            }
+            name = 0, word(0xd7c + at * 0x53f44 + 0x53f40) = 1;
+        }
+    u32& elsewhere = word(0xd7c + 7 * 0x53f44 + 0x3864 + 4 * 42);
+    elsewhere = 0x46580008u, forget(), run(3 * kMs), CHECK(!wants.wanted[0]), elsewhere = 0;
+    s.number = 200;
+#endif
     s.pool = contract::Engines;
     // The other aux tracks hold no machine number: one there by chance keeps nothing.
     for (u32 at : {8u, 9u, 10u, 12u, 13u}) engine(at, 0) = 200;

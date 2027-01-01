@@ -36,6 +36,7 @@
 // section's pool into a staged pool, and the locks service then clears every handle the
 // loaded project holds that a valid, matching section did not give values for.
 #include "ProjectCompanion.hpp"
+#include <opxy/detail/abi/SendChain.hpp>
 #include "MachineRecord.hpp"
 #include "Stock.hpp"
 #include "FileDelete.hpp"
@@ -56,6 +57,7 @@ using opxy::platform::CompanionMachine;
 /// @param address Profile-specific location of the target.
 /// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
+namespace send_chain = opxy::platform::send_chain;
 
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
@@ -1965,7 +1967,7 @@ bool read_part(File* file, u32 bytes, u32 crc) {
            part_bytes == bytes && part_crc == crc;
 }
 
-// Rewrites every pattern's machine number on the instrument, CV and send tracks
+// Rewrites every pattern's machine number on the instrument, CV and send tracks, and a send's second effect's
 // (docs/abi-1.2.1.md, project companions).
 /// @brief Translate saved machine assignments to the current layout.
 /// @param project Current project binding, invalidated on project change.
@@ -1980,6 +1982,12 @@ void remap(unsigned char* project) {
         for (u32 k = 0; k < patterns; ++k) {
             u32& number = *reinterpret_cast<u32*>(base + k * 0x53f4 + 0x18);
             if (number < limit && map[number] != kUnlisted) number = map[number];
+            if (track < 14) continue;
+            // A second effect this build lacks leaves its position empty.
+            u32& second = *reinterpret_cast<u32*>(base + k * 0x53f4 + 0x3864 + send_chain::word * 4);
+            const u32 saved = second & send_chain::effect_mask;
+            if (!send_chain::used(second) || saved >= limit || map[saved] == kUnlisted) continue;
+            second = map[saved] == kNoEffect ? 0 : (second & ~send_chain::effect_mask) | map[saved];
         }
     }
 }

@@ -214,6 +214,11 @@ bool inUse(const Slot& s, const Sounding& voices)
                 return true;
             }
         }
+#ifdef OPXY_FX_CHAIN
+        if (sdkFxChainUses(s.number)) {
+            return true;
+        }
+#endif
         return sendsHold(s);
     }
     for (u32 v = 0; v < voices.count; ++v) {
@@ -297,6 +302,11 @@ bool leave(Slot& s)
     if (s.pool != contract::Players) {
         const opxy::platform::InterruptsMasked masked;
         bool held = s.pool == contract::Effects && sendsHold(s);
+#ifdef OPXY_FX_CHAIN
+        // One only requested waits for the part to come again, so it keeps nothing.
+        held = held || (s.pool == contract::Effects &&
+                        sdkFxChainUses(s.number) == opxy::platform::fx_chain::Built);
+#endif
         eachVoice([&](unsigned char* voice) {
             held = held || (voice[kVoiceNote] != kVoiceFree && holds(s, objectOf(voice)));
         });
