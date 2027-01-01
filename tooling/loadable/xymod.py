@@ -4,6 +4,8 @@ from pathlib import Path
 import struct
 from typing import NamedTuple
 
+from ..contract import SLOTS as SLOTS
+
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))
 ABI_MAJOR, ABI_MINOR = EXPORTS['abi']
@@ -70,7 +72,8 @@ MANIFEST_SCHEMA = 'open-xy.module'
 # content.*: the base serves what the file's CONT carries (its page's artwork, its presets and aux presets, its
 # engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
 # carrying them needs them (with_content), and an older base refuses it instead of missing them.
-CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog', 'recorder.stereo')
+CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog',
+                'player.heldRoots', 'recorder.stereo')
 
 
 def offered_capabilities(services):
@@ -113,11 +116,6 @@ DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-s
 EXTENSION = '.xymod'
 # The file of a machine's grayscale design with its own display headers, beside its own.
 GRAYSCALE = '.grayscale' + EXTENSION
-# The most mods one start plans (LoadSlots.hpp kSlots): one entry point of each kind per
-# slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
-# empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
-# start, never this.
-SLOTS = 144
 LINE = 32  # cache line: every part starts on one
 MAX_FIXUPS, MAX_IMPORTS = 16384, 128  # a part's (LoadSlots.hpp kMaxFixups, kMaxImports)
 MAX_ALIGN = 4096

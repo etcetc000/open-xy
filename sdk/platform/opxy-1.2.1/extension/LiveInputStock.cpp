@@ -34,7 +34,9 @@ void sdk_live_input_rendered(opxy::u32 source_word) {
     previous = source;
     rendered = true;
     const opxy::u32 token = opxy::platform::word(OPXY_STOCK(84eab39c) + (track * words + slot) * 4);
-    if (tagged(token)) settings = token;
+    // Stock values can match a monitor marker even when no monitor is active.
+    if (tagged(token) && (!monitoring(token) || opxy::platform::extensions_monitor_available()))
+        settings = token;
     if (live->controls) live->prepare(parameters(*live->controls, settings));
     live->process(opxy::platform::at<opxy::i32>(0x11903600));
 }

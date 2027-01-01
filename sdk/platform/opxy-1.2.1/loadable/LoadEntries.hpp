@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        loaded::bySlot[k] || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && loaded::byEngine[s.number]) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }

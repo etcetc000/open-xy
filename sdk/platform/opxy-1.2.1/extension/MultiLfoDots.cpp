@@ -23,6 +23,9 @@ static_assert(kOrigin >= 11 * kStride + 12 && kOrigin % 2 == 0 &&
                   66 + kPitch * (lfos - 1) + 11 < 222,
               "markers fit the left gutter");
 
+/// Stock off-white (`#CDCDCD`) for enabled slots and the selection ring.
+constexpr u32 kOffWhite = 205;
+
 /// @param level Monochrome intensity from 0 to 255.
 /// @return Neutral RGB565 pixel.
 inline Pixel gray(u32 level)
@@ -85,7 +88,7 @@ inline void dot(Pixel* center, bool on)
     }
     // Largest fully covered row for each column inside the kRim.
     constexpr i32 kSpan[] = {1, 3, 4, 4, 5, 5, 5, 4, 4, 3, 1};
-    const Pixel color = gray(255);
+    const Pixel color = gray(kOffWhite);
     for (i32 x = -5; x <= 5; ++x) {
         Pixel* column = center + x * static_cast<__PTRDIFF_TYPE__>(kTileStride);
         const i32 h = kSpan[x + 5];
@@ -93,7 +96,7 @@ inline void dot(Pixel* center, bool on)
             column[y] = color;
         }
     }
-    outline(center, kRim, 255);
+    outline(center, kRim, kOffWhite);
 }
 
 /// Four fixed shapes shared by all slots and pages.
@@ -129,7 +132,7 @@ template <i32 R, i32 H> inline void columns(Pixel* center, const Tile& tile)
 }
 
 /// @param center Destination in the stock frame.
-/// @param on True for a solid white disc, false for a hollow disc.
+/// @param on True for a solid disc, false for a hollow disc.
 /// @param selected Whether to include the outer ring.
 inline void stamp(Pixel* center, bool on, bool selected)
 {
@@ -137,7 +140,7 @@ inline void stamp(Pixel* center, bool on, bool selected)
     if (!tile.ready) {
         Pixel* originInTile = tile.image + 11 * kTileStride + 12;
         if (selected) {
-            outline(originInTile, kRing, 255);
+            outline(originInTile, kRing, kOffWhite);
         }
         dot(originInTile, on);
         tile.ready = true;

@@ -22,6 +22,8 @@ u32 row_count, /**< Rows up to the last one ever held. */
     built_in; /**< Rows of the build's own collection. */
 /// Null until ready() accepts the build's registry and collection.
 const ExtensionRegistry* registry;
+/// Sole active monitor for this boot. Audio must never search the extension table per block.
+const ExtensionRecord* activeMonitor;
 /// The extension whose callback runs (sdkExtensionsRunning).
 const ExtensionRecord* volatile running;
 bool initialized, /**< Tracks whether initialized applies during permission-checked extension events. */
@@ -144,6 +146,7 @@ void supply(const ExtensionRecord& record) {
     if (record.claims & recorder_claim) {
         sdk_extension_parts.recorder = reinterpret_cast<const RecorderHooks*>(record.hooks);
     }
+    if (record.actions & action_monitor_input) activeMonitor = &record;
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;
     if (record.editor) {
@@ -156,6 +159,7 @@ void supply(const ExtensionRecord& record) {
 bool ready() {
     if (initialized) return registry != nullptr;
     initialized = true;
+    activeMonitor = nullptr;
     u32 count = 0;
     const ExtensionRecord* const* const list = extension_collection(count);
     const ExtensionRegistry& known = extension_registry();
@@ -172,6 +176,7 @@ bool ready() {
         if (!record || !valid(*record) || conflict(*record)) {
             registry = nullptr;
             row_count = active_count = 0;
+            activeMonitor = nullptr;
             sdk_extension_parts = {};
             return false;
         }
@@ -315,11 +320,7 @@ const extensions::MotionActions motion_actions = {monitor_input};
 /// @brief Resolve monitor owner for permission-checked extension events.
 /// @return Borrowed pointer, null if no matching record is available.
 static const ExtensionRecord* monitor_owner() {
-    if (!ready()) return nullptr;
-    for (u32 i = 0; i < row_count; ++i)
-        if (const auto* e = active(i))
-            if (e->actions & action_monitor_input) return e;
-    return nullptr;
+    return ready() ? activeMonitor : nullptr;
 }
 
 /// @brief Resolve extensions monitor owner for permission-checked extension events.

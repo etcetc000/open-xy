@@ -213,6 +213,9 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
     required = needs(part)
     if m.kind == 'extension' and 'mix_recorder' in getattr(m, 'claims', ()):
         required.append('recorder.stereo')
+    if m.kind == 'player' and m.definition['resources'].get('heldRootUpdates'):
+        # Older bases do not clear these keys when rebuilding a track.
+        required.append('player.heldRoots')
     head = manifest(m.id, m.native_name, m.kind, needs=required, own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
