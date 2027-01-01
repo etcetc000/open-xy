@@ -963,3 +963,20 @@ One such hang came from clearing the branch predictor after code is written
 the predictor off was the last instruction of its cache line, and the audio processor stopped there at every start. Why
 isn't known. The sequence is now aligned to stay in one line, and `test_the_predictor_is_off_within_one_cache_line`
 checks it. An emulator didn't show the hang, so start a loader build on a device several times before sharing it.
+
+## How to use
+
+Add an optional `HOWTO.txt` next to `machine.json` or `extension.json`. Tell the player where to start,
+what to press or turn, what to listen for and how to stop or undo a change. Mention any essential routing
+or limits. Keep the existing description as a summary. For example, a send effect might say
+
+```text
+Select this effect on a send and raise the track send.
+Play short notes. Turn Time for the spacing of the echoes.
+Lower Feedback to let the repeats fade.
+```
+
+Use plain printable ASCII and line breaks. The file may contain up to 512 bytes. The SDK joins words with
+single spaces and requires 1 to 240 characters after joining. The builder shows **How to use** in the details
+for linked and packaged modules. The same text travels inside the package so a manager can display it offline.
+Older modules keep their description. Rebuild a module to include a new guide.

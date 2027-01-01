@@ -762,3 +762,5 @@ on the same thread. Use `CompanionChannel::Audio` on the audio processor,
 Use [audio snapshots](display.md) to move data between processors.
 Do not store pointers or call from background jobs. Host tests share storage
 within one executable. Browser previews have no live extension.
+
+An extension can also include [How to use](loadable.md#how-to-use) instructions for the builder and offline readers.

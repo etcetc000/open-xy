@@ -1992,3 +1992,14 @@ test('loader base links empty and built-in selections, installs nothing below co
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['newabi']), /^Error: newabi: needs a newer Open-XY/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['someday']), /requires content\.someday/);
 });
+
+test('package listings keep optional machine and extension instructions separate', () => {
+  const kit = {packages: {packages: [
+    {id: 'keys', kind: 'synth', how_to: 'Play a note.'},
+    {id: 'mic', kind: 'extension', how_to: 'Select the mic.'},
+    {id: 'old', kind: 'player'},
+  ]}};
+  assert.equal(allMachines(kit).find(m => m.id === 'keys').how_to, 'Play a note.');
+  assert.equal(loadableExtensions(kit)[0].how_to, 'Select the mic.');
+  assert.equal(allMachines(kit).find(m => m.id === 'old').how_to, undefined);
+});

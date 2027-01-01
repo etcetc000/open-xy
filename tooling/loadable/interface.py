@@ -16,7 +16,7 @@ MINORS_FILE = 'sdk/abi/minors.json'
 MINORS = json.loads((xymod.ROOT / MINORS_FILE).read_text(encoding='utf-8'))
 TABLES_FILE = 'sdk/platform/opxy-1.2.1/loadable/LoadFile.hpp'
 # Manifest fields that no base reads: a new one needs no newer base.
-FOR_PEOPLE = {'version', 'sdk', 'own_page', 'memory', 'source', 'licence', 'description', 'title'}
+FOR_PEOPLE = {'version', 'sdk', 'own_page', 'memory', 'source', 'licence', 'description', 'title', 'how_to'}
 
 
 def part_imports(part):

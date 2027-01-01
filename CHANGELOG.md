@@ -1,5 +1,9 @@
 # SDK changelog
 
+## Unreleased
+
+- Machines and extensions can include a short How to use guide in the builder and their .xymod files.
+
 ## 0.9.8 beta
 
 - Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first

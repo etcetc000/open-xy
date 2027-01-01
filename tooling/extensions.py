@@ -16,6 +16,7 @@ import hashlib
 from .contract import MAX_EXTENSIONS
 from .contributors import validate_source_boundary
 from .formats import require
+from .how_to import read_how_to
 from .pipeline import PROFILE as FIRMWARE_PROFILE, ROOT, document
 
 PROFILE = 'profiles/extensions.json'
@@ -255,6 +256,7 @@ class Extension:
     prototype: Path = None
     note_edit_claim: str = None
     sdk: tuple = ()
+    how_to: str = ''
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -426,7 +428,7 @@ def extension_at(folder):
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version)
+                     sdk=version, how_to=read_how_to(root))
 
 
 def drumline_page_of(name, value):
@@ -678,6 +680,8 @@ def metadata(extensions, origins):
     rows = [dict(id=e.id, origin=origins[e.id], claims=list(e.claims), actions=list(e.actions), **e.text,
                  claim_labels={c: claims[c]['label'] for c in e.claims}) for e in extensions]
     for e, row in zip(extensions, rows):
+        if e.how_to:
+            row['how_to'] = e.how_to
         # Every capability, a step capability (hot_code) included: the builder runs its step as sdk.py
         # build does (builder/hot_code.mjs).
         carried = list(e.capabilities)
