@@ -6,6 +6,8 @@
   messages came before its audio part was loaded and were stored over the OP-XY's own audio state: once the drive's gain
   changed, a little mix turned loud and noisy until the next start. They now wait for the machine, in order, so the
   settings saved with the project also apply from the start.
+- No other mod's early message can reach the OP-XY's audio state that way either: only its own four master EQ parameters
+  are passed on.
 
 ## 0.9.7 beta
 
