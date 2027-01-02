@@ -280,6 +280,11 @@ values of `uses` that a file can have since it (`package`). The packer reads fro
 | An enumerator, a field at the end of what the base fills, an entry of a part, a descriptor's record or display flag, or anything else | is packed with that version or a later one |
 | A kind or a capability | never by itself: a base that lacks it refuses the file whatever version it states (`kind`, `needs`) |
 
+Newly compiled extensions with code declare `extensionControls` in `uses` and require interface 1.11.
+Copying a callback argument such as `Context` reads the full record even when the code never names the
+new fields. Previously packaged extensions retain their original minimum. Settings-only extensions have
+no callbacks. An extension with an additional memory requirement still lists it alongside this service.
+
 The sixth row is the safe answer for what a file does not show: an enumerator is a number in its code, and a new field
 of `Input` a read past the end of what an older base passes. `"detectable": true` in a version's entry says that it
 added only what the rows above it name, or what `shown` explains. Without it every file packed from then on states that
@@ -355,3 +360,9 @@ meaning. If its OS has moved something, it binds the new address. If a layout or
 or a copy with the old form behind the export. If it can do neither for an export, it leaves that one unbound and refuses
 only the files that import it (reason 32, `missing-export:<name>` in the status file), or it states another major version.
 A base without a service's code, a build for named machines only, binds that service's exports the same way.
+
+## Optional usage text
+
+The top-level manifest and its package index entry may include `how_to`, a plain string of
+1 to 240 printable ASCII characters. Display it as text, never markup. Omit the guide when absent or invalid.
+It is for people and has no effect on the required loader interface. See [How to use](loadable.md#how-to-use).

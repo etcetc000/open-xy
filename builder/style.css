@@ -252,6 +252,9 @@ details input { max-width:100%; }
 .summary-space { display:grid; }
 .summary-space>* { grid-area:1 / 1; min-width:0; display:flow-root; }
 .summary-sizing { visibility:hidden; pointer-events:none; }
+.how-to { margin:8px 0; font-size:14px; }
+.how-to summary { cursor:pointer; font-weight:600; }
+.how-to p { margin:6px 0; line-height:1.5; overflow-wrap:anywhere; }
 .detail-name,.detail-description { overflow-wrap:anywhere; }
 .inspector-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; }
 .inspector-top .eyebrow { margin:0; }

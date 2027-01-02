@@ -316,7 +316,7 @@ constexpr RecordSize kMachineSizes[] = {{0, sizeof(op::MachineRecord)}};
 /// The sizes an ExtensionRecord has had, oldest first.
 constexpr RecordSize kExtensionSizes[] = {{0, 56}, {7, sizeof(op::ExtensionRecord)}};
 /// The sizes each table a MachineRecord points to has had.
-constexpr RecordSize kSynthControlsSizes[] = {{0, 56}, {11, sizeof(op::SynthControls)}};
+constexpr RecordSize kSynthControlsSizes[] = {{0, 56}, {12, sizeof(op::SynthControls)}};
 /// The sizes this table a MachineRecord points to has had.
 constexpr RecordSize kLfoMachineSizes[] = {{0, sizeof(op::LfoMachine)}};
 /// The sizes this table a MachineRecord points to has had.

@@ -106,13 +106,16 @@ def player_room(m):
 
 
 def unseen_services(m):
-    """What a player's manifest lists in `uses`: the services it needs that nothing else in its file shows, as the base
-    calls it or counts for it through its own record (Players.hpp Player::loop, shift_buttons). No base reads the
-    field: the packer finds the interface version the file needs from it (interface.py)."""
-    from ..adapters import player_buttons, player_pattern_loop
-    from ..extensions import ROOMS
+    """Services that the base supplies through callbacks, with no imported symbol to inspect."""
     if m.kind == 'extension':
-        return [name for name in ROOMS if name in m.capabilities]
+        from ..extensions import ROOMS
+        uses = [name for name in ROOMS if name in m.capabilities]
+        # A callback can copy Context or Control by value without naming a new field.
+        # All newly compiled extension code receives the expanded callback contract.
+        if m.linked:
+            uses.append('extensionControls')
+        return uses
+    from ..adapters import player_buttons, player_pattern_loop
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
 
 
@@ -136,6 +139,8 @@ def disqualified(m):
     serves the most room and extra state a player may declare."""
     if m.kind == 'extension':
         return disqualified_extension(m)
+    if 'instrumentScreen' in getattr(m, 'experimental', ()):
+        return 'instrumentScreen needs a built-in controller on this loader interface'
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition

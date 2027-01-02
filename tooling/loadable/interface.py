@@ -16,7 +16,7 @@ MINORS_FILE = 'sdk/abi/minors.json'
 MINORS = json.loads((xymod.ROOT / MINORS_FILE).read_text(encoding='utf-8'))
 TABLES_FILE = 'sdk/platform/opxy-1.2.1/loadable/LoadFile.hpp'
 # Manifest fields that no base reads: a new one needs no newer base.
-FOR_PEOPLE = {'version', 'sdk', 'own_page', 'memory', 'source', 'licence', 'description', 'title'}
+FOR_PEOPLE = {'version', 'sdk', 'own_page', 'memory', 'source', 'licence', 'description', 'title', 'how_to'}
 
 
 def part_imports(part):
@@ -44,13 +44,13 @@ def table_lists(kind):
 def tables_minor(kind, needs=()):
     """The last minor version needed to read the required fields of these tables."""
     text = tables_source()
-    # The 1.11 tail is null unless synth.press is required. An older base
+    # The 1.12 tail is null unless synth.press is required. An older base
     # copies the unchanged prefix. Later table growth still sets a minimum.
     return max(int(minor) for name in table_lists(kind)
                if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
                for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1])
-               if not (name == 'kSynthControlsSizes' and minor == '11' and 'synth.press' not in needs))
+               if not (name == 'kSynthControlsSizes' and minor == '12' and 'synth.press' not in needs))
 
 
 def fields(value, at=''):

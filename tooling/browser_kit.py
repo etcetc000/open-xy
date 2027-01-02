@@ -163,6 +163,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     requested = check_request(profile['identities'], m.kind, m.requested or m.identity)
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
                  identity=requested, **machine_controls(m))
+    if m.how_to:
+        entry['how_to'] = m.how_to
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title

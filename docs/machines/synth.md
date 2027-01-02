@@ -51,7 +51,7 @@ Keep the callback short and self-contained. It runs on the GUI processor.
 Do not keep the pointer or access voice state. In the browser preview use
 the Press button under a knob. A separately installed synth with this
 feature requires a [loader](../loadable.md#a-machines-part) with interface
-1.11 or later and the `synth.press` capability.
+1.12 or later and the `synth.press` capability.
 
 ### A synth's Shift row
 

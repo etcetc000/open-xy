@@ -111,7 +111,7 @@ void redraw(Address object) { CHECK(object == redraw_owner()); ++redraws; }
 // 8d593980 restores the base into live, then the pass writes the step's locks
 // when the gate lets it; sliding, a word with locks anywhere gets a blend.
 u32 lock_pass(u32 gui, u32 track, u32 position) {
-    CHECK(gui == 0x86bd027c);
+    CHECK(gui == 0x860c6adc);
     const Address p = current_pattern(track);
     live[track * 58 + kWord] = reinterpret_cast<i32*>(p + kBase)[kWord];
     const u32 step = (position + 240) / 480;
@@ -222,7 +222,8 @@ const u32 kStockMachine = 77;
 bool opxy::platform::step_locks::handle_client(u32 track) { return track < 8; }
 bool opxy::platform::step_locks::pattern_client(u32 engine) { return engine != kStockMachine; }
 // A kit client takes its locks at note start; nothing plays from live words here.
-void opxy::platform::step_locks::step_applied(u32, u32, u32) {}
+u32 applied_project;
+void opxy::platform::step_locks::step_applied(u32 project, u32, u32) { applied_project = project; }
 
 namespace {
 const u32 kKick = 53, kSnare = 54;
@@ -296,7 +297,11 @@ i32 value(u32 key, u32 field) {
 void make_active(u32 index) { active = reinterpret_cast<Address>(buffers[index]); }
 // A sequencer step of track 0: the pass, then what its note start takes.
 u32 play(u32 step) {
-    sdk_lock_step(0x86bd027c, 0, step * 480);
+    // As stock calls it (8d593980): the note controller, not the project. The client
+    // writes live words, so it must still get the GUI's project.
+    applied_project = 0;
+    sdk_lock_step(0x860c6adc, 0, step * 480);
+    CHECK(applied_project == 0x86bd027c);
     return sl::take_step(0);
 }
 
@@ -425,7 +430,7 @@ int main(int argc, char** argv) {
     // A note start that returned before its payload (8d59576a, 8d59582e, 8d595a02)
     // took nothing: a GUI frame later the handle has expired, so a note played by
     // hand on the track does not take the step's locks.
-    sdk_lock_step(0x86bd027c, 0, 3 * 480);
+    sdk_lock_step(0x860c6adc, 0, 3 * 480);
     sdk_step_locks_frame();
     CHECK(sl::take_step(0) == 0);
     CHECK(play(3) == h);   // the next step's note takes its own again
@@ -434,7 +439,7 @@ int main(int argc, char** argv) {
     CHECK(play(3) == h && play(4) == 0);
     *reinterpret_cast<u8*>(p + kSlide) = 0;
     // A track that is not a client takes nothing.
-    sdk_lock_step(0x86bd027c, 9, 3 * 480);
+    sdk_lock_step(0x860c6adc, 9, 3 * 480);
     CHECK(sl::take_step(9) == 0);
 
     // Copy and paste a step: both hold one handle.

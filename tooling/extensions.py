@@ -16,6 +16,7 @@ import hashlib
 from .contract import MAX_EXTENSIONS
 from .contributors import validate_source_boundary
 from .formats import require
+from .how_to import read_how_to
 from .pipeline import PROFILE as FIRMWARE_PROFILE, ROOT, document
 
 PROFILE = 'profiles/extensions.json'
@@ -48,21 +49,44 @@ DRUMLINE_CODE_BITS = 16
 
 def registry():
     """The claims and actions an extension may declare: SDK contracts. Claims are
-    data (a label and the key it governs); actions are one bit each in RUNTIME."""
+    data (a label, the key it governs and, optionally, the stock pages it applies
+    on, whether Shift and Record are held or released, and "withholds": true for a claim whose
+    owner may keep a press, and its release, from stock); actions are one bit each
+    in RUNTIME."""
     data = document(ROOT / PROFILE)
-    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 4, 'Invalid extension registry')
+    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 5, 'Invalid extension registry')
     claims, actions = data['claims'], data['actions']
     require(isinstance(claims, dict) and isinstance(actions, dict), 'Claims and actions are registries')
     require(len(claims) <= 32 and len(actions) <= 32, 'At most 32 claims and 32 actions')
     for name, claim in claims.items():
-        require(NAME.fullmatch(name) and isinstance(claim, dict) and {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords'} and
-                isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40 and
-                type(claim['key']) is int and 0 <= claim['key'] < 256, 'Invalid claim: ' + name)
+        require(NAME.fullmatch(name) and isinstance(claim, dict) and
+                {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords', 'pages', 'shift', 'record', 'withholds'},
+                'Invalid claim: ' + name)
+        require(isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40,
+                'A claim\'s label is 1 to 40 characters: ' + name)
+        require(type(claim['key']) is int and 0 <= claim['key'] < 256, 'A claim\'s key is 0 to 255: ' + name)
         if 'chords' in claim:
             chords = claim['chords']
             require(claim['key'] < 56 and not 26 <= claim['key'] < 50 and isinstance(chords, list) and chords and
                     all(type(k) is int and 0 <= k < 56 and not 26 <= k < 50 and k != claim['key'] for k in chords) and
                     len(set(chords)) == len(chords), 'Invalid chord claim: ' + name)
+            # The router owns a chord's keys: no conditions, and nothing to withhold.
+            require(not {'pages', 'shift', 'record', 'withholds'} & set(claim),
+                    'A chord claim takes no pages, shift, record or withholds: ' + name)
+        pages = claim.get('pages', [0])
+        require(isinstance(pages, list) and 0 < len(pages) <= 4 and
+                all(type(p) is int and 0 <= p < 256 for p in pages) and len(set(pages)) == len(pages),
+                'A claim\'s pages are 1 to 4 distinct page numbers, 0 to 255: ' + name)
+        for condition in ('shift', 'record'):
+            require(claim.get(condition, 'held') in ('held', 'released'),
+                    'A claim\'s %s is "held" or "released": %s' % (condition, name))
+        require('record' not in claim or claim['key'] != 50,
+                'A claim on Record cannot ask whether Record is held: ' + name)
+        # A withholding claim keeps a press, and so its release, from stock: not
+        # an encoder (stock's pending clicks) or Shift (whose release it tracks).
+        require('withholds' not in claim or (claim['withholds'] is True and
+                                             not 10 <= claim['key'] <= 13 and claim['key'] != 55),
+                'A withholding claim is not on an encoder or Shift: ' + name)
     for name, action in actions.items():
         require(NAME.fullmatch(name) and isinstance(action, dict) and set(action) <= {'requires', 'event', 'exclusive'} and
                 ('requires' not in action or action['requires'] in claims) and
@@ -255,6 +279,7 @@ class Extension:
     prototype: Path = None
     note_edit_claim: str = None
     sdk: tuple = ()
+    how_to: str = ''
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -401,11 +426,11 @@ def extension_at(folder):
     if not linked:
         # A settings extension only turns on SDK capabilities: nothing of its own runs.
         sources = [p for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts and
-                   p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE')]
+                   p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE', 'HOWTO.txt')]
         require(declared and not data['claims'] and not data['actions'] and master_filter is None and
                 drumline_page is None and input_spec is None and not sources,
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
-                'and no other files than README.md and LICENSE')
+                'and no other files than README.md, LICENSE and HOWTO.txt')
     for path in root.rglob('*'):
         if local_platform.private_source(path):
             continue
@@ -426,7 +451,7 @@ def extension_at(folder):
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version)
+                     sdk=version, how_to=read_how_to(root))
 
 
 def drumline_page_of(name, value):
@@ -559,9 +584,18 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
+def claim_condition(claim):
+    """A claim's ClaimCondition (extension_runtime.hpp)."""
+    hold = lambda value: {'held': 'ClaimHold::held', 'released': 'ClaimHold::released'}.get(value, 'ClaimHold::any')
+    pages = claim.get('pages', [])
+    return '{{%s}, %du, %s, %s, %s}' % (', '.join('%du' % p for p in pages) or '0', len(pages),
+                                        hold(claim.get('shift')), hold(claim.get('record')),
+                                        'true' if claim.get('withholds') else 'false')
+
+
 def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
     """The collection (its extensions' records) and the registry tables the runtime reads: each claim's
-    key, and the claims that grant each action (0: any claim its holder owns)."""
+    key and conditions, and the claims that grant each action (0: any claim its holder owns)."""
     claims, actions = registry()
     # Action bits are registry IDs, including in a build without motion. Removing
     # an unused action would renumber later permissions such as checkpoint.
@@ -588,13 +622,15 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
               'const __UINT64_TYPE__ claim_chords[] = {' + table([
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
+              'const ClaimCondition claim_conditions[] = {' + (', '.join(
+                  claim_condition(c) for c in claims.values()) or '{}') + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
                   ['0x%xu' % (claim_bit[rule['requires']] if 'requires' in rule else 0) for rule in actions.values()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),
-              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords%s};' % (
+              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords, claim_conditions%s};' % (
                   len(claims), len(actions), ', action_scopes' if input_features else ''),
               '}',
               'const ExtensionRegistry& extension_registry() { return registry_tables; }',
@@ -678,6 +714,8 @@ def metadata(extensions, origins):
     rows = [dict(id=e.id, origin=origins[e.id], claims=list(e.claims), actions=list(e.actions), **e.text,
                  claim_labels={c: claims[c]['label'] for c in e.claims}) for e in extensions]
     for e, row in zip(extensions, rows):
+        if e.how_to:
+            row['how_to'] = e.how_to
         # Every capability, a step capability (hot_code) included: the builder runs its step as sdk.py
         # build does (builder/hot_code.mjs).
         carried = list(e.capabilities)

@@ -15,6 +15,7 @@
 | ClickWhite | 13 | verified | Encoder 4 press. | [evidence](../../docs/abi-1.2.1.md#synthesis-drum-transport) |
 | Sample | 23 | observed | Sample button. | [evidence](../../docs/abi-1.2.1.md#sample-engines) |
 | Record | 50 | verified | Record button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
+| Stop | 52 | verified | Stop button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
 | Minus | 53 | verified | Minus button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
 | Plus | 54 | verified | Plus button. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
 | None | 256 | observed | SDK sentinel for no modifier. | [evidence](../../docs/abi-1.2.1.md#extension-events) |
