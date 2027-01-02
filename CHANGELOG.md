@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- Interface 1.12 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+- Interface 1.14 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+
+- [Note player pages](docs/machines/player.md#frame-clock-and-focus) can track focus and update while playback is stopped.
+
+- [Master effects](docs/extensions/master-filter.md#shift-row) can follow the audio clock and save up to four Shift choices per project.
 
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 

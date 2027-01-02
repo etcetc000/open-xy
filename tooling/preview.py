@@ -172,6 +172,8 @@ def compile_player_preview(compiler, m, out):
     from .adapters import generate_player_preview
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
+    if m.definition['resources'].get('playerUiClock', 0):
+        exports += ('opxy_player_ui_frame',)
     from .parameters import paths as parameter_paths
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding',
              *parameter_paths(out, m.definition, m.kind), m.root]
@@ -238,6 +240,8 @@ def drawing_bindings(ids, display):
     count = display['nodes'] + display['texts']
     bindings = dict(nodes=ids[:display['nodes']], texts=ids[display['nodes']:count], palette=ids[count:],
                     paths=display['paths'], points=display['points'])
+    if display.get('largeTexts'):
+        bindings['largeTexts'] = 1
     if extended_display(display):
         # An extended display's options, and its glyph outlines' IDs (docs/display.md#extended-drawing).
         from .native import glyph_ids

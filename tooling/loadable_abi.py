@@ -46,7 +46,7 @@ MACHINE_RECORDS = {
 }
 # What an extension's part holds: its ExtensionRecord, its subscriptions and what each callback is given.
 EXTENSION_RECORDS = {
-    'sdk/platform/common/extension/ExtensionRecord.hpp': ('LiveInput', 'Parameter', 'Display', 'Registration', 'ExtensionRecord'),
+    'sdk/platform/common/extension/ExtensionRecord.hpp': ('LiveInput', 'Parameter', 'Display', 'Shift', 'Registration', 'ExtensionRecord'),
     PLATFORM + 'drum/DrumlinePage.hpp': ('DrumlinePageParameter', 'DrumlinePage'),
     PUBLIC + 'extension/DrumlinePage.hpp': ('Choices', 'Voice', 'Processor'),
     PUBLIC + 'extension/MasterProcessor.hpp': ('Processor',),

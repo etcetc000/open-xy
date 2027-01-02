@@ -113,6 +113,8 @@ def unseen_services(m):
         # All newly compiled extension code receives the expanded callback contract.
         if m.linked:
             uses.append('extensionControls')
+            if m.master_processor is not None:
+                uses.append('masterControls')
         if m.linked and 'with_name_editor_command' in (m.prototype or m.root / 'extension.cpp').read_text(encoding='utf-8'):
             uses.append('name_editor')
         return uses

@@ -76,11 +76,11 @@ class LowestVersion(unittest.TestCase):
 
     def test_extension_hooks_keep_the_original_eight_words(self):
         new = whole('extension')
-        self.assertEqual(minor_of(new), 12)
-        self.assertEqual([refusal(new, m) for m in range(13)], [7] * 12 + [0])
-        previous = TABLES.replace('{0, 32}, {12, sizeof(opxy::extensions::Hooks)}',
+        self.assertEqual(minor_of(new), 14)
+        self.assertEqual([refusal(new, m) for m in range(15)], [7] * 14 + [0])
+        previous = TABLES.replace('{0, 32}, {14, sizeof(opxy::extensions::Hooks)}',
                                   '{0, sizeof(opxy::extensions::Hooks)}')
-        with base(11, interface.MINORS[:12], previous):
+        with base(13, interface.MINORS[:14], previous):
             old = whole('extension')
         self.assertEqual(minor_of(old), 0)
         self.assertEqual([refusal(old, m) for m in range(NEXT + 1)], [0] * (NEXT + 1))
@@ -104,9 +104,14 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
             self.assertEqual(eligible.unseen_services(lfo), ['multi_lfo', 'extensionControls'])
             self.assertEqual(eligible.unseen_services(replace(lfo, linked=False)), ['multi_lfo'])
             data = packing.pack_mach(extension, synthetic_part())
-            self.assertEqual(minor_of(data), 12)
-            self.assertEqual((refusal(data, 11), refusal(data, 12)), (7, 0))
-            self.assertEqual(refusal(whole('extension'), 12), 0)
+            self.assertEqual(minor_of(data), 14)
+            self.assertEqual((refusal(data, 13), refusal(data, 14)), (7, 0))
+            self.assertEqual(refusal(whole('extension'), 14), 0)
+            master = replace(extension, master_processor={'artwork': 'test.svg'})
+            self.assertIn('masterControls', eligible.unseen_services(master))
+            data = packing.pack_mach(master, synthetic_part())
+            self.assertEqual(minor_of(data), 14)
+            self.assertEqual((refusal(data, 13), refusal(data, 14)), (7, 0))
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
@@ -128,13 +133,20 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
                 first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] == entry['exports'])
                 self.assertEqual(minor_of(packed(synthetic_file(part))), first)
 
+    def test_player_clock_is_required_only_if_imported(self):
+        ordinal = xymod.EXPORT_NAMES.index('sdk_player_ui_controls')
+        data = whole('player', synthetic_part(imports=[ordinal], fixups=[]))
+        self.assertEqual(minor_of(data), 13)
+        self.assertEqual((refusal(data, 12), refusal(data, 13)), (7, 0))
+        self.assertEqual(minor_of(whole('player')), 0)
+
     def test_companion_state_requires_a_base_with_the_mailbox(self):
         ordinal = xymod.EXPORT_NAMES.index('_opxy_companion_words')
         first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] > ordinal)
         part = synthetic_part(imports=[ordinal], fixups=[])
         for kind in ('synth', 'extension'):
             data = whole(kind, part)
-            required = max(first, 12) if kind == 'extension' else first
+            required = max(first, 14) if kind == 'extension' else first
             self.assertEqual(minor_of(data), required)
             self.assertEqual(refusal(data, required - 1), 7)
             self.assertEqual(refusal(data, required), 0)
@@ -176,7 +188,7 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
                     self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
-                                     ({'sample': 5, 'extension': 12}.get(kind, 0), 0), kind)
+                                     ({'sample': 5, 'extension': 14}.get(kind, 0), 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
@@ -252,7 +264,7 @@ class Lists(unittest.TestCase):
     def test_every_table_with_sizes_is_a_whole_files(self):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
         self.assertEqual(sorted([*machine, *extension]), sorted(loadable_abi.SIZES.values()))
-        self.assertEqual((interface.tables_minor('drum'), interface.tables_minor('extension')), (0, 12))
+        self.assertEqual((interface.tables_minor('drum'), interface.tables_minor('extension')), (0, 14))
 
 
 class Check(unittest.TestCase):

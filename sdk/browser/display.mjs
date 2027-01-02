@@ -114,10 +114,10 @@ export class PreviewDisplay {
     this.hasMix = abi >= 6;
     this.hasTrigger = abi >= 7;
     this.stateBytes = integer(e.opxy_display_state_bytes(), 4, e.memory.buffer.byteLength, 'display state size');
-    // Largest declared frame: 4 paths of 64 points, 512 nodes, 32 texts and the header;
-    // an extended one: 2816 bytes of paths, 512 affine nodes, 32 texts, the header and 64 glyphs.
+    // A large-text player may declare 256 text slots; the frame layout is unchanged.
+    // All storage ranges are checked below, and SvgDisplay checks the exact binding layout.
     const frameBytes = integer(e.opxy_display_frame_bytes(), 32,
-      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 32 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 32 * 36 + 32,
+      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 256 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 256 * 36 + 32,
       'drawing frame size');
     this.memory = e.memory.buffer;
     const ranges = [
@@ -143,9 +143,19 @@ export class PreviewDisplay {
     }
     // A browser host reports physical gestures (controlInteraction): an available idle baseline until one.
     if (e.opxy_control_source) e.opxy_control_source(1);
+    this.playerUiFocused = true;
     this.reset();
   }
-  reset() { this.api.opxy_display_reset(); }
+  reset() {
+    this.api.opxy_player_ui_frame?.(0);
+    this.api.opxy_display_reset();
+  }
+  // Leaving a preview cancels its UI gestures without advancing its frame clock.
+  setPlayerUiFocus(focused) {
+    if (this.playerUiFocused === Boolean(focused)) return;
+    this.playerUiFocused = Boolean(focused);
+    if (!this.playerUiFocused) this.api.opxy_player_ui_frame?.(0);
+  }
   // A physical gesture on control position `physical` showing parameter `parameter`
   // (opxy/control_interaction.hpp): only a trusted pointer, range or key event counts.
   controlInteraction(track, physical, parameter, value, event) {
@@ -258,6 +268,8 @@ export class PreviewDisplay {
     if (meters) this.input.set(meters, this.levelsAt);
     this.api.opxy_display_set_tempo?.(bpmX10);
     this.api.opxy_display_set_send?.(send === null ? 0 : track, sendIn, sendOut);
+    // The opted-in player reads this frame's controls before its UI update.
+    if (this.playerUiFocused) this.api.opxy_player_ui_frame?.(1);
     this.api.opxy_display_render();
     if (this.api.opxy_display_valid() !== 1) throw new Error('Display emitted an invalid drawing frame');
     return this.frame;
@@ -360,7 +372,9 @@ export class SvgDisplay {
     if (!Array.isArray(nodes) || !Array.isArray(texts) || !Array.isArray(palette) ||
         !Number.isInteger(paths) || paths < 0 || paths > (this.extended ? 32 : 4) || paths > nodes.length ||
         !Number.isInteger(points) || (this.extended ? false : paths ? points < 2 || points > 64 : points !== 0) ||
-        nodes.length < 1 || nodes.length > 512 || texts.length > 32 || palette.length < (this.extended ? 0 : 1) ||
+        ('largeTexts' in bindings && bindings.largeTexts !== 1) ||
+        nodes.length < 1 || nodes.length > 512 || texts.length > (bindings.largeTexts === 1 ? 256 : 32) ||
+        palette.length < (this.extended ? 0 : 1) ||
         palette.length > 16) {
       throw new Error('Unsupported retained asset bindings');
     }

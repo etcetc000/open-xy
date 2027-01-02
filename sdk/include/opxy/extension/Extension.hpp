@@ -417,7 +417,7 @@ struct Hooks {
         next.name_editor_command = f;
         return next;
     }
-    /// Optional draft provider. Extensions built before interface 1.12 have no such field.
+    /// Optional draft provider. Extensions built before interface 1.14 have no such field.
     OnNameEditorCommand name_editor_command = nullptr;
 };
 
