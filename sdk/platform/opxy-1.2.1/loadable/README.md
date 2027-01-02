@@ -2,8 +2,8 @@
 
 Loads machine files at startup and registers them alongside built-in machines.
 
-- `LoadJson.hpp` reads bounded JSON without allocation.
-- `LoadContract.hpp` plans a start, assigns numbers and exchanges processor results.
+- `LoadJson.hpp` reads JSON into the room its caller has.
+- `LoadContract.hpp` plans a start and assigns numbers.
 - `LoadWanted.hpp` says which mods should run, and answers what does.
 - `LoadManifest.hpp` checks compatibility and required services.
 - `LoadContent.hpp` reads embedded files from memory or storage.
@@ -17,9 +17,11 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadStock.hpp` declares what the loader calls, and the entry points it gives stock.
 - `LoadBytes.hpp` has the CRC-32, copying, and comparing names.
 - `LoadSlots.hpp` has the limits and the slots, a row for each mod.
+- `LoadEntryPoints.hpp` writes the functions stock calls for each slot.
 - `LoadStandIns.hpp` is what stock holds for a slot that isn't running.
 - `LoadLog.hpp` keeps the log and a load's times.
 - `LoadHeap.hpp` takes a slot's memory from stock's heap and gives it back.
+- `LoadSource.hpp` reads a contract file whole, however long.
 - `LoadCrash.hpp` records a crash and skips the mod it blames.
 - `LoadPlan.hpp` reads the contract's files into a start's plan.
 - `LoadPart.hpp` has the package format's constants and places one part.
@@ -29,7 +31,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadRows.hpp` adds machines to stock's and the SDK's tables.
 - `LoadActivate.hpp` takes a slot from its file to a running machine.
 - `LoadLeaving.hpp` works towards the wanted set and frees machines on the audio processor.
-- `LoadMessages.hpp` exchanges results, wanted sets and answers between the processors.
+- `LoadMessages.hpp` exchanges wanted sets and answers between the processors.
 - `LoadPages.hpp` draws the generic page and a file's own.
 - `LoadGui.hpp` registers, shows and stops slots on the GUI processor.
 - `LoadStatus.hpp` writes the status file, and says when to write.

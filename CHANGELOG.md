@@ -15,10 +15,19 @@
 - A project keeps every mod it uses that isn't on this OP–XY: one that was never installed, was removed or is turned off.
   Its track is silent, its page shows its name and why, and saving keeps its settings, step locks and what its player
   stored. Before, a mod this OP–XY had no number for became Prism, no effect or Arpeggio, and saving made that final.
+- What a player stored is still there when a project was saved on one scene and opens on another. Before, it was lost if
+  the track has another player on that scene.
 - When a project has something that this version can't use, the screen says that saving drops it. If it is the
   project that was open when the OP-XY was turned off, a whole copy first goes to the user folder.
 - An edit of a step's locks while the project is being saved no longer loses the locks of the whole project.
-- Mods from files no longer share a small set of numbers: as many as fit may be effects or players.
+- Mods from files no longer share a small set of numbers.
+- Only memory limits how many mods from files can be on: there is room for over 700 in standard memory and over 7,000
+  in full memory. The rest are left out as not fitting in memory, and projects keep what they use of them. Before, a
+  start took at most 256, of which 16 could be extensions, and settings of up to 32 KiB. The menus of an aux track list
+  all of them, with all their presets.
+- A track keeps the settings of every player that was on it, not only of 26.
+- A track controller keeps its settings when its track changes pattern, also with more than 32 controllers installed.
+- Interface 1.9: only memory limits how many mods can be on. A tool can tell by it: an older one has the limits.
 
 ## 0.9.8 beta
 

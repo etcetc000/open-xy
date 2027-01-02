@@ -16,6 +16,7 @@
 #include "KeyboardOctaves.hpp"
 #include "Players.hpp"
 #include "MachineRecord.hpp"
+#include "ModNumbers.hpp"
 #include "PlayerActivity.hpp"
 #include "PlayerPlans.hpp"
 #include "PlayerControls.hpp"
@@ -78,6 +79,19 @@ static_assert(kStateOffset + opxy::player::state_bytes <= 0x10000, "Player state
 const u32 kInputOffset = kStateOffset + opxy::player::state_bytes;
 static_assert(kInputOffset + sizeof(PlayerInput) <= 0x10000, "Player input exceeds the stock slot");
 
+/// The method that tells an object's type, stock's own too.
+const u32 kTypeMethod = 2;
+/// @brief The player object a track holds.
+/// @param track Zero-based stock track index.
+/// @return It, or null.
+void* object_on(u32 track) {
+    return track < kPlayerSlots ? *reinterpret_cast<void* const volatile*>(kPlayers + 4 * track) : nullptr;
+}
+/// @brief A player object's method table.
+/// @param object The object.
+/// @return The table.
+const void* const* methods(void* object) { return *static_cast<const void* const* const*>(object); }
+
 /// Published by the GUI once per compositor frame (sdk_player_substitute): whether Shift is held (and,
 ///     Players.hpp, the page stock selected).
 volatile u32 shift_published;
@@ -94,9 +108,11 @@ char* bytes(void* object) { return static_cast<char*>(object); }
 /// @return Borrowed pointer, null if no matching record is available.
 const Player* player_owned(u32 type) {
     sdk_machine_tables();
+    if (type >= kFirstModNumber) return sdk_loader_player(type);
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
         if (p && p->type() == type) return p;
+        if (p && p->type() >= kFirstModNumber) break;  // the mods' come last
     }
     return nullptr;
 }
@@ -201,9 +217,20 @@ volatile PlayerInput* player_input(void* object) {
 /// @param vtable Profile method slots in firmware order.
 /// @return Borrowed pointer, null if no matching record is available.
 void* player_object(u32 track, const void* const* vtable) {
-    if (track >= kPlayerSlots) return nullptr;
-    void* object = *reinterpret_cast<void* const volatile*>(kPlayers + 4 * track);
-    return object && *static_cast<const void* const* const*>(object) == vtable ? object : nullptr;
+    void* object = object_on(track);
+    return object && methods(object) == vtable ? object : nullptr;
+}
+
+/// @brief The linked player whose object the track holds.
+/// @param track Zero-based stock track index.
+/// @param object Set to the track's object, whosever it is.
+/// @return The player, or null for none or one of stock's.
+const Player* player_on(u32 track, void*& object) {
+    object = object_on(track);
+    if (!object) return nullptr;
+    const auto type = reinterpret_cast<u32 (*)(void*)>(const_cast<void*>(methods(object)[kTypeMethod]));
+    const Player* p = player_owned(type(object));
+    return p && p->vtable == methods(object) ? p : nullptr;
 }
 
 // GUI startup registers every player's page (each player has one). The hooks
@@ -479,11 +506,8 @@ u32 sdk_player_substitute(u32 selected) {
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
     if (selected != kMaestroPage) return 0;
-    const u32 track = selected_track();
-    for (u32 i = 0; i < sdk_player_count; ++i) {
-        const Player* p = sdk_players[i].player();
-        if (p && p->page && p->page_ready && player_object(track, p->vtable) && p->page_ready() == 1)
-            return static_cast<u32>(reinterpret_cast<Address>(p->page));
-    }
-    return 0;
+    void* object;
+    const Player* p = player_on(selected_track(), object);
+    return p && p->page && p->page_ready && p->page_ready() == 1
+               ? static_cast<u32>(reinterpret_cast<Address>(p->page)) : 0;
 }

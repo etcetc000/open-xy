@@ -19,6 +19,9 @@ void test_enable(u32 packet) {
 }
 }}} // namespace opxy::platform::master_filter
 const char* sdkExtensionsMasterMod(opxy::u32) { return "test.master"; }
+// The table goes past the rows a build has: one of a hundred extension mods has the processor.
+opxy::u32 sdkExtensionsNext(opxy::u32 n) { return n < opxy::platform::master_processor::test_row + 2 ? n + 1 : 0; }
+void* sdkLoaderMemory(void* old, opxy::u32 bytes) { std::free(old); return bytes ? std::calloc(1, bytes) : nullptr; }
 const opxy::platform::master_processor::Registration* sdkExtensionsMaster(opxy::u32 row) {
     using namespace opxy::platform::master_processor;
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alt","alt",300,0,0}};

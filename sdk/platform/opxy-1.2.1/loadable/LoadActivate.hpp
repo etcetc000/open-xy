@@ -79,9 +79,6 @@ void stopMachine(Slot& s)
 }
 
 // BEGIN place slot
-/// Read a slot's manifest, once (LoadPackage.hpp).
-/// @param k The slot.
-void readManifest(u32 k);
 /// The slot's file, read, checked and placed: 0, or the reason. At a start a machine's manifest has
 /// all that registering it needs (readManifest). Its sections and whole CRC are checked when it is
 /// loaded, against the CRC its head gave.
@@ -94,9 +91,7 @@ u32 placeSlot(Slot& s, Placed& o, u32& ticks)
     const u32 started = sdk_voice_ticks();
     stagesStart();
     if (!s.registered && !kPreload && s.pool != contract::Extensions) {
-        readManifest(static_cast<u32>(&s - slots));
         o.head = s.headed;
-        stageEnd(StageRead);
     }
     u32 reason = 0;
     if (o.head) {
@@ -138,8 +133,8 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
     if (!reason) {
         __builtin_memcpy(s.name, o.name, sizeof s.name);
     }
-    s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
-    s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
+    s.record.factory = reinterpret_cast<const char*>(entries[k].factory.at());
+    s.record.parameter_name = reinterpret_cast<const char*>(entries[k].name.at());
     s.record.name = s.name;
     s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
@@ -189,6 +184,7 @@ void showSlot(u32 k, const Placed& o)
         addRows(k, o);
     }
     opxy::platform::barrier();
+    enlist(k);
     s.placed = true;
 }
 /// GUI publishes the page before the record. Keep failed slots registered so projects keep their
@@ -204,6 +200,7 @@ int publishSlot(u32 k, const Placed& o, u32 reason, int page = 1)
     Slot& s = slots[k];
     if (s.pool == contract::Extensions) { // nothing in stock's tables, on either role
         s.reason = reason;
+        enlist(k);
         s.placed = !reason;
         return 0;
     }

@@ -29,10 +29,10 @@ template <u32 kBytes> void copy(char (&to)[kBytes], const char* from) {
 }
 }
 const Registration* registration(u32 type) {
-    return type && type <= max_processors ? sdkExtensionsMaster(type - 1) : nullptr;
+    return type ? sdkExtensionsMaster(type - 1) : nullptr;
 }
 u32 first_processor() {
-    for (u32 type = 1; type <= max_processors; ++type) if (registration(type)) return type;
+    for (u32 type = 0; (type = sdkExtensionsNext(type));) if (registration(type)) return type;
     return 0;
 }
 /// @brief Parameter descriptors in declaration order.
@@ -81,7 +81,7 @@ bool adopt(State& state) {
     u32 type=0;
     const bool eq=same(kept.owner,"eq");
     if(!eq) {
-        for(u32 n=1;n<=max_processors && !type;++n)if(const auto* p=registration(n))if(same(p->id,kept.owner))type=n;
+        for(u32 n=0;!type && (n=sdkExtensionsNext(n));)if(const auto* p=registration(n))if(same(p->id,kept.owner))type=n;
         if(!type)return false;
     }
     State found=defaults(type);
@@ -127,23 +127,30 @@ u32 Menu::signature() const {
 }
 void Menu::reset() {
     initialized=true;
-    for(u32 n=0;n<=max_processors;++n) {
-        const State initial=defaults(n);
-        for(u32 i=0;i<parameter_slots;++i)bank[n][i]=initial.values[i];
-    }
-    for(u32 i=0;i<parameter_slots;++i)values[i]=bank[0][i];
+    bank_count=0;
+    const State initial=defaults();
+    for(u32 i=0;i<parameter_slots;++i)values[i]=initial.values[i];
     for(u32 i=0;i<page_controls;++i)shown[i]=i;
     type=candidate=0;open=false;
+}
+Menu::Bank* Menu::bank(u32 of){
+    for(u32 i=0;i<bank_count;++i)if(banks[i].type==of)return &banks[i];
+    return nullptr;
 }
 void Menu::show(){if(!initialized)reset();candidate=type;open=true;}
 void Menu::confirm(){
     if(open) {
         kept.owner[0]=0;
-        if(type<=max_processors)for(u32 i=0;i<parameter_slots;++i)bank[type][i]=values[i];
         const u32 next=registration(candidate) ? candidate : 0;
         if(next!=type) {
+            const auto owner=[](u32 of){return of ? of : first_processor();};  // the EQ shows the first one's values
+            Bank* left=bank(owner(type));
+            if(!left && banks.fits(bank_count+1))(left=&banks[bank_count++])->type=owner(type);
+            for(u32 i=0;left && i<parameter_slots;++i)left->values[i]=values[i];
             type=next;
-            for(u32 i=0;i<parameter_slots;++i)values[i]=bank[type ? type : first_processor()][i];
+            const State initial=defaults(type);
+            const Bank* const kept_values=bank(owner(type));
+            for(u32 i=0;i<parameter_slots;++i)values[i]=kept_values ? kept_values->values[i] : initial.values[i];
             for(u32 i=0;i<page_controls;++i)shown[i]=i;
         }
     }

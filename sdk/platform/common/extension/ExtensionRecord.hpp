@@ -20,7 +20,7 @@ struct DrumlinePage; // drum/DrumlinePage.hpp
 /// The kind code in a record, and in an extension's file, after the machines' (MachineRecord.hpp
 /// machine_kind).
 const u32 extension_kind = 5;
-/// The most extensions one start has, built in and loaded.
+/// The most extensions a build has; the startup loader brings rows for its own (sdkExtensionsGrow).
 const u32 extension_rows = 16;
 /// The memory the GUI processor's loader takes for an extension that turns Four LFOs on (extension/MultiLfoLocks.hpp Room).
 const u32 lfo_room_bytes = 452 * 1024;
@@ -81,6 +81,14 @@ struct ExtensionRecord {
     u32 lfos = 0; ///< Not 0: it turns Four LFOs on, which every loader base has.
 };
 
+/// An extension's place in callback order: held once it has a record, called while it is active.
+struct ExtensionRow {
+    const ExtensionRecord* record;                  ///< Its record, or null.
+    bool active;                                    ///< Its callbacks run.
+    const master_processor::Registration* master; ///< Its master processor, or null: none, or none that can run.
+    u32 next; ///< The next held row's place, or 0: only extensions cost an event anything, not every row.
+};
+
 /// What a project file says of an extension that keeps data with the project.
 struct ExtensionMod {
     const char* id;      ///< Its ID.
@@ -110,6 +118,15 @@ extern opxy::platform::ExtensionParts sdk_extension_parts __asm__("sdk_extension
 /// on both processors.
 /// @return The first row the loader may give.
 opxy::u32 sdkExtensionsBuiltIn() __asm__("sdk_extensions_built_in");
+/// @brief Move the table into more memory, before the loader holds a row.
+/// @param more Zeroed memory that stays.
+/// @param count The rows it has room for, more than there are.
+void sdkExtensionsGrow(opxy::platform::ExtensionRow* more, opxy::u32 count) __asm__("sdk_extensions_grow");
+/// @brief Go over the held rows in order, by their places: a place is the row's index and one, which is
+/// also its master processor's type.
+/// @param place The place before, or 0 for the first.
+/// @return The next one, or 0 after the last.
+opxy::u32 sdkExtensionsNext(opxy::u32 place) __asm__("sdk_extensions_next");
 /// @brief Check a loaded extension's record and hold its row.
 /// @param row Its row.
 /// @param record Its record, which outlives the row.

@@ -40,7 +40,6 @@ extern "C" const void* const probe_audio[5] __asm__("probe_audio");
 extern "C" const opxy::u32 probe_voice_layout[2] __asm__("probe_voice_layout");
 typedef loaded::Slot Slot;
 static const opxy::u32 host_increments[64] = {};
-loaded::Machine* opxy::platform::loaded::bySlot[256];
 #define ROW(k) OPXY_LOADED_ROW(k, nullptr)
 static loaded::Methods rows[] = {ROW(0), ROW(1), ROW(2), ROW(3), ROW(4), ROW(5), ROW(6), ROW(7)};
 static loaded::Machine* host_machine() {
@@ -50,9 +49,8 @@ static loaded::Machine* host_machine() {
         const loaded::Shape shape = {sizeof(probe::Voice), alignof(probe::Voice), probe_voice_layout[0], @CAPACITY@, 0,
                                      probe_voice_layout[1], @LEVEL@};
         if (!loaded::valid(shape) || loaded::blockBytes(shape) > sizeof block) std::abort();
-        machine = loaded::build(block, rows, 0, shape, reinterpret_cast<const loaded::Audio*>(probe_audio), false, nullptr,
+        machine = loaded::build(block, rows, shape, reinterpret_cast<const loaded::Audio*>(probe_audio), false, nullptr,
                                 nullptr, host_increments);
-        loaded::bySlot[0] = machine;
     }
     return machine;
 }
@@ -233,19 +231,19 @@ int main() {
     alignas(64) static unsigned char blocks[16][16384];
     loaded::Audio audio[16] = {};
     void* handles[16];
+    loaded::Machine* machines[16];
     for (unsigned i = 0; i < 16; ++i) {
-        const auto slot = static_cast<opxy::u8>(255 - i);
         const loaded::Shape shape = {12, 4, 12, 2, 0, 1, i & 4 ? i + 1 : 0};
         audio[i] = *reinterpret_cast<const loaded::Audio*>(probe_audio);
         if (i & 1) audio[i].release = audio[i].destroy;
-        auto* m = loaded::build(blocks[i], rows, slot, shape, &audio[i], i & 2, nullptr, nullptr, host_increments);
-        loaded::bySlot[slot] = m;
+        auto* m = loaded::build(blocks[i], rows, shape, &audio[i], i & 2, nullptr, nullptr, host_increments);
+        machines[i] = m;
         handles[i] = loaded::factory(*m, 255);
         if (!handles[i] || loaded::factory(*m, 256)) return 1;
     }
     for (unsigned i = 0; i < 16; ++i) {
         auto* h = loaded::handleOf(handles[i]);
-        if (h->vtable != rows[i % 8] || &loaded::machineOf(h) != loaded::bySlot[255 - i]) return 2;
+        if (h->vtable != rows[i % 8] || &loaded::machineOf(h) != machines[i]) return 2;
         if (loaded::level(h) != (i & 4 ? static_cast<int>(i + 1) : 0)) return 3;
         if ((h->vtable[7] == reinterpret_cast<const void*>(&loaded::release)) != bool(i & 1)) return 4;
         if ((h->vtable[8] == reinterpret_cast<const void*>(&loaded::stereo)) != bool(i & 2)) return 5;

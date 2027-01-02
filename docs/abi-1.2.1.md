@@ -58,7 +58,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](extensions/drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
+| Player project state | none | Writes and reads a project's `open-xy.players` through its save and load hooks, and gives each track's player its saved bytes at its first build there after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
 | Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only in a [loader base](loadable.md#note-players) or with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 6 + 16 hooks | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation. Where stock finds a record by number, a hook gives the table's base or bound for that number: a mod's records are in a table of their own ([numbers](loadable.md#numbers)) |
@@ -80,6 +80,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
+| Long lists | 3 | Keeps the engine list once it is built, and writes no log line for an unknown engine or effect name ([stock browser](#stock-browser)); in builds with the machine loader |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` or `"deviceSeed": 1`, and in every [loader base](loadable.md#a-machines-part) |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
@@ -318,6 +319,10 @@ missing confirmation callback. It copies strings, so the label array and
 source strings need not outlive the call. The selector and callback context
 must remain alive and unmodified until the browser closes.
 
+`StockChooser` is the same for a list whose length a build doesn't know, such as the mods for a track: `clear()`,
+`add(label, number)` for each row, then `open`. A label longer than 15 characters is cut. Its rows grow in memory
+from the machine loader's heap ([`GrownList.hpp`](../sdk/platform/opxy-1.2.1/runtime/GrownList.hpp)) past the first 32.
+
 Only one adapter selector may be active. Opening while it or another stock
 browser (GUI screen 9) is active returns false without replacing it. Stock
 owns the modal screen, scrolling and controller stack: the left encoder
@@ -351,6 +356,15 @@ caller filled, each holding items, as a second column: it shows that column's
 controls (`8d5501ec(screen, 1)`, as stock's preset browser does), where knobs
 2..4 scroll and confirm. An optional `highlight(context, mode, id)` callback
 receives every highlight stock reports.
+
+**Stock's own lists** are vectors of the same 72-byte rows, sorted by name. `8d5bd600(list, name)` finds a row or adds
+one, for the menus' lists (`8d5bd928`) and the preset scan (`8d5bd958`). It compares the name with one row after the
+other, so the time grows with the square of the rows. The machine loader's builds change this:
+
+| Address | Edit |
+|---|---|
+| `8d4e7fa2` | The engine list (`8d4e7f78`) is kept once it is built, as stock keeps the effect (`8d4e0f80`) and player (`8d4e1054`) lists |
+| `8d506d62`, `8d506e42` | The name lookups for engines (`8d506cd8`) and effects (`8d506db4`) write no log line for a name that isn't registered. The loader asks for each mod's name before it registers it, and 500 such lines in one go stop stock's OS |
 
 The shared host fixture exercises two clients, input rejection, both stock
 click paths, cancellation, modal ownership and callback reentry. Native build
@@ -3120,8 +3134,8 @@ from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
-to 4 first. Both built-in and loaded kits mark their engine's low byte in
-`sdk_drum_possible` before publishing their rows (`DrumMark`, `DrumMachines.hpp`).
+to 4 first. Both built-in and loaded kits mark their engine before publishing their rows
+(`DrumMark`, `DrumMachines.hpp`): a built-in one its low byte in `sdk_drum_possible`, a loaded one its slot in `sdk_mod_marks`.
 A zero byte skips the registry scan. A built-in kit's mark still requires an exact
 engine match and a ready kit. A loadable kit's number is marked as a kit's for good
 when its slot registers, and answers 4 without a scan while the kit is off, refused
@@ -3160,8 +3174,9 @@ Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
 `shift_presses`) and the turn counts and their mark (`+0x1048` to `+0x107c`, SDK 1.44), and
 from `+0x1100` one copy of `State`, the input and the
-eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
-of the first 26 players a project has on the track, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
+eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) for
+each of 26 players, the last of which ends at `+0xec58` (`+0xec60` by stride); a loader base keeps those of further
+players in blocks from the loader's heap. Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
 
 - **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
@@ -3219,8 +3234,9 @@ constructs only that object in the slot.
   playing, about 226 times a second in the emulator. The service's build entry lets
   `sdk_player_build` build, sets the quiet and seen words to 0 for an owned
   type, and, with or without the flag, restores the copy reset or all-notes-off
-  kept for that type on that track this boot (a bit per area in 16 words of the
-  service, zero at boot). A track has an area for each of the first 26 players a project has on it. The copies are the player's own: the adapter keeps
+  kept for that type on that track in this project (a type and two flags per area in
+  the service, zero at boot). A player takes an area only once it has something to keep: a `State` or Shift row that
+  isn't as its build made it, or parameter words that aren't the menu's defaults. The copies are the player's own: the adapter keeps
   them only for a player declaring `lifecycle`. `sdk_player_build` builds an
   owned type as a Maestro through the factory's entry (`8d57ee6c`, type 4, no
   flag), which is this hook again: while a build of the track is inside
@@ -3354,7 +3370,11 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   refuses after deserialize (its validation `8d589024`) leaves the entries
   staged; the next project stock places in that buffer without a load does not
   match the hash. A later load starts by dropping them.
-- **Build.** The lifecycle service's build entry, after any kept copy, passes
+  Once the players are removed and the old kept copies forgotten, each pending
+  entry goes through its player's `load` into the track's kept copy of it, which
+  the next build of that player there takes, whichever scene the project opens on.
+- **Build.** An entry is pending in a build only without an area for that copy,
+  or when the build comes before it is made. The lifecycle service's build entry, after any kept copy, passes
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build
@@ -3791,8 +3811,8 @@ B3 virtual IDs 128–137, and in a build with the [device identity](#device-iden
 `8d50eb8c`, including malformed values. A tape machine's IDs 161–222 are its own in a loader base, and
 never reach that setter: until its audio part is there, `TapeHost.cpp` keeps them, in order.
 Of the numbers nothing takes, only stock's own 0–3 go on to the setter. ID 128 begins a parameter transaction:
-selection in bits 0–4 (0 is EQ, 1–16 the extension's row plus one), count in bits
-5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
+selection in bits 0–15 (0 is EQ, else the extension's row plus one), count in bits
+16–19, explicit audio reset in bit 20, and a 10-bit sequence in bits 21–30.
 IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence
 only if every declared slot has arrived. Incomplete/mismatched transactions leave
 the previous audio snapshot intact; no virtual ID reaches a stock array index. Audio state is private to the audio

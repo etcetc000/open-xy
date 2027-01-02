@@ -34,6 +34,7 @@ void ask(u32 k)
     if (s.reason || s.pool == contract::Extensions) {
         return;
     }
+    enlist(k);
     s.coming = true;
     if (s.active) {
         return;
@@ -119,7 +120,9 @@ const u32 kSequencerPasses =
 /// GUI frames so far.
 /// @var scanned_at
 /// The voice tick of the last scan.
-u32 frames, scanned_at;
+/// @var scans
+/// Scans so far.
+u32 frames, scanned_at, scans;
 /// Memory was freed since the last scan, so what was refused for want of it is tried again.
 volatile bool room_again; // a part went since the last scan
 /// Read a word stock may change at any time.
@@ -175,10 +178,10 @@ void went(Slot& s)
 /// @return True when its part here may go too.
 bool gone(u32 k)
 {
-    if (newest.number != wants.number || k >= newest.total || wants.sent[k]) {
+    if (newest.number != wants.number || wants.sent[k] == contract::kWanted) {
         return false;
     }
-    const u32 audio = newest.rows[k];
+    const u32 audio = newest.says[k];
     return audio && audio != contract::kActive && audio != contract::kLeaving;
 }
 /// Once a frame: scan the project when it is due, and turn off each slot that is unused here and
@@ -193,24 +196,13 @@ void followUse()
         scanned_at = now;
         const bool room = room_again;
         room_again = false;
-        u32 uses[kMaskWords] = {};
-        eachPattern(atAddress(project), [&](u32 track, const u32* block) {
-            eachNamed(track, block, [&](u32 k) { uses[k / 32] |= 1u << k % 32; });
-        });
-        for (u32 k = 0; k < slot_count; ++k) {
+        ++scans;
+        const auto found = [&](u32 k) {
             Slot& s = slots[k];
-            if (s.pool == contract::Extensions) {
-                continue;
+            if (s.foundBy == scans) {
+                return;
             }
-            if (!(uses[k / 32] >> k % 32 & 1)) {
-                const bool held =
-                    s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
-                if (held || s.used) {
-                    s.usedAt = now;
-                }
-                s.used = held;
-                continue;
-            }
+            s.foundBy = scans;
             s.used = true;
             s.usedAt = now;
             const u32 refused = why(s);
@@ -218,9 +210,24 @@ void followUse()
                 (!refused || (room && (refused == kNoRoom || refused == kOverBudget)))) {
                 ask(k);
             }
+        };
+        eachPattern(atAddress(project),
+                    [&](u32 track, const u32* block) { eachNamed(track, block, found); });
+        for (u32 i = 0; i < live_count; ++i) {
+            Slot& s = slots[live[i]];
+            if (s.pool == contract::Extensions || s.foundBy == scans) {
+                continue;
+            }
+            const bool held =
+                s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
+            if (held || s.used) {
+                s.usedAt = now;
+            }
+            s.used = held;
         }
     }
-    for (u32 k = 0; k < slot_count; ++k) {
+    for (u32 i = 0; i < live_count; ++i) {
+        const u32 k = live[i];
         Slot& s = slots[k];
         if (s.coming) {
             s.used = true, s.usedAt = now;
@@ -291,11 +298,15 @@ void workGui(u32 k)
     }
     status_due = true;
 }
-/// The GUI processor's worker job: workGui for every slot, and this start's marker once it is good.
+/// The GUI processor's worker job: workGui for every live slot, and this start's marker once it is good.
 void guiJob(void*)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        workGui(k);
+    for (u32 i = 0; i < live_count; ++i) {
+        workGui(live[i]);
+    }
+    unlist(wants.wanted);
+    if (const u32 track = opxy::platform::player_kept_short()) {
+        opxy::platform::player_kept_more(track - 1);
     }
     if (startupSettles()) {
         settleStartup();
@@ -311,9 +322,10 @@ void postGui()
     if (job_posted) {
         return;
     }
-    bool work = startupSettles();
-    for (u32 k = 0; k < slot_count; ++k) {
-        work = work || (slots[k].leaving ? mayGo(slots[k]) : slots[k].asked);
+    bool work = startupSettles() || opxy::platform::player_kept_short();
+    for (u32 i = 0; i < live_count; ++i) {
+        const Slot& s = slots[live[i]];
+        work = work || (s.leaving ? mayGo(s) : s.asked);
     }
     if (!work && !writesDue(sdk_voice_ticks())) {
         return;
@@ -331,7 +343,8 @@ void postGui()
 /// both roles, and a player, as a track that has begun to use one keeps it, refused or not.
 void startPlaced()
 {
-    for (u32 k = 0; k < slot_count; ++k) {
+    for (u32 i = 0; i < live_count; ++i) {
+        const u32 k = live[i];
         Slot& s = slots[k];
         if (!s.placed || s.active || s.leaving || why(s) || s.pool == contract::Extensions ||
             s.pool == contract::Players) {
@@ -363,11 +376,13 @@ void followAudio()
         const bool first = !answered;
         answered = true;
         if (first) {
-            emit(put(put(0, "answer t=", sdk_voice_ticks()), " slots=", newest.total));
+            emit(put(0, "answer t=", sdk_voice_ticks()));
         }
         for (u32 k = 0; k < slot_count; ++k) {
             Slot& s = slots[k];
-            const u32 audio = k < newest.total ? newest.rows[k] : kDisagree;
+            const u32 said = newest.says[k];
+            // It has no such slot when it doesn't answer for one that is wanted.
+            const u32 audio = said == contract::kResting && wants.sent[k] == contract::kWanted ? kDisagree : said;
             const bool starts = audio == contract::kActive && s.placed;
             if ((s.active && !s.away) || s.reason || s.leaving ||
                 (!starts && (!audio || audio >= contract::kResting))) {

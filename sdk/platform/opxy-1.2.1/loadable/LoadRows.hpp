@@ -22,6 +22,7 @@
 #include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
+#include "LoadEntryPoints.hpp"
 #include "LoadPart.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStandIns.hpp"
@@ -52,17 +53,19 @@ static_assert(sizeof(void*) != 4 ||
                   (sizeof(SynthControls) == 56 && sizeof(LfoMachine) == 20 &&
                    sizeof(ControlMachine) == 80 && sizeof(CompanionMachine) == 16),
               "tooling/loadable/loader_source.py LOADER_ROW_BYTES");
-/// The places in each table the runtime sized for this start; 0 while startup's tables stay.
+/// The places in each table any synth may need; 0 while startup's tables stay.
 u32 runtime_rows;
 /// The track control table, once this start has its own. GUI only.
 ControlMachine* runtime_control; // GUI only: the track control table (TrackControl.hpp)
 /// The companions' table, once this start has its own; an empty row ends it.
 CompanionMachine* runtime_companions; // ends with an empty row, as companions list machines
+/// @var companion_count
 /// How many companion rows there are, the built-in machines' included.
-u32 companion_count;
-/// Bytes one place takes in the four tables every loaded synth may need.
-const u32 kRowBytes =
-    sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
+/// @var companion_room
+/// How many there is room for.
+u32 companion_count, companion_room;
+/// Bytes one place takes in the tables every loaded synth may need.
+const u32 kRowBytes = sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine);
 
 // BEGIN machine rows
 /// Move a startup table into zeroed slot storage before publishing any new rows.
@@ -172,17 +175,14 @@ u32 tableBytes(const RowTable& t, u32 room)
     return alignUp((t.bytes + sizeof(RowOwner)) * room, 8);
 }
 // The room for `more` whole machines' rows, players' included; the tables, moved there.
-/// What the tables only whole machines and players need take in the slot block, the players'
-/// included.
-/// @param more How many whole machines and players the plan has.
-/// @return Bytes; 0 when it has none.
-u32 machineTableBytes(u32 more)
+/// What the tables only whole machines and players need take in the slot block.
+/// @param more How many slots the plan has.
+/// @param players How many slots there are, with those for machines that aren't here.
+/// @return Bytes; 0 when there are none.
+u32 machineTableBytes(u32 more, u32 players)
 {
-    if (!more) {
-        return 0;
-    }
-    u32 bytes = (sdk_player_count + more) * sizeof *sdk_players;
-    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+    u32 bytes = players ? (sdk_player_count + players) * sizeof *sdk_players : 0;
+    for (u32 i = kSynthTables; more && i < sizeof row_tables / sizeof *row_tables; ++i) {
         bytes += tableBytes(row_tables[i], *row_tables[i].count + more);
     }
     return bytes;
@@ -200,18 +200,18 @@ void extend(u8*& at, RowTable& t, u32 room)
     opxy::platform::barrier();
     at += tableBytes(t, room);
 }
-/// Moves the whole machines' tables and the players' to the slot block, once a start.
-/// @param at The machineTableBytes for the same `more`.
-/// @param more How many whole machines and players the plan has; with none the tables stay.
-void machineTablesStart(u8* at, u32 more)
+/// Moves the whole machines' tables and the players' to the slot block, each once a start.
+/// @param at The machineTableBytes for the same numbers.
+/// @param more How many slots the plan has; with none the whole machines' tables stay.
+/// @param players How many slots there are; with none the players' table stays.
+void machineTablesStart(u8* at, u32 more, u32 players)
 {
-    if (!more) {
-        return;
-    }
-    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+    for (u32 i = kSynthTables; more && i < sizeof row_tables / sizeof *row_tables; ++i) {
         extend(at, row_tables[i], *row_tables[i].count + more);
     }
-    extend(at, sdk_players, sdk_player_count, sdk_player_count + more);
+    if (players) {
+        extend(at, sdk_players, sdk_player_count, sdk_player_count + players);
+    }
 }
 /// Puts a row in a table's first free place, its first word last, so a search finds it whole.
 /// Without a free place it is left out.
@@ -287,34 +287,48 @@ void addMachineRows(u32 k, const opxy::platform::MachineRecord& m)
 // END machine rows
 // The tables' rows for `slots` slots: the built-in machines' (sdk_loader_table_rows) and one a
 // slot.
-/// How many places the tables every synth may need get.
-/// @param count The start's slots.
-/// @return The built-in machines' rows and one a slot; 0, to keep startup's tables, when the
-/// build's records don't match these row sizes.
+/// How many places the tables every synth may need, or the companions' table, get.
+/// @param count How many slots may have a row there.
+/// @return The built-in machines' rows and one a slot; 0, to keep startup's tables, without a slot
+/// and when the build's records don't match these row sizes.
 u32 tableRows(u32 count)
 {
     const u32 built =
-        static_cast<Address>(sdk_loader_table_rows) * kRowBytes + sizeof(CompanionMachine) ==
+        static_cast<Address>(sdk_loader_table_rows) * (kRowBytes + sizeof(CompanionMachine)) +
+                    sizeof(CompanionMachine) ==
                 sdk_loader_table_space_bytes
             ? sdk_loader_table_rows
             : 0;
-    return built ? built + count : 0;
+    return built && count ? built + count : 0;
 }
-/// Moves the tables every synth may need to the slot block.
+/// Moves the tables every synth may need to the slot block, once a start.
 /// @param at Where they go: zeroed, with room for `rows` places in each.
-/// @param rows What tableRows gave.
+/// @param rows What tableRows gave; with none they stay.
 void tablesStart(u8* at, u32 rows)
 {
+    if (!rows) {
+        return;
+    }
     runtime_rows = rows;
     for (u32 i = 0; i < kSynthTables; ++i) {
         extend(at, row_tables[i], rows);
     }
     runtime_control = extend(at, sdk_control_machines, sdk_control_machine_count, rows);
-    while (companion_count < rows && sdk_companion_machines[companion_count].id) {
+}
+/// Moves the companions' table to the slot block, once a start.
+/// @param rows Where it goes: zeroed, with an empty row more, which ends the list.
+/// @param room What tableRows gave; with none it stays.
+void companionsStart(CompanionMachine* rows, u32 room)
+{
+    if (!room) {
+        return;
+    }
+    companion_room = room;
+    while (companion_count < room && sdk_companion_machines[companion_count].id) {
         ++companion_count;
     }
-    // The zeroed slot block has an extra empty row terminating the companion list.
-    runtime_companions = extend(at, sdk_companion_machines, companion_count, rows);
+    u8* at = reinterpret_cast<u8*>(rows);
+    runtime_companions = extend(at, sdk_companion_machines, companion_count, room);
 }
 
 // Per slot: its Shift row and titles (SynthShift), and its track control callbacks (the GUI part's
@@ -329,14 +343,6 @@ const char* (*shift_title_of)[8];
 u32* desc_bytes;
 
 // BEGIN control entries
-/// ControlMachine::reset: makes one copy's state new.
-using ControlReset = void (*)(u32);
-/// ControlMachine::control: runs one copy for a GUI tick, from its input to its overlay.
-using ControlRun = void (*)(u32, const opxy::control::Input*, opxy::control::Overlay*);
-/// ControlMachine::save: writes what goes with the project and returns its bytes.
-using ControlSave = u32 (*)(unsigned char*);
-/// ControlMachine::load: takes what a project kept, and its bytes.
-using ControlLoad = void (*)(const unsigned char*, u32);
 /// A loaded synth's track control: the part's callbacks on a state the base holds (a copy per
 /// track, or one for a unique machine, in the part's control state block), behind per-slot
 /// functions with the track control table's signatures. The base bounds what a save may keep.
@@ -376,11 +382,10 @@ const ControlMachine* wholeControl(u32 k)
 {
     return slots[k].made ? slots[k].made->control : nullptr;
 }
-// Only the slot index varies. Keep the state lookup and callback call out of the per-slot thunks.
 /// Resets one copy of a slot's controller.
-/// @param k The slot.
 /// @param copy The copy: the track, or 0 for a unique machine.
-void controlResetFor(u32 k, u32 copy)
+/// @param k The slot.
+void controlResetFor(u32 copy, u32 k)
 {
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->reset(copy);
@@ -390,19 +395,12 @@ void controlResetFor(u32 k, u32 copy)
         c.reset(c.states + static_cast<Address>(c.stride * copy));
     }
 }
-/// The reset callback in slot K's row.
-/// @tparam K The slot.
-/// @param copy The copy.
-template <u32 K> void controlResetAt(u32 copy)
-{
-    return controlResetFor(K, copy);
-}
 /// Runs one copy of a slot's controller for a GUI tick.
-/// @param k The slot.
 /// @param copy The copy: the track, or 0 for a unique machine.
 /// @param input What it reads.
 /// @param overlay What it writes.
-void controlFor(u32 k, u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay)
+/// @param k The slot.
+void controlFor(u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay, u32 k)
 {
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->control(copy, input, overlay);
@@ -412,21 +410,11 @@ void controlFor(u32 k, u32 copy, const opxy::control::Input* input, opxy::contro
         c.control(c.states + static_cast<Address>(c.stride * copy), input, overlay);
     }
 }
-/// The control callback in slot K's row.
-/// @tparam K The slot.
-/// @param copy The copy.
-/// @param input What it reads.
-/// @param overlay What it writes.
-template <u32 K>
-void controlAt(u32 copy, const opxy::control::Input* input, opxy::control::Overlay* overlay)
-{
-    return controlFor(K, copy, input, overlay);
-}
 /// Asks a slot's controller for what goes with the project.
-/// @param k The slot.
 /// @param data Receives it.
+/// @param k The slot.
 /// @return The bytes; 0 for nothing, and when a part says it wrote more than it may.
-u32 controlSaveFor(u32 k, unsigned char* data)
+u32 controlSaveFor(unsigned char* data, u32 k)
 {
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->save(data);
@@ -438,19 +426,11 @@ u32 controlSaveFor(u32 k, unsigned char* data)
     const u32 bytes = c.save(c.states, data, c.saved);
     return bytes <= c.saved ? bytes : 0;
 }
-/// The save callback in slot K's row.
-/// @tparam K The slot.
-/// @param data Receives what goes with the project.
-/// @return Its bytes.
-template <u32 K> u32 controlSaveAt(unsigned char* data)
-{
-    return controlSaveFor(K, data);
-}
 /// Gives a slot's controller what a project kept for it.
-/// @param k The slot.
 /// @param data What it kept.
 /// @param bytes How much.
-void controlLoadFor(u32 k, const unsigned char* data, u32 bytes)
+/// @param k The slot.
+void controlLoadFor(const unsigned char* data, u32 bytes, u32 k)
 {
     if (const ControlMachine* const m = wholeControl(k)) {
         return m->load(data, bytes);
@@ -459,14 +439,6 @@ void controlLoadFor(u32 k, const unsigned char* data, u32 bytes)
     if (c.load) {
         c.load(c.states, data, bytes);
     }
-}
-/// The load callback in slot K's row.
-/// @tparam K The slot.
-/// @param data What the project kept.
-/// @param bytes How much.
-template <u32 K> void controlLoadAt(const unsigned char* data, u32 bytes)
-{
-    return controlLoadFor(K, data, bytes);
 }
 
 // END control entries
@@ -593,74 +565,26 @@ int recordReadyOf(u32 k)
     return k < slot_count ? recordReady(slots[k], nullptr) : 0;
 }
 /// The name of a slot's parameter.
-/// @param k The slot.
 /// @param i The parameter, 0-7.
+/// @param k The slot; past the last one for any other number of a mod's.
 /// @return Its name, empty past the last.
-const char* nameOf(u32 k, u32 i)
+const char* nameOf(u32 i, u32 k)
 {
     return k < slot_count && i < 8 ? labels[k][i] : "";
 }
 /// A saved value as the slot's descriptor has it shown.
-/// @param k The slot.
 /// @param slot Which saved value: the eight parameters, then the Shift entries.
 /// @param value The value.
 /// @param text Receives the caption.
+/// @param k The slot.
 /// @return False to leave it to stock.
-bool formatOf(u32 k, u32 slot, opxy::i32 value, char* text)
+bool formatOf(u32 slot, opxy::i32 value, char* text, u32 k)
 {
     const unsigned char* const d = k < slot_count ? descs[k] : nullptr;
     return d && captionOf(d, desc_bytes[k], slot, value, text);
 }
-/// readyOf for slot K, as a table's callback.
-/// @tparam K The slot.
-/// @return 1 when its record and page are in place.
-template <u32 K> int slotReady()
-{
-    return readyOf(K);
-}
-/// recordReadyOf for slot K, as a table's callback.
-/// @tparam K The slot.
-/// @return 1 when its record is in place.
-template <u32 K> int slotRecordReady()
-{
-    return recordReadyOf(K);
-}
-/// nameOf for slot K, as its record's callback.
-/// @tparam K The slot.
-/// @param i The parameter, 0-7.
-/// @return Its name.
-template <u32 K> const char* slotName(u32 i)
-{
-    return nameOf(K, i);
-}
-/// formatOf for slot K, as its synth controls' callback.
-/// @tparam K The slot.
-/// @param slot Which saved value.
-/// @param value The value.
-/// @param text Receives the caption.
-/// @return False to leave it to stock.
-template <u32 K> bool slotFormat(u32 slot, opxy::i32 value, char* text)
-{
-    return formatOf(K, slot, value, text);
-}
-/// Each slot's slotReady.
-int (*const kReady[kSlots])() = OPXY_LOAD_EACH(slotReady);
-/// Each slot's slotRecordReady, for the LFO row, which the audio processor reads too.
-int (*const kRecordReady[kSlots])() = OPXY_LOAD_EACH(slotRecordReady);
-/// Each slot's slotName.
-const char* (*const kNames[kSlots])(u32) = OPXY_LOAD_EACH(slotName);
-/// Each slot's slotFormat.
-bool (*const kFormats[kSlots])(u32, opxy::i32, char*) = OPXY_LOAD_EACH(slotFormat);
 
 // BEGIN control rows
-/// Each slot's controlResetAt.
-const ControlReset kControlResets[kSlots] = OPXY_LOAD_EACH(controlResetAt);
-/// Each slot's controlAt.
-const ControlRun kControls[kSlots] = OPXY_LOAD_EACH(controlAt);
-/// Each slot's controlSaveAt.
-const ControlSave kControlSaves[kSlots] = OPXY_LOAD_EACH(controlSaveAt);
-/// Each slot's controlLoadAt.
-const ControlLoad kControlLoads[kSlots] = OPXY_LOAD_EACH(controlLoadAt);
 // A slot's row in the track control table, for good: TrackControl.cpp keeps pointers to rows, and
 // the chooser and checkpoints their places. Its callbacks are the slot's (control entries), so it
 // holds nothing of the part's, and it is ready only while the part is there.
@@ -670,25 +594,13 @@ int controlOff()
 {
     return 0;
 }
-/// Finds a slot's row in the track control table.
-/// @param k The slot.
-/// @return The row, or null when it never had one.
-ControlMachine* controlRow(u32 k)
-{
-    for (u32 i = 0; runtime_rows && i < sdk_control_machine_count; ++i) {
-        if (runtime_control[i].name == slots[k].id) {
-            return &runtime_control[i];
-        }
-    }
-    return nullptr;
-}
 /// Writes a slot's row in the track control table, in the place it had, else at the end. Its ready
 /// callback is set last.
 /// @param k The slot.
 /// @param row The row; its name and callbacks are filled in here.
 void putControl(u32 k, ControlMachine row)
 {
-    ControlMachine* to = controlRow(k);
+    ControlMachine* to = slots[k].control;
     const bool added = !to;
     if (added && sdk_control_machine_count >= runtime_rows) {
         return;
@@ -698,19 +610,20 @@ void putControl(u32 k, ControlMachine row)
     }
     row.name = slots[k].id;
     row.ready = &controlOff;
-    row.reset = kControlResets[k];
-    row.control = kControls[k];
-    row.save = row.saved_bytes ? kControlSaves[k] : nullptr;
-    row.load = row.saved_bytes ? kControlLoads[k] : nullptr;
+    row.reset = entries[k].controlReset.at();
+    row.control = entries[k].control.at();
+    row.save = row.saved_bytes ? entries[k].controlSave.at() : nullptr;
+    row.load = row.saved_bytes ? entries[k].controlLoad.at() : nullptr;
     *to = row;
     opxy::platform::barrier();
     if (added) {
+        slots[k].control = to;
         ++sdk_control_machine_count;
     }
     if (sdk_control_starting) {
         sdk_control_starting(*to); // before the first save that could ask it
     }
-    to->ready = kReady[k];
+    to->ready = entries[k].ready.at();
 }
 /// A slot with track control, on the GUI role, once its GUI part is placed: its row in the track
 /// control table, as adapters.track_control_row writes a built-in one's. Without its part it
@@ -773,7 +686,7 @@ void addControl(u32 k, const Placed& o)
 /// @param k The slot.
 void stopControl(u32 k)
 {
-    ControlMachine* const row = controlRow(k);
+    ControlMachine* const row = slots[k].control;
     if (!row || row->ready == &controlOff) {
         return;
     }
@@ -794,9 +707,9 @@ void stopControl(u32 k)
 /// @param k The slot.
 void addPlayer(u32 k)
 {
-    waitForPlayer(k, kReady[k]);
+    waitForPlayer(k, entries[k].ready.at());
     opxy::platform::barrier();
-    const_cast<opxy::platform::PlayerEntry*>(sdk_players)[sdk_player_count] = {kPlayerRows[k]};
+    const_cast<opxy::platform::PlayerEntry*>(sdk_players)[sdk_player_count] = {entries[k].player.at()};
     opxy::platform::barrier();
     ++sdk_player_count;
 }
@@ -833,8 +746,8 @@ void startRecords(ModRecord* rows)
         const bool slot = k < slot_room;
         ModRecord& r = rows[k];
         r = {};
-        r.factory = value(reinterpret_cast<const char*>(slot ? kFactories[k] : &slotFactory<kSlots>));
-        r.parameterName = value(reinterpret_cast<const char*>(slot ? kNames[k] : &slotName<kSlots>));
+        r.factory = value(reinterpret_cast<const char*>(entries[k].factory.at()));
+        r.parameterName = value(reinterpret_cast<const char*>(entries[k].name.at()));
         r.page = slot ? slots[k].page : 1;
         r.name[0] = '-';
     }
@@ -850,7 +763,7 @@ void startRecords(ModRecord* rows)
 /// @param s The slot.
 void addCompanion(const Slot& s)
 {
-    if (s.pool == contract::Players || companion_count >= runtime_rows) {
+    if (s.pool == contract::Players || companion_count >= companion_room) {
         return;
     }
     CompanionMachine& m = runtime_companions[companion_count++];
@@ -876,7 +789,7 @@ void addRows(u32 k, const Placed& o)
     if (o.parameters > opxy::page_controls) {
         LfoMachine l;
         l.id = engine;
-        l.ready = kRecordReady[k];
+        l.ready = entries[k].recordReady.at();
         l.parameters = o.parameters;
         for (u32 i = 0; i < opxy::parameter_slots; ++i) {
             l.controls[i] = i < o.parameters ? o.lfo[i] : 0;
@@ -888,8 +801,8 @@ void addRows(u32 k, const Placed& o)
     }
     SynthControls c = SynthControls();
     c.id = engine;
-    c.ready = kReady[k];
-    c.format = kFormats[k];
+    c.ready = entries[k].ready.at();
+    c.format = entries[k].format.at();
     const unsigned char* d = descs[k];
     if (d) {
         c.page = (get32(d + 8) & 8) != 0;

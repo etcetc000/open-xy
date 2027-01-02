@@ -11,7 +11,7 @@ from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
-    KINDS, MESSAGES, OS, ROOT, SLOTS, WHY, head_kinds
+    KINDS, MESSAGES, OS, ROOT, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -84,7 +84,7 @@ def folder_of(root):
 
 
 RECORDS_OBJECT = 'sdk/loadable_records.o'
-TAKEN_POOLS = ('engine', 'effect', 'player', 'page')  # the pools, in the runtime's order (LoadContract.hpp Pools)
+TAKEN_POOLS = ('engine', 'effect', 'player')  # the pools of numbers, in the runtime's order (LoadContract.hpp Pools)
 # Byte sizes of one searched-table row across all four tables on 32-bit Blackfin
 # (SynthControls 56 + LfoMachine 20 + ControlMachine 80 + CompanionMachine 16), plus the
 # trailing empty CompanionMachine row (LoadRows.hpp tablesStart static_assert).
@@ -234,7 +234,7 @@ def check_hot_code(plan, profile):
 
 
 # The processors' messages a build can lose one of (--loadable-drop), by their type in LoadMessages.hpp.
-DROPS = {'results': 1, 'answer': 2, 'want': 3}
+DROPS = {'answer': 2, 'want': 3}
 # How long nothing may use a machine before the GUI role wants it no more, and then play it before the audio role lets it
 # go. Generous on purpose.
 LEAVE_MS = 3000
@@ -265,11 +265,10 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     folder = folder_of(root)
     from ..adapters import PLAYER_CATALOG_OFFSET
     values = dict(FOLDER=folder, PLAYER_CATALOG_OFFSET=PLAYER_CATALOG_OFFSET, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
-                  MACHINE_BYTES=MACHINE_BYTES, FIXED_NUMBERS=fixed_rows(), OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
+                  MACHINE_BYTES=MACHINE_BYTES, FIXED_NUMBERS=fixed_rows(), OS=OS, IMPORT=IMPORT, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{code}, "{name}", contract::{KINDS[name].pool.capitalize()}s}}'
                                   for code, name in head_kinds().items()),
-                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '', DROP=DROPS[drop] if drop else 0,
                   REST=((leave or LEAVE_MS) * TICKS_PER_SECOND + 999) // 1000, FILL='true' if leave else 'false',
                   SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),

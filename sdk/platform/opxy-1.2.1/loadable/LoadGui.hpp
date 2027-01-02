@@ -222,9 +222,6 @@ void guiLoadAll()
         for (u32 k = 0; k < slot_count; ++k) {
             guiReregister(k);
         }
-        for (u32 k = slot_count; k < slot_room; ++k) {
-            registerPage(k);
-        }
         return;
     }
     gui_loaded = true;
@@ -242,15 +239,13 @@ void guiLoadAll()
                     guiSlot(k);
                 }
             }
-            for (u32 k = slot_count; k < slot_room; ++k) { // for what a project names that isn't here
-                startPage(k);
-            }
         }
         heapHold(kArtworkRoom);
         sdk_screen_show = showPage;
         emit(putStart(put(0, "gui heap prepared=", heapUsed())));
     }
-    sendResults(); // with no plan too: then the audio role keeps nothing
+    gui_ready = true; // with no plan too: then the audio role keeps nothing
+    emit(put(put(0, "gui ready t=", sdk_voice_ticks()), " slots=", slot_count));
 }
 
 /// The page object as displays[k] says, the part page or the generic one. The
@@ -320,9 +315,6 @@ const char* activateGui(u32 k)
     Slot& s = slots[k];
     const char* shown = nullptr;
     s.active = true;
-    if (kPreload && s.machine) {
-        loaded::bySlot[k] = s.machine;
-    }
     // Preloading, the benchmark's loads take its blob into L2 on this role too (L2Loader.cpp
     // sdkL2Add).
     if (kPreload && s.l2) {

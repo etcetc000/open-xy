@@ -20,7 +20,7 @@ class LeavingTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
         root = xymod.ROOT
-        for name, parts in (('slots', ('slot lookup',)), ('leaving', ('leaving', 'work slots')), ('unused', ('unused',)),
+        for name, parts in (('slots', ('slot lookup', 'live slots')), ('leaving', ('leaving', 'work slots')), ('unused', ('unused',)),
                             ('named', ('named slots',)), ('follow_use', ('follow use',))):
             (Path(folder.name) / f'{name}.inc').write_text(''.join(map(loadable_source.piece, parts)) + ('}\n' if name == 'unused' else ''),
                                                            encoding='utf-8')

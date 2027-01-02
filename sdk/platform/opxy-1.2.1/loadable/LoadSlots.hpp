@@ -3,6 +3,7 @@
 /// what a processor knows of it.
 #pragma once
 
+#include "../runtime/Barrier.hpp"
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/ModNumbers.hpp"
 #include "LoadExtensions.hpp"
@@ -19,15 +20,13 @@ namespace {
 const u32 kAbiMajor = OPXY_LOAD_ABI_MAJOR, kAbiMinor = OPXY_LOAD_ABI_MINOR;
 /// How many routines a file's imports can name, by ordinal (kExports).
 const u32 kExportCount = sizeof kExports / sizeof kExports[0];
-/// @var kSlots
-/// The most mods one start plans.
 /// @var kLine
 /// Bytes in a cache line, the least alignment of a part.
 /// @var kMaxFixups
 /// The most fix-ups one part may have.
 /// @var kMaxImports
 /// The most imports one part may have.
-const u32 kSlots = OPXY_LOAD_SLOTS, kLine = 32, kMaxFixups = 16384, kMaxImports = 128;
+const u32 kLine = 32, kMaxFixups = 16384, kMaxImports = 128;
 // The heap the mods loaded at one time may take in all, on each processor
 // (tooling/loadable/budgets.py HEAP_BUDGET, GUI_BUDGET). Each counts its audio part's code, data
 // and working memory against the audio processor's (its manifest's memory.audio) and its page
@@ -118,6 +117,8 @@ struct Slot {
     /// @var Slot::page
     /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
+    /// GUI: its row in the track control table (putControl), or null when it never had one.
+    opxy::platform::ControlMachine* control;
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 reason; // why it can't run this session: found at the start, or by both processors'
                 // comparison
@@ -240,8 +241,6 @@ struct Slot {
     // file (headed), its marks; how many presets/<id>/ files CONT has, whether it has aux_presets/,
     // whether the engine list has it, and its default parameters there; on the GUI role the paths
     // of those files, one after the other, an empty one last.
-    /// @var Slot::scanned
-    /// Its manifest has been read, or there was none to read.
     /// @var Slot::marks
     /// What stock and the SDK ask of a kit or sample engine that isn't loaded (kDrumKnown and
     /// others).
@@ -253,7 +252,7 @@ struct Slot {
     /// 1 when the engine chooser's list gets an entry for it.
     /// @var Slot::params
     /// Its default parameters in that list, 0-32767; 16384 each when the manifest gives none.
-    u32 scanned, marks, presets, aux, listed, params[8];
+    u32 marks, presets, aux, listed, params[8];
     /// @var Slot::playerRoom
     /// A player's: the most its save may write (`player` in its manifest, else the default).
     /// @var Slot::playerExtra
@@ -264,6 +263,16 @@ struct Slot {
     /// GUI: its preset and aux preset paths, each ended by a NUL and the list by an empty one; null
     /// when none.
     char* paths;
+    /// GUI: the open presets listing has a real folder of its name, which wins over its package's.
+    bool realPresets;
+    /// GUI: the last project loaded names it.
+    bool named;
+    /// GUI: the last scan of the open project that found it in use (followUse).
+    u32 foundBy;
+    /// For a machine that isn't here: when a project last named it, by missing_asks.
+    u32 namedAt;
+    /// It is in `live`.
+    bool isLive;
     /// Its head and manifest are good, so the start registers it without reading the rest of the
     /// file.
     volatile bool headed;
@@ -276,16 +285,29 @@ struct Slot {
     /// The CRC-32 the artwork must have when it is read again.
     u32 artAt, artBytes, artCrc;
 };
-// Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points are fixed at kSlots. Loaded synths publish by slot.
+// Once the plan is known, slotsTake allocates slot_count rows in one block.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;
-/// How many slots there are, at most kSlots; 0 until the plan is read. On the GUI role a project adds one for a machine
-/// that isn't here (LoadMissing.hpp).
+/// How many slots there are; 0 until the plan is read. On the GUI role a project adds one for a machine that isn't here
+/// (LoadMissing.hpp).
 u32 slot_count;
+/// How many of them are the plan's, the first ones, in the order of their IDs.
+u32 planned_count;
+// BEGIN missing slots
+/// Slots the GUI role has besides the plan's for the machines of each pool that aren't here: as
+/// many as two projects can name, the open one and one on its way. A project has 9 tracks with an
+/// engine, 2 with an effect and 8 with a player, and 16 patterns a track; the players part can name
+/// another player for each of the 8. Stock's clipboard, which outlives a project, can name one more
+/// of each. What tracks keep of players that aren't here needs no slot (PlayerProject.cpp).
+const u32 kMissingOf[3] = {2 * 16 * 9 + 1, 2 * 16 * 2 + 1, 2 * (16 * 8 + 8) + 1};
+/// All of those.
+const u32 kMissingSlots = kMissingOf[0] + kMissingOf[1] + kMissingOf[2];
+// END missing slots
 /// How many the slot block has room for.
 u32 slot_room;
+/// The slot blocks' bytes, for the status file and the budget.
+u32 slot_block_bytes;
 // BEGIN slot lookup
 /// The slot with a number.
 /// @param pool The contract::Pools value the number is from.
@@ -296,6 +318,81 @@ u32 slotNumbered(u32 pool, u32 number)
     const u32 k = number - opxy::platform::kFirstModNumber;
     return k < slot_count && slots[k].pool == pool ? k : slot_count;
 }
+// END slot lookup
+// BEGIN live slots
+// Most mods are never used in a session. What is done every frame, tick or load goes over the slots something is going
+// on with: every one that is placed, asked for, wanted or on its way out, and none of the rest. A slot joins from any
+// task. Only the worker, the lowest one, takes slots out, so its own loops never miss one, and the last one is in its
+// new place before the count goes down, so nor does a loop that interrupts it.
+/// The slots something is going on with, in no order.
+u32* live;
+/// How many there are.
+volatile u32 live_count;
+/// Puts a slot among them, before what it joins for shows.
+/// @param k The slot.
+void enlist(u32 k)
+{
+    const opxy::platform::InterruptsMasked masked;
+    if (slots[k].isLive) {
+        return;
+    }
+    slots[k].isLive = slots[k].away = true; // the other processor doesn't have it yet
+    live[live_count] = k;
+    opxy::platform::barrier();
+    live_count = live_count + 1;
+}
+/// Takes out the ones nothing is going on with any more. On the worker.
+/// @param wanted What this role wants of each slot, or null where the slot says so itself.
+void unlist(const volatile unsigned char* wanted)
+{
+    for (u32 i = live_count; i-- > 0;) {
+        const opxy::platform::InterruptsMasked masked;
+        Slot& s = slots[live[i]];
+        if (s.placed || s.asked || s.coming || s.leaving || s.active || s.hidden || s.wanted ||
+            (wanted && wanted[live[i]])) {
+            continue;
+        }
+        s.isLive = false;
+        // The count first: for live[live_count - 1] the compiler adds 0x3fffffff and shifts, which
+        // is right only where that wraps around, and the emulator's saturates.
+        live_count = live_count - 1;
+        live[i] = live[live_count];
+    }
+}
+// END live slots
+// BEGIN slot names
+/// Orders a slot's ID and another, bytewise.
+/// @param own The slot's ID, NUL-padded.
+/// @param id The other, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @return Below 0, 0 or above 0, as `own` comes before it, is the same or comes after.
+int orderOf(const char* own, const char* id, u32 length)
+{
+    for (u32 i = 0;; ++i) {
+        const int c = i < length ? static_cast<unsigned char>(id[i]) : 0;
+        const int d = static_cast<unsigned char>(own[i]) - c;
+        if (d || !c) {
+            return d;
+        }
+    }
+}
+/// The plan's slot with an ID.
+/// @param id The ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @return The slot, or planned_count.
+u32 slotPlanned(const char* id, u32 length)
+{
+    u32 low = 0;
+    for (u32 high = planned_count; low < high;) {
+        const u32 middle = (low + high) / 2;
+        const int order = orderOf(slots[middle].id, id, length);
+        if (!order) {
+            return middle;
+        }
+        (order < 0 ? low : high) = order < 0 ? middle + 1 : middle;
+    }
+    return planned_count;
+}
 /// The slot with an ID.
 /// @param pool The contract::Pools value its number is from.
 /// @param id The ID, not necessarily ended by a NUL.
@@ -303,18 +400,18 @@ u32 slotNumbered(u32 pool, u32 number)
 /// @return The slot, or slot_count when no mod of that pool has it.
 u32 slotNamed(u32 pool, const char* id, u32 length)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        u32 n = 0;
-        while (n < length && slots[k].id[n] && slots[k].id[n] == id[n]) {
-            ++n;
-        }
-        if (slots[k].pool == pool && n == length && !slots[k].id[n]) {
+    const u32 planned = slotPlanned(id, length);
+    if (planned < planned_count && slots[planned].pool == pool) {
+        return planned;
+    }
+    for (u32 k = planned_count; k < slot_count; ++k) {
+        if (slots[k].pool == pool && !orderOf(slots[k].id, id, length)) {
             return k;
         }
     }
     return slot_count;
 }
-// END slot lookup
+// END slot names
 /// Why a slot isn't running: for good this session, or for now.
 /// @param s The slot.
 /// @return The reason, 1-31, or 0.
@@ -334,27 +431,41 @@ bool forNow(u32 reason)
 /// What players' rooms and spilled entries hold on the GUI processor beside what placed slots count
 /// (LoadRooms.hpp): counted against its budget as theirs are.
 u32 player_rooms_apart;
-/// What the slots loaded here count against a processor's budget, and on the GUI processor the players' rooms and
-/// spilled entries apart from them.
+/// This is the audio processor. Set by its first synth-init event (sdkLoaderEvent); the GUI
+/// processor keeps false.
+bool audio_role;
+// BEGIN heap counts
+/// The most the slots' tables may take on a processor. With full memory they have as much for
+/// themselves as the loaded mods have. In standard memory they count against the budget, and leave
+/// half of it to what is loaded.
+/// @return Bytes, the same on both processors, as they are to have the same slots.
+u32 tablesRoom()
+{
+    return fullMemory() ? 16u << 20 : guiBudget() / 2;
+}
+/// What the slots loaded here count against a processor's budget, on the GUI processor the players'
+/// rooms and spilled entries apart from them, and in standard memory this processor's slot tables.
 /// @param gui The GUI processor's budget, else the audio processor's.
 /// @return Bytes.
 u32 countedNow(bool gui)
 {
     u32 n = gui ? player_rooms_apart : 0;
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].placed) {
-            n += gui ? slots[k].countedGui : slots[k].counted;
+    if (!fullMemory() && gui != audio_role) {
+        n += slot_block_bytes;
+    }
+    for (u32 i = 0; i < live_count; ++i) {
+        const Slot& s = slots[live[i]];
+        if (s.placed) {
+            n += gui ? s.countedGui : s.counted;
         }
     }
     return n;
 }
+// END heap counts
 /// A slot's parameter names, from its descriptor or its part at the start.
 /// By slot and parameter, NUL-ended.
 char (*labels)[8][16];
 
-/// This is the audio processor. Set by its first synth-init event (sdkLoaderEvent); the GUI
-/// processor keeps false.
-bool audio_role;
 /// --loadable-preload (a development build, for the benchmark): the GUI role, where the
 /// benchmark runs, places every enabled machine's audio part too, at its screen initializer.
 const bool kPreload = OPXY_LOAD_PRELOAD;
@@ -382,9 +493,9 @@ template <class F> F function(const void* entry)
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).
-/// @var compared
-/// Audio: the GUI processor's results were compared with this one's (compare).
-bool prepared, compared;
+/// @var agreed
+/// Audio: the GUI processor's first set is here (firstSet).
+bool prepared, agreed;
 /// A job of the loader waits for stock's worker or runs on it: set when posted, cleared by the job.
 volatile bool job_posted;
 /// A slot changed after this processor last wrote its status file.

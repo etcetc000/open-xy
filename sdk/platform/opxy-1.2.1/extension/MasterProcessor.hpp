@@ -2,18 +2,16 @@
 
 #pragma once
 #include "../../common/extension/ExtensionRecord.hpp"
+#include "GrownList.hpp"
 namespace opxy { namespace platform { namespace master_processor {
 /// Frames used to smooth processor selection.
-const u32 ramp_frames = 882, message_id = 128, commit_id = 137, max_processors = extension_rows;
+const u32 ramp_frames = 882, message_id = 128, commit_id = 137;
 
 /// @var message_id
 /// First message carrying processor controls to audio.
 
 /// @var commit_id
 /// Message publishing the staged processor selection.
-
-/// @var max_processors
-/// The highest processor number.
 
 /// @brief Find a processor by its number: one more than its extension's row, so it is the same on both processors
 ///     and numbers may have gaps. 0 is stock's EQ.
@@ -57,8 +55,14 @@ bool adopt(State& state);
 bool save_state(Saved& saved, bool& plays);
 /// Controller bindings for the current stock chooser.
 struct Menu {
-    i32 values[parameter_slots], /**< Live values in declared slot order. */
-        bank[max_processors + 1][parameter_slots]; /**< Values retained while previewing other registrations. */
+    i32 values[parameter_slots]; /**< Live values in declared slot order. */
+    /// The values a processor had when another was chosen.
+    struct Bank {
+        u32 type; /**< The processor. */
+        i32 values[parameter_slots]; /**< Its values in declared slot order. */
+    };
+    GrownList<Bank, 16> banks; /**< One for each processor that was left in this project. */
+    u32 bank_count; /**< How many. */
     /// Mapping between visible controls and stored positions.
     u8 shown[page_controls];
     u32 type, /**< Number of the current processor. Zero selects stock EQ. */
@@ -67,6 +71,10 @@ struct Menu {
         initialized; /**< Control history has been populated. */
     /// @brief Reset the state before the next activation.
     void reset();
+    /// @brief Find a processor's bank.
+    /// @param type Its number.
+    /// @return The bank, or null for one that was never left.
+    Bank* bank(u32 type);
     /// Begin selecting a processor.
     void show();
     /// Apply the candidate and close the chooser.

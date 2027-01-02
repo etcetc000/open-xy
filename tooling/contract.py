@@ -28,15 +28,10 @@ SCHEMAS = {SETTINGS: 'open-xy.settings', NEXT_START: 'open-xy.next-start', STATE
            CRASH: 'open-xy.crash', 'status': 'open-xy.status', 'module': 'open-xy.module'}
 VERSION = 1  # every file's schema_version this loader writes; it reads 1 (there is no earlier one)
 CONTRACT = 1  # the contract version the base reports in its status
-JSON_BYTES = 32768  # the most of a settings, next-start or state file the loader reads
-TOKENS = 2048  # the most JSON values (keys included) one such file may hold
 ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters (tooling/definitions.py)
 SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
-MAX_ENABLED = 256
 MAX_EXTENSIONS = 16
-SLOTS = MAX_ENABLED  # the slots a start can have: one for each enabled mod (LoadSlots.hpp kSlots)
-MAX_SKIPPED = 32
 # The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
 # its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
 # page, whichever pool its number is from.
@@ -74,18 +69,16 @@ OK, MISSING, INVALID, TOO_NEW = 'ok', 'missing', 'invalid', 'too-new'
 
 def parse(data, name):
     """(value, how) for a contract file's bytes (None: no file): `how` is OK, MISSING, INVALID
-    (not JSON, too big, not an object of this file's schema, or a version this loader does
+    (not JSON, not an object of this file's schema, or a version this loader does
     not read) or TOO_NEW (a newer schema_version). Readers ignore keys they do not know."""
     if data is None:
         return None, MISSING
-    if len(data) > JSON_BYTES:
-        return None, INVALID
     try:
         value = json.loads(data.decode('utf-8'), parse_constant=refuse, object_pairs_hook=distinct)
     except (ValueError, UnicodeDecodeError, RecursionError):
         return None, INVALID
     if not isinstance(value, dict) or value.get('schema') != SCHEMAS[name] or \
-            type(value.get('schema_version')) is not int or count_values(value) > TOKENS or too_deep(value):
+            type(value.get('schema_version')) is not int or too_deep(value):
         return None, INVALID
     if value['schema_version'] > VERSION:
         return value, TOO_NEW
@@ -116,15 +109,6 @@ def too_deep(value, depth=0):
     return any(too_deep(v, depth + 1) for v in children)
 
 
-def count_values(value):
-    """JSON values in a document, keys included (the device's token count)."""
-    if isinstance(value, dict):
-        return 1 + sum(1 + count_values(v) for v in value.values())
-    if isinstance(value, list):
-        return 1 + sum(count_values(v) for v in value)
-    return 1
-
-
 def settings(data):
     """(enabled ids, bytewise sorted; options; how). Missing, invalid or too new: nothing enabled."""
     value, how = parse(data, SETTINGS)
@@ -136,8 +120,6 @@ def settings(data):
         return [], {}, INVALID
     enabled = sorted((id for id, m in modules.items() if ID.fullmatch(id) and isinstance(m, dict) and
                       m.get('enabled') is True), key=lambda id: id.encode('ascii'))
-    if len(enabled) > MAX_ENABLED:
-        return [], {}, INVALID
     return enabled, options, OK
 
 
@@ -245,8 +227,6 @@ def read_state(data):
     for id, s in skipped.items() if isinstance(skipped, dict) else ():
         try:
             skip = skip_of(s)
-            if skip and ID.fullmatch(id) and len(skips) == MAX_SKIPPED:
-                raise ValueError('too many')
         except ValueError:
             if not newer:
                 return invalid
@@ -260,7 +240,7 @@ def salvage(data):
     """The numbers a damaged state.json still gives, {id: Numbers}: every `"id": {"engine": n, "page": n}` in
     it, of any pool, in order. Of two that share an ID or a number the first counts."""
     held, at = {}, 0
-    if data is None or len(data) > JSON_BYTES:
+    if data is None:
         return held
     while len(held) < MAX_HELD and (found := SALVAGED.search(data, at)):
         at = found.start() + 1

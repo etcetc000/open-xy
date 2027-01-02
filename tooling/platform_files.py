@@ -43,10 +43,11 @@ DOMAINS = {
     'loadable': (
         'loadable.cpp.in', 'loaded_voice.cpp.in', 'LoadActivate.hpp', 'LoadBytes.hpp', 'LoadCatalog.hpp',
         'LoadContent.hpp', 'LoadContract.hpp', 'LoadCrash.hpp', 'LoadDescriptor.hpp', 'LoadedVoices.hpp',
-        'LoadEntries.hpp', 'LoadExtensions.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadGui.hpp', 'LoadHeap.hpp',
+        'LoadEntries.hpp', 'LoadEntryPoints.hpp', 'LoadExtensions.hpp', 'LoadFile.hpp', 'LoadFollow.hpp', 'LoadGui.hpp',
+        'LoadHeap.hpp',
         'LoadJson.hpp', 'LoadLeaving.hpp', 'LoadLog.hpp', 'LoadManifest.hpp', 'LoadMessages.hpp', 'LoadMissing.hpp', 'LoadOnChip.hpp',
         'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp', 'LoadRooms.hpp', 'LoadRows.hpp',
-        'LoadSites.hpp', 'LoadSlots.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
+        'LoadSites.hpp', 'LoadSlots.hpp', 'LoadSource.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
     ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',
@@ -72,7 +73,7 @@ DOMAINS = {
     ),
     'runtime': (
         'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',
-        'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
+        'device_identity_hooks.s', 'floor_hooks.s', 'GrownList.hpp', 'hook.inc', 'hook.s',
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
         'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'ModNumbers.hpp', 'ModPages.hpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',

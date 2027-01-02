@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        (s.machine && loaded::bySlot[k]) || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && s.placed) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }
@@ -65,7 +65,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
     }
     if (factory) {
         *factory =
-            reinterpret_cast<void* (*)(u32)>(kFactories[k]); // a synth's takes the index alone
+            reinterpret_cast<void* (*)(u32)>(entries[k].factory.at()); // a synth's takes the index alone
     }
     return 1;
 }
@@ -81,6 +81,10 @@ void sdkLoaderEvent(u32 kind)
         audio_role = true;
     }
     record(kind);
+    if (!mod_records) { // the other role may name a mod while this one still reads its files
+        entriesStart(0);
+        startRecords(&no_slot_record);
+    }
     if (kind == EventScreens && !audio_role) {
         guiLoadAll();
         if (kPreload) {
@@ -106,11 +110,9 @@ void sdkLoaderEvent(u32 kind)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderCatalog(const void* name, u32 id)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines && slots[k].registered &&
-            sdk_name_matches(&slots[k].record, name)) {
-            return id == slots[k].number && readyOf(k) == 1 ? 1 : -1;
-        }
+    const u32 k = slotNumbered(contract::Engines, id);
+    if (k < slot_count && slots[k].registered && sdk_name_matches(&slots[k].record, name)) {
+        return readyOf(k) == 1 ? 1 : -1;
     }
     return 0;
 }
@@ -225,7 +227,9 @@ int sdkLoaderInstalled(const void* name)
         }
         record(EventPresets, slot_count | registered << 16);
     }
-    for (u32 k = 0; k < slot_count; ++k) {
+    static u32 found; // the scan goes by folder, and most follow the slots' order: look on from the last one
+    for (u32 i = 0; i < slot_count; ++i, found = found + 1 < slot_count ? found + 1 : 0) {
+        const u32 k = found;
         if (slots[k].off || slots[k].pool != contract::Engines) {
             continue; // a machine turned off hides its presets
         }
@@ -277,6 +281,24 @@ static bool loading(u32 k)
 
 // END load wait
 
+namespace {
+/// Add the slots a project names to a line of the log.
+/// @param at The line's length so far.
+/// @return Its new length.
+u32 namedSlots(u32 at)
+{
+    at = put(at, " uses=");
+    const char* gap = "";
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].named) {
+            at = put(put(at, gap), k);
+            gap = ",";
+        }
+    }
+    return at;
+}
+} // namespace
+
 /// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave
 /// it this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
 /// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on
@@ -286,31 +308,28 @@ static bool loading(u32 k)
 void sdkLoaderProject(void* project)
 {
     u32 count = 0;
-    for (u32& w : project_uses) {
-        w = 0;
-    }
+    missing_loaded = missing_asks;
     for (u32 k = 0; k < slot_count; ++k) {
-        slots[k].ran = false;
+        slots[k].named = slots[k].ran = false;
     }
     eachPattern(project, [&](u32 track, const u32* block) {
         eachNamed(track, block, [&](u32 k) {
-            if (project_uses[k / 32] >> k % 32 & 1) {
+            if (slots[k].named) {
                 return;
             }
-            project_uses[k / 32] |= 1u << k % 32;
+            slots[k].named = true;
             ++count;
             ask(k);
             workGui(k);
         });
     });
     record(EventProject, count, sdk_companion_outcome);
-    waitLoaded([] {
-        for (u32 k = 0; k < slot_count; ++k) {
-            if ((project_uses[k / 32] >> k % 32 & 1) && loading(k)) {
-                return true;
-            }
-        }
-        return false;
+    waitLoaded([&] {
+        bool waits = false;
+        eachPattern(project, [&](u32 track, const u32* block) {
+            eachNamed(track, block, [&](u32 k) { waits = waits || loading(k); });
+        });
+        return waits;
     });
 }
 
@@ -319,19 +338,28 @@ void sdkLoaderProject(void* project)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
+    const auto say = [&](const Slot& s) -> u32 {
         const bool runs = s.active && !s.away;
-        if ((number && s.number != number) || !sameText(s.id, id)) {
-            continue;
+        if (orderOf(s.id, id, ~0u)) { // its NUL ends it
+            return 0;
         }
         if (runs || s.ran) {
             *name = s.name;
             *version = s.version[0] ? s.version : nullptr;
             return runs ? 1 : 2;
         }
+        return 0;
+    };
+    if (number) {
+        const u32 k = number - opxy::platform::kFirstModNumber;
+        return k < slot_count ? say(slots[k]) : 0;
     }
-    return 0;
+    const u32 planned = slotPlanned(id, ~0u);
+    u32 said = planned < planned_count ? say(slots[planned]) : 0;
+    for (u32 k = planned_count; !said && k < slot_count; ++k) {
+        said = say(slots[k]);
+    }
+    return said;
 }
 // END mod name
 
@@ -439,7 +467,7 @@ void sdkLoaderFrame()
 
 /// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
 /// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI role's
-/// results, the first whole ones, and its sets; the GUI role, the audio role's answers.
+/// sets; the GUI role, the audio role's answers.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
@@ -455,12 +483,7 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     }
     const u32 size = message[3];
     const unsigned char* m = message + 4;
-    if (size && m[0] == kResults) {
-        if (!results_heard && contract::take(assembly, m, size, received, kResultBytes, kSlots)) {
-            opxy::platform::barrier();
-            results_heard = true;
-        }
-    } else if (size && m[0] == (audio_role ? kWant : kAnswer)) {
+    if (size && m[0] == (audio_role ? kWant : kAnswer)) {
         newest.take(m, size);
     }
     return 0;
@@ -479,8 +502,8 @@ bool loadWaits()
     if (audio_role) {
         return newest.heard != handled;
     }
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].asked) {
+    for (u32 i = 0; i < live_count; ++i) {
+        if (slots[live[i]].asked) {
             return true;
         }
     }
@@ -497,8 +520,8 @@ static void startupCompleteJob(void*)
     job_posted = false;
 }
 
-/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared and the
-/// GUI role's results came, a job (wantJob) for every set. Between those, the startup marker can be
+/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared, a
+/// job (wantJob) for every set. Between those, the startup marker can be
 /// cleared, and the log and status that changed are written (Writes). Disk I/O stays in worker
 /// jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -520,7 +543,7 @@ void sdkLoaderTick()
         return;
     }
     void (*job)(void*) = nullptr;
-    if (results_heard && (!compared || newest.heard != handled || leave_due)) {
+    if (newest.heard && (newest.heard != handled || leave_due)) {
         job = &wantJob;
     } else if (startupSettles()) {
         job = &startupCompleteJob;

@@ -1203,10 +1203,11 @@ class PlayerLifecycle(unittest.TestCase):
         (folder / 'MachineRecord.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
         binary = folder / ('service.exe' if os.name == 'nt' else 'service')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                        '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                        str(ROOT / 'tests/fixtures/player_lifecycle_service.cpp'), '-o', str(binary)],
-                       check=True, capture_output=True, timeout=120, **flags)
+        built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                                str(ROOT / 'tests/fixtures/player_lifecycle_service.cpp'), '-o', str(binary)],
+                               capture_output=True, timeout=120, **flags)
+        self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 

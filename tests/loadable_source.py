@@ -47,14 +47,14 @@ def unit(generated=None):
     """The unit's text, each of the loader's files in the place that includes it. With `generated`, what loader_source.generate
     wrote, a build's values are in their places too, instead of their OPXY_LOAD_ macros."""
     text = (generated or TEMPLATE).read_text(encoding='utf-8')
-    head, tables, rest = text.partition('#define OPXY_LOAD_EACH(f)')
-    rest = re.sub(r'^#include "(Load\w+\.hpp)"\n', lambda m: (FOLDER / m[1]).read_text(encoding='utf-8'), rest, flags=re.M)
+    head, first, rest = text.partition('#include "LoadStock.hpp"\n')
+    rest = re.sub(r'^#include "(Load\w+\.hpp)"\n', lambda m: (FOLDER / m[1]).read_text(encoding='utf-8'), first + rest, flags=re.M)
     if generated:
         values = dict(re.findall(r'^#define (OPXY_LOAD_\w+) (.*)$', head, flags=re.M))
         folder = values['OPXY_LOAD_FOLDER'].strip('"')
         rest = rest.replace('OPXY_LOAD_FOLDER "', '"' + folder).replace('" OPXY_LOAD_FOLDER', folder + '"')
         rest = re.sub(r'\bOPXY_LOAD_[A-Z_]+\b(?!\()', lambda m: values.get(m[0], m[0]), rest)
-    return statements(head + tables + rest)
+    return statements(head + rest)
 
 
 def piece(name):

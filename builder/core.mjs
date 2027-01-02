@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'f3c2d83b599c270e3e5803edc0ffef23e2f27d4c018ec0c8e44da9bc755bbc50';
+export const PROFILE_SHA256 = 'fe85c4f12825e42a4ed94342b85163403cde5853448bb15b7ea1cae80a15406d';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1442,7 +1442,6 @@ export async function openKit(kit) {
       loader.abi.join('.') === loader.interface &&
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
-      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= CONTRACT_MAX_HELD + CONTRACT_MAX_EXTENSIONS &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -1685,13 +1684,13 @@ export function recordsObject(machines, {allowEmpty = false} = {}) {
 
 // The numbers identities occupy, as each pool's bitmask (8 u32 words) for the startup loader, on top of `pools`
 // (tooling/loadable/loader_source.py hold).
-const LOADER_POOLS = ['engine', 'effect', 'player', 'page'];
+const LOADER_POOLS = ['engine', 'effect', 'player'];
 function loaderBitmasks(rules, identities, pools = {}) {
   const held = Object.fromEntries(LOADER_POOLS.map(pool => [pool, new Set(pools[pool])]));
   for (const identity of identities) {
     for (const entry of occupied(rules, identity)) {
       const [slot, n] = entry.split(' ');
-      held[slot].add(Number(n));
+      held[slot]?.add(Number(n));  // a page is in none
       if (slot === 'engine') held.effect.add(Number(n));  // stock reads an effect's number as its engine
     }
   }
@@ -1711,7 +1710,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
   const rules = kit.profile.identities;
-  const taken = loaderBitmasks(rules, builtInMachines.map(m => numbers[m.id]).filter(Boolean), {engine: rules.effects, page: [rules.pages - 1]});
+  const taken = loaderBitmasks(rules, builtInMachines.map(m => numbers[m.id]).filter(Boolean), {engine: rules.effects});
   const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
@@ -1723,7 +1722,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const {capabilities} = loader;
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
-  const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
+  const exportsAt = 0x74, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
   const capOffsets = [];
   let cursor = capStringsAt;
@@ -1748,10 +1747,10 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   // .rodata payload
   w32(52 + 0x00, l2);
   LOADER_POOLS.flatMap(pool => taken[pool]).forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
-  w32(52 + 0x84, rows);
-  w32(52 + 0x88, space);
-  w32(52 + 0x8c, capabilities.length);
-  w32(52 + 0x90, builtInGuiBytes);
+  w32(52 + 0x64, rows);
+  w32(52 + 0x68, space);
+  w32(52 + 0x6c, capabilities.length);
+  w32(52 + 0x70, builtInGuiBytes);
   capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
   encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
   // .symtab
@@ -1759,7 +1758,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
     w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
   };
   for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
-  const fixedOffsets = [0x00, 0x04, 0x84, 0x88, 0x8c, 0x90, exportsAt];
+  const fixedOffsets = [0x00, 0x04, 0x64, 0x68, 0x6c, 0x70, exportsAt];
   fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
   const exportSymBase = 5 + fixedOffsets.length;
   uniqueExports.forEach((_sym, i) => symbol(exportSymBase + i, at[fixedOffsets.length + i], 0, 0x10, 0));
@@ -3684,26 +3683,22 @@ const CONTRACT_SETTINGS_SCHEMA = 'open-xy.settings';
 const CONTRACT_STATE_SCHEMA = 'open-xy.state';
 const CONTRACT_MAX_HELD = 256;
 const CONTRACT_MAX_EXTENSIONS = 16;
-const CONTRACT_MAX_SKIPPED = 32;
 const CONTRACT_VERSION = 1;
-const CONTRACT_JSON_BYTES = 32768;
-const CONTRACT_TOKENS = 2048;
 const CONTRACT_DEPTH = 16;
-const CONTRACT_MAX_ENABLED = 256;
+const CONTRACT_READ = 1 << 24;  // of a file whose size the device didn't give, far past any of them
 const CONTRACT_ID = /^[a-z][a-z0-9_]{0,18}$/;  // tooling/contract.py ID
 const byAscii = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-// A contract file's JSON, within the limits it is read with on the OP–XY; throws when it isn't.
+// A contract file's JSON, as strict as the OP–XY reads it; throws when it isn't.
 export function readContractJson(bytes) {
-  check(bytes.length <= CONTRACT_JSON_BYTES, 'The file exceeds the contract limits');
-  return parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS});
+  return parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH});
 }
 
 // Parse open-xy/settings.json bytes under the exact contract rules (tooling/contract.py settings).
 export function parseSettings(bytes) {
   if (bytes === null || bytes === undefined) return {enabled: [], options: {}, value: null, how: 'missing'};
-  if (!(bytes instanceof Uint8Array) || bytes.length > CONTRACT_JSON_BYTES) return {enabled: [], options: {}, value: null, how: 'invalid'};
+  if (!(bytes instanceof Uint8Array)) return {enabled: [], options: {}, value: null, how: 'invalid'};
   let value;
-  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS}); }
+  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH}); }
   catch { return {enabled: [], options: {}, value: null, how: 'invalid'}; }
   if (!isPlainObject(value) || value.schema !== CONTRACT_SETTINGS_SCHEMA || !Number.isInteger(value.schema_version))
     return {enabled: [], options: {}, value: null, how: 'invalid'};
@@ -3716,7 +3711,6 @@ export function parseSettings(bytes) {
     .filter(([id, entry]) => CONTRACT_ID.test(id) && isPlainObject(entry) && entry.enabled === true)
     .map(([id]) => id)
     .sort(byAscii);
-  if (enabled.length > CONTRACT_MAX_ENABLED) return {enabled: [], options: {}, value: null, how: 'invalid'};
   return {enabled, options, value, how: 'ok'};
 }
 
@@ -3732,7 +3726,7 @@ const wholeNumber = text => /^\d{1,3}$/.test(text) && text >= 1 && text <= 255;
 const STATE_PARTS = {
   numbers: {values: {engine: wholeNumber, effect: wholeNumber, player: wholeNumber, page: wholeNumber}, whole: heldNumbers, most: CONTRACT_MAX_HELD},
   skipped: {values: {crc32: (_t, v) => typeof v === 'string' && /^[0-9a-f]{8}$/.test(v), reason: (_t, v) => typeof v === 'string' && /^[a-z0-9-]{1,23}$/.test(v)},
-    whole: s => Object.keys(s).length === 2, most: CONTRACT_MAX_SKIPPED}};
+    whole: s => Object.keys(s).length === 2, most: Infinity}};
 const numbersIn = text => (text.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d[\d.eE+-]*/g) ?? []).filter(wholeNumber).map(Number);
 
 // open-xy/state.json bytes, as tooling/contract.py read_state reads them: the numbers held and packages skipped, and
@@ -3741,10 +3735,10 @@ const numbersIn = text => (text.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/-?\d[
 export function parseState(bytes) {
   const no = how => ({numbers: {}, skipped: {}, how, kept: {ids: new Set(), taken: new Set(), entries: {numbers: [], skipped: []}, fields: {numbers: {}, skipped: {}}, top: []}});
   if (bytes === null || bytes === undefined) return no('missing');
-  if (!(bytes instanceof Uint8Array) || bytes.length > CONTRACT_JSON_BYTES) return no('invalid');
+  if (!(bytes instanceof Uint8Array)) return no('invalid');
   let value;
   const fields = new Map();
-  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, maxTokens: CONTRACT_TOKENS, fields}); }
+  try { value = parseStrictJson(bytes, {maxDepth: CONTRACT_DEPTH, fields}); }
   catch { return no('invalid'); }
   if (!isPlainObject(value) || value.schema !== CONTRACT_STATE_SCHEMA || !Number.isInteger(value.schema_version) ||
     value.schema_version < CONTRACT_VERSION) return no('invalid');
@@ -4449,11 +4443,11 @@ export async function transferBuild(device, {files, loadableIds = null, packaged
   if (loadableIds !== null || hasLoader) {
     // One of the contract's files on the device, or null.
     const readContract = async path => {
-      if (typeof device.stat !== 'function') return device.readOptional(path, {maxBytes: CONTRACT_JSON_BYTES + 1});
+      if (typeof device.stat !== 'function') return device.readOptional(path, {maxBytes: CONTRACT_READ});
       const st = await device.stat(path);
       if (!st || !isCurrent()) return null;
       check(!st.folder, `Your OP–XY already has a folder named ${path}.`);
-      return st.size > CONTRACT_JSON_BYTES ? new Uint8Array(CONTRACT_JSON_BYTES + 1) : device.read(path, {maxBytes: Math.max(1, st.size)});
+      return device.read(path, {maxBytes: Math.max(1, st.size)});
     };
     let doneExtra = 0;
     const put = async (path, bytes) => {

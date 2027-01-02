@@ -435,10 +435,10 @@ bool load(State& state, const u8* in, u32 size);
   kept `State`, and their eight words), and a load makes them the
   project's kept copies again: switching back after a reopen or a project
   change restores them as a switch within the session does.
-- **Loading.** When a project becomes active, the
-  first build of each track's player (the SDK rebuilds every SDK player for the
-  new project, [lifecycle](#a-players-lifecycle)) calls `load` with the
-  bytes that track saved, if the player there has the saved player's ID. A
+- **Loading.** When a project becomes active, the SDK calls `load` with the
+  bytes each track saved. The player with the saved player's ID has the result from
+  its next build on that track, also when the project opens on a scene with another
+  player there. A
   project saved without them (before the player declared the option, or by stock) opens with a zeroed `State`, as
   every player did before.
 - **Format.** The bytes are the player's own: put a version byte first if the
@@ -474,8 +474,8 @@ outside any track, whose extra bytes would be another `State`'s.
 
 A project load stages each track's kept copies before installing them, in 5,024
 bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;
-a copy that did not fit would be left out whole, and that player's state on the
-track lost. So a build refuses a collection whose `projectState` players at rooms
+a loader base stages those past that in its heap. In any other build a copy that did not fit would be left out
+whole, and that player's state on the track lost. So such a build refuses a collection whose `projectState` players at rooms
 up to 1024, each counted at its room (1024 unless declared), need more than 5,024
 bytes together; a player with more stages its own in its own buffers. For example,
 four players at 1024 and two declaring 3 and 4 bytes need 4,368, which fits; five

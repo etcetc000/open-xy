@@ -127,10 +127,13 @@ folder that holds machine files (`candidate/content/open-xy/`).
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbers)).
-The base provides stock callbacks and a voice pool pointer for each of 256 slots
-(`xymod.SLOTS`), as many as can be enabled. The audio processor stores the
-slots of the start's plan, the GUI processor all 256, for [machines that aren't here](#numbers). Each processor allocates one block for its slot data and SDK
-tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
+Stock calls a machine's callbacks without saying whose they are, so the loader writes
+each slot a few instructions of its own for each
+([`LoadEntryPoints.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadEntryPoints.hpp)). There are as many slots as enabled
+modules, as far as [their tables have room](#heap-budgets), and on the GUI processor 627 more for
+[machines that aren't here](#numbers): as many as two projects, the open one and the next, and stock's clipboard can name.
+Without an enabled module those are taken once a project names such a machine. Each processor allocates
+one block for its slot data and SDK tables, reported as `slots taken count= left-out= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
 interrupt search these tables without a lock, so a row never moves: one that goes has its number
 replaced by `kEmptyRow`, which matches nothing, and its place is taken again only once nothing can
@@ -151,12 +154,14 @@ number means the same on both.
 - **The SDK's tables.** What the audio path asks of a number is an array index with a bound check, also for kits
   (`sdk_mod_marks`) and players (`slotNumbered`).
 - **A machine a project names that has no slot** is one that is off, was removed or was never installed here. It gets the
-  next slot on the GUI processor when the project opens, until the restart, and the same ID gets the same one
+  next slot on the GUI processor when the project opens, and the same ID gets the same one, until no project needs it
   ([`LoadMissing.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadMissing.hpp)). Its number is past the audio processor's slots, so silent
   there. Its page shows its name in the project, its ID, why it isn't here and its values. A save lists it again with
   the name and version the project had, and with its controls, its player's state and its step locks. The slot keeps that
-  name and version too, for a track that is pasted into another project or comes back with an undo. With no slot left
-  the track gets Prism, no effect or Arpeggio, and the screen says that saving drops mod data.
+  name and version too, for a track that is pasted into another project or comes back with an undo. The open project
+  and the one being opened always find room: a slot that neither names, nor a pattern or sound in stock's clipboard, is
+  given to another machine. What a track keeps of a player that isn't here goes by the player's ID and needs no slot
+  until a pattern brings the player to the track.
 - **A small number no machine of the base has**, in an `.xy` whose [companion](projects.md#companions) doesn't list it,
   means what `state.json` or the [fixed numbers](rules.md#identity) say.
 
@@ -243,7 +248,8 @@ it as `off`. Its factory presets stay hidden.
 ## Loading
 
 At its initializer each role registers every enabled file in bytewise ID order. Of a machine's file it reads only the
-head and the manifest, about 2 KB, once, and checks those (`readManifest`). They hold all that stock asks about a machine that
+head and the manifest, about 1 KB, in one go, and checks those (`readManifest`): with a thousand mods, opening a file or
+moving in it a second time takes seconds. They hold all that stock asks about a machine that
 doesn't run: its kind and name, the CRC of its file, its [presets and default parameters](#content), and in `start_marks` what
 the engine list and the project reader need to know of a kit or a sample engine. An [extension](#extensions) is read whole, placed and stays. So is, and then given back, a
 file with something wrong in its head or manifest, which gives the reason, and one that states no known marks: a controller's,
@@ -355,8 +361,16 @@ the same file at the same time: it counts the page (`memory.gui` code, data, wor
 renderer. Its [artwork](#a-pages-artwork) isn't counted.
 In standard memory the file, read whole into the same heap, counts too while it loads.
 One that would cross its role's budget is refused with 28 (`over the memory budget`, `heap-budget` in the status file)
-and tried again when it is next asked for. The enabled list doesn't count: every file is registered, whatever they take
-together. (`budgets.budget_plan` still adds up every file, as if all were loaded.)
+and tried again when it is next asked for. What the enabled files would take together doesn't count
+(`budgets.budget_plan` still adds up every file, as if all were loaded).
+
+**The slots' tables** take about 1.6 KB for each enabled module on the audio processor and 2 KB on the GUI processor,
+and 1 MB there for machines that aren't here. In standard memory they count against each processor's budget
+(`slot_block` in its status file) and may take half of the GUI processor's, which is room for over 700 modules. In full
+memory they have 16 MiB of their own, for over 7,000 (`tablesRoom`). Past that the first ones by ID have a slot and the
+rest are left out as `does not fit in memory` (17), the same ones on both processors (`slotsFit`). A project that names
+one of those keeps it, as it keeps a machine that isn't here. So a long list never takes the memory the OS needs to start.
+
 `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
 `counted` and `counted_gui` bytes, 0 for a machine not loaded since the start. A synth refused keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
@@ -443,26 +457,25 @@ one, the GUI role's page the generic one. What runs is then the GUI role's choic
 has [loaded](#loading) because a project or a track named it.
 
 The roles exchange board messages (stock's sender `11a00ec0` on the board link `841460b4`, type `0xe0`, which
-no stock handler takes) within the link's 249-byte payload. Each results chunk starts with the type, total and
-first row (both 16-bit little endian), and row count. The last chunk ends with the slot blamed for a crash
-plus one (16-bit little endian, zero if none) and the file CRC. Each set or answer fits in a single message.
-It starts with the type, 16-bit slot count and payload length, and ends with the 16-bit set number. The payload
-uses a byte per slot through 243 slots, then packs seven bits per slot, low bits first.
+no stock handler takes). A message names the slots it is about, 7 bytes each: the slot (2 bytes), what it says of it (1)
+and a CRC-32 (4). It goes in as many parts as it needs, each within the link's 249-byte payload: `[type, the set's
+number (2), rows in all (2), first row here (2)]` and up to 34 rows, low bytes first (`contract::sendRows`).
 
-| Message | Rows | When |
+| Message | What it says of a slot | When |
 |---|---|---|
-| results (1), GUI to audio | reason, kind of number, page and file CRC, 7 bytes a slot, up to 33 slots a chunk; the crash record as the tail | once a start |
-| set (3), GUI to audio | 1 for a slot that is wanted, else 0; the set's number as the tail | whenever it changes |
-| answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 64 resting, 65 leaving; the number of the set it is for | after working on a set |
+| set (3), GUI to audio | 1 wanted, with its file's CRC there; 2 the last crash on the GUI processor is blamed on it, with its CRC then | whenever it changes |
+| answer (2), audio to GUI | 0 active, 1-63 the refusal's reason, 65 leaving; one it leaves out rests | after working on a set |
 
 1. The audio role takes messages in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
-   every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on the shared audio
-   tick site `8c0ba4f4`) posts a job to stock's `bg_worker` (`8d4dd728`), which does the rest.
-2. The job compares the results with its own, once. A slot the two roles prepared differently gives back its
-   blocks and is `processors disagree` (23).
-3. It then brings every slot to where the newest set has it. A slot that is wanted is loaded and becomes active: its factory
+   every other type still reaches stock's handler). A message counts once all its parts have come in order. Its
+   background tick (`sdk_loader_tick`, on the shared audio tick site `8c0ba4f4`) posts a job to stock's `bg_worker`
+   (`8d4dd728`), which does the rest.
+2. A wanted slot whose file has another CRC on the audio processor gives back its blocks and is `processors disagree`
+   (23) until the next start. The first set also ends a one-shot `next-start.json`, which both roles have read by then,
+   and has the audio role keep a skip after a crash on the GUI processor.
+3. The job then brings every slot to where the newest set has it. A slot that is wanted is loaded and becomes active: its factory
    becomes the part's. One that isn't rests: a new note is silent and a new send is empty, while what already sounds
-   ends as it would. A machine [leaves](#leaving) instead: it answers leaving (33), still running until it is silent, then resting. It looks for a newer set after every slot and starts again with that one, so a slot only an older
+   ends as it would. A machine [leaves](#leaving) instead: it answers leaving (65), still running until it is silent, then resting. It looks for a newer set after every slot and starts again with that one, so a slot only an older
    set wanted doesn't start. An extension stays active once it is.
 4. The GUI role doesn't wait for the answer to show a machine: at the start of the frame after its part is placed, the
    machine starts there, with its own page (`startPlaced`). Nothing on a page needs the audio role: the values are the
@@ -472,14 +485,13 @@ uses a byte per slot through 243 slots, then packs seven bits per slot, low bits
    first: its callbacks are in those blocks, and a project save would call them. What it kept
    until then is held for the project's saves (docs/projects.md, `open-xy.control`).
 
-A set always names every slot, so the newest alone says what to do, and repeating it changes nothing. The GUI role
-sends it again each second until it has the answer to it, and the results with it until the first answer. An
-older set or answer that arrives late is ignored by its number.
+A set always names every slot that is wanted, so the newest alone says what to do, and repeating it changes nothing. The GUI
+role sends it again each second until it has the answer to it. An older set or answer that arrives late is ignored by its number.
 
 There is no time limit: until its set is answered, a machine is silent.
 
 For development, `--loadable-disagree ID` makes the GUI role report that machine's CRC wrong, and
-`--loadable-drop results|want|answer` leaves out the first message of that kind.
+`--loadable-drop want|answer` leaves out the first message of that kind.
 
 ## Content
 
@@ -553,9 +565,8 @@ reclaimed as needed. The background monitor uses the index returned at registrat
 that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
-stereo output and output gain. Each voice handle uses its last byte for the slot.
-The factory takes the pool from the active slot. Shared methods find it by slot. A slot
-publishes it when it first becomes active, and keeps it while it rests, as voices that still sound use it. Moving the adapter to L2 redirects eight render words regardless of slot count.
+stereo output and output gain. Each voice handle is in its machine's pool and its last byte says which one it is,
+so a method finds the machine from the handle. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
 (the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in
@@ -696,8 +707,9 @@ An [extension](extensions.md)'s file (kind code 5) holds its sources in `MACH`, 
 use, its `hooks`, and its motion callback, live input processor, master processor, Drumline page and Sample Studio editor and player when it has them. A build with the extension built in has the same record in its collection, so one table
 ([`ExtensionRuntime.cpp`](../sdk/platform/common/extension/ExtensionRuntime.cpp)) calls both.
 
-- **Rows.** The table has 16 rows on each processor: the built-in extensions first, always active, then the enabled files
-  in ID order, which is also the order they are called in. An extension beyond the last is refused (19).
+- **Rows.** The table has a row on each processor for the built-in extensions first, always active, then for each enabled
+  file in ID order, which is also the order they are called in. The loader brings the memory for its own
+  (`sdkExtensionsGrow`), so there is no most.
 - **No numbers.** It has no engine number, page or menu entry. Stock's tables never see it.
 - **Conflicts.** Its file holds its row when it is placed. When a row before it has one of its claims, an exclusive action
   it asks for, or its ID, it is refused (29), and the one that was first stays on. Built-in extensions are always first.
@@ -797,7 +809,8 @@ number opens with it.
 - **Saved bytes without a room.** A slot whose file stated nothing (missing, off, or refused before its manifest was
   read) takes no room: its player cannot run. Nor does one whose room the heap or the GUI budget refuses. A track's
   entry for such a player is spilled instead, a heap block of the entry's own size in steps of 1,024 bytes, and so is
-  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The next
+  each kept copy of it (a track's copy of a player it switched away from), which installs with its words. The
+  track's entry becomes such a copy when the track gets another player. The next
   save writes them again as they came, and the player's own load gets them when its slot is activated. A project
   change gives them back, and so does a save once the player has its room. A block a player's build lets go (another
   player on the track) goes back at the next save or load, on the worker, never on the sequencer's task. Rooms held apart from a placed slot and
@@ -924,7 +937,7 @@ pages read the same synth controls without writing stock header text.
 Loader reasons: 1 no file, 2 bad header, 3 bad length, 4 CRC mismatch, 5 standard
 version, 6 interface major differs, 7 interface minor above this base's, 8 other device, 9 other stock OS, 10 kind,
 11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
-16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
+16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot (up to 0.9.8),
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
 disagree, 24 skipped after a crash, 25 modules off this start, 26 no number (up to 0.9.8),
 27 missing import, 28 over the heap budget, 29 conflict, 30 stock code differs, 31 file changed, and 32 an import
@@ -959,12 +972,12 @@ beyond the SDK's limits, `no-state` no display-state request, `no-artwork` missi
 preloading build `audio-at= audio-bytes=` (the audio part's place, which the CPU comparison
 reads), `head` for one read no further than its manifest, then `screen= registered=`; or `... failed reason=<n> shows=<id>:
 <message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
-manifests and `folders-ms=` for listing the presets to stock among them, `results sent t= slots=`, and at the first answer `answer t= slots=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
+manifests and `folders-ms=` for listing the presets to stock among them, `gui ready t= slots=`, and at the first answer `answer t=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
 with the answer, for an extension or a player with `active` too, or with `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
-`project-load uses=<bit per slot> companion=<none | other | applied>`, the
-start's slots its patterns name, and what its numbers meant: as
-saved, for another OS version, or translated), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
-128 KiB, then `full`) and rewritten whole.
+ `project-load slots=<n> uses=<slots> companion=<none | other | applied>`, the
+ start's slots its patterns name, and what its numbers meant: as saved, for another OS version, or translated), the
+ preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most 128 KiB and 384 bytes a module, then
+ `full`) and rewritten whole.
 
 The audio processor writes both files at the start, before and after its first set. From then on each processor writes its
 status file and then its log once nothing has been loaded, left or changed for

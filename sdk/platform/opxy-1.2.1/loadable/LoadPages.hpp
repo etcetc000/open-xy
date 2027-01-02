@@ -10,6 +10,7 @@
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
+#include "LoadEntryPoints.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -157,7 +158,7 @@ struct GenericPage {
                         line[n++] = static_cast<char>(r[j]);
                     }
                     char value[16] = {};
-                    if (controls.valid && formatOf(k, i, controls.slots[i], value)) {
+                    if (controls.valid && formatOf(i, controls.slots[i], value, k)) {
                         line[n++] = ' ';
                         for (u32 j = 0; j < 15 && value[j] && n < 39; ++j) {
                             line[n++] = value[j];
@@ -229,9 +230,8 @@ void forgetPage(u32 k)
 /// The input handed to a part's render call, filled anew each frame; one page shows at a time.
 opxy::draw::Input display_input;
 
-// This role's slot block (heap, zeroed, kept for good): `count` slots' state, the searched
-// tables with a row for each, and room to list `left` enabled mods left out. Taken once,
-// when the plan is known; false when the heap refuses it (then the start loads no mod).
+// This role's slot block (heap, zeroed, kept for good): the slots' state, the searched tables with
+// a row for each, and room to list the enabled mods left out. Taken once, when the plan is known.
 /// The next array in the slot block.
 /// @tparam T The array's elements.
 /// @param at The next free address, aligned to 8 and moved past the array.
@@ -244,76 +244,167 @@ template <class T> T* carve(u32& at, u32 count)
     at += sizeof(T) * count;
     return first;
 }
-/// The slot block's bytes, for the status file.
-u32 slot_block_bytes;
-/// Take the slot block and point every table into it.
-/// @param count The slots it has room for.
-/// @param left Room for the enabled mods left out.
-/// @param saved Room for the small numbers state.json has.
-/// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left, u32 saved)
+// BEGIN own functions
+/// Write every slot's own functions, and those for the numbers past them.
+/// @param count How many slots there are.
+void entriesStart(u32 count)
 {
-    const u32 rows = count ? tableRows(count) : 0;
-    sdk_machine_tables(); // startup's, whose rows are counted here
-    u32 at = 0;
-    for (u32 pass = 0; pass < 2; ++pass) {
-        if (pass) {
-            const u32 bytes = at;
-            void* const block = heapKeep(bytes + 8);
-            if (!block) {
-                return false;
-            }
-            at = alignUp(static_cast<u32>(reinterpret_cast<Address>(block)), 8);
-            clear(at, at + bytes);
-            slot_block_bytes = bytes + 8;
-        }
-        const u32 first = at;
-        slots = carve<Slot>(at, count);
-        labels = carve<char[8][16]>(at, count);
-        waiting_players = carve<WaitingPlayer>(at, count);
-        left_out = carve<char[contract::kIdBytes]>(at, left);
-        left_reason = carve<u32>(at, left);
-        saved_numbers = carve<contract::Held>(at, saved);
-        ModRecord* const records = carve<ModRecord>(at, count + 1);
-        if (!audio_role) {
-            loaded_controls = carve<LoadedControl>(at, count);
-        }
-        u8* const tables =
-            carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine) +
-                              kSynthTables * (rows * sizeof(RowOwner) + 8));
-        u8* const moreTables = carve<u8>(at, machineTableBytes(count));
-        if (!audio_role) {
-            shift_rows = carve<SynthShift>(at, count);
-            shift_titles = carve<char[8][16]>(at, count);
-            shift_title_of = carve<const char* [8]>(at, count);
-            desc_bytes = carve<u32>(at, count);
-            descs = carve<const unsigned char*>(at, count);
-            pages = carve<Page>(at, count);
-            page_objects = carve<char*>(at, count);
-            screens = carve<opxy::platform::Screen>(at, count);
-            displays = carve<Display>(at, count);
-            kept = carve<const DisplayRecord*>(at, count);
-        }
-        if (!pass) {
-            at -= first;
-        } else {
-            if (rows) {
-                tablesStart(tables, rows);
-            }
-            machineTablesStart(moreTables, count);
-            sdk_mod_pages = page_objects;
-            sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
-            slot_room = count;
-            for (u32 k = 0; k < count; ++k) {
-                slots[k].page = opxy::platform::kFirstModPage + k;
-            }
-            startRecords(records);
-        }
+    for (u32 n = 0; n <= count; ++n) {
+        EntryPoints& e = entries[n];
+        const u32 k = n < count ? n : kUnknownSlot;
+        e.player.write(&playerAt, k);
+        e.waitingSave.write(&waitingSave, k);
+        e.waitingLoad.write(&waitingLoad, k);
+        e.factory.write(&factoryOf, k);
+        e.ready.write(&readyOf, k);
+        e.recordReady.write(&recordReadyOf, k);
+        e.name.write(&nameOf, k);
+        e.format.write(&formatOf, k);
+        e.controlReset.write(&controlResetFor, k);
+        e.control.write(&controlFor, k);
+        e.controlSave.write(&controlSaveFor, k);
+        e.controlLoad.write(&controlLoadFor, k);
     }
-    emit(
-        put(put(put(0, "slots taken count=", count), " rows=", rows), " bytes=", slot_block_bytes));
+    const u32 first = value(reinterpret_cast<const char*>(entries));
+    sdkLoaderSync(first, first + sizeof(EntryPoints) * (count + 1));
+}
+// END own functions
+/// What slotsLay places that has no name of its own.
+struct SlotTables {
+    /// The slots' stock records.
+    ModRecord* records;
+    /// The extensions' rows.
+    opxy::platform::ExtensionRow* extensions;
+    /// The slots' kit marks.
+    u8* marks;
+    /// @var SlotTables::synths
+    /// What tablesStart gets.
+    /// @var SlotTables::machines
+    /// What machineTablesStart gets.
+    u8 *synths, *machines;
+    /// What companionsStart gets.
+    CompanionMachine* companions;
+    /// Where the block ends.
+    u32 end;
+};
+/// Points every table into the slot block. What it points to is there only once the block is.
+/// @param at The block's start, aligned to 8; 0 to add up its bytes.
+/// @param room What it has room for.
+/// @param gui Whether with the tables only the GUI processor has.
+/// @return The rest of what is in it.
+SlotTables slotsLay(u32 at, const SlotRoom& room, bool gui)
+{
+    const u32 count = room.planned + room.missing;
+    SlotTables t;
+    slots = carve<Slot>(at, count);
+    live = carve<u32>(at, count);
+    labels = carve<char[8][16]>(at, count);
+    waiting_players = carve<WaitingPlayer>(at, count);
+    left_out = carve<char[contract::kIdBytes]>(at, room.left);
+    left_reason = carve<u32>(at, room.left);
+    saved_numbers = carve<contract::Held>(at, room.saved);
+    t.records = carve<ModRecord>(at, count + 1);
+    entries = carve<EntryPoints>(at, count + 1);
+    t.extensions = carve<opxy::platform::ExtensionRow>(
+        at, room.planned ? sdkExtensionsBuiltIn() + room.planned : 0);
+    t.marks = carve<u8>(at, count);
+    newest.says = carve<u8>(at, count);
+    newest.crcs = carve<u32>(at, count);
+    newest.coming = carve<u8>(at, count * contract::kWantRowBytes);
+    const u32 rows = tableRows(room.planned);
+    t.synths = carve<u8>(at, rows * kRowBytes + kSynthTables * (rows * sizeof(RowOwner) + 8));
+    t.companions = carve<CompanionMachine>(at, tableRows(count) + 1);
+    t.machines = carve<u8>(at, machineTableBytes(room.planned, count));
+    const u32 shown = gui ? count : 0;
+    wants.wanted = carve<u8>(at, shown);
+    wants.sent = carve<u8>(at, shown);
+    loaded_controls = carve<LoadedControl>(at, shown);
+    shift_rows = carve<SynthShift>(at, shown);
+    shift_titles = carve<char[8][16]>(at, shown);
+    shift_title_of = carve<const char* [8]>(at, shown);
+    desc_bytes = carve<u32>(at, shown);
+    descs = carve<const unsigned char*>(at, shown);
+    pages = carve<Page>(at, shown);
+    page_objects = carve<char*>(at, shown);
+    screens = carve<opxy::platform::Screen>(at, shown);
+    displays = carve<Display>(at, shown);
+    kept = carve<const DisplayRecord*>(at, shown);
+    states = carve<u8>(at, count - shown);
+    t.end = at;
+    return t;
+}
+// BEGIN slot room
+/// How many of the enabled mods get a slot: all, or as many as the tables have room for
+/// (tablesRoom). Any other is left out, and a project that names it keeps it as one that isn't
+/// here.
+/// @param enabled How many there are.
+/// @return The same on both processors.
+u32 slotsFit(u32 enabled)
+{
+    sdk_machine_tables(); // startup's, whose rows are counted here
+    const auto bytes = [](u32 planned, u32 left) {
+        return slotsLay(0, {planned, kMissingSlots, left, 0}, true).end;
+    };
+    const u32 room = tablesRoom();
+    if (bytes(enabled, 0) <= room) {
+        return enabled;
+    }
+    const u32 rest = bytes(1, enabled);
+    return rest < room ? (room - rest) / (bytes(2, 0) - bytes(1, 0) + 8) : 0;
+}
+/// Take the slot block and point every table into it.
+/// @param room What it is to have room for.
+/// @return False when the heap refuses it.
+bool slotsTake(const SlotRoom& room)
+{
+    sdk_machine_tables(); // startup's, whose rows are counted here
+    const u32 bytes = slotsLay(0, room, !audio_role).end;
+    void* const block = heapKeep(bytes + 8);
+    if (!block) {
+        return false;
+    }
+    const u32 at = alignUp(static_cast<u32>(reinterpret_cast<Address>(block)), 8);
+    clear(at, at + bytes);
+    slot_block_bytes += bytes + 8;
+    const u32 count = room.planned + room.missing;
+    const SlotTables t = slotsLay(at, room, !audio_role);
+    tablesStart(t.synths, tableRows(room.planned));
+    companionsStart(t.companions, tableRows(count));
+    machineTablesStart(t.machines, room.planned, count);
+    slot_room = count;
+    sdk_mod_pages = page_objects;
+    sdk_mod_marks = t.marks;
+    opxy::platform::barrier();
+    sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
+    sdk_mod_mark_count = count;
+    for (u32 k = 0; k < count; ++k) {
+        slots[k].number = opxy::platform::kFirstModNumber + k;
+        slots[k].page = opxy::platform::kFirstModPage + k;
+    }
+    newest.silence = audio_role ? 0 : contract::kResting;
+    newest.slots = wants.slots = count;
+    if (room.planned) {
+        sdkExtensionsGrow(t.extensions, sdkExtensionsBuiltIn() + room.planned);
+    }
+    entriesStart(count);
+    startRecords(t.records);
+    emit(put(put(put(0, "slots taken count=", count), " left-out=", room.left),
+             " bytes=", slot_block_bytes));
     return true;
 }
+/// Take the slots for machines that aren't here, when the start had no mod and so took none: at the
+/// first one a project names, on the worker.
+void missingTake()
+{
+    char (*const out)[contract::kIdBytes] = left_out;
+    u32* const reasons = left_reason;
+    contract::Held* const saved = saved_numbers;
+    slotsTake({0, kMissingSlots, 0, 0});
+    left_out = out;
+    left_reason = reasons;
+    saved_numbers = saved;
+}
+// END slot room
 
 /// Point a renderer's arrays and frame into its memory (rendererBytes, then the frame).
 /// @param v The renderer.

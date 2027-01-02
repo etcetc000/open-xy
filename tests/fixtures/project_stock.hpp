@@ -62,7 +62,7 @@ void sdkProjectPlayersId(const char* id, opxy::u32 length) { sdk_player_project_
 void sdkProjectPlayersState() { sdk_player_project_state(); }
 void sdkProjectPlayersByte(opxy::u32 byte) { sdk_player_project_byte(byte); }
 opxy::u32 sdkProjectPlayersEnd(opxy::u32 ok) { return sdk_player_project_end(ok); }
-void sdkProjectPlayersLoaded(void* project, opxy::u32 valid) { sdk_player_project_loaded(project, valid); }
+opxy::u32 sdkProjectPlayersLoaded(void* project, opxy::u32 valid) { return sdk_player_project_loaded(project, valid); }
 void sdkProjectPlayersKept(opxy::u32 track, const char* id, opxy::u32 length) { sdk_player_project_kept(track, id, length); }
 void sdkProjectPlayersWords() { sdk_player_project_words(); }
 #else
@@ -73,7 +73,7 @@ void sdkProjectPlayersId(const char*, opxy::u32) {}
 void sdkProjectPlayersState() {}
 void sdkProjectPlayersByte(opxy::u32) {}
 opxy::u32 sdkProjectPlayersEnd(opxy::u32) { return 0; }
-void sdkProjectPlayersLoaded(void*, opxy::u32) {}
+opxy::u32 sdkProjectPlayersLoaded(void*, opxy::u32) { return 0; }
 void sdkProjectPlayersKept(opxy::u32, const char*, opxy::u32) {}
 void sdkProjectPlayersWords() {}
 #endif

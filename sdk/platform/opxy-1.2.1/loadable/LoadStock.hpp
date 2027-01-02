@@ -213,7 +213,7 @@ const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner"
 extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
 /// The numbers the base itself uses.
 /// @return Eight words a pool, a bit a number.
-extern const opxy::u32 kTakenNumbers[4][8] __asm__("sdk_loader_taken"); // by contract::Pools
+extern const opxy::u32 kTakenNumbers[3][8] __asm__("sdk_loader_taken"); // by contract::Pools
 /// The rows the built-in machines have in the searched tables.
 /// @return Rows in each table.
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
@@ -441,6 +441,13 @@ File* fileOpen(const char* path, const char* mode)
 {
     return stock<File*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, mode);
 }
+/// Asks for a file's size, without opening it (stock's 8c0409d4).
+/// @param path The file.
+/// @return Its bytes, or a negative number when there is none.
+int fileSize(const char* path)
+{
+    return stock<int(const char*)>(OPXY_STOCK(8c0409d4))(path);
+}
 /// Reads from a file.
 /// @param data Receives the bytes.
 /// @param size Bytes in an item.
@@ -559,22 +566,6 @@ bool writeWhole(const char* path, const void* data, u32 bytes, bool (*stop)() = 
         return false;
     }
     return written && fileRename(part, path);
-}
-/// A small file read whole into `to` (room + 1 bytes): its bytes, room + 1 when longer, ~0u when
-/// there is none.
-/// @param path The file.
-/// @param to Receives the bytes.
-/// @param room The most bytes the caller accepts.
-/// @return The bytes read, or ~0u.
-u32 readWhole(const char* path, unsigned char* to, u32 room)
-{
-    File* file = fileOpen(path, "rb");
-    if (!file) {
-        return ~0u;
-    }
-    const u32 n = fileRead(to, 1, room + 1, file);
-    fileClose(file);
-    return n;
 }
 /// Whether a file can be opened to read.
 /// @param path The file.

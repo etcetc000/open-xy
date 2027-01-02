@@ -238,6 +238,11 @@ class PlayerProjectState(unittest.TestCase):
         self.assertEqual(self.load(), ['0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',
                                        '3:none', '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
 
+    def test_a_save_while_the_tracks_bytes_wait_has_them(self):
+        whole, again = states(self.save()), self.song.with_name('again.openxy')
+        self.load('waiting', str(again))
+        self.assertEqual(states(opened(again)), whole)
+
     def test_another_project_published_gets_nothing(self):
         self.save()
         self.assertEqual(self.load('other'), self.NONE)
@@ -291,7 +296,9 @@ class PlayerProjectState(unittest.TestCase):
                   'gamma': {'words': words}},
         })
         self.assertEqual(section['tracks'], {'0': {'player': 'alpha', 'state': base64.b64encode(player_bytes(1, 300)).decode()}})
+        own = '0:alpha:state:300:%d' % player_sum(player_bytes(1, 300))  # its own player's, until it is built
         self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), [
+            own,
             '0:gamma:state:40:%d' % player_sum(player_bytes(9, 40)),
             '0:gamma:words:' + self.kept_words(),
             '0:longest-machine:words:' + self.kept_words(),
@@ -313,7 +320,7 @@ class PlayerProjectState(unittest.TestCase):
         twice = json.dumps(section).replace(words, words + '"gamma": {"state": "%s"}, ' % base64.b64encode(b'old').decode(), 1)
         project.parts[projects.PLAYERS] = twice
         stored(self.song, project)
-        self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), ['4:gamma:words:' + self.kept_words()])
+        self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), [own, '4:gamma:words:' + self.kept_words()])
 
     def test_what_is_no_whole_base64_is_left_out(self):
         # Data after '=' padding; a part without a version gives nothing.
@@ -494,6 +501,10 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
         lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.path('again.openxy')))
         self.assertEqual(lines, ['0:none', 'kept4:none', 'kept5:none', 'refused:6 spills:0 blocks:0'])
         self.assertEqual(self.players(self.path('again.openxy')), ((None, None), {'4': None, '5': None}))
+
+    def test_copies_without_memory_to_install_them_are_left_out(self):
+        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'noareas')
+        self.assertEqual(lines[-1], 'left out:1')
 
     def test_a_room_given_back_while_it_is_read_drops_what_was_in_it(self):
         lines = self.run_fixture(self.loaded, 'big', 'forget', str(self.song), 'room')
@@ -1520,10 +1531,17 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             out.mkdir()
             for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
                 copy_unit(out, unit)
+            lifecycle = (out / 'PlayerLifecycle.cpp').read_text(encoding='utf-8')
+            word = '*reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4)'
+            assert lifecycle.count(word) == 1
+            (out / 'PlayerLifecycle.cpp').write_text(lifecycle.replace(word, 'host_track(object)'), encoding='utf-8')
             (out / 'loader_players.inc').write_text(
-                '\n'.join(map(loadable_source.piece, ('slot lookup', 'waiting player', 'player rooms'))), encoding='utf-8')
+                '\n'.join(map(loadable_source.piece, ('slot lookup', 'slot names', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
-            (out / 'loader_missing.inc').write_text(loadable_source.piece('missing'), encoding='utf-8')
+            # As many slots for missing players as two of these projects can name, whose tracks have 4 patterns.
+            missing = ''.join(map(loadable_source.piece, ('missing slots', 'missing')))
+            assert missing.count('2 * (16 * 8 + 8) + 1') == 1
+            (out / 'loader_missing.inc').write_text(missing.replace('2 * (16 * 8 + 8) + 1', '2 * (4 * 8 + 8) + 1'), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
         cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
                                     'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))
@@ -1568,7 +1586,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
 
     def test_every_reason_a_player_may_not_run_keeps_its_bytes(self):
         for reason in self.REASONS:
-            for first in (0, 9):  # the players first, or after other mods
+            for first in (0, 9, 400):  # the players first, or after other mods
                 with self.subTest(reason=reason, first=first):
                     before, after = self.trip('edit', reason, first)
                     self.assertIn('5:probeheld:3728:3003069944', before)
@@ -1591,8 +1609,8 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                 self.assertEqual(len([line for line in before if line.startswith('kept')]), 40)
                 self.assertEqual(after, before)
 
-    # Saved before the tracks' players are built. Publication hands each track its entry; the track's next build
-    # takes it. A save in between writes the entry as it came, not the empty player the track holds until then.
+    # Saved before the tracks' players are built. Publication keeps each track's entry for its player's next build
+    # there. A save in between writes what is kept, not the empty player the track holds until then.
     def test_a_save_before_the_tracks_players_are_built_keeps_their_bytes(self):
         for reason in self.REASONS:
             with self.subTest(reason=reason):
@@ -1613,15 +1631,15 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                                'song.openxy', between='update')
                 self.assertEqual(self.reopened(), before)
             # Another player picked on track 5 (its big entry, spilled without modules) between stock's copy of the
-            # project and the write, in the menu or by the sequencer's pattern change: what the old player had goes, as in
-            # a save just after it, and the rest stays. The block a spilled entry leaves is given back later on the
+            # project and the write, in the menu or by the sequencer's pattern change: the track keeps what the old player
+            # had, which has it again as the saved project opens. The block a spilled entry leaves is given back later on the
             # worker, never on the sequencer (the fixture's heap ends the run there).
             for between in ('pick:5:0', 'seqpick:5:0'):
                 with self.subTest(reason=reason, between=between):
                     before = self.edited()
                     self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
                                    'song.openxy', between=between)
-                    self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
+                    self.assertEqual(self.reopened(), before)
 
     @staticmethod
     def without_track_5(lines, player):
@@ -1634,11 +1652,112 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         before = self.edited()
         self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'save', 'song.openxy',
                        between='seqpick:5:0')
-        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
+        self.assertEqual(self.reopened(), before)
         before = self.edited()
         self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0', 'save',
                        'song.openxy')
-        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeplayer'))
+        # The player that left has them still, as the track's kept copy.
+        after = self.without_track_5(before, 'probeplayer')
+        self.assertEqual(sorted(self.reopened()), sorted([*after, 'kept5:probeheld:3728:3003069944']))
+        # And the track has them again once the pattern with it is back.
+        before = self.edited()
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0',
+                       'seqpick', '5', '2', 'save', 'song.openxy')
+        self.assertEqual(self.reopened(), before)
+
+    # Kept copies of players that aren't here, more than a track's slot and its staging room have a place for: each
+    # is saved again as it came, twice over, with those of the players that are here.
+    def test_a_track_keeps_any_number_of_players_copies(self):
+        for reason in ('running', 'missing'):
+            with self.subTest(reason=reason):
+                self.edited()
+                project = self.saved('song')
+                copies = project.parts[projects.PLAYERS]['kept'].setdefault('0', {})
+                for n in range(60):
+                    copy = copies[f'elsewhere{n:02}'] = {}
+                    if n % 3:
+                        copy['state'] = base64.b64encode(player_bytes(n, 3000 if n == 1 else 100 + n)).decode()
+                    if n % 3 != 1:
+                        copy['words'] = base64.b64encode(player_bytes(n, 32)).decode()
+                elsewhere = [{'id': f'elsewhere{n:02}', 'name': f'Elsewhere {n}', 'version': '1.0.0'} for n in range(60)]
+                project.mods[:] = sorted([*project.mods, *elsewhere], key=lambda mod: mod['id'])
+                stored(Path(self.work) / 'song.openxy', project)
+                self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open', 'song.openxy', 'save', 'song.openxy',
+                               'open', 'song.openxy', 'save', 'song.openxy')
+                saved = self.saved('song')
+                self.assertEqual(saved.parts[projects.PLAYERS]['kept'], project.parts[projects.PLAYERS]['kept'])
+                # They take no slot and stay listed as they were.
+                self.assertEqual([mod for mod in saved.mods if mod['id'].startswith('elsewhere')], elsewhere)
+
+
+    def song(self, name, letter, kept=None):
+        """A project with a player that isn't here in each pattern, and what its tracks keep of others."""
+        ids = [f'{letter}-{n:02}' for n in range(32)]
+        data = b''.join(struct.pack('<5I', 4, *(0x10000 + track * 4 + k for k in range(4))) for track in range(8))
+        mods = [{'id': i, 'name': i.upper(), 'version': '1.0', 'player': 0x10000 + n} for n, i in enumerate(ids)]
+        mods += [{'id': i, 'name': i.upper(), 'version': '1.0'} for i in sorted({i for copies in (kept or {}).values() for i in copies} - {*ids})]
+        parts = {projects.PLAYERS: {'version': 1, 'kept': kept, 'tracks': {}}} if kept else {}
+        data += bytes(i * 13 % 251 for i in range(1000))
+        stored(Path(self.work) / f'{name}.openxy', project_file.Project(data, mods, parts, None))
+        return ids
+
+    @staticmethod
+    def copies(letter, count=32):
+        """Settings of a project's players, which say whose they are, on the tracks that had them."""
+        kept = {}
+        for n in range(count):
+            i = f'{letter}-{n:02}'
+            kept.setdefault(str(n // 4), {})[i] = {'state': base64.b64encode(i.encode() * 9).decode(),
+                                                  'words': base64.b64encode(player_bytes(n, 32)).decode()}
+        return kept
+
+    def assert_holds(self, name, ids, kept):
+        saved = self.saved(name)
+        players = {mod['player']: mod['id'] for mod in saved.mods if 'player' in mod}
+        numbers = struct.unpack('<40I', saved.data[:160])
+        self.assertEqual([players.get(n) for at, n in enumerate(numbers) if at % 5], ids)
+        self.assertEqual(saved.parts.get(projects.PLAYERS, {}).get('kept', {}), kept)
+
+    # One project after another, each with as many players that aren't here as it can name, and tracks that keep settings
+    # of the first one's: those need no slot, so each project has its own players, and the settings stay their players'.
+    def test_projects_that_follow_each_other_keep_their_players_and_settings(self):
+        for keeps in ('b', 'c'):
+            with self.subTest(keeps=keeps):
+                self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+                self.addCleanup(shutil.rmtree, self.work, True)
+                kept = {letter: self.copies('a') if letter == keeps else {} for letter in 'abc'}
+                ids = {letter: self.song(letter, letter, kept[letter]) for letter in 'abc'}
+                self.run_build(self.loader, self.BUILT, 'loader:off:3', *(step for letter in 'abc' for step in
+                                                                           ('open', f'{letter}.openxy', 'save', f'{letter}2.openxy')))
+                for letter in 'abc':
+                    self.assert_holds(letter + '2', ids[letter], kept[letter])
+
+    # Players with nothing but their knobs, one by the menu and one by a pattern, its knobs all at 0: another player
+    # chosen and back, before the save and after it.
+    def test_the_knobs_of_a_player_the_menu_left_come_back(self):
+        self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        for binary, build in ((self.built, 'builtin'), (self.loader, 'loader:running:0')):
+            with self.subTest(build=build):
+                out = self.run_build(binary, self.BUILT, build, 'pick', '1', '0', 'menu', '1', '1', 'menu', '2', '0', 'knobs',
+                                     '2', '9', 'menu', '2', '1', 'save', 'song.openxy', 'menu', '1', '0', 'menu', '2', '0')
+                back = ['menu1:probeplayer' + ':0' * 8, 'menu2:probeplayer' + ':9' * 8]
+                self.assertEqual(out[-2:], back)
+                out = self.run_build(binary, self.BUILT, build, 'open', 'song.openxy', 'menu', '1', '0', 'menu', '2', '0')
+                self.assertEqual(out[-2:], back)
+
+    # The settings a track keeps of a player that isn't here are the player's again on a pattern that has it, and the
+    # track's once more on the next.
+    def test_a_kept_player_that_is_not_here_comes_onto_its_track_and_leaves(self):
+        self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+        self.addCleanup(shutil.rmtree, self.work, True)
+        kept = {'0': {'d-01': self.copies('d')['0']['d-01']}, '1': {'d-05': {'words': self.copies('d')['1']['d-05']['words']}}}
+        ids = self.song('d', 'd', kept)
+        self.run_build(self.loader, self.BUILT, 'loader:off:0', 'open', 'd.openxy', 'scene', '1', 'save', 'on.openxy', 'scene', '0',
+                       'save', 'off.openxy', 'open', 'on.openxy', 'save', 'again.openxy')
+        self.assert_holds('off', ids, kept)
+        on = self.saved('on').parts[projects.PLAYERS]
+        self.assertEqual(on['tracks']['0'], {'player': 'd-01', 'state': kept['0']['d-01']['state']})
 
     # A project with a spilled kept copy (no room without modules), then one without kept copies: the first project's
     # block goes at that publication, and no copy of the second's is written with the first project's bytes.
@@ -1646,12 +1765,14 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         self.edited()
         first = self.saved('song').parts[projects.PLAYERS]['kept']['0']
         self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.openxy')
-        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'heap', 'open',
-                             'empty.openxy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
-                             'other.openxy')
-        self.assertNotEqual(out[0], 'heap:0')
-        self.assertEqual(out[1], 'heap:0')
+        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'open', 'empty.openxy',
+                             'heap', 'open', 'song.openxy', 'heap', 'open', 'empty.openxy', 'heap', 'pick', '0', '2',
+                             'change', '0', '9', 'pick', '0', '0', 'save', 'other.openxy')
+        # The records the blocks were in stay for the next project's.
+        self.assertNotEqual(out[1], out[0])
+        self.assertEqual(out[2], out[0])
         kept = self.saved('other').parts.get(projects.PLAYERS, {}).get('kept', {})
+
         self.assertNotEqual(kept.get('0', {}).get('probeheld', {}).get('state'), first['probeheld']['state'])
 
     def test_a_project_that_cant_be_opened_takes_nothing_from_the_open_one(self):
@@ -1691,24 +1812,53 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                            'save', 'song.openxy', taking='update')
             self.assertEqual(self.reopened(), before)
 
+    # Settings the budget has no room for: the screen says so.
+    def test_the_screen_says_when_a_players_settings_did_not_fit(self):
+        self.edited()
+        for tight in (None, '1'):
+            out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', tight=tight)
+            self.assertEqual('popup:players not kept:0' in out, tight is not None, out)
+
     # A spilled entry whose player has its room again: the save gives the block back, and the sequencer's pattern change
     # lets the same entry go while it does. The block goes back once (the fixture's heap ends the run otherwise).
     def test_a_block_given_back_as_the_sequencer_lets_its_entry_go_goes_once(self):
         self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
         self.addCleanup(shutil.rmtree, self.work, True)
         self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.openxy')
-        out = self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2',
-                             'update', 'place', '2', 'change', '5', '9', 'heap', 'arm', 'save', 'song.openxy', 'save', 'song.openxy',
-                             'heap', giving='5:0')
+        out = self.run_build(self.loader, self.BUILT, 'loader:nomemory:0', 'open', 'song.openxy', 'place', '2', 'change', '5', '9', 'heap',
+                             'arm', 'save', 'song.openxy', 'save', 'song.openxy', 'heap', giving='5:0')
         self.assertEqual(int(out[1].split(':')[1]), int(out[0].split(':')[1]) - 1)
+
+    # Saved on a scene that isn't the one the project opens with, whose patterns name other players: each player that was
+    # on a track keeps its bytes through opens and saves on the first scene, and has them on the scene it was saved on. The
+    # menu had left each on the first scene with its knobs at 9, and gives them back.
+    def test_a_project_saved_on_another_scene_keeps_its_players_bytes(self):
+        builds = [(self.built, 'builtin'), *((self.loader, f'loader:{reason}:0') for reason in self.REASONS)]
+        left = [step for n in range(5) for step in ('knobs', str(3 + n), '9', 'menu', str(3 + n), str((n + 1) % 5))]
+        back = [step for n in range(5) for step in ('menu', str(3 + n), str(n))]
+        for binary, build in builds:
+            for opening in ('open', 'open-lazy'):
+                with self.subTest(build=build, opening=opening):
+                    self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
+                    self.addCleanup(shutil.rmtree, self.work, True)
+                    before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', *left, 'scene', '1', 'save',
+                                            'song.openxy', 'print')[5:]
+                    self.assertIn('5:probeheld:3728:3003069944', before)
+                    for _ in range(2):
+                        self.run_build(binary, self.BUILT, build, opening, 'song.openxy', 'save', 'song.openxy')
+                    after = self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'scene', '1', 'print',
+                                           'scene', '0', *back)
+                    self.assertEqual([line for line in after[:-5] if not line.startswith('kept')], before)
+                    self.assertEqual([line.split(':', 2)[2] for line in after[-5:]], [':'.join('9' * 8)] * 5)
 
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
             before = self.edited()
             self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'pick', '4', '0',
                            'save', 'song.openxy')
-            expect = ['4:probeplayer:0:0' if line.startswith('4:') else line for line in before]
-            self.assertEqual(self.reopened(), expect)
+            old = '4:probetones:1024:3827728896'  # the track's kept copy from here on
+            self.assertEqual(self.reopened(), [new for line in before for new in
+                                               (['4:probeplayer:0:0', 'kept' + old] if line == old else [line])])
         with self.subTest('the player built, then edited'):
             before = self.edited()
             self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'update', 'change',

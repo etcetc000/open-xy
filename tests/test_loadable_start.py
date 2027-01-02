@@ -105,7 +105,7 @@ class StartTests(unittest.TestCase):
                     crc, size = struct.unpack_from('<I', data, 12)[0], struct.unpack_from('<I', data, 24)[0]
                     start, load = self.run_files(data, pool=pool)
                     self.assertEqual(start, f'head 0 crc={crc:08x} kind={code} flag={int(kind in ("drum", "sample"))} '
-                                            f'marks={mark} name=Mod label= need= read={32 + size} held=0')
+                                            f'marks={mark} name=Mod label= need= read={48 + size} held=0')
                     self.assertEqual(load, '0 stays=0 placed=1 label=label held=0')
 
     def test_a_start_knows_the_version_of_every_kind(self):
@@ -168,7 +168,7 @@ class StartTests(unittest.TestCase):
         for data, pool in cases:
             start, _ = self.run_files(data, pool=pool)
             self.assertTrue(start.startswith('whole 0 '), start)
-            read = len(data) if pool == EXTENSIONS else 32 + struct.unpack_from('<I', data, 24)[0] + len(data)
+            read = 32 + len(data) + (0 if pool == EXTENSIONS else 16 + struct.unpack_from('<I', data, 24)[0])
             self.assertIn(f'read={read} ', start)
 
     def test_a_fault_a_start_can_see_is_refused_then_with_its_reason(self):

@@ -12,21 +12,21 @@ before activating it, and a machine that the open project no longer uses [leaves
 | --- | --- |
 | `modules/<id>.xymod` | A manager or the user installs a package. |
 | `settings.json` | A manager or the user selects modules and stores options. |
-| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
+| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once both processors have read it. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
 | `settings.newer.json` | A manager that installs an older Open-XY keeps the newer settings here. |
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
-| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB. |
+| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB and 384 bytes for each enabled mod. |
 | `logs/starting.json`, `logs/starting-gui.json` | Each processor tracks its unfinished starts with modules enabled. |
 
 A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
 letters, digits or underscores. The package's ID and file stem must agree.
 All JSON records have a `schema` and a `schema_version` of `1`. The loader
-reads settings, one-shot requests and state up to 32 KiB, 2,048 JSON values
-including keys, and 16 levels deep. Objects must have unique keys. Readers ignore
+reads them whole, however long, up to 16 levels deep. One up to 0.9.8 takes a record past
+32 KiB or 2,048 JSON values, keys included, as damaged. Objects must have unique keys. Readers ignore
 unknown fields. Managers preserve a newer version of an existing record, except
 settings: a manager that installs an older Open-XY over newer settings copies them
 whole to `settings.newer.json`, then writes version 1 settings in which each module
@@ -47,7 +47,8 @@ options aren't restored.
 
 A package copied by hand stays off until its ID has `enabled: true`. A manager
 enables what it installs and preserves the device's other module entries and options.
-Settings can enable up to 256 IDs. Missing, invalid or newer settings enable nothing.
+Settings can enable any number of IDs from interface version 1.9 on, as far as memory goes.
+Missing, invalid or newer settings enable nothing.
 Changes apply on the next start.
 
 **`next-start.json`**
@@ -85,8 +86,8 @@ layout it knows, beside those the device already has. It gives a machine on a st
 a layout, a free one, or no `page` when none is free: an older loader that is installed again starts with these numbers.
 One before 0.9.5 needs the page, and leaves a module without it off with reason 26.
 
-There are 16 rows for extensions, and built-in ones count toward them. An extension without a free row stays off with
-reason 19.
+Any number of extensions can be on. A loader up to 0.9.8 has 16 rows for them, and built-in ones count toward those: an
+extension without a free row stays off there with reason 19.
 
 When the file is missing or cut short and an interrupted replacement left a `state.previous.json`, the loader restores that.
 It moves a damaged file aside as `state.damaged.json` until a manager repairs or removes it, and goes by the numbers that
@@ -108,8 +109,8 @@ It must keep to this:
   damage.
 - A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so a loader up to 0.9.8 gives
   it to no other module. Write one that isn't a held number as text, or outside `numbers`.
-- The file stays within 32 KiB, 2,048 JSON values, 256 modules in `numbers` and 32 skips. A rewrite past the first two isn't
-  written.
+- `numbers` holds up to 256 modules, whose pages all differ. For a loader up to 0.9.8 the file also stays within 32 KiB,
+  2,048 JSON values and 32 skips.
 
 Anything else needs a higher `schema_version`, and then a loader up to 0.9.8 gives out no numbers. A manager follows the same rules.
 
@@ -128,7 +129,7 @@ reset only. Device qualification of the crash capture and restart path is pendin
 
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
-off for this start, whether the processors compared their results, and each module's state and reason. The states are
+off for this start, whether the processors have heard each other, and each module's state and reason. The states are
 `loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (ready to load but not
 in use now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
@@ -225,6 +226,13 @@ The interface's version decides, not the stock OS: a package names no OS, and on
 interface, whichever OS that base is built on ([what it may rely on](#what-a-package-may-rely-on)). Only a package that
 truly depends on one OS states `os`, a list of versions (`["1.2.1"]`): a base on another refuses it as `for another OS`.
 The packer writes none.
+
+A manager can tell from the interface version whether the base has limits on enabled modules: from 1.9 on only memory
+limits them. A base leaves out those its memory has no room for, with `does not fit in memory` as their reason in the
+status files. An older base takes settings that enable more than 256 IDs or are past 32 KiB or 2,048 JSON values as
+damaged, plans only the first 144 IDs up to 0.9.5, and shares a small set of effect and player numbers from `state.json`.
+The version is the base's `open-xy` import in `logs/status-*.json` (`imports`), and `loader.interface` in the
+builder's kit (`abi` as numbers). Take one that isn't known as older.
 
 A minor version only adds, so what was built for an older one keeps working:
 

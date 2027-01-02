@@ -163,8 +163,11 @@ class File(unittest.TestCase):
         loader = loadable_source.unit()
         finish = 'multi_lfo::filesReady();'
         self.assertEqual(loader.count(finish), 1)
-        compare = loader.split('void compare() {', 1)[1].split('\n}', 1)[0]
-        self.assertLess(compare.index('giveBack(s);'), compare.index(finish))
+        first = loader.split('void firstSet() {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(first.index('disagree(k);'), first.index(finish))
+        # The memory is only there while no effect has any (L2Data.hpp reserve_lfo).
+        job = loader.split('void wantJob(void*) {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(job.index('firstSet();'), job.index('contract::work('))
 
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
@@ -845,7 +848,7 @@ class Glue(unittest.TestCase):
         from tooling.firmware import active_services, hook_symbol
         from tooling.pipeline import config
         profile = config()
-        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board')]
+        own = [p for p in profile['patches'] if p.get('service') in ('loadable', 'lfo_board') and p['kind'] == 'hook']
         board = next(p for p in own if p['address'] == '0x8d5b18c4')
         self.assertEqual(hook_symbol(board, {'multi_lfo'}), 'sdk_lfo_board')
         self.assertEqual(hook_symbol(board, {'loadable', 'multi_lfo'}), 'sdk_loader_board')
@@ -960,7 +963,7 @@ class Glue(unittest.TestCase):
         self.assertIn('r.name = slots[k].id;', body)
         self.assertIn('bool readContract() {\n    if (contract_read) return contract_ok;', text)  # once per role
         self.assertIn('const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);', text)
-        self.assertIn('if (damagedWaiting) contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes), tokens);', text)
+        self.assertIn('if (damagedWaiting) contract::salvageState(o, other.read(kStateDamaged));', text)
         self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
 
@@ -982,31 +985,29 @@ class Glue(unittest.TestCase):
         self.assertIn('const u32 kRest = 153;', leaving)
         self.assertIn('const bool kFill = true;', leaving)
         self.assertIn('const u32 kDrop = 0;', text)
-        types = dict(re.findall(r'(kResults|kAnswer|kWant) = (\d)', text))
-        self.assertEqual({'results': types['kResults'], 'answer': types['kAnswer'], 'want': types['kWant']},
+        types = dict(re.findall(r'\b(kAnswer|kWant) = (\d)', text))
+        self.assertEqual({'answer': types['kAnswer'], 'want': types['kWant']},
                          {name: str(number) for name, number in loader_source.DROPS.items()})
         self.assertIn(f"const u32 kDrop = {types['kAnswer']};", lost)
         body = lambda head: text[text.index(head):][:text[text.index(head):].index('\n}\n')]
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('loaded::bySlot', register)  # prepared, not activated
+        self.assertNotIn('activate(', register)  # prepared, not activated
         self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
-        self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
-        # The same: both prepared it (reason 0) with the same engine, page and file CRC.
-        verdict = body('u32 verdict(u32 k, u32 count) {')
-        self.assertIn('!g[0] && g[1] == s.pool && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
-        compare = body('void compare() {')
-        self.assertNotIn('activate', compare)
-        self.assertIn('giveBack(s);\n            s.reason = v;', compare)
+        self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('gui_ready = true;'))
+        # The same: the GUI role wants the file this role has.
+        same = body('u32 workWanted(u32 k, bool wanted) {')
+        self.assertIn('if (wanted && !slots[k].reason && newest.crcs[k] != slots[k].crc) disagree(k);', same)
+        self.assertIn('giveBack(s);\n    s.reason = kDisagree;', body('void disagree(u32 k) {'))
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
         # A page's updates are sent for a tape machine alone too: it has no row of its own to count.
         self.assertIn('if (sdk_audio_owner_count || sdkTapeNumber()) sdkTelemetryAudioService();', tick)
-        self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
+        self.assertIn('if (newest.heard && (newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
         self.assertIn('stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message)', receiver)
@@ -1209,6 +1210,22 @@ class Glue(unittest.TestCase):
         self.assertEqual(loader_source.export_symbols(set(services.values())), xymod.EXPORT_SYMBOLS)
         self.assertLessEqual(set(services.values()), set(config()['services']))
 
+    def test_an_export_that_only_a_service_defines_names_it(self):
+        # Else a base without the service refers to a symbol that nothing in it defines, and doesn't link.
+        wrong, seen = [], 0
+        for step, service in native.UNIT_SERVICES.items():
+            try:
+                text = (ROOT / native.TEMPLATES / platform_files.relative(step + '.cpp')).read_text(encoding='utf-8')
+            except (KeyError, OSError):
+                continue  # assembly or a generated source
+            for name, symbol in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS):
+                if re.search(rf'\b{re.escape(symbol.removeprefix("_"))}\([^;{{}}]*\)\s*\{{', text):
+                    seen += 1
+                    if name not in xymod.EXPORTS['services']:
+                        wrong.append((name, service))
+        self.assertGreater(seen, 5)
+        self.assertEqual(wrong, [])
+
     def test_qualification(self):
         self.assertIsNone(eligible.disqualified(machine(resources={'sharedBytes': 131332})))
         self.assertIsNone(eligible.disqualified(machine(resources={'trackControl': True})))  # the GUI part runs it
@@ -1313,40 +1330,43 @@ from test_sample_services import HOST_CXX  # noqa: E402
 CONTRACT_HARNESS = r'''
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <string>
+#include <vector>
 typedef unsigned int u32;
 #include "LoadContract.hpp"
-
-using namespace opxy::platform::contract;
-
-u32 read(const char* path, unsigned char* text, u32 room) {
-    FILE* file = std::fopen(path, "rb");
-    if (!file) return ~0u;
-    const u32 n = std::fread(text, 1, room, file);
-    std::fclose(file);
-    return n;
+namespace contract = opxy::platform::contract;
+using namespace contract;
+using File = std::FILE;
+u32 blocks;
+void* heapTake(u32 bytes) { ++blocks; return std::calloc(1, bytes); }
+void heapGive(void* p) { --blocks; std::free(p); }
+File* fileOpen(const char* path, const char* mode) { return std::fopen(path, mode); }
+int fileSize(const char* path) {
+    std::FILE* const file = std::fopen(path, "rb");
+    if (!file) return -1;
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    return std::fclose(file), static_cast<int>(size);
 }
+u32 fileRead(void* to, u32 size, u32 count, File* file) { return static_cast<u32>(std::fread(to, size, count, file)); }
+void fileClose(File* file) { std::fclose(file); }
+#include "source_file.inc"
 
-u32 packageCrc(const char* id, void*) {
+u32 packageCrc(const char* id) {
     static const char crashy[kIdBytes] = "crashy";
     return compare(id, crashy) ? ~0u : 0x9f3a12bcu;
 }
 
-// The installed packages' kinds, by the first letters of their ids.
-const Kind* packageKind(const char* id, void*) {
-    static const Kind kinds[] = {{0, "en", Engines}, {3, "fx", Effects}, {4, "np", Players}, {5, "xt", Extensions}};
-    for (const Kind& kind : kinds)
-        if (!std::strncmp(id, kind.name, 2)) return &kind;
-    return nullptr;
-}
-
 int startup_policy() {
-    static Token tokens[kTokens];
+    static Token tokens[16];
     const char one[] = "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":1}";
     const char two[] = "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":2}";
     const char* records[] = {nullptr, one, two, "{\"schema\":\"open-xy.starting\",\"attempts\":1"};
     for (const char* text : records) {
-        const u32 bytes = text ? std::strlen(text) : ~0u;
-        const u32 prior = priorStartupAttempts(reinterpret_cast<const unsigned char*>(text), bytes, tokens);
+        std::string copy = text ? text : "";
+        const Source from{reinterpret_cast<unsigned char*>(&copy[0]), text ? static_cast<u32>(copy.size()) : ~0u, tokens, 16, nullptr};
+        const u32 prior = priorStartupAttempts(from);
         std::printf("%u %u %u\n", startupFallback(prior), armStartupAttempt(prior, true),
                     armStartupAttempt(prior, false));
     }
@@ -1358,57 +1378,16 @@ int startup_policy() {
     return 0;
 }
 
-// The board messages (contract::chunk, take) for `total` rows of `per` bytes: per message
-// "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
-// every chunk but the second, the message then sent again whole.
-int chunks() {
-    static unsigned char rows[@SLOTS@ * 7], got[@SLOTS@ * 7], m[kBoardBytes];
-    const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
-    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, @SLOTS@};
-    const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
-    for (u32 per : pers)
-        for (u32 total : totals) {
-            for (u32 i = 0; i < total * per; ++i) rows[i] = static_cast<unsigned char>(i * 31 + 7);
-            for (u32 drop : drops) {
-                Assembly a = {};
-                std::memset(got, 0, sizeof got);
-                u32 count = 0, largest = 0, whole = 0;
-                for (u32 index = 0;; ++index) {
-                    const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0);
-                    if (!bytes) break;
-                    ++count;
-                    largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, @SLOTS@);
-                }
-                if (drop != ~0u && count > 1) {
-                    if (whole) return 3;
-                    for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
-                        whole += take(a, m, bytes, got, per, @SLOTS@);
-                }
-                const bool same = !std::memcmp(rows, got, a.got * per);
-                const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
-                std::printf("%u %u %u %u %s whole=%u got=%u same=%d tail=%d\n", total, per, count, largest,
-                            drop == ~0u ? "all" : "lost", whole, a.got, same, tailed);
-            }
-        }
-    unsigned char bad[kBoardBytes] = {1, 3, 0, 2, 0, 2};  // two rows from row 2 of 3: past the end
-    Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, kChunkHead + 14, got, 7, @SLOTS@), take(a, bad, 3, got, 7, @SLOTS@));
-    return 0;
-}
-
 int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "startup")) return startup_policy();
-    if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
-    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
-    static Token tokens[kTokens];
-    readSettings(start, text, read(argv[1], text, sizeof text), tokens);
-    readNextStart(start, text, read(argv[2], text, sizeof text), tokens);
-    readState(start, saved, read(argv[3], saved, sizeof saved), tokens);
+    SourceFile settings(argv[1]), next(argv[2]), saved(argv[3]);
+    readSettings(start, settings.source);
+    readNextStart(start, next.source);
+    readState(start, saved.source);
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
-    for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
+    for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i].id);
 
     static const char* const pools[] = {"engine", "effect", "player"};
     for (u32 i = 0; i < start.heldCount; ++i) {
@@ -1416,17 +1395,16 @@ int main(int argc, char** argv) {
         std::printf("held %s %s %u %u\n", h.id, pools[h.pool], h.number, h.page);
     }
 
-    static Planned slots[@SLOTS@];
-    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, nullptr);
-    for (u32 i = 0; i < count; ++i) {
-        const Planned& slot = slots[i];
-        std::printf("slot %s %s %u %s\n", slot.id, slot.pool == Extensions ? "extension" : pools[slot.pool], slot.outcome,
-                    slot.kind ? slot.kind->name : "none");
-    }
+    u32 slots = 0;
+    plan(start, packageCrc, [&slots](u32 k, const char* id, u32 outcome) {
+        if (k != slots++) std::printf("slot %u out of order\n", k);
+        std::printf("slot %s %u\n", id, outcome);
+    });
     if (start.state == Ok) {
-        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
-        std::fwrite(text, 1, n, stdout);
+        std::string text(stateRoom(start, saved.source), 0);
+        std::fwrite(text.data(), 1, writeState(start, &text[0], static_cast<u32>(text.size()), saved.source), stdout);
     }
+    return blocks == 9 ? 0 : 2; // three for each file
 }
 '''
 
@@ -1436,7 +1414,8 @@ class RuntimeContractTests(unittest.TestCase):
     @staticmethod
     def build_contract(root):
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
-        harness.write_text(CONTRACT_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)), encoding='utf-8')
+        harness.write_text(CONTRACT_HARNESS, encoding='utf-8')
+        (root / 'source_file.inc').write_text(loadable_source.piece('source file'), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
         return program
 
@@ -1458,9 +1437,10 @@ class RuntimeContractTests(unittest.TestCase):
         escaped_duplicate = duplicate.replace(b'"a":', b'"\\u0061":', 1)
         bad_types = document('settings', modules={'a': {'enabled': 1}}, options=[])
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
-        overflow = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
+        long = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
-        over_old_limit = document('settings', modules={f'en{i:03d}': {'enabled': True} for i in range(164)})
+        thousands = document('settings', modules={f'm{i * 7 % 5000:04d}': {'enabled': i % 5 != 0} for i in range(5000)})
+        all_skipped = C.write_state({}, {f'm{i:04d}': (i, 'crashed') for i in range(5000)} | {'crashy': (0x9F3A12BC, 'crashed')})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
                                                                                     'xt' + 'x' * 17, 'xt' + 'x' * 18)})
@@ -1495,12 +1475,11 @@ class RuntimeContractTests(unittest.TestCase):
             'state cut off': (enabled, None, several[:several.index(b'"zeta"') + 9]),
             'a quote lost in state': (enabled, None, several.replace(b'"a":', b'a":')),
             'a skip that is damaged': (enabled, None, several.replace(b'9f3a12bc', b'9f3a12b')),
-            'oversized settings': (overflow, None, held),
-            'more than 64 slots': (many, None, None),
-            'past the former slot limit': (over_old_limit, None, None),
-            'as many as can be enabled': (document('settings', modules={
-                f'{"xt" if i < C.MAX_EXTENSIONS else "en"}{i:03d}': {'enabled': True} for i in range(C.MAX_ENABLED)}), None, None),
-            'more extensions than rows': (document('settings', modules={
+            'a long value in the settings': (long, None, held),
+            'thousands of mods, in any order': (thousands, None, None),
+            'thousands of skips': (enabled, None, all_skipped),
+            'a key twice among thousands': (thousands.replace(b'"m4999"', b'"m0007"'), None, None),
+            'more extensions than a build can have': (document('settings', modules={
                 f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
             'held numbers of every kind': (kinds, None, kinds_held),
@@ -1522,7 +1501,7 @@ class RuntimeContractTests(unittest.TestCase):
             'a later version with another range': (enabled, None, Contract.LATER.replace(
                 b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')),
             'more entries of another form than mods': (enabled, None, document('state', numbers={f'k{i}': i for i in range(257)})),
-            'an addition that fills the file': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
+            'a long addition': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
         }
         # The same with a byte lost, doubled or changed, or a piece moved: Python and the firmware agree on each.
         random, whole = Random(1), Contract.LATER
@@ -1549,17 +1528,15 @@ class RuntimeContractTests(unittest.TestCase):
                     ids, _, settings_how = C.settings(settings)
                     no_mods, next_how = C.next_start(next_start)
                     numbers, skipped, state_how = C.state(state)
-                    kinds = {'fx': 'effect', 'np': 'player', 'en': 'engine', 'xt': 'extension'}
                     numbers = numbers or (C.salvage(state) if state_how == C.INVALID else {})
                     lines = [f'{settings_how} {next_how} {int(no_mods)} {state_how}', *(f'enabled {id}' for id in ids)]
                     lines += [f'held {id} {n.pool} {n.number} {n.page or 0}' for id, n in sorted(numbers.items())]
                     for id in ids:
                         outcome = 25 if no_mods else 24 if id == 'crashy' and skipped.get(id, [0])[0] == 0x9F3A12BC else 0
-                        lines.append(f'slot {id} {kinds.get(id[:2], "engine")} {outcome} {id[:2] if id[:2] in kinds else "none"}')
+                        lines.append(f'slot {id} {outcome}')
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK:
-                        after = C.write_state(numbers, skipped, state)
-                        expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
+                        expected += C.write_state(numbers, skipped, state).decode('utf-8')
                     self.assertEqual(out, expected)
 
     def test_a_stock_page_is_one_rule_for_sdk_build_and_the_builder(self):
@@ -1614,27 +1591,6 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
         self.assertLess(rendered.index('kind::kPlayer) record(i).register_screen();'),
                         rendered.index('sdk_loader_event(3);'))
         self.assertLess(rendered.index('sdk_loader_event(3);'), rendered.index('sdk_aux_startup();'))
-
-    def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
-        # Each chunk fits the board link and a whole message comes back row for row with its tail.
-        # With a chunk lost it isn't whole, and the same message sent again is.
-        with tempfile.TemporaryDirectory() as temp:
-            program = self.build_contract(Path(temp))
-            lines = subprocess.run([str(program), 'chunks'], check=True, capture_output=True, text=True,
-                                   timeout=10).stdout.splitlines()
-        expected = []
-        for per in (7, 1):
-            rows = (249 - 6 - 6) // per
-            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, xymod.SLOTS):
-                count = max(1, -(-total // rows))
-                largest = 6 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
-                if per == 7 and count > 1:
-                    largest = max(largest, 6 + (total - (count - 1) * rows) * per + 6)
-                expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
-                             for case in ('all', 'lost')]
-        expected.append('bad 0 0')
-        self.assertEqual(lines, expected)
-        self.assertTrue(all(int(line.split()[3]) <= 249 for line in lines[:-1]))
 
     def test_two_unfinished_starts_fall_back_and_only_a_completed_started_run_clears(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1931,24 +1887,19 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'const ARTWORK_ROOM = {budgets.ARTWORK_ROOM >> 10} << 10;', builder)
         self.assertEqual(budgets.ARTWORK_ROOM + budgets.GUI_BUDGET, 5_767_168)
 
-    def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
+    def test_the_runtime_has_the_slots_and_the_budget(self):
         from tooling import contract, l2_hot
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder))
             tested = loadable_source.unit(loader_source.generate(folder, heap_budget=5 << 20))
-        self.assertIn(f'const u32 kSlots = {xymod.SLOTS},', text)
-        self.assertIn(f'#define OPXY_LOAD_EACH(f) {{&f<0>, &f<1>, ', text)
-        self.assertIn(f'&f<{xymod.SLOTS - 1}>}}', text)
         self.assertIn(f'kHeapBudget = {budgets.HEAP_BUDGET}u, kGuiBudget = {budgets.GUI_BUDGET}u, kFullBudget = {budgets.FULL_BUDGET}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kGuiBudget = {5 << 20}u, kFullBudget = {5 << 20}u', tested)
         self.assertIn(f'kArtwork = {budgets.ARTWORK}, kArtworkElement = {budgets.ARTWORK_ELEMENT}, kArtworkAttribute = '
                       f'{budgets.ARTWORK_ATTRIBUTE}, kArtworkCommand = {budgets.ARTWORK_COMMAND};', text)
         self.assertIn(f'kArtworkRoom = {budgets.ARTWORK_ROOM}u;', text)
         self.assertEqual(l2_hot.POOL_VTABLES[1], tuple(range(8, 8 * 44, 44)))
-        # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
-        self.assertNotIn('slots[kSlots]', text)
-        self.assertNotIn('pages[kSlots]', text)
-        self.assertEqual(xymod.SLOTS, contract.MAX_ENABLED)
+        # Every slot's state is on the heap: no per-slot array in the base.
+        self.assertNotIn('kSlots', text)
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()
@@ -1957,12 +1908,6 @@ class StandalonePackaging(unittest.TestCase):
         for addr in exports:
             self.assertLess(abs(addr - part_link.SYNTHETIC_LINK_ADDRESS), 1 << 24)
             self.assertLess(abs(addr - (part_link.SYNTHETIC_LINK_ADDRESS + part_link.DELTA)), 1 << 24)
-
-    def test_check_machines_allows_more_than_slots_when_unbounded(self):
-        many = [machine(f'm{i}', is_loadable=i + 1) for i in range(xymod.SLOTS + 8)]
-        with self.assertRaisesRegex(ValueError, f'At most {xymod.SLOTS}'):
-            eligible.check_machines(many)
-        eligible.check_machines(many, limit=None)
 
     def test_loadable_files_carry_the_synths_own_content_and_prepare_none_below_content(self):
         from unittest import mock
@@ -2367,8 +2312,10 @@ class RuntimeStartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'loadable_contract.inc').write_text('\n'.join((
-                function('bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {'),
-                function('bool readContract() {'), loadable_source.piece('slot lookup'), loadable_source.piece('missing'))), encoding='utf-8')
+                loadable_source.piece('source file'), 'void crashPolicy(contract::Start&, SourceFile&) {}',
+                function('bool readSaved(contract::Start& o, SourceFile& file) {'), loadable_source.piece('missing slots'),
+                loadable_source.piece('plan slots'), function('bool readContract() {'), loadable_source.piece('slot names'),
+                loadable_source.piece('missing'))), encoding='utf-8')
             program = root / ('contract.exe' if os.name == 'nt' else 'contract')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{root}', f'-I{xymod.ROOT / "sdk/include"}',
                                     *(f'-I{p}' for p in platform.iterdir() if p.is_dir()), '-o', str(program),
@@ -2378,8 +2325,8 @@ class RuntimeStartTests(unittest.TestCase):
             def start(enabled, *audio):
                 settings = json.dumps({'schema': 'open-xy.settings', 'schema_version': 1, 'modules': {name: {'enabled': True} for name in enabled}})
                 return subprocess.run([str(program), settings, state, *audio], capture_output=True, text=True, timeout=10).stdout.strip()
-            self.assertEqual(start([]), '1 slots=0 room=256 gone=0x10000 old=0x10001 oldsynth')
-            self.assertEqual(start(['on']), '1 slots=1 room=256 gone=0x10001 old=0x10002 oldsynth')
+            self.assertEqual(start([]), '1 slots=0 room=0 gone=0x10000 old=0x10001 oldsynth')
+            self.assertEqual(start(['on']), '1 slots=1 room=628 gone=0x10001 old=0x10002 oldsynth')
             self.assertEqual(start(['on'], 'audio'), '1 slots=1 room=1 gone=0 old=0')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
@@ -2391,12 +2338,12 @@ class RuntimeStartTests(unittest.TestCase):
             root = Path(temp)
             heads = ('u32 crashCheck(const CrashRecord& r) {', 'void crashHandler(u32 exception, u32 arg) {',
                      'void addSkip(contract::Start& o, const char* id, u32 crc) {',
-                     'void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
-                     'bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
+                     'void crashPolicy(contract::Start& o, SourceFile& file) {',
+                     'bool readSaved(contract::Start& o, SourceFile& file) {',
                      'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
                      'bool startupSettles() {',
-                     'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
-            (root / 'loadable_startup.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
+                     'void recordAttempt(u32 prior, contract::Start& start) {')
+            (root / 'loadable_startup.inc').write_text(loadable_source.piece('source file') + states +'\n'.join(map(function, heads)), encoding='utf-8')
             program = root / ('start.exe' if os.name == 'nt' else 'start')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-I', str(xymod.ROOT / 'sdk/include'),
                                     '-I', str(loadable_source.FOLDER), '-o', str(program),

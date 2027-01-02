@@ -70,6 +70,7 @@
 // Own turns: the turn hooks (SynthControls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "TrackControl.hpp"
+#include "ModNumbers.hpp"
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
@@ -582,15 +583,27 @@ void player_key(const u32* event) {
 /// Retained SDK aux for auxiliary controller overlays and note routing.
 opxy::platform::AuxService sdk_aux;
 
+const ControlMachine* opxy::platform::control_machine(u32 engine) {
+    if (engine >= kFirstModNumber) return sdk_loader_control(engine);
+    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i) {
+        const ControlMachine& m = sdk_control_machines[i];
+        if (m.engine() == engine) return &m;
+        if (m.engine() >= kFirstModNumber) break;  // the mods' come last
+    }
+    return nullptr;
+}
+
 // A machine that takes over aux tracks runs there only: on tracks 1-8 (from a
 // project or preset that names its engine) it is not a control machine and does
 // not count as a copy.
 namespace {
 /// Whether control_ready may keep what it finds: only inside sdk_gui_tick.
 bool ready_kept;
-/// The machines (by row, the first 32) found in place since the last control_ready_forget().
-u32 ready_rows;
-/// Each track's engine as last looked up, kept as ready_rows is.
+/// The machines found in place since the last control_ready_forget(), at most one for each track.
+const ControlMachine* ready_machines[control::all_tracks];
+/// How many.
+u32 ready_count;
+/// Each track's engine as last looked up, kept as ready_machines is.
 u32 seen_engines[control::tracks];
 /// Each track's pattern, likewise.
 u32 seen_blocks[control::all_tracks];
@@ -601,21 +614,21 @@ u32 blocks_seen;
 /// @brief Keeps control_ready's findings until the end of the scope.
 struct ReadyScope {
     /// @brief Start keeping findings, with none yet.
-    ReadyScope() { ready_kept = true; ready_rows = engines_seen = blocks_seen = 0; }
+    ReadyScope() { ready_kept = true; ready_count = engines_seen = blocks_seen = 0; }
     /// @brief Stop keeping them.
     ~ReadyScope() { ready_kept = false; }
 };
 }
 // The check compares the whole registered record, and the tick asks for the same few machines many times over.
 bool opxy::platform::control_ready(const ControlMachine& m) {
-    const u32 row = static_cast<u32>(&m - sdk_control_machines);
-    if (!ready_kept || row >= 32) return m.ready() == 1;
-    if (ready_rows >> row & 1) return true;
+    if (!ready_kept) return m.ready() == 1;
+    for (u32 i = 0; i < ready_count; ++i)
+        if (ready_machines[i] == &m) return true;
     if (m.ready() != 1) return false;
-    ready_rows |= 1u << row;
+    if (ready_count < control::all_tracks) ready_machines[ready_count++] = &m;
     return true;
 }
-void opxy::platform::control_ready_forget() { ready_rows = engines_seen = blocks_seen = 0; }
+void opxy::platform::control_ready_forget() { ready_count = engines_seen = blocks_seen = 0; }
 u32 opxy::platform::instrument_engine(u32 track) {
     if (!ready_kept || track >= control::tracks) return track_engine(track);
     if (!(engines_seen >> track & 1)) {
@@ -636,9 +649,8 @@ u32 opxy::platform::track_block(u32 track) {
 u32 opxy::platform::control_engine(u32 track) {
     if (track >= control::tracks) return sdk_aux.engine ? sdk_aux.engine(track) : 0;
     const u32 engine = instrument_engine(track);
-    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
-        if (sdk_control_machines[i].aux && sdk_control_machines[i].engine() == engine) return 0;
-    return engine;
+    const ControlMachine* const m = control_machine(engine);
+    return m && m->aux ? 0 : engine;
 }
 
 namespace {
@@ -646,23 +658,11 @@ namespace {
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
 const ControlMachine* owner(u32 track) {
-    const u32 engine = control_engine(track);
-    if (!engine) return nullptr;
-    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
-        const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine) {
-            if (!control_ready(m) || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
-            return &m;
-        }
-    }
-    return nullptr;
+    const ControlMachine* const m = opxy::platform::control_machine(control_engine(track));
+    return m && control_ready(*m) && (!m->unique || sdk_control_copies(track) <= 1) ? m : nullptr;
 }
 bool plain_instrument(u32 track) {
-    if (track >= control::tracks) return false;
-    const u32 engine = control_engine(track);
-    for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
-        if (sdk_control_machines[i].engine() == engine) return false;   // a copy too (two of a unique machine)
-    return true;
+    return track < control::tracks && !opxy::platform::control_machine(control_engine(track));  // no copy either (two of a unique machine)
 }
 /// @brief Drop pending input after delivery or a change of owner.
 void clear_input_notes() {
@@ -1323,15 +1323,23 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
 }
 
 // A machine that keeps data with projects is reset here, before control_load, and
-// on arrival only when no load has reset it since startup: its state is the
-// project's, through every pattern change. By table index (at most 31, the chooser's).
-/// A machine that keeps data with projects is reset here, before control_load, and on arrival only when no
-///     load has reset it since startup: its state is the project's, through every pattern change.
-u32 started_machines;
+// never on arrival: its state is the project's, through every pattern change. All that are there start together, at
+// the first load or arrival, and the loader starts each one that comes later (sdk_control_starting).
+/// Whether they have started.
+bool machines_started;
+/// Starts them, once.
+void start_machines() {
+    if (machines_started) return;
+    machines_started = true;
+    if (!sdk_control_starting) sdk_control_starting = opxy::platform::control_loaded;  // no project yet to get data from
+    for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+        const ControlMachine& m = sdk_control_machines[i];
+        if (m.load && m.ready() == 1) m.reset(0);
+    }
+}
 void opxy::platform::control_loaded(const ControlMachine& machine) {
+    start_machines();
     if (machine.reset) machine.reset(0);
-    const u32 index = static_cast<u32>(&machine - sdk_control_machines);
-    if (index < 32) started_machines |= 1u << index;
 }
 
 void opxy::platform::control_stock_set(u32 track, u32 index, i32 value) {
@@ -1563,13 +1571,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             copy_all = true;
             loaded = false;
             timed[t] = false;
-            const u32 index = m ? static_cast<u32>(m - sdk_control_machines) : 32;
-            const bool started = m && m->load && index < 32 && (started_machines >> index & 1);
-            if (m && !started) {
-                m->reset(copy);
-                control_ready_forget();
-            }
-            if (m && m->load && index < 32) started_machines |= 1u << index;
+            if (m && m->load) start_machines();
+            else if (m) m->reset(copy);
+            if (m) control_ready_forget();
         }
 #ifdef OPXY_TAPE_HOST
         // Classify this key against the page the user saw at press time.

@@ -17,6 +17,7 @@
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
 //   "<track>:<player>:<bytes>:<sum>" or "<track>:none".
+// player_project load <song.openxy> waiting <again.openxy>: loads and publishes it, and saves it before any of that.
 // player_project kept save <song.openxy>: Kept copies of other players: track 0 has alpha, keeping
 //   gamma (40 bytes and words 1..8) and delta (its words only); track 4 has beta, keeping
 //   alpha (1024 bytes, no words) and gamma (an answer of 2000, too large: its words only).
@@ -35,7 +36,8 @@
 //   its State holds>:<last word>" (or "kept<t>:none"). Compiled
 //   with OPXY_PLAYER_PROJECT_LOADED (alpha loaded from its file, its room the stub loader's below), <case> is what the
 //   loader has: `room` (its file states 3000 and the heap has room), `nomem` (it states 3000, the heap refuses the
-//   room), `unknown` (its file states nothing), `nospill` (no room and no spill either); the project is then saved
+//   room), `unknown` (its file states nothing), `nospill` (no room and no spill either), `noareas` (no memory for
+//   the kept copies: "left out:<n>" is printed too); the project is then saved
 //   again to <again.openxy>, and "refused:<n> spills:<n> blocks:<spilled blocks not given back>" printed.
 // player_project big switch <song.openxy> <other.openxy> <again.openxy>: compiled with OPXY_PLAYER_PROJECT_LOADED, alpha's file
 //   missing: loads song.openxy for a project stock then refuses, then for the one it opens, then other.openxy, printing
@@ -250,6 +252,7 @@ void use_machines(u8* project) {
 const opxy::platform::PlayerEntry* sdk_players = rows;
 u32 sdk_player_count = 4;
 
+const char* sdk_loader_player_id(u32) { return nullptr; }
 namespace opxy { namespace platform {
 void* player_state(void* object) { return static_cast<u8*>(object) + 0x800; }
 void* player_object(u32 track, const void* const* vtable) {
@@ -260,14 +263,23 @@ const Player* player_owned(u32 type) {
         if (sdk_players[i].player()->type() == type) return sdk_players[i].player();
     return nullptr;
 }
+const Player* player_on(u32 track, void*& object) {
+    for (u32 i = 0; i < sdk_player_count; ++i)
+        if ((object = player_object(track, sdk_players[i].player()->vtable))) return sdk_players[i].player();
+    return nullptr;
+}
 bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *state = track < kTracks && kept_bits[track] >> type & 1 ? kept_area(track, type) : nullptr;
     *words = track < kTracks && kept_word_bits[track] >> type & 1 ? kept_words_of(track, type) : nullptr;
     return *state || *words;
 }
-u32 player_kept_type(u32 track, u32 area) {
-    return (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
+bool player_kept_at(u32 track, u32 area, u32& type) {
+    type = area < 26 && (kept_bits[track] | kept_word_bits[track]) >> (area + 6) & 1 ? area + 6 : 0;
+    return area < 26;
 }
+bool stub_areas = true;
+bool player_kept_reserve(u32, u32) { return stub_areas; }
+u32 player_kept_track(const void*) { return kTracks; }
 void* player_kept_install(u32 track, u32 type) {
     std::memset(kept_area(track, type), 0, opxy::player::state_bytes);
     kept_bits[track] |= 1u << type;
@@ -486,24 +498,29 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, u32 len
     return &stub_room;
 }
 u32 sdk_loader_player_extra(const opxy::platform::Player*, u32, const u8**, u8**) { return 0; }
+u32 sdk_loader_player_missing(u32) { return 0; }
+// Blocks with a player's bytes are counted, the service's own records (no ID) are not: those stay.
+struct StubBlock {
+    u32 bytes, counted;
+};
 u8* sdk_loader_player_spill(const char* id, u32 length, u8* old, u32 bytes) {
-    u32* was = old ? reinterpret_cast<u32*>(old) - 1 : nullptr;
+    StubBlock* was = old ? reinterpret_cast<StubBlock*>(old) - 1 : nullptr;
     if (!bytes) {
-        stub_blocks -= was != nullptr;
+        stub_blocks -= was ? was->counted : 0;
         std::free(was);
         return nullptr;
     }
-    if (!is_alpha(id, length)) return nullptr;
+    if (length && !is_alpha(id, length)) return nullptr;
     if (!stub_spill) {
-        ++stub_refused;
+        stub_refused += length != 0;
         return nullptr;
     }
-    u32* block = static_cast<u32*>(std::malloc(bytes + 4));
-    *block = bytes;
-    if (was) std::memcpy(block + 1, old, *was < bytes ? *was : bytes);
-    stub_blocks += was == nullptr;
+    StubBlock* block = static_cast<StubBlock*>(std::malloc(bytes + sizeof(StubBlock)));
+    *block = {bytes, length != 0};
+    if (was) std::memcpy(block + 1, old, was->bytes < bytes ? was->bytes : bytes);
+    stub_blocks += block->counted - (was ? was->counted : 0);
     std::free(was);
-    ++stub_spills;
+    stub_spills += block->counted;
     return reinterpret_cast<u8*>(block + 1);
 }
 // The loader gives alpha's room back (LoadRooms.hpp freeRoom).
@@ -558,6 +575,7 @@ int big(int argc, char** argv, u8* project) {
     stub_stated = std::strcmp(how, "unknown") ? 3000 : 0;
     stub_heap = !std::strcmp(how, "room");
     stub_spill = std::strcmp(how, "nospill") != 0;
+    opxy::platform::stub_areas = std::strcmp(how, "noareas") != 0;
     if (!std::strcmp(argv[2], "forget")) {
         stub_stated = 3000;
         sdk_player_project_begin();
@@ -606,6 +624,7 @@ int big(int argc, char** argv, u8* project) {
 #ifdef OPXY_PLAYER_PROJECT_LOADED
     if (argc > 5 && !project_stock::save_open(project, argv[5])) return 1;
     std::printf("refused:%u spills:%u blocks:%u\n", stub_refused, stub_spills, stub_blocks);
+    if (!opxy::platform::stub_areas) std::printf("left out:%d\n", opxy::platform::project_file::sections.leftOut);
 #endif
     return 0;
 }
@@ -633,7 +652,8 @@ void print_kept(u32 track) {
         const opxy::platform::Player* p = sdk_players[i].player();
         const void* state;
         const opxy::i32* words;
-        if (!p->saved || !opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+        if (!p->saved || opxy::platform::player_object(track, p->vtable) ||
+            !opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
         if (state) {
             const u8* bytes = static_cast<const u8*>(state);
             u32 count, sum = 0;
@@ -677,11 +697,18 @@ int types(int argc, char** argv, u8* project) {
         std::memcpy(&type, project + 0xd7c + track * 0x53f44 + 0x34, 4);
         const opxy::platform::Player* p = patterns ? opxy::platform::player_owned(type) : nullptr;
         if (p) {
-            live[track] = p->vtable;
+            // As sdk_life_build: the track's kept copy of the player first.
+            const void* state;
+            const opxy::i32* words;
             std::memset(state_of(track), 0, opxy::player::state_bytes);
-            loaded_by = nullptr;
+            if (opxy::platform::player_kept(track, type, &state, &words) && state)
+                std::memcpy(state_of(track), state, opxy::player::state_bytes);
+            live[track] = p->vtable;
             sdk_player_project_restore(track, type, slots[track]);
-            if (loaded_by) std::printf("%u:%s:%u:%u\n", track, loaded_by, loaded_count, loaded_sum);
+            u32 count, sum = 0;
+            std::memcpy(&count, state_of(track), 4);
+            for (u32 b = 0; b < count; ++b) sum = sum * 31 + state_of(track)[4 + b];
+            if (count) std::printf("%u:%s:%u:%u\n", track, p->saved->id, count, sum);
             else std::printf("%u:none\n", track);
         }
         print_kept(track);
@@ -729,6 +756,7 @@ int main(int argc, char** argv) {
     if (argc > 3 && !std::strcmp(argv[3], "moved"))  // stock refused it; another project there now
         *reinterpret_cast<u32*>(project + 0xd7c + 0x53f40) = 3;
     sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(elsewhere ? other : project)));
+    if (argc > 4 && !std::strcmp(argv[3], "waiting")) return project_stock::save_open(project, argv[4]) ? 0 : 1;
     // The track update builds each track's player again, from a zeroed State.
     const opxy::platform::Player* built[opxy::platform::kTracks] = {&alpha, &alpha, &beta, &alpha, nullptr, &gamma_player, nullptr, nullptr};
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {

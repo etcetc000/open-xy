@@ -3,6 +3,7 @@
 // Internal GUI-only flat selector for the authenticated stock OS 1.2.1.
 #pragma once
 #include "../runtime/Stock.hpp"
+#include "GrownList.hpp"
 
 namespace opxy { namespace platform { namespace stock_browser {
 /// Indirect operations supplied by the selected firmware profile.
@@ -115,6 +116,10 @@ static_assert(sizeof(Address) != 4 || sizeof(Item) == 36, "Stock browser item AB
 static_assert(sizeof(Address) != 4 || sizeof(Row) == 72, "Stock browser row ABI");
 static_assert(sizeof(Address) != 4 || sizeof(Catalog) == 20, "Stock browser catalog ABI");
 static_assert(sizeof(Methods) == 16 * sizeof(void(*)()), "Stock browser delegate ABI");
+// Whether a browser shows: its rows are in use.
+bool showing();
+// name() for the first 15 characters of text, or fewer.
+bool cut_name(String&, const char* text, u32 length = 15);
 bool open(Session&, Row*, u32 count, const char* title,
           const char* const* labels, u32 initial, Callbacks, i32 track = -1);
 // Rows the caller filled, each possibly holding items (a second column): the
@@ -157,6 +162,37 @@ template<u32 N> struct StockSelector {
     bool open(const char* title, const char* const* labels, u32 count, u32 initial, Callbacks callbacks,
               i32 track = -1) {
         return count <= N && detail::open(session, rows, count, title, labels, initial, callbacks, track);
+    }
+};
+/// The same for as many rows as there are mods, each with a number of the caller's. Fill it anew each time.
+struct StockChooser {
+    /// Rows of its own: a build has fewer choices, the loader's heap has room for more.
+    static const u32 fixed_rows = 32;
+    GrownList<detail::Row, fixed_rows> rows; /**< The browser's rows. */
+    GrownList<u32, fixed_rows> numbers; /**< Each row's number. */
+    u32 count; /**< How many rows there are. */
+    detail::Session session; /**< The browser's state. */
+    /// @brief Empty the list.
+    /// @return False while a browser shows, which may be this one.
+    bool clear() { return !detail::showing() && (count = 0, true); }
+    /// @brief Add a row, unless there is no memory for another or the browser can't show the label.
+    /// @param label Its text, printable: the first 15 characters show.
+    /// @param number Its number.
+    void add(const char* label, u32 number) {
+        if (!rows.fits(count + 1) || !numbers.fits(count + 1)) return;
+        rows[count] = detail::Row{};
+        rows[count].id = static_cast<i32>(count);
+        if (!detail::cut_name(rows[count].name, label)) return;
+        numbers[count++] = number;
+    }
+    /// @brief Show it.
+    /// @param title The heading, 1..15 printable characters.
+    /// @param initial The row highlighted first.
+    /// @param callbacks What to do with a choice.
+    /// @param track The track named under the title, or -1.
+    /// @return Whether it shows.
+    bool open(const char* title, u32 initial, Callbacks callbacks, i32 track = -1) {
+        return detail::open_rows(session, rows.items(), count, title, initial, callbacks, track);
     }
 };
 }}}

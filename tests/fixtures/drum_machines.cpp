@@ -19,7 +19,9 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
 };
 const opxy::platform::DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 opxy::u32 sdk_drum_machine_count = 3;
-opxy::u8 sdk_drum_possible[256] = {}, sdk_mod_marks[256] = {};
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8* sdk_mod_marks = nullptr;
+opxy::u32 sdk_mod_mark_count = 0;
 }
 
 int main() {
@@ -44,5 +46,11 @@ int main() {
     require(sdk_drum_alias(34) == 4 && sdk_drum_alias(200) == 4 && sdk_drum_kit_engine(200) && !sdk_drum_machine(200));
     require(sdk_drum_alias(200 + 256) == 200 + 256 && sdk_drum_alias(0xffffffffu) == 0xffffffffu && !sdk_drum_kit_engine(4));
     require(sdk_drum_load_engine(200, 0) == 4 && sdk_drum_load_engine(99, 0) == 99);
+    // A mod's number is its slot's alone, however many there are.
+    static opxy::u8 marks[400];
+    sdk_mod_marks = marks, sdk_mod_mark_count = 400;
+    drum_mark_engine(kFirstModNumber + 300, kDrumKnown);
+    require(sdk_drum_alias(kFirstModNumber + 300) == 4 && sdk_drum_alias(kFirstModNumber + 44) == kFirstModNumber + 44);
+    require(sdk_drum_alias(kFirstModNumber + 400) == kFirstModNumber + 400 && sdk_drum_alias(300) == 300);
     return 0;
 }

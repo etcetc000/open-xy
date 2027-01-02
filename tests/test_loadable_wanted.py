@@ -34,6 +34,9 @@ class WantedSetTests(unittest.TestCase):
     def test_each_way_a_message_or_a_set_goes_wrong(self):
         self.run_case('cases')
 
+    def test_a_message_of_many_parts_is_taken_whole_or_not_at_all(self):
+        self.run_case('parts')
+
     def test_any_mix_of_them_ends_with_the_newest_set(self):
         self.run_case('many')
 

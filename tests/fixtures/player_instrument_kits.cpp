@@ -20,7 +20,9 @@ bool fake_shift = false;
 int fake_register = 0;
 volatile i32 sdk_track_octaves[8] = {};
 extern "C" {
-opxy::u8 sdk_drum_possible[256] = {}, sdk_mod_marks[256] = {};
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8* sdk_mod_marks = nullptr;
+opxy::u32 sdk_mod_mark_count = 0;
 u32 sdk_instrument_next(platform::ScreenCursor* cursor, u32 selected) __asm__("sdk_instrument_next");
 u32 sdk_screen_next(platform::ScreenCursor*, u32) __asm__("sdk_screen_next");
 #define KIT(prefix)                                                                                             \
@@ -46,6 +48,7 @@ u32 probekit25_drum_edit_model(u32, u32, u32, i32, u32) __asm__("probekit25_drum
 u32 probekit25_drum_edit_model(u32, u32, u32, i32, u32) { return 0; }
 static const platform::PlayerEntry sdk_players_rows[] = {{nullptr}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
+const platform::Player* sdk_loader_player(u32) { return nullptr; }
 u32 sdk_player_count = 0;
 u32 (*sdk_screen_substitute)(u32) __asm__("sdk_screen_substitute") = nullptr;
 void (*sdk_player_press)(u32) __asm__("sdk_player_press") = nullptr;

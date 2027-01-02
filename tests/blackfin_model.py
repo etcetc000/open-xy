@@ -231,9 +231,10 @@ class Machine:
         if (x := m(r'(SP|P[0-5]) \+= (-?\d+)', s)):
             st(x.group(1), g(x.group(1)) + int(x.group(2)))
             return None
-        if (x := m(r'(P[0-5])\.([HL]) = (\w+)', s)):  # a symbol's halves
-            half, old = self.symbols[x.group(3)], g(x.group(1))
-            st(x.group(1), old & 0xffff | half & 0xffff0000 if x.group(2) == 'H' else old & 0xffff0000 | half & 0xffff)
+        if (x := m(r'([RP][0-7])\.([HL]) = (\w+)', s)):  # a number, or half a symbol's address
+            value, old = x.group(3), g(x.group(1))
+            half = int(value, 0) if value[0].isdigit() else self.symbols[value] >> (16 if x.group(2) == 'H' else 0) & 0xffff
+            st(x.group(1), old & 0xffff | half << 16 if x.group(2) == 'H' else old & 0xffff0000 | half)
             return None
         # Condition codes.
         if (x := m(r'CC = (R[0-7]) (<=|<) (R[0-7])', s)):
@@ -243,7 +244,7 @@ class Machine:
         if (x := m(r'CC = (R[0-7]) < (\d+) \(IU\)', s)):
             self.cc = int(g(x.group(1)) < int(x.group(2)))
             return None
-        if (x := m(r'CC = (R[0-7]) (<=|<) (R[0-7]) \(IU\)', s)):
+        if (x := m(r'CC = ([RP][0-7]) (<=|<) ([RP][0-7]) \(IU\)', s)):
             a, b = g(x.group(1)), g(x.group(3))
             self.cc = int(a <= b if x.group(2) == '<=' else a < b)
             return None

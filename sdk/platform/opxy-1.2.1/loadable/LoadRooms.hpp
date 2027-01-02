@@ -206,6 +206,28 @@ const char* sdk_loader_player_id(opxy::u32 type)
     const u32 k = slotNumbered(contract::Players, type);
     return k < slot_count ? slots[k].id : nullptr;
 }
+// The project service's question: whether a player isn't here (documented in Players.hpp).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+opxy::u32 sdk_loader_player_missing(opxy::u32 type)
+{
+    const u32 k = slotNumbered(contract::Players, type);
+    return k >= planned_count && k < slot_count;
+}
+// What finds a player by its type (documented in Players.hpp).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+const opxy::platform::Player* sdk_loader_player(opxy::u32 type)
+{
+    const u32 k = slotNumbered(contract::Players, type);
+    return k < slot_count ? playerAt(k) : nullptr;
+}
+
+// What finds a control machine by its engine (documented in TrackControl.hpp).
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+const opxy::platform::ControlMachine* sdk_loader_control(opxy::u32 engine)
+{
+    const u32 k = slotNumbered(contract::Engines, engine);
+    return k < slot_count ? slots[k].control : nullptr;
+}
 
 // The project service's question: the bytes copied beside a copy of a player's State (documented in
 // Players.hpp).
@@ -213,30 +235,31 @@ const char* sdk_loader_player_id(opxy::u32 type)
 opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track,
                                   const opxy::u8** from, opxy::u8** to)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        const WaitingPlayer& w = waiting_players[k];
-        const Slot& s = slots[k];
-        if (p == &w.player) { // the stand-in: what it keeps past its State
-            if (!w.banks || !w.tail) {
-                return 0;
-            }
-            const __SIZE_TYPE__ bank = alignUp(w.tail, 4);
-            *from = w.banks + track * bank;
-            *to = w.banks + opxy::platform::kTracks * bank;
-            return w.tail;
-        }
-        if (s.made && s.player && s.playerExtra && p == s.player) { // its own extra state
-            const auto* const more =
-                reinterpret_cast<const opxy::platform::PlayerSavedMore*>(p->saved);
-            if (!more || !more->extra_bank) {
-                return 0;
-            }
-            *from = more->extra_bank(track);
-            *to = more->extra_bank(opxy::platform::kTracks);
-            return s.playerExtra;
-        }
+    const u32 k = slotNumbered(contract::Players, p->type());
+    if (k == slot_count) {
+        return 0;
     }
-    return 0;
+    const WaitingPlayer& w = waiting_players[k];
+    const Slot& s = slots[k];
+    if (p == &w.player) { // the stand-in: what it keeps past its State
+        if (!w.banks || !w.tail) {
+            return 0;
+        }
+        const __SIZE_TYPE__ bank = alignUp(w.tail, 4);
+        *from = w.banks + track * bank;
+        *to = w.banks + opxy::platform::kTracks * bank;
+        return w.tail;
+    }
+    if (!s.made || !s.playerExtra || p != s.player) {
+        return 0;
+    }
+    const auto* const more = reinterpret_cast<const opxy::platform::PlayerSavedMore*>(p->saved);
+    if (!more || !more->extra_bank) { // its own extra state
+        return 0;
+    }
+    *from = more->extra_bank(track);
+    *to = more->extra_bank(opxy::platform::kTracks);
+    return s.playerExtra;
 }
 
 // The project service's question: a spilled entry's block (documented in Players.hpp). Each block
@@ -255,7 +278,7 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
         }
         return nullptr;
     }
-    if (!waitingNamed(id, length) || bytes > kRoomMost) {
+    if (length && (!waitingNamed(id, length) || bytes > kRoomMost)) {
         return nullptr;
     }
     u32* const block = roomInBudget(bytes + 4) ? static_cast<u32*>(heapKeep(bytes + 4)) : nullptr;
@@ -271,7 +294,6 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
     }
     return reinterpret_cast<opxy::u8*>(block + 1);
 }
-// END player room answers
 
 namespace {
 /// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two
@@ -285,3 +307,4 @@ void noteRoomsLost()
     stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(kRoomsLost, 1, 0, 0x40000000u);
 }
 } // namespace
+// END player room answers

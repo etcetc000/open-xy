@@ -58,12 +58,13 @@ void sdk_player_project_id(const char*, u32) { kit_absent(); }
 void sdk_player_project_state() { kit_absent(); }
 void sdk_player_project_byte(u32) { kit_absent(); }
 u32 sdk_player_project_end(u32) { return static_cast<u32>(kit_absent()); }
-void sdk_player_project_loaded(void*, u32) { kit_absent(); }
+u32 sdk_player_project_loaded(void*, u32) { return static_cast<u32>(kit_absent()); }
 void sdk_player_project_publish(u32) { kit_absent(); }
 void sdk_player_project_restore(u32, u32, void*) { kit_absent(); }
 void sdk_player_project_kept(u32, const char*, u32) { kit_absent(); }
 void sdk_player_project_words() { kit_absent(); }
 void sdk_player_project_install() { kit_absent(); }
+u32 sdk_player_project_holds(u32, u32) { kit_absent(); return 0; }
 u32 sdk_control_kept_load(void* section, const char* path) { calls = calls + static_cast<const char*>(section) + path; return 3; }
 u32 stock_catalog_insert(void*, const void*, u32 id) { inserted = id; return 7; }
 int sdk_stock_engine_known(const void*) { return named && std::string(named) == "prism"; }

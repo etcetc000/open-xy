@@ -1,4 +1,4 @@
-// A machine leaves memory (LoadLeaving.hpp "leaving" and "work slots", LoadMessages.hpp "unused", LoadFollow.hpp "named slots" and "follow use"), run by
+// A machine leaves memory (LoadSlots.hpp "live slots", LoadLeaving.hpp "leaving" and "work slots", LoadMessages.hpp "unused", LoadFollow.hpp "named slots" and "follow use"), run by
 // tests/test_loadable_leaving.py: each condition of its own, against stock's voices and a project that are arrays.
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +32,7 @@ typedef u32 StockAddress;
 }
 }
 #define OPXY_STOCK_AT(name, hex) const u32 name = 0x##hex##u
+OPXY_STOCK_AT(kCurrentEffects, 8404cb38);  // LoadStandIns.hpp
 
 struct Extension {};
 struct Made {};
@@ -52,9 +53,11 @@ struct Slot {
     u32 taken;
     void* blocks[6];
     u32 blockBytes[6];
+    u32 foundBy;
+    bool isLive;
 };
 Slot slots[kSlots];
-u32 slot_count = kSlots;
+u32 slot_count = kSlots, live_room[kSlots];
 bool can_leave[kSlots];
 bool leaves(const Slot& s) { return s.placed && can_leave[&s - slots]; }
 u32 why(const Slot& s) { return s.reason ? s.reason : s.refused; }
@@ -114,7 +117,6 @@ void giveBack(Slot& s)
     CHECK(!s.l2Entry && !s.active);
     gone_blocks += s.taken, s.taken = 0, s.placed = false;
 }
-namespace loaded { int* bySlot[256]; }
 int pool;
 void place(Slot& s, u32 at)
 {
@@ -142,12 +144,13 @@ bool is_silent(u32 v) { return object(v) == static_cast<u32>(reinterpret_cast<Ad
 // The audio role's tick each millisecond, a block passing with each.
 void ticks(u32 n, bool blocks = true)
 {
+    unlist(nullptr);  // as after each set
     for (; n--; now += 3) block ^= blocks ? 0x1000 : 0, look(now);
 }
 const u32 kMs = kRest / 3;
 void start()
 {
-    std::memset(static_cast<void*>(slots), 0, sizeof slots), std::memset(can_leave, 1, sizeof can_leave);
+    std::memset(static_cast<void*>(slots), 0, sizeof slots), live = live_room, live_count = 0, std::memset(can_leave, 1, sizeof can_leave);
     for (u32 v = 0; v < 27; ++v) wrappers[v] = 0x80001000 + 0x140 * v, voice(v, 0xff, 33, 0);
     std::memset(effects, 0, sizeof effects), objects[0] = objects[1] = 0;
     now = 100000, loads = stops = l2_calls = lines = 0, l2_answer = 1, leave_due = false;
@@ -242,6 +245,10 @@ void audio()
         CHECK(workSlot(0, true) == contract::kActive);
     }
     CHECK(loads == 502);
+    // The list has the two, and one that is gone is off it.
+    unlist(nullptr), CHECK(live_count == 2);
+    workSlot(0, false), ticks(kMs + 100), workSlot(0, false), CHECK(s.hidden), unlist(nullptr), CHECK(live_count == 2);
+    ticks(150), workSlot(0, false), unlist(nullptr), CHECK(live_count == 1 && live[0] == 1 && !s.isLive);
 }
 // A send effect: the sends' words, not the voices.
 void effect(u32 track, u32 requested, u32 current, u32 table)
@@ -292,14 +299,14 @@ void player_leaves()
 }
 
 // The GUI role: what it wants, and when a slot goes off.
-contract::Wanted<kSlots> wants;
-contract::Newest<kSlots> newest;
+contract::Wanted wants;
+contract::Newest newest;
 unsigned char audio_has[kSlots];  // what the audio role answers to every set
+unsigned char wanted_now[kSlots], wanted_sent[kSlots];
 #include "unused.inc"
-const u32 kMaskWords = (kSlots + 31) / 32;
 #include "named.inc"
 u32 asked[kSlots];
-void ask(u32 k) { ++asked[k]; slots[k].coming = true; }
+void ask(u32 k) { enlist(k); ++asked[k]; slots[k].coming = true; }
 void stopGui(u32 k) { ++stops; slots[k].active = false; }
 u32 hidden_rows;
 void hideRows(Slot&) { ++hidden_rows; }
@@ -311,17 +318,17 @@ u32& engine(u32 track, u32 pattern) { return word(0xd7c + track * 0x53f44 + patt
 void run(u32 ms)
 {
     for (u32 t = 0; t < ms; t += 16, now += 49) {
-        followUse(), sendWants(), wants.due(now);
-        newest.number = wants.number, newest.total = kSlots, newest.heard = newest.heard + 1;
-        for (u32 k = 0; k < kSlots; ++k) newest.rows[k] = audio_has[k];
+        followUse(), sendWants(), wants.due(now), unlist(wants.wanted);
+        newest.number = wants.number, newest.heard = newest.heard + 1;
     }
 }
 void gui()
 {
-    std::memset(static_cast<void*>(slots), 0, sizeof slots), std::memset(can_leave, 1, sizeof can_leave);
+    std::memset(static_cast<void*>(slots), 0, sizeof slots), live = live_room, live_count = 0, std::memset(can_leave, 1, sizeof can_leave);
     for (u32 t = 0; t < 16; ++t) word(0xd7c + t * 0x53f44 + 0x53f40) = 1;
+    wants.wanted = wanted_now, wants.sent = wanted_sent, wants.slots = newest.slots = kSlots, newest.says = audio_has;
     open_project = 0x81000000, now = 100000, stops = 0;
-    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 0x10000 + k, slots[k].id = "", slots[k].placed = slots[k].active = true, slots[k].usedAt = now, audio_has[k] = contract::kActive;
+    for (u32 k = 0; k < kSlots; ++k) slots[k].number = 0x10000 + k, slots[k].id = "", slots[k].placed = slots[k].active = true, slots[k].usedAt = now, audio_has[k] = contract::kActive, enlist(k);
     Slot& s = slots[0];
     const auto forget = [&] { std::memset(asked, 0, sizeof asked), s.away = false; };
     // Any pattern of any track keeps it, but not one past a track's count.
@@ -380,13 +387,15 @@ void gui()
     // Placed here but never active: the wish went before the audio role began to load it, or was never sent. It leaves too.
     for (bool sent : {true, false}) {
         Slot& n = slots[2];
-        n.placed = true, n.active = n.leaving = false, stops = hidden_rows = 0, audio_has[2] = contract::kResting;
+        enlist(2), n.placed = true, n.active = n.leaving = false, stops = hidden_rows = 0, audio_has[2] = contract::kResting;
         n.usedAt = sent ? now : now - kRest;
         run(100), CHECK(n.leaving == !sent && wants.sent[2] == sent), run(kMs + 100);
         CHECK(n.leaving && !stops && hidden_rows == 1);
     }
     // One that can't leave is wanted for good.
     can_leave[1] = false, run(5 * kMs), CHECK(wants.wanted[1] && !wants.wanted[2]);
+    // Gone, a slot is off the list once the set without it was made.
+    slots[2].placed = slots[2].leaving = false, run(32), CHECK(!slots[2].isLive && slots[1].isLive);
 }
 int main(int argc, char** argv)
 {

@@ -7,22 +7,15 @@
 namespace opxy::platform::contract {
 /// A mod ID with its NUL. A machine's has at most 15 characters, an extension's 19.
 inline constexpr u32 kIdBytes = 20;
-/// @var kJsonBytes
-/// The largest contract file read, in bytes; a longer one is Invalid.
-/// @var kMaxHeld
-/// The most mods whose numbers the state file may hold.
-/// @var kMaxSkipped
-/// The most packages it may skip.
-/// @var kMaxIds
-/// The most enabled mods the settings may name.
-inline constexpr u32 kJsonBytes = 32768, kMaxHeld = 256, kMaxSkipped = 32, kMaxIds = 256;
+/// The most mods whose numbers the state file may hold. Their pages differ and go to 255.
+inline constexpr u32 kMaxHeld = 256;
 /// How reading a contract file went.
 enum How : u32 {
     /// Read, with a schema version this runtime knows.
     Ok = 0,
     /// There is no such file.
     Missing,
-    /// Too long, not JSON, of another schema, or with a value that isn't allowed.
+    /// Not JSON, of another schema, or with a value that isn't allowed.
     Invalid,
     /// Good, but of a later schema version.
     TooNew,
@@ -54,21 +47,56 @@ static bool modId(const Json& j, u32 t, char* id)
     }
     return true;
 }
-/// A contract file: 0 (its object's token) with how Ok or TooNew, else how says why not.
-/// bytes == ~0u: no file.
-/// @param j Set up for the text and filled with its tokens.
+/// A mod's ID as a row of a list.
+struct Id {
+    char id[kIdBytes]; ///< The ID, NUL-padded.
+};
+/// A package a start leaves out because a crash was blamed on it.
+struct Skip {
+    /// The mod's ID.
+    char id[kIdBytes];
+    /// The package's CRC-32: a changed package isn't skipped.
+    u32 crc;
+    /// Why, NUL-padded: at most 23 of a-z, 0-9 and '-'.
+    char reason[24];
+};
+/// A contract file's text, and room for what a reader makes of it (LoadSource.hpp).
+struct Source {
+    /// The file's bytes.
+    unsigned char* text;
+    /// How many; ~0u when there is no file.
+    u32 bytes;
+    /// Room for its values.
+    Token* tokens;
+    /// How many: valuesIn.
+    u32 values;
+    /// Room for an Id or a Skip for each object in it, and one more.
+    void* rows;
+};
+/// The rows Source::rows has room for.
 /// @param text The file's bytes.
 /// @param bytes How many.
-/// @param tokens Room for kTokens tokens.
+/// @return How many.
+static u32 rowsIn(const unsigned char* text, u32 bytes)
+{
+    u32 n = 1;
+    for (u32 i = 0; i < bytes; ++i) {
+        n += text[i] == '{';
+    }
+    return n;
+}
+/// A contract file: 0 (its object's token) with how Ok or TooNew, else how says why not.
+/// @param j Set up for the text and filled with its tokens.
+/// @param from The file.
 /// @param schema The schema the file must name.
 /// @return How it went; what only one file has is for the caller to check.
-static How open(Json& j, const unsigned char* text, u32 bytes, Token* tokens, const char* schema)
+static How open(Json& j, const Source& from, const char* schema)
 {
-    if (bytes == ~0u) {
+    if (from.bytes == ~0u) {
         return Missing;
     }
     u32 version;
-    if (bytes > kJsonBytes || !parse(j, text, bytes, tokens) || j.tokens[0].type != Object) {
+    if (!parse(j, from.text, from.bytes, from.tokens, from.values) || j.tokens[0].type != Object) {
         return Invalid;
     }
     const u32 s = member(j, 0, "schema");
@@ -168,28 +196,20 @@ static bool sameSpace(u32 a, u32 b)
 {
     return (a == Players) == (b == Players);
 }
-/// A package a start leaves out because a crash was blamed on it.
-struct Skip {
-    /// The mod's ID.
-    char id[kIdBytes];
-    /// The package's CRC-32: a changed package isn't skipped.
-    u32 crc;
-    /// Why, NUL-padded: at most 23 of a-z, 0-9 and '-'.
-    char reason[24];
-};
 /// What the start reads: the enabled ids (bytewise order), the held numbers and skips, the
 /// one-shot request, and how each file read.
 struct Start {
-    /// The enabled mods' IDs.
-    char enabled[kMaxIds][kIdBytes];
+    /// The enabled mods, in Source::rows of settings.json.
+    Id* enabled;
     /// How many there are.
     u32 enabledCount;
     /// The mods with numbers there, in bytewise order: writeState goes by it, so add one with insertRecord.
     Held held[kMaxHeld];
     /// How many there are.
     u32 heldCount;
-    /// The packages to skip, in bytewise order.
-    Skip skipped[kMaxSkipped];
+    /// The packages to skip, in bytewise order, in Source::rows of state.json, which has room for
+    /// one more.
+    Skip* skipped;
     /// How many there are.
     u32 skippedCount;
     /// This start loads no mod: asked for by next-start.json, or after a crash or unfinished
@@ -202,8 +222,6 @@ struct Start {
     /// @var Start::state
     /// How state.json was read.
     How settings, nextStart, state;
-    /// The size of the state.json that was read, for writeState.
-    u32 stateBytes;
 };
 /// Insert one validated record in bytewise ID order. The caller has checked capacity.
 /// Keep this order so serialization needs no scratch arrays.
@@ -220,28 +238,39 @@ template <class T> static void insertRecord(T* rows, u32& count, const T& row)
     }
     rows[i] = row;
 }
-/// Inserts an ID into a list in bytewise order. The caller has checked that there is room.
-/// @param ids The IDs, in order, with room for one more.
-/// @param count How many; one more afterwards.
-/// @param id The ID to insert.
-static void insertSorted(char (*ids)[kIdBytes], u32& count, const char* id)
+/// Sorts records by ID, bytewise (a heap sort: thousands take no longer for each).
+/// @tparam T A record with an `id`.
+/// @param rows The records.
+/// @param count How many.
+template <class T> static void sortById(T* rows, u32 count)
 {
-    u32 k = count++;
-    for (; k && compare(ids[k - 1], id) > 0; --k) {
-        copyId(ids[k], ids[k - 1]);
+    for (u32 left = count / 2, end = count; end > 1;) {
+        T row = rows[left ? left - 1 : end - 1];
+        if (left) {
+            --left;
+        } else {
+            rows[--end] = rows[0];
+        }
+        u32 at = left;
+        for (u32 under; (under = 2 * at + 1) < end; at = under) {
+            under += under + 1 < end && compare(rows[under].id, rows[under + 1].id) < 0;
+            if (compare(row.id, rows[under].id) >= 0) {
+                break;
+            }
+            rows[at] = rows[under];
+        }
+        rows[at] = row;
     }
-    copyId(ids[k], id);
 }
 /// Reads settings.json: the mods whose "enabled" is true. One with a bad ID is left out.
 /// @param o Receives the enabled IDs and how the file was read; none enabled unless that is Ok.
-/// @param text The file's bytes.
-/// @param bytes How many; ~0u when there is no file.
-/// @param tokens Room for kTokens tokens.
-static void readSettings(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
+/// @param from The file. Its rows then hold the IDs.
+static void readSettings(Start& o, const Source& from)
 {
     Json j{};
+    o.enabled = static_cast<Id*>(from.rows);
     o.enabledCount = 0;
-    o.settings = open(j, text, bytes, tokens, "open-xy.settings");
+    o.settings = open(j, from, "open-xy.settings");
     if (o.settings != Ok) {
         return;
     }
@@ -256,28 +285,20 @@ static void readSettings(Start& o, const unsigned char* text, u32 bytes, Token* 
         return;
     }
     for (u32 t = modules + 1; t < j.tokens[modules].next; t = j.tokens[t + 1].next) {
-        char id[kIdBytes];
         const u32 on = member(j, t + 1, "enabled");
-        if (!modId(j, t, id) || !on || j.tokens[on].type != True) {
-            continue;
+        if (on && j.tokens[on].type == True && modId(j, t, o.enabled[o.enabledCount].id)) {
+            ++o.enabledCount;
         }
-        if (o.enabledCount == kMaxIds) {
-            o.settings = Invalid;
-            o.enabledCount = 0;
-            return;
-        }
-        insertSorted(o.enabled, o.enabledCount, id);
     }
+    sortById(o.enabled, o.enabledCount);
 }
 /// Reads next-start.json. One of a later version counts as asking for no modules.
 /// @param o Receives noModules and how the file was read.
-/// @param text The file's bytes.
-/// @param bytes How many; ~0u when there is no file.
-/// @param tokens Room for kTokens tokens.
-static void readNextStart(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
+/// @param from The file.
+static void readNextStart(Start& o, const Source& from)
 {
     Json j{};
-    o.nextStart = open(j, text, bytes, tokens, "open-xy.next-start");
+    o.nextStart = open(j, from, "open-xy.next-start");
     const u32 n = o.nextStart == Ok ? member(j, 0, "no_modules") : 0;
     o.noModules = o.nextStart == TooNew || (n && j.tokens[n].type == True);
 }
@@ -294,14 +315,12 @@ static void readNextStart(Start& o, const unsigned char* text, u32 bytes, Token*
 inline constexpr u32 kInvalidStartup = ~0u, kMaxStartupAttempts = 2, kStartupTicks = 3 * 3049,
                      kCrashRowTicks = 30 * 3049;
 /// How many starts before this one did not finish.
-/// @param text The marker file's bytes.
-/// @param bytes How many; ~0u when there is no marker.
-/// @param tokens Room for kTokens tokens.
+/// @param from The marker file.
 /// @return 0 for none, 1-kMaxStartupAttempts, or kInvalidStartup.
-static u32 priorStartupAttempts(const unsigned char* text, u32 bytes, Token* tokens)
+static u32 priorStartupAttempts(const Source& from)
 {
     Json json{};
-    const How how = open(json, text, bytes, tokens, "open-xy.starting");
+    const How how = open(json, from, "open-xy.starting");
     if (how == Missing) {
         return 0;
     }
@@ -495,15 +514,12 @@ static u32 nextField(const Json& j, u32 object, u32 t, const char* const* names 
 /// any pool, in order, wherever the damage is. Of two that share an ID or a number the first
 /// counts.
 /// @param o Receives them as its held numbers.
-/// @param text The file's bytes.
-/// @param bytes How many; more than kJsonBytes, or ~0u, reads as none.
-/// @param tokens Room for kTokens tokens.
-static void salvageState(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
+/// @param from The file; one that isn't there reads as none.
+static void salvageState(Start& o, const Source& from)
 {
+    const unsigned char* const text = from.text;
+    const u32 bytes = from.bytes == ~0u ? 0 : from.bytes;
     o.heldCount = o.skippedCount = 0;
-    if (bytes > kJsonBytes) {
-        return;
-    }
     for (u32 at = 0; at < bytes && o.heldCount < kMaxHeld;) {
         if (text[at] != '"') {
             ++at;
@@ -512,7 +528,8 @@ static void salvageState(Start& o, const unsigned char* text, u32 bytes, Token* 
         Json j{};
         j.text = text;
         j.bytes = bytes;
-        j.tokens = tokens;
+        j.tokens = from.tokens;
+        j.room = from.values;
         j.at = at++;
         j.ok = true;
         const u32 id = add(j, String, j.at + 1);
@@ -549,18 +566,16 @@ static void salvageState(Start& o, const unsigned char* text, u32 bytes, Token* 
 /// wrote it: then what can be read counts.
 /// @param o Receives the held numbers, the skips and how the file was read; when it is Invalid,
 /// only the numbers salvageState finds.
-/// @param text The file's bytes. writeState needs them again.
-/// @param bytes How many; ~0u when there is no file.
-/// @param tokens Room for kTokens tokens.
-static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tokens)
+/// @param from The file, which writeState needs again. Its rows then hold the skips.
+static void readState(Start& o, const Source& from)
 {
     Json j{};
+    o.skipped = static_cast<Skip*>(from.rows);
     o.heldCount = o.skippedCount = 0;
-    o.stateBytes = bytes;
-    o.state = open(j, text, bytes, tokens, "open-xy.state");
+    o.state = open(j, from, "open-xy.state");
     if (o.state != Ok && o.state != TooNew) {
         if (o.state == Invalid) {
-            salvageState(o, text, bytes, tokens);
+            salvageState(o, from);
         }
         return;
     }
@@ -576,79 +591,56 @@ static void readState(Start& o, const unsigned char* text, u32 bytes, Token* tok
     for (u32 t = 0; skipped && (t = nextField(j, skipped, t));) {
         Skip s{};
         const Entry entry = readEntry(j, t, t + 1, s);
-        if (entry == Known && o.skippedCount < kMaxSkipped) {
-            insertRecord(o.skipped, o.skippedCount, s);
-        } else {
-            ok &= entry == Kept;
+        if (entry == Known) {
+            o.skipped[o.skippedCount++] = s;
         }
+        ok &= entry != Damaged;
     }
+    sortById(o.skipped, o.skippedCount);
     if (!ok && o.state == Ok) {
         o.state = Invalid;
-        salvageState(o, text, bytes, tokens);
+        salvageState(o, from);
     }
 }
 /// Sets crash.json's "unattributed_in_a_row" to 0 where it stands, its length kept with spaces.
-/// @param text The file's bytes, changed.
-/// @param bytes How many; ~0u when there is no file.
-/// @param tokens Room for kTokens tokens.
+/// @param from The file, whose text is changed.
 /// @return False when there is nothing to change.
-static bool endRow(unsigned char* text, u32 bytes, Token* tokens)
+static bool endRow(const Source& from)
 {
     Json j{};
     u32 count;
-    if (open(j, text, bytes, tokens, "open-xy.crash") != Ok) {
+    if (open(j, from, "open-xy.crash") != Ok) {
         return false;
     }
     const u32 row = member(j, 0, "unattributed_in_a_row");
     if (!row || !integer(j, row, count) || !count) {
         return false;
     }
-    for (u32 at = tokens[row].start; at < tokens[row].end; ++at) {
-        text[at] = at == tokens[row].start ? '0' : ' ';
+    const Token& number = j.tokens[row];
+    for (u32 at = number.start; at < number.end; ++at) {
+        from.text[at] = at == number.start ? '0' : ' ';
     }
     return true;
 }
-/// The reason for an enabled mod without a slot, or an extension without a free row.
-inline constexpr u32 kNoSlot = 19;
-/// One of the start's slots.
-struct Planned {
-    /// The mod's ID.
-    char id[kIdBytes];
-    /// Its installed package's kind, or null when there is none that this runtime loads.
-    const Kind* kind;
-    /// The Pools value its number is from: Engines without a kind.
-    u32 pool;
-    /// 0 to load it, else the reason it stays off: 24 skipped (its package's CRC is the one state.json skips), 25 no
-    /// modules this start.
-    u32 outcome;
-};
 /// Makes the start's slots, one for each enabled mod in bytewise order.
 /// @param o The start.
-/// @param out Receives the slots; room for `slots`.
-/// @param slots The most slots to make.
-/// @param crcOf Gives an installed package's CRC-32, ~0u when there is none.
-/// @param kindOf Gives an installed package's kind, or null.
-/// @param context Passed on to both.
-/// @return How many slots there are.
-static u32 plan(const Start& o, Planned* out, u32 slots,
-                u32 (*crcOf)(const char* id, void* context),
-                const Kind* (*kindOf)(const char* id, void* context), void* context)
+/// @param crcOf Gives an installed package's CRC-32, ~0u when there is none. Asked only for a mod
+/// that is skipped.
+/// @param slot Called for each slot with its number, its mod's ID and its outcome: 0 to load it,
+/// else the reason it stays off: 24 skipped (its package's CRC is the one state.json skips), 25 no
+/// modules this start.
+template <class Crc, class Slot> static void plan(const Start& o, const Crc& crcOf, const Slot& slot)
 {
-    u32 n = 0;
-    for (; n < o.enabledCount && n < slots; ++n) {
-        Planned& p = out[n];
-        copyId(p.id, o.enabled[n]);
-        p.kind = kindOf(p.id, context);
-        p.pool = p.kind ? p.kind->pool : static_cast<u32>(Engines);
-        p.outcome = o.noModules ? 25 : 0;
-        for (u32 i = 0; !p.outcome && i < o.skippedCount; ++i) {
-            const Skip& skip = o.skipped[i];
-            if (!compare(skip.id, p.id) && crcOf(p.id, context) == skip.crc) {
-                p.outcome = 24;
-            }
+    const Skip* skip = o.skipped; // both lists are in the IDs' order
+    const Skip* const end = o.skipped + o.skippedCount;
+    for (u32 n = 0; n < o.enabledCount; ++n) {
+        const char* const id = o.enabled[n].id;
+        while (skip < end && compare(skip->id, id) < 0) {
+            ++skip;
         }
+        const bool skipped = skip < end && !compare(skip->id, id);
+        slot(n, id, o.noModules ? 25u : skipped && crcOf(id) == skip->crc ? 24u : 0u);
     }
-    return n;
 }
 /// Bounded, allocation-free text sink. A truncated document is never published.
 /// IDs and reason strings have already passed the contract's ASCII checks.
@@ -763,20 +755,28 @@ static void copyEntries(Out& w, const Json& j, u32 part, const T* rows, u32 coun
     }
     w << (any ? "\n}" : "}");
 }
+/// Enough room for what writeState writes: a line for each number and skip, and what it keeps, whose
+/// members start a line of their own.
+/// @param o The start it writes.
+/// @param before The file readState was given.
+/// @return Bytes.
+static u32 stateRoom(const Start& o, const Source& before)
+{
+    return (before.bytes == ~0u ? 0 : before.bytes) + 8 * before.values +
+           128 * (o.heldCount + o.skippedCount + 1);
+}
 /// Serialize the same canonical ordering and spacing as tooling/contract.py. What this version
 /// doesn't know of the file that was read follows what it does, as it stands.
 /// @param o The start whose held numbers and skips are written.
 /// @param text The buffer.
 /// @param room Its size in bytes.
-/// @param before The bytes readState was given.
-/// @param tokens Room for kTokens tokens.
-/// @return The bytes written; zero when they are more than fits or than a start reads.
-static u32 writeState(const Start& o, char* text, u32 room, const unsigned char* before,
-                      Token* tokens)
+/// @param before The file readState was given.
+/// @return The bytes written; zero when they are more than fits.
+static u32 writeState(const Start& o, char* text, u32 room, const Source& before)
 {
-    Json j{before, 0, 0, 0, tokens, true};
-    if (o.state != Ok || !parse(j, before, o.stateBytes, tokens)) {
-        tokens[0] = {}; // nothing to keep
+    Json j{before.text, 0, 0, 0, before.tokens, before.values, true};
+    if (o.state != Ok || !parse(j, before.text, before.bytes, before.tokens, before.values)) {
+        before.tokens[0] = {}; // nothing to keep
     }
     const u32 numbers = member(j, 0, "numbers");
     const u32 skipped = member(j, 0, "skipped");
@@ -804,121 +804,6 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
         copyField(w << ",\n", j, f);
     }
     w << "}\n";
-    // What was kept can bring it past what a start reads.
-    return w.ok && w.used <= kJsonBytes &&
-                   parse(j, reinterpret_cast<const unsigned char*>(text), w.used, tokens)
-               ? w.used
-               : 0;
-}
-// Board messages between the roles (LoadMessages.hpp kResults, kWant, kAnswer): a message of
-// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total16, first16,
-// n] and n rows; the last chunk adds the message's tail. A role takes a message's chunks in order
-// (take): with one out of order or lost, the message is not whole, and the next one starts anew.
-/// @var kBoardBytes
-/// The most bytes one chunk has.
-/// @var kChunkHead
-/// The bytes before a chunk's rows.
-/// @var kTailBytes
-/// The most bytes a message's tail has.
-inline constexpr u32 kBoardBytes = 249, kChunkHead = 6, kTailBytes = 6;
-/// How many rows fit in one chunk beside the longest tail.
-/// @param per Bytes in a row.
-/// @return The rows.
-static u32 chunkRows(u32 per)
-{
-    return (kBoardBytes - kChunkHead - kTailBytes) / per;
-}
-/// Chunk `index` of the message: its bytes in `out` (kBoardBytes), or 0 past its last chunk.
-/// @param type The message's type, its first byte.
-/// @param rows All the message's rows.
-/// @param total How many rows, at most 65535.
-/// @param per Bytes in a row.
-/// @param index Which chunk, from 0.
-/// @param tail What the last chunk ends with.
-/// @param tailBytes Its bytes, at most kTailBytes.
-/// @param out Receives the chunk.
-/// @return The chunk's bytes, or 0.
-static u32 chunk(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 per,
-                 u32 index, const unsigned char* tail, u32 tailBytes)
-{
-    if (!per || per > kBoardBytes - kChunkHead - kTailBytes || total > 65535 ||
-        tailBytes > kTailBytes) {
-        return 0;
-    }
-    const u32 most = chunkRows(per);
-    if (index > total / most) {
-        return 0;
-    }
-    const u32 first = index * most;
-    if (first == total && total) {
-        return 0;
-    }
-    const u32 n = total - first < most ? total - first : most;
-    out[0] = static_cast<unsigned char>(type);
-    out[1] = static_cast<unsigned char>(total);
-    out[2] = static_cast<unsigned char>(total >> 8);
-    out[3] = static_cast<unsigned char>(first);
-    out[4] = static_cast<unsigned char>(first >> 8);
-    out[5] = static_cast<unsigned char>(n);
-    u32 bytes = kChunkHead;
-    for (u32 i = 0; i < n * per; ++i) {
-        out[bytes++] = rows[first * per + i];
-    }
-    for (u32 i = 0; first + n == total && i < tailBytes; ++i) {
-        out[bytes++] = tail[i];
-    }
-    return bytes;
-}
-/// How far a message that comes in chunks has got. Its rows are kept apart (take).
-struct Assembly {
-    /// @var Assembly::total
-    /// The rows the message has in all.
-    /// @var Assembly::got
-    /// The rows taken so far, without a gap.
-    /// @var Assembly::tailBytes
-    /// The bytes its tail had; 0 until it is whole.
-    u32 total, got, tailBytes;
-    /// The tail of the whole message.
-    unsigned char tail[kTailBytes];
-};
-/// One chunk of `size` bytes (its type the caller's) taken into `rows` (room for `most` rows of
-/// `per` bytes): true when it makes a message whole.
-/// @param a How far the message has got.
-/// @param m The chunk.
-/// @param size Its bytes.
-/// @param rows Where the message's rows go.
-/// @param per Bytes in a row.
-/// @param most The most rows there is room for.
-/// @return Whether the message is whole now.
-static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* rows, u32 per,
-                 u32 most)
-{
-    if (size < kChunkHead || size > kBoardBytes || !per) {
-        return false;
-    }
-    const u32 total = m[1] | m[2] << 8;
-    const u32 first = m[3] | m[4] << 8;
-    const u32 n = m[5];
-    if (total > most || first > total || n > total - first || n > (size - kChunkHead) / per ||
-        size - kChunkHead - n * per > kTailBytes) {
-        return false;
-    }
-    if (!first) {
-        a.total = total, a.got = 0, a.tailBytes = 0;
-    }
-    if (total == a.total && first == a.got) {
-        for (u32 i = 0; i < n * per; ++i) {
-            rows[first * per + i] = m[kChunkHead + i];
-        }
-        a.got += n;
-    }
-    if (first + n != total || a.got != total) {
-        return false;
-    }
-    a.tailBytes = size - kChunkHead - n * per;
-    for (u32 i = 0; i < a.tailBytes; ++i) {
-        a.tail[i] = m[kChunkHead + n * per + i];
-    }
-    return true;
+    return w.ok ? w.used : 0;
 }
 } // namespace opxy::platform::contract

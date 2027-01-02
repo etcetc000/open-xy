@@ -1528,6 +1528,39 @@
       "call": true
     },
     {
+      "kind": "limit",
+      "name": "Machine loader: the engine list (8d4e7f78) is built once, like the other lists, not at every open: R0 = R1 becomes JUMP.S 8d4e8006",
+      "address": "0x8d4e7fa2",
+      "file_offset": "0x11f1fe",
+      "length": 2,
+      "before": "0130",
+      "service": "loadable",
+      "build": true,
+      "after": "3220"
+    },
+    {
+      "kind": "limit",
+      "name": "Machine loader: an engine name that isn't registered (8d506cd8) writes no log line, as each loaded machine's is asked for first: IF !CC JUMP becomes NOP",
+      "address": "0x8d506d62",
+      "file_offset": "0x13dfbe",
+      "length": 2,
+      "before": "0710",
+      "service": "loadable",
+      "build": true,
+      "after": "0000"
+    },
+    {
+      "kind": "limit",
+      "name": "Machine loader: an effect name that isn't registered (8d506db4), likewise",
+      "address": "0x8d506e42",
+      "file_offset": "0x13e09e",
+      "length": 2,
+      "before": "0710",
+      "service": "loadable",
+      "build": true,
+      "after": "0000"
+    },
+    {
       "kind": "hook",
       "name": "Machine loader: an outline emptied",
       "address": "0x8d5ecdfc",

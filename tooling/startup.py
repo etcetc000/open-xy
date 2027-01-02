@@ -38,13 +38,15 @@ PLAYER_CALLS = (('void', 'write', ('void*',), ''),
                 ('void', 'state', (), ''),
                 ('void', 'byte', ('u32',), ''),
                 ('u32', 'end', ('u32',), 'return 0;'),
-                ('void', 'loaded', ('void*', 'u32'), ''),
+                ('u32', 'loaded', ('void*', 'u32'), 'return 0;'),
                 ('void', 'publish', ('u32',), ''),
                 ('void', 'restore', ('u32', 'u32', 'void*'), ''),
                 # The tracks' kept copies of other players (kept, words, install).
                 ('void', 'kept', ('u32', 'const char*', 'u32'), ''),
                 ('void', 'words', (), ''),
-                ('void', 'install', (), ''))
+                ('void', 'install', (), ''),
+                # What a player has on a track beside its State.
+                ('u32', 'holds', ('u32', 'u32'), 'return 0;'))
 
 
 def calls(table, wrapper, service, linked):

@@ -29,12 +29,15 @@ const opxy::platform::Player* second() { return &beta; }
 const opxy::platform::PlayerEntry rows[2] = {{first}, {second}};
 }
 
-const opxy::platform::PlayerEntry* sdk_players = rows;
-u32 sdk_player_count = 2;
-
+// No sdk_players: a note goes over no table of players.
 namespace opxy { namespace platform {
 void* player_object(u32 track, const void* const* vtable) {
     return track < kTracks && live[track] == vtable ? slots[track] : nullptr;
+}
+const Player* player_on(u32 track, void*& object) {
+    for (const PlayerEntry& row : rows)
+        if ((object = player_object(track, row.player()->vtable))) return row.player();
+    return nullptr;
 }
 }}
 

@@ -2,7 +2,7 @@
 from ..contract import ID
 from ..formats import require
 from .descriptors import DISPLAY_FLAGS
-from .xymod import GIVEN_NUMBER, GIVEN_PAGE, KINDS, SLOTS
+from .xymod import GIVEN_NUMBER, GIVEN_PAGE, KINDS
 
 
 def loaded(m):
@@ -169,12 +169,10 @@ def check_machine(m):
     require(reason is None, f'{m.id}: {reason}')
 
 
-def check_machines(machines, *, limit=SLOTS):
-    chosen = [m for m in machines if loaded(m)]
-    if limit is not None:
-        require(len(chosen) <= limit, f'At most {limit} loadable machines')
-    for m in chosen:
-        check_machine(m)
+def check_machines(machines):
+    for m in machines:
+        if loaded(m):
+            check_machine(m)
 
 
 def gui_objects(compiled, units, m):

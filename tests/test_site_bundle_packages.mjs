@@ -107,7 +107,7 @@ async function page(t, {storage = new Map(), siteFiles, bundle, store = null}) {
       identities: {engines: 128, effects: [25], pages: 128, page_none: 81, engine_none: 33, stock_engines: [], players: [8]}},
     fixed: {}, notices: 'Test', stockCatalog: btoa(new TextDecoder().decode(stockCatalog)), screenTemplate: '<svg></svg>',
     machines: [], objects: [], extensions: [], bundles: [{url: 'bundles/files.json', sha256: await Core.sha256(bundle)}],
-    loader: {interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1', slots: 144, rowBytes: 172, companionBytes: 16,
+    loader: {interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1', rowBytes: 172, companionBytes: 16,
       asset: 'xymod.svg', genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: []},
     packages: {schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', format: 4, interface: '1.0',

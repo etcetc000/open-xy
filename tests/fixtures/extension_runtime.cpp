@@ -99,6 +99,10 @@ void control(u32 key, bool accepted) {
 void usb_ready(const usb::Registry&) {}
 void input_basic() {}
 void input_details(const extensions::InputActivity&) {}
+void clear_rows() {
+    for (ExtensionRow& row : own_rows) row = {};
+    rows = own_rows; row_room = extension_rows;
+}
 // The rows the startup loader gives its extensions, after the built-in ones.
 const ExtensionRecord* seen_running;
 u32 seen;
@@ -125,7 +129,7 @@ int loaded_master() {
     const Parameter parameters[9] = {};
     Registration one = {"one", &audio, parameters, 1, &page}, two = {"two", &audio, parameters, 1, &page};
     initialized = false;
-    for (Row& row : rows) row = {};
+    clear_rows();
     const char* other;
     const ExtensionRecord first = {extension_kind, "first", 0, 0, 0, &hooks, nullptr, 0, nullptr, &one, "one.svg"};
     ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, &two, "one.svg"};
@@ -144,7 +148,7 @@ int loaded_master() {
     // One of the build's own that can't run is left out alone: its extension and the others go on.
     static Registration broken = {"one", nullptr, nullptr, 0, nullptr};
     collection[1].master = &broken; collection[1].artwork = "broken.svg"; initialized = false;
-    for (Row& row : rows) row = {};
+    clear_rows();
     CHECK(sdkExtensionsBuiltIn() == 3 && active_count == 3 && !sdkExtensionsMaster(1));
     CHECK(sdkExtensionsHold(4, &first, &other));  // nor does it hold the name
     collection[1].master = nullptr; collection[1].artwork = nullptr; initialized = false;
@@ -154,7 +158,7 @@ int loaded_master() {
 int loaded_page() {
     static const extensions::Hooks hooks;  // the built-in row keeps its address
     const DrumlinePage* const page = reinterpret_cast<const DrumlinePage*>(&hooks);  // never read here
-    for (Row& row : rows) row = {};
+    clear_rows();
     collection[0].page = page; initialized = false; sdk_extension_parts = {};
     CHECK(sdkExtensionsBuiltIn() == 3 && sdk_extension_parts.page == page && !sdk_extension_parts.live);
     const char* other;
@@ -162,7 +166,7 @@ int loaded_page() {
     const ExtensionRecord next = {extension_kind, "next", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr, page};
     CHECK(!sdkExtensionsHold(3, &first, &other) && same_text(other, collection[0].id));
     collection[0].page = nullptr; initialized = false; sdk_extension_parts = {};
-    for (Row& row : rows) row = {};
+    clear_rows();
     CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.page);
     CHECK(sdkExtensionsHold(3, &first, &other) && !sdk_extension_parts.page);  // held: not yet
     CHECK(!sdkExtensionsHold(4, &next, &other) && same_text(other, "first"));
@@ -174,7 +178,7 @@ int loaded_studio() {
     const extensions::Hooks hooks;
     const auto* const editor = reinterpret_cast<const studio::Editor*>(&hooks);  // neither read here
     const auto* const player = reinterpret_cast<const studio::Player*>(&hooks);
-    for (Row& row : rows) row = {};
+    clear_rows();
     initialized = false; sdk_extension_parts = {};
     CHECK(sdkExtensionsBuiltIn() == 3 && !sdk_extension_parts.editor && !sdk_extension_parts.player);
     const char* other;
@@ -194,7 +198,7 @@ int loaded_input() {
     const extensions::MotionHooks motion = {write_motion, &text};
     collection[2].actions = 0; collection[2].motion = nullptr;  // no built-in input monitor
     initialized = false; sdk_extension_parts = {};
-    for (Row& row : rows) row = {};
+    clear_rows();
     const char* other;
     ExtensionRecord tuner = {extension_kind, "tuner", 0, 0, 0, &hooks, nullptr, 0, &live, nullptr, nullptr};
     ExtensionRecord tilt = {extension_kind, "tilt", 0, action_monitor_input, 0, &hooks, &motion, 0, nullptr, nullptr, nullptr};
@@ -241,7 +245,21 @@ int loaded_rows() {
     late.claims = 0; late.actions = 8u; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
     late.actions = 0; late.hooks = nullptr; CHECK(!sdkExtensionsHold(4, &late, &other) && !other);
     late.hooks = &hooks; CHECK(!sdkExtensionsHold(extension_rows, &late, &other) && !other);
+    // The loader brings room for its own, however many: the rows there are move with it.
+    static ExtensionRow room[1000];
+    sdkExtensionsGrow(room, 1000);
+    late.id = "last"; CHECK(sdkExtensionsHold(999, &late, &other) && !sdkExtensionsHold(1000, &late, &other));
+    CHECK(room[1].active && sdkExtensionsRelease(999));
     CHECK(sdkExtensionsHold(5, &late, &other));  // a row left empty before it changes nothing
+    // Only held rows are gone over, in their order, whichever was held first.
+    ExtensionRecord far = {extension_kind, "far", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr};
+    ExtensionRecord between = far; between.id = "between";
+    CHECK(sdkExtensionsHold(998, &far, &other) && sdkExtensionsHold(500, &between, &other));
+    const u32 places[] = {1, 2, 3, 4, 6, 501, 999, 0};
+    u32 place = 0;
+    for (u32 expected : places) CHECK((place = sdkExtensionsNext(place)) == expected);
+    CHECK(sdkExtensionsRelease(500) && sdkExtensionsNext(6) == 999);
+    CHECK(sdkExtensionsRelease(998) && !sdkExtensionsNext(6) && sdkExtensionsRelease(998));
     sdkExtensionsActivate(3);
     order_count = 0;
     extensions_recordable_note_on(0, 60, 100);

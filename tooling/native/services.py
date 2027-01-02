@@ -191,11 +191,13 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
 PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
 
 
-# The machine loader's entry points the preset scan and the aux track browser call in every build.
+# The machine loader's entry points the preset scan, the aux track browser, track control and the lists that grow
+# with the mods (GrownList.hpp) call in every build.
 LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
-                        'sdk_loader_content_read')
-# And what the players' machine IDs ask it in every build with players (PlayerMachines.cpp): a loaded player's ID.
-LOADER_PLAYER_ID = 'sdk_loader_player_id'
+                        'sdk_loader_content_read', 'sdk_loader_memory', 'sdk_loader_control')
+# And what every build with players asks it: a loaded player by its type (Players.cpp), its ID (PlayerMachines.cpp), and
+# memory for more players' settings on a track (PlayerLifecycle.cpp).
+LOADER_PLAYER_ASKS = ('sdk_loader_player', 'sdk_loader_player_id', 'sdk_loader_player_spill')
 # What a saved project says of each mod in it (ProjectSave.cpp): a running mod's name and version.
 LOADER_MOD = 'sdk_loader_mod'
 # What the project reader asks it in every build: a mod's number this session (ProjectCompanion.hpp).
@@ -203,17 +205,19 @@ LOADER_NUMBERS = ('sdk_loader_number', 'sdk_loader_unlisted')
 # What the project companion asks the players service in every build (ProjectLoad.cpp): each player's ID and type.
 PLAYER_MACHINE = 'sdk_player_machine'
 
-# What a saved project asks of the extensions in every build: the master processor, its extension's ID, and the names.
-EXTENSION_CALLS = ('sdk_extensions_master', 'sdk_extensions_master_mod', 'sdk_extensions_mods')
+# What projects ask of the extensions in every build: the master processors, over the held rows, their extension's ID,
+# and the names.
+EXTENSION_CALLS = ('sdk_extensions_master', 'sdk_extensions_next', 'sdk_extensions_master_mod', 'sdk_extensions_mods')
 
 # What the machine loader calls for a player's slot (Players.cpp register_player_page, sdk_player_become).
 LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEPKNS0_6ScreenE', 'sdk_player_become',
                        '__ZN4opxy8platform13player_objectEmPKPKv', '__ZN4opxy8platform12player_stateEPv')
 # And for the state a project saved for one (PlayerLifecycle.cpp player_keep_state, player_kept, player_kept_install).
 LOADER_LIFECYCLE_CALLS = ('__ZN4opxy8platform17player_keep_stateEPvm', '__ZN4opxy8platform11player_keptEmmPPKvPPKl',
-                          '__ZN4opxy8platform19player_kept_installEmm')
+                          '__ZN4opxy8platform19player_kept_installEmm', '__ZN4opxy8platform17player_kept_shortEv',
+                          '__ZN4opxy8platform16player_kept_moreEm')
 # And for an extension's slot (ExtensionRuntime.cpp).
-LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_hold', 'sdk_extensions_activate',
+LOADER_EXTENSION_CALLS = ('sdk_extensions_built_in', 'sdk_extensions_grow', 'sdk_extensions_hold', 'sdk_extensions_activate',
                           'sdk_extensions_release', 'sdk_extensions_running', 'sdk_extension_parts')
 
 
@@ -235,7 +239,7 @@ def service_fallbacks(services, shared=False):
     In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
     startup.cpp calls whether or not a machine declares projectState, so it is one object, and
     the players' IDs and types the companion lists (PLAYER_MACHINE, ProjectLoad.cpp): none
-    without the players service. Without the loader, its players' IDs (LOADER_PLAYER_ID)
+    without the players service. Without the loader, what players ask of it (LOADER_PLAYER_ASKS)
     and its mods' names (LOADER_MOD)."""
     fallbacks = {}
     if 'multi_lfo' in services:
@@ -285,7 +289,7 @@ def service_fallbacks(services, shared=False):
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
     # the content a loaded synth's .xymod carries; a build without it answers 0 (AuxTracks.cpp checks which).
-    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD, *LOADER_NUMBERS), 'kit_absent')
+    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, *LOADER_PLAYER_ASKS, LOADER_MOD, *LOADER_NUMBERS), 'kit_absent')
     # Every build: the project companion lists the players' types by ID (open-xy.player-types); none without players.
     fallbacks['players'] = {PLAYER_MACHINE: 'kit_absent'}
     if 'checkpoint' in services:

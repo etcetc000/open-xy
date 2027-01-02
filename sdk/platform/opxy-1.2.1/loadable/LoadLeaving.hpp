@@ -91,13 +91,10 @@ bool leaves(const Slot& s)
 const u32 kVoices = 27, kVoiceIndex = 0, kVoiceNote = 0x50, kVoiceObject = 0x94,
           kVoiceEngine = 0x114, kVoiceFree = 0xff;
 /// For each track, of which the last two are the sends (abi: send effects): its effect's object, in
-/// stock's memory, whose first word is its method table; and the effect it is to have, and the one
-/// that object is.
+/// stock's memory, whose first word is its method table.
 const u32 kEffectObjects = 0x11b01d88;
 /// For each track, the effect number it is to have, a word each.
 OPXY_STOCK_AT(kRequestedEffects, 84042700);
-/// For each track, the effect number its object is, a word each.
-OPXY_STOCK_AT(kCurrentEffects, 8404cb38);
 /// A word stock changes each audio block, so a change shows that a block has passed.
 OPXY_STOCK_AT(kBlockFlag, 84038a1c); // another value each block
 /// @var kLook
@@ -238,8 +235,8 @@ void look(u32 now)
     looked_at = now;
     Sounding voices{};
     readVoices(voices);
-    for (u32 k = 0; k < slot_count; ++k) {
-        Slot& s = slots[k];
+    for (u32 i = 0; i < live_count; ++i) {
+        Slot& s = slots[live[i]];
         if (s.hidden) {
             leave_due = true;
         }
@@ -329,9 +326,6 @@ bool leave(Slot& s)
 /// @param s The slot, placed.
 void activate(Slot& s)
 {
-    if (s.machine) {
-        loaded::bySlot[&s - slots] = s.machine;
-    }
     if (s.made) {
         activateMachine(s);
     }
@@ -355,7 +349,7 @@ void rest(Slot& s)
     if (s.extension) {
         return;
     }
-    s.running = s.active = false; // bySlot stays: the methods of its sounding voices go through it
+    s.running = s.active = false;
 }
 /// One slot, wanted or not: its state then (LoadWanted.hpp work). One refused for now is tried
 /// again whenever it is asked for.
@@ -367,6 +361,9 @@ u32 workSlot(u32 k, bool wanted)
     Slot& s = slots[k];
     if (s.reason) {
         return s.reason;
+    }
+    if (wanted) {
+        enlist(k);
     }
     s.wanted = wanted;
     if (s.hidden) {
@@ -403,6 +400,20 @@ u32 workSlot(u32 k, bool wanted)
 
 // END work slots
 
+/// Whether a track keeps a player's State or controls (PlayerLifecycle.cpp).
+/// @param type The player's number.
+/// @return True when one does (GUI role).
+bool playerKept(u32 type)
+{
+    for (u32 track = 0; track < opxy::control::all_tracks; ++track) {
+        const void* state;
+        const opxy::i32* words;
+        if (opxy::platform::player_kept(track, type, &state, &words)) {
+            return true;
+        }
+    }
+    return false;
+}
 /// Whether a track has an active player's object, or keeps its State or controls
 /// (PlayerLifecycle.cpp). What is kept is as the player left it, and may point into its part. Stock
 /// keeps nothing else of a player.
@@ -412,13 +423,10 @@ bool playerHeld(const Slot& s)
 {
     const opxy::platform::Player* const own = s.player;
     for (u32 track = 0; track < opxy::control::all_tracks; ++track) {
-        const void* state;
-        const opxy::i32* words;
-        if (opxy::platform::player_object(track, own->vtable) ||
-            opxy::platform::player_kept(track, s.number, &state, &words)) {
+        if (opxy::platform::player_object(track, own->vtable)) {
             return true;
         }
     }
-    return false;
+    return playerKept(s.number);
 }
 } // namespace

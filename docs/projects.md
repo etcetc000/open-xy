@@ -71,8 +71,8 @@ is silent, and its page shows its name and why. Every save writes its values, it
 parts, and the `name` and `version` the project had for it, so it plays again once
 it is back. This needs the [loader](loadable.md#numbers).
 
-**What can't be kept** is a mod that isn't here when there is no loader, or no room
-in it for one more; a number from 65536 up that `openxy.json` doesn't list; and a
+**What can't be kept** is a mod that isn't here when there is no loader, or no memory
+for its slots; a number from 65536 up that `openxy.json` doesn't list; and a
 part that this firmware can't use. The pattern gets Prism, no effect or Arpeggio,
 and the screen says "saving drops mod data": the next save is without it. The
 version from before that save is in the project's history. A start saves the
@@ -168,18 +168,19 @@ they mean.
 
 The firmware lists no track whose player answered nothing or more than its room
 (1024 bytes, or what the player declares). When it loads a project, each valid
-entry waits for that track's first player build after the project becomes
-active, and reaches it only if that player has the entry's ID. An entry with
+entry becomes the track's copy of that player, as those in `kept` do, once the project
+becomes active. The player has it from its next build on that track, also when the
+project opens on a scene whose pattern has another player there. An entry with
 another track key, an invalid ID, no bytes, more bytes than that player's room
 or invalid base64 is skipped whole, never cut short; the other entries still
 apply. Without the part, every player gets a zeroed state.
 
 The part may also hold `kept`: by track index, then by
 machine ID, the copy a track keeps of a player the player menu switched away
-from in this project, for each player declaring projectState that is not the
-track's own. `state` is that player's bytes for its copy, as in `tracks`, and
-`words` its eight parameter words, 32 bytes little-endian, base64; either may be
-absent, not both. With `kept` and no track entry, `tracks` is `{}`.
+from in this project, for each player declaring projectState. `state` is that
+player's bytes for its copy, as in `tracks`, and `words` its eight parameter words,
+32 bytes little-endian, base64; either may be absent, not both. The track's own
+player has only `words` here, when the menu left it on another scene. With `kept` and no track entry, `tracks` is `{}`.
 
 ```json
 "open-xy.players": {
@@ -200,6 +201,8 @@ On load, valid
 copies become the published project's kept copies, so choosing that player
 in the menu brings back its state and words; a copy with an invalid track key
 or ID, bytes over the player's room, words not 32 bytes, or neither, is skipped whole.
+In a loader base the copies of players that aren't installed are kept too, under their IDs, however many a track has,
+and the next save writes them again as they came.
 
 ### `open-xy.lfo-copies`
 

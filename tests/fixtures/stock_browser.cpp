@@ -38,6 +38,7 @@ static void show(void* object, detail::Catalog* catalog, i32 initial, detail::De
     delegate->methods->options(&options,delegate);
     check(!options.allocator && !options.begin && !options.end && !options.capacity,"Hidden vector return ABI");
 }
+extern "C" void* sdkLoaderMemory(void* old, u32 bytes) { std::free(old); return bytes ? std::calloc(1, bytes) : nullptr; }
 namespace opxy { namespace platform {
 Address host_stock_address(Address address) {
     switch(address) {
@@ -53,6 +54,7 @@ Address host_stock_address(Address address) {
 }}
 static StockSelector<2> first={};
 static StockSelector<3> second={};
+static StockChooser chooser={};
 static const char* first_labels[2]={"one","two"};
 static const char* second_labels[3]={"low","mid","high"};
 struct Result { u32 calls,cancels,index; bool try_reentry,reentry; };
@@ -122,5 +124,11 @@ int main() {
     check(std::strcmp(first.session.title,"temporary")==0 && std::strcmp(first.rows[0].name.text,"copied")==0,
           "Own string storage survives caller edits");
     a.try_reentry=false; close();
-    check(opens==5,"Rejected opens never enter stock");
+    // A chooser takes any number of rows, with labels of any length, and leaves them alone while they show.
+    check(chooser.clear(),"No browser shows");
+    for(u32 i=0;i<1000;++i)chooser.add(i==999 ? "a label of twenty ch" : "row",i*3);
+    check(chooser.count==1000 && chooser.open("many",999,ca) && !chooser.clear(),"A thousand rows");
+    check(!std::strcmp(chooser.rows[999].name.text,"a label of twen"),"A long label is cut");
+    active->methods->click(active,0); check(chooser.numbers[a.index]==2997,"The row chosen has its number"); close();
+    check(opens==6,"Rejected opens never enter stock");
 }

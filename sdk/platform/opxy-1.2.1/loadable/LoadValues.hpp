@@ -3,9 +3,7 @@
 /// build defines its own first (loadable.cpp.in), so none of these are in a firmware.
 #pragma once
 
-#if !defined(OPXY_LOAD_SLOTS)
-/// How many slots there are: the most mods one start plans.
-#define OPXY_LOAD_SLOTS 2
+#if !defined(OPXY_LOAD_FOLDER)
 /// The folder of the contract's files.
 #define OPXY_LOAD_FOLDER "/loader"
 /// This base's stock OS version.
@@ -56,11 +54,6 @@
 #define OPXY_LOAD_DROP 0
 /// Development: whether memory a slot gives back is filled with an illegal instruction.
 #define OPXY_LOAD_FILL false
-// NOLINTBEGIN(bugprone-macro-parentheses) f is the name of a template.
-/// A pointer to each slot's instance of a function template.
-/// @param f The template, whose argument is the slot.
-#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
-// NOLINTEND(bugprone-macro-parentheses)
 
 #include "LoadSites.hpp"
 namespace {

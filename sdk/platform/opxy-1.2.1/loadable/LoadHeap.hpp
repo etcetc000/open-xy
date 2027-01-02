@@ -7,6 +7,7 @@
 #include "../extension/MultiLfo.hpp"
 #endif
 #include "../runtime/CodeCache.hpp"
+#include "../runtime/GrownList.hpp"
 #include "../runtime/SharedPool.hpp"
 #include "LoadBytes.hpp"
 #include "LoadExtensions.hpp"
@@ -107,6 +108,18 @@ void heapGiveKept(void* block)
     }
     heapGive(block);
 }
+} // namespace
+
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+void* sdkLoaderMemory(void* old, opxy::u32 bytes)
+{
+    if (old) {
+        heapGiveKept(old);
+    }
+    return bytes ? heapKeep(bytes) : nullptr;
+}
+
+namespace {
 /// A block for slot k of `bytes` at `align` (a power of two): its aligned address, or 0 when the
 /// heap refuses (or the slot holds kTaken blocks).
 /// @param s The slot.
@@ -215,10 +228,7 @@ void giveBack(Slot& s)
     if (switched) {
         switchSites();
     }
-    if (s.machine) {
-        loaded::bySlot[&s - slots] = nullptr;
-        s.machine = nullptr;
-    }
+    s.machine = nullptr;
     s.made = nullptr;
     s.player = nullptr;
     s.own = nullptr;

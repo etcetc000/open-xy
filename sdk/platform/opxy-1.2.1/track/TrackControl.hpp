@@ -48,6 +48,10 @@ struct ControlMachine {
     /// @return Layout identifier for this selection.
     u32 page_id() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(page)); }
 };
+/// @brief The control machine with an engine number, whether or not it runs (TrackControl.cpp).
+/// @param engine The number.
+/// @return Its row, or null for a number no control machine has.
+const ControlMachine* control_machine(u32 engine);
 // The engine whose machine runs on a track: stock's engine on an instrument
 // track, the machine holding an aux track, else 0. GUI only (TrackControl.cpp).
 /// @brief The engine whose machine runs on a track: stock's engine on an instrument track, the machine
@@ -113,6 +117,10 @@ extern "C" {
 extern const opxy::platform::ControlMachine* sdk_control_machines __asm__("sdk_control_machines");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
 extern opxy::u32 sdk_control_machine_count __asm__("sdk_control_machine_count");
+/// @brief A mod's row there, by its number.
+/// @param engine An engine number.
+/// @return It, or null when it is no mod's here or that mod has none.
+const opxy::platform::ControlMachine* sdk_loader_control(opxy::u32 engine) __asm__("sdk_loader_control");
 /// What to call with a running machine's row before its code goes, so the project keeps its data; null until the
 ///     control service has seen a project (TrackControlProject.cpp).
 extern void (*sdk_control_stopping)(const opxy::platform::ControlMachine&) __asm__("sdk_control_stopping");

@@ -9,15 +9,13 @@ namespace opxy { namespace platform {
 namespace {
 /// Selection observed by this update.
 extensions::Context current;
-/// An extension's place in callback order: held once it has a record, called while it is active.
-struct Row {
-    const ExtensionRecord* record; /**< Its record, or null. */
-    bool active; /**< Its callbacks run. */
-    const master_processor::Registration* master; /**< Its master processor, or null: none, or none that can run. */
-};
-/// The extension table (ExtensionRecord.hpp).
-Row rows[extension_rows];
-u32 row_count, /**< Rows up to the last one ever held. */
+/// The build's rows.
+ExtensionRow own_rows[extension_rows];
+/// The table: the build's rows, or the loader's memory.
+ExtensionRow* rows = own_rows;
+u32 row_room = extension_rows, /**< Rows the table has room for. */
+    row_count, /**< Rows up to the last one ever held. */
+    first_row, /**< The first held row, as ExtensionRow::next has it. */
     active_count, /**< Rows whose callbacks run: with none, every event returns at once. */
     built_in; /**< Rows of the build's own collection. */
 /// Null until ready() accepts the build's registry and collection.
@@ -128,13 +126,14 @@ const master_processor::Registration* usable_master(const ExtensionRecord& recor
 /// @param record The new extension's record.
 /// @return The other's record, or null.
 const ExtensionRecord* conflict(const ExtensionRecord& record) {
-    for (u32 i = 0; i < row_count; ++i) {
-        const ExtensionRecord* const other = rows[i].record;
+    for (u32 i = 0; (i = sdkExtensionsNext(i));) {
+        const ExtensionRecord* const other = rows[i - 1].record;
         if (other && ((other->claims & record.claims) ||
                       (other->actions & record.actions & (action_monitor_input | action_checkpoint)) ||
                       (other->live && record.live) || (other->page && record.page) ||
                       (other->editor && record.editor) ||
-                      (rows[i].master && record.master && same_text(rows[i].master->id, record.master->id)) ||
+                      (rows[i - 1].master && record.master &&
+                       same_text(rows[i - 1].master->id, record.master->id)) ||
                       same_text(other->artwork, record.artwork) ||
                       same_text(other->id, record.id))) return other;
     }
@@ -172,21 +171,25 @@ bool ready() {
         const ExtensionRecord* const record = list[row_count];
         if (!record || !valid(*record) || conflict(*record)) {
             registry = nullptr;
-            row_count = active_count = 0;
+            row_count = first_row = active_count = 0;
             activeMonitor = nullptr;
             sdk_extension_parts = {};
             return false;
         }
-        rows[row_count] = {record, true, usable_master(*record)};
+        rows[row_count] = {record, true, usable_master(*record), 0};
+        (row_count ? rows[row_count - 1].next : first_row) = row_count + 1;
         supply(*record);
     }
     active_count = built_in = count;
     return true;
 }
 /// @brief The record of a row whose callbacks run.
-/// @param row The row.
-/// @return The record, or null for a row that is empty or only held.
-const ExtensionRecord* active(u32 row) { return rows[row].active ? rows[row].record : nullptr; }
+/// @param place The row, as sdkExtensionsNext gives it.
+/// @return The record, or null for a row that is only held.
+const ExtensionRecord* active(u32 place) {
+    const ExtensionRow& row = rows[place - 1];
+    return row.active ? row.record : nullptr;
+}
 /// @brief Whether an event has anyone to go to.
 /// @return False during another event's callbacks and with no active extension.
 bool listening() { return !dispatching && ready() && active_count; }
@@ -349,7 +352,7 @@ void extensions_sync() {
     if (extension_checkpoint_backend().sync) extension_checkpoint_backend().sync();
     current.recording = extension_context(current.playing);
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         if (const auto* e = active(i))
             if (e->hooks->context) running = e, e->hooks->context(current);
     running = nullptr;
@@ -362,9 +365,9 @@ void extensions_sync() {
 /// @return False if `key >= 56 || !listening()` or a subsequent check fails.
 bool extensions_chord(u32 modifier, u32 key) {
     if (key >= 56 || !listening()) return false;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         for (u32 c = 0; active(i) && c < registry->claim_count; ++c)
-            if ((rows[i].record->claims & (1u << c)) && registry->claim_keys[c] == modifier &&
+            if ((active(i)->claims & (1u << c)) && registry->claim_keys[c] == modifier &&
                 (registry->claim_chords[c] & (1ull << key))) return true;
     return false;
 }
@@ -373,9 +376,9 @@ bool extensions_chord(u32 modifier, u32 key) {
 /// @return False if `!listening()` or a subsequent check fails.
 bool extensions_modifier(u32 key) {
     if (!listening()) return false;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         for (u32 c = 0; active(i) && c < registry->claim_count; ++c)
-            if ((rows[i].record->claims & (1u << c)) && registry->claim_keys[c] == key && registry->claim_chords[c]) return true;
+            if ((active(i)->claims & (1u << c)) && registry->claim_keys[c] == key && registry->claim_chords[c]) return true;
     return false;
 }
 /// @brief Handle extensions input activity during permission-checked extension events.
@@ -387,7 +390,7 @@ void extensions_input_activity(u32 track, u32 pitch, u32 velocity, bool pressed)
     if (!listening()) return;
     const extensions::InputActivity activity = {track, pitch, velocity, pressed};
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i) {
+    for (u32 i = 0; (i = sdkExtensionsNext(i));) {
         const ExtensionRecord* const e = active(i);
         if (!e) continue;
         running = e;
@@ -411,7 +414,7 @@ void extensions_recordable_note_on(u32 track, u32 pitch, u32 velocity) {
     const extensions::LiveNote note = {track, pitch, velocity, extension_position(track),
                                        static_cast<u32>(radius)};
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         if (const auto* e = active(i))
             if (e->hooks->recordable_note_on) running = e, e->hooks->recordable_note_on(current, note);
     running = nullptr;
@@ -427,7 +430,7 @@ void extensions_selected_note_off(u32 track, u32 pitch) {
     if (track != current.recording.track) return;
     const extensions::NoteOff note = {track, pitch};
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         if (const auto* e = active(i))
             if (e->hooks->selected_note_off) running = e, e->hooks->selected_note_off(current, note);
     running = nullptr;
@@ -443,7 +446,7 @@ void extensions_recording_tick(u32 delta) {
     const extensions::Tick tick = {discontinuity ? 0 : extension_scaled_delta(current.recording.track, delta),
                                    discontinuity};
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         if (const auto* e = active(i))
             if (e->hooks->recording_tick) running = e, e->hooks->recording_tick(current, tick);
     running = nullptr;
@@ -455,7 +458,7 @@ void extensions_queued_control(const extensions::Control& control) {
     if (!listening()) return;
     extensions_sync();
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i) {
+    for (u32 i = 0; (i = sdkExtensionsNext(i));) {
         const ExtensionRecord* const e = active(i);
         if (!e) continue;
         running = e;
@@ -479,13 +482,13 @@ void extensions_motion() {
     if (!listening()) return;
     extensions_sync();
     bool subscribed = false;
-    for (u32 i = 0; i < row_count; ++i) subscribed |= active(i) && active(i)->motion && active(i)->motion->motion;
+    for (u32 i = 0; (i = sdkExtensionsNext(i));) subscribed |= active(i) && active(i)->motion && active(i)->motion->motion;
     if (!subscribed) return;
     const extensions::Motion motion = extension_motion();
     const extensions::InputMonitor monitor = extension_input_monitor();
     monitor_requested = false;
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i) {
+    for (u32 i = 0; (i = sdkExtensionsNext(i));) {
         const ExtensionRecord* const e = active(i);
         if (!e || !e->motion || !e->motion->motion) continue;
         u32 granted = 0;
@@ -508,7 +511,7 @@ void extensions_motion() {
 void extensions_usb_host_ready(const usb::Registry& registry) {
     if (!listening()) return;
     dispatching = true;
-    for (u32 i = 0; i < row_count; ++i)
+    for (u32 i = 0; (i = sdkExtensionsNext(i));)
         if (const auto* e = active(i))
             if (e->hooks->usb_host_ready) running = e, e->hooks->usb_host_ready(registry);
     running = nullptr;
@@ -520,9 +523,16 @@ using namespace opxy;
 using namespace opxy::platform;
 
 u32 sdkExtensionsBuiltIn() { return ready() ? built_in : 0; }
+u32 sdkExtensionsNext(u32 place) { return place ? rows[place - 1].next : first_row; }
+void sdkExtensionsGrow(ExtensionRow* more, u32 count) {
+    for (u32 i = 0; i < row_count; ++i) more[i] = rows[i];
+    __asm__ volatile("" ::: "memory");  // events may go over the table while it moves
+    rows = more;
+    row_room = count;
+}
 bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** other) {
     *other = nullptr;
-    if (!ready() || row >= extension_rows || rows[row].record || !valid(*record) ||
+    if (!ready() || row >= row_room || rows[row].record || !valid(*record) ||
         !usable_master(*record) != !record->master) return false;
     if (const ExtensionRecord* const has = conflict(*record)) {
         *other = has->id;
@@ -530,6 +540,11 @@ bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** othe
     }
     rows[row].record = record;
     rows[row].master = record->master;
+    u32 before = 0;
+    for (u32 i = first_row; i && i <= row; i = rows[i - 1].next) before = i;
+    rows[row].next = sdkExtensionsNext(before);
+    __asm__ volatile("" ::: "memory");  // events may go over the rows meanwhile
+    (before ? rows[before - 1].next : first_row) = row + 1;
     if (row_count <= row) row_count = row + 1;
     return true;
 }
@@ -541,12 +556,16 @@ void sdkExtensionsActivate(u32 row) {
 }
 bool sdkExtensionsRelease(u32 row) {
     if (rows[row].active) return false;
+    if (!rows[row].record) return true;
+    u32 before = 0;
+    while (sdkExtensionsNext(before) != row + 1) before = sdkExtensionsNext(before);
+    (before ? rows[before - 1].next : first_row) = rows[row].next;
     rows[row].record = nullptr;
     rows[row].master = nullptr;
     return true;
 }
 const master_processor::Registration* sdkExtensionsMaster(u32 row) {
-    return ready() && row < extension_rows && rows[row].active ? rows[row].master : nullptr;
+    return ready() && row < row_count && rows[row].active ? rows[row].master : nullptr;
 }
 const char* sdkExtensionsMasterMod(u32 row) { return rows[row].record->id; }
 const ExtensionRecord* sdkExtensionsRunning() { return running; }

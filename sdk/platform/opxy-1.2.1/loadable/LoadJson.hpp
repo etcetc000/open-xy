@@ -6,7 +6,7 @@
 
 namespace opxy::platform::contract {
 /// @var kTokens
-/// The most values in a text, keys included.
+/// The most values a package's manifest has, keys included.
 /// @var kDepth
 /// The deepest nesting.
 inline constexpr u32 kTokens = 2048, kDepth = 16;
@@ -52,9 +52,11 @@ struct Json {
     /// @var count
     /// The tokens so far.
     u32 bytes, at, count;
-    /// The caller's array of kTokens tokens.
+    /// The caller's array for them.
     Token* tokens;
-    /// False once anything was malformed or past a limit.
+    /// How many it has room for.
+    u32 room;
+    /// False once anything was malformed, too deep or without room.
     bool ok;
 };
 /// Whether a character is JSON's white space.
@@ -213,20 +215,34 @@ static bool sameKey(const Json& j, u32 a, u32 b)
     }
     return i == x.end && k == y.end;
 }
-/// An object naming a key twice (refused, as tooling/contract.py refuses it).
+/// An object naming a key twice (refused, as tooling/contract.py refuses it). Its keys go in short
+/// lists by a sum of their characters, so an object of thousands takes no longer for each.
 /// @param j The parsed text.
 /// @param object The object's token.
 /// @return True when it does.
 static bool repeated(const Json& j, u32 object)
 {
-    for (u32 a = object + 1; a < j.tokens[object].next; a = j.tokens[a + 1].next) {
-        for (u32 b = j.tokens[a + 1].next; b < j.tokens[object].next; b = j.tokens[b + 1].next) {
-            if (sameKey(j, a, b)) {
-                return true;
-            }
+    const u32 kLists = 64;
+    u32 lists[kLists] = {};
+    const u32 end = j.tokens[object].next;
+    bool twice = false;
+    for (u32 key = object + 1; key < end; key = j.tokens[key + 1].next) {
+        Token& t = j.tokens[key];
+        u32 sum = 0;
+        for (u32 at = t.start; at < t.end;) {
+            sum = sum * 31 + character(j.text, at, t.end);
         }
+        u32& list = lists[sum % kLists];
+        for (u32 other = list; other && !twice; other = j.tokens[other].next) {
+            twice = sameKey(j, key, other);
+        }
+        t.next = list; // a key's own is always the token after it, so it can hold the list
+        list = key;
     }
-    return false;
+    for (u32 key = object + 1; key < end; key = j.tokens[key + 1].next) {
+        j.tokens[key].next = key + 1;
+    }
+    return twice;
 }
 /// Add a token that ends where it starts, for the caller to finish.
 /// @param j The text; its `ok` is cleared when it is full.
@@ -235,7 +251,7 @@ static bool repeated(const Json& j, u32 object)
 /// @return The token's index, or 0 when there is no room.
 static u32 add(Json& j, u32 type, u32 start)
 {
-    if (j.count == kTokens) {
+    if (j.count == j.room) {
         j.ok = false;
         return 0;
     }
@@ -395,15 +411,28 @@ static u32 value(Json& j, u32 depth)
     }
     return t;
 }
-/// The whole text as one value: true when well formed (within kTokens values and kDepth levels).
+/// The most values a text can have: each but the first follows one of these characters.
+/// @param text The text.
+/// @param bytes The text's bytes.
+/// @return How many tokens parse needs at most.
+static u32 valuesIn(const unsigned char* text, u32 bytes)
+{
+    u32 n = 1;
+    for (u32 i = 0; i < bytes; ++i) {
+        n += text[i] == '{' || text[i] == '[' || text[i] == ',' || text[i] == ':';
+    }
+    return n;
+}
+/// The whole text as one value: true when well formed (within kDepth levels and the room there is).
 /// @param j Receives the text and its tokens.
 /// @param text The text.
 /// @param bytes The text's bytes.
-/// @param tokens Room for kTokens tokens.
+/// @param tokens Room for its values.
+/// @param room How many: valuesIn is always enough.
 /// @return True when it is well formed.
-static bool parse(Json& j, const unsigned char* text, u32 bytes, Token* tokens)
+static bool parse(Json& j, const unsigned char* text, u32 bytes, Token* tokens, u32 room = kTokens)
 {
-    j = Json{text, bytes, 0, 0, tokens, true};
+    j = Json{text, bytes, 0, 0, tokens, room, true};
     value(j, 0);
     skipSpace(j);
     return j.ok && j.at == j.bytes;

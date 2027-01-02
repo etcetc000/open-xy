@@ -69,19 +69,23 @@ class DrumPredicate(unittest.TestCase):
             none: UNLINK; R0 = 0 (X); RTS;"""
         text = expand('\n'.join((PLATFORM / name).read_text(encoding='utf-8') for name in
                                 ('runtime/hook.inc', 'drum/drum_hooks.s'))) + '\n' + tail + '\n' + SAVE
-        symbols = dict(sdk_drum_mark_count=0x1000, sdk_drum_possible=0x2000, sdk_mod_marks=0x3000)
+        symbols = dict(sdk_mod_marks=0x1004, sdk_mod_mark_count=0x1008,
+                       sdk_drum_possible=0x2000)
 
         def answers(label):
             found = []
-            for number in (2, 3, 4, 18, MODS + 2, MODS + 3):
+            for number in (2, 3, 4, 18, MODS + 2, MODS + 3, MODS + 0x102, MODS + 0x103):
                 machine = Machine(text, MEMORY, 0x6000, symbols=symbols,
-                                  compiled=dict(sdk_drum_alias=lambda n: 4 if n == MODS + 2 else n))
-                machine.store(symbols['sdk_drum_mark_count'], 4, 1)
-                machine.store(symbols['sdk_mod_marks'] + 2, 1, 1)
+                                  compiled=dict(sdk_drum_alias=lambda n: 4 if n in (MODS + 2, MODS + 0x102, MODS + 0x103) else n))
+                # A mark for each of 0x103 slots: the last one's kit, and a number past them.
+                machine.store(symbols['sdk_mod_marks'], 4, 0x3000)
+                machine.store(symbols['sdk_mod_mark_count'], 4, 0x103)
+                for at in (2, 0x102, 0x103):
+                    machine.store(0x3000 + at, 1, 1)
                 found.append(machine.call(label, R0=number).get('R0'))
             return found
-        self.assertEqual(answers('extensions_drum_classify'), [0, 1, 1, 0, 1, 0])
-        self.assertEqual(answers('extensions_drum_classify_file'), [0, 1, 1, 0, 0, 0])
+        self.assertEqual(answers('extensions_drum_classify'), [0, 1, 1, 0, 1, 0, 1, 0])
+        self.assertEqual(answers('extensions_drum_classify_file'), [0, 1, 1, 0, 0, 0, 0, 0])
 
 
 if __name__ == '__main__':

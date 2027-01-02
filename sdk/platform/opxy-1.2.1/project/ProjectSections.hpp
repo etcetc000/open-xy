@@ -44,7 +44,9 @@ opxy::u32 sdkProjectPlayersEnd(opxy::u32 ok) __asm__("sdk_project_players_end");
 /// A project is loaded: its players' data is what was staged, if valid.
 /// @param project Its buffer.
 /// @param valid Whether it was read whole.
-void sdkProjectPlayersLoaded(void* project, opxy::u32 valid) __asm__("sdk_project_players_loaded");
+/// @return Whether all of it is taken.
+opxy::u32 sdkProjectPlayersLoaded(void* project,
+                                  opxy::u32 valid) __asm__("sdk_project_players_loaded");
 /// Stage a copy a track keeps of a player it was switched away from.
 /// @param track The track.
 /// @param id The player's ID.
@@ -274,13 +276,6 @@ inline bool playerBytes(Parser& p, bool& ok)
         },
         ok);
 }
-/// Give a player that isn't here its place, which keeps the data that follows.
-/// @param id The player's ID.
-inline void expectPlayer(const char* id)
-{
-    const ProjectMod* const mod = modMemory.next().find(ModKind::Player, id);
-    numberHere(ModKind::Player, id, mod ? mod->name : nullptr);
-}
 /// Read a copy a track keeps of a player it was switched away from.
 /// @param p The document, at the copy.
 /// @param track The track.
@@ -292,9 +287,6 @@ inline bool keptPlayer(Parser& p, u32 track, const Text& id)
         return leaveOut(p);
     }
     const bool valid = isModId(id.bytes, id.length);
-    if (valid) {
-        expectPlayer(id.ended());
-    }
     sdkProjectPlayersKept(track, id.bytes, valid ? id.length : 0);
     bool state = true;
     bool words = true;
@@ -329,7 +321,9 @@ inline bool trackPlayer(Parser& p, u32 track)
             const bool text = p.text(id);
             identified = isModId(id.bytes, id.length);
             if (identified) {
-                expectPlayer(id.ended());
+                // One that isn't here gets a place, which keeps the data that follows.
+                const ProjectMod* const mod = modMemory.next().find(ModKind::Player, id.ended());
+                numberHere(ModKind::Player, id.bytes, mod ? mod->name : nullptr);
             }
             sdkProjectPlayersId(id.bytes, identified ? id.length : 0);
             return text;
@@ -437,7 +431,9 @@ inline void publishSections(void* project)
         master_processor::loaded_state(
             static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(project)), masterSaved);
     }
-    sdkProjectPlayersLoaded(project, sections.players);
+    if (!sdkProjectPlayersLoaded(project, sections.players) && sections.players) {
+        sections.leftOut = true;
+    }
     if (!sdkProjectLocksLoaded(project, sections.locks) && sections.locks) {
         sections.leftOut = true;
     }
