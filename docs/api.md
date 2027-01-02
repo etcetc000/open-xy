@@ -108,6 +108,53 @@ host does fast and the Blackfin does not:
   hand-written [native routine](#native-routines), once the C++ is as lean as
   it gets.
 
+### What a voice's block costs on the device
+
+A small loop can still be expensive if the processor has to fetch its code
+or data again for each block. To find the cost, compare two builds with
+the same notes, controls, voice count and memory placement. For example,
+keep a synth's voice allocation and adapter but replace its render with
+silence. This measures the overhead left in **that build**.
+
+The [Hollow A experiments](https://github.com/etcetc000/open-xy/pull/567)
+used one OP-XY running OS 1.2.1 and one synth voice. Each percentage below
+is a mean share of the 580,352-cycle block budget. Each comparison uses
+its own control run.
+
+| Experiment | Observed result |
+| --- | --- |
+| Render silence | 1.17–1.18% for stock processing and the adapter together |
+| Repeat a pass over the same state with warm code | 5.89–5.90% total |
+| Repeat it with a separate copy of about 10 KB of code | 6.63–6.64% total, about 0.74 percentage points more |
+| Repeat it with separate copies of the code and tables | 6.94–6.95% total |
+
+A separate data access experiment estimated about one cycle per repeated
+word read and about 31 cycles per read spaced 32 bytes apart. Use these
+numbers to design comparisons. They depend on the access pattern, cache
+state and placement. Built-in synths can use on-chip memory. With
+[`l2_loader`](loadable.md#l2), the loader can also copy a loaded synth's
+hot code to L2. Test the configuration you ship.
+
+- **Keep the frequent path small.** Group the voice fields read every
+  block. Move expensive setup off that path and recompute coefficients
+  only when their inputs change. Check the worst block with moving knobs,
+  parameter locks and modulation as well as with held controls.
+- **Spread control work across blocks when latency permits.** In Hollow A,
+  distributing work over four blocks reduced the worst observed block
+  from 4.79–4.85% to 3.90–4.10% with modulation. Ramp between updates.
+  At 64 samples per block and 44.1 kHz, eight blocks take about 11.6 ms.
+  Listen for delayed attacks and slow control response.
+- **Check the sound after changing an oscillator.** For example, the sine
+  recurrence `x -= e * y; y += e * x` avoids a table lookup. With constant
+  `e = 2 sin(pi f / fs)` it preserves `K = x² + y² - e x y` in exact
+  arithmetic. For a target peak `A` of `y`, the corresponding value is
+  `K = A² (1 - e²/4)`. Changing pitch or rounding can shift the peak.
+  Check sustained notes, pitch sweeps and transitions out of silence.
+- **Measure again on the device.** Compare both mean and peak costs.
+  The host estimate cannot predict cache eviction by other voices or
+  stock processing. Try the [mixed synth workload](profiling.md#synths-together)
+  to check how voices share the processor.
+
 Measure and publish the required [hardware CPU readout](profiling.md) before
 submitting a catalog entry: add both average cost (`block_percent`) and worst
 observed block (`peak_percent`) from the generated report. A low average can
