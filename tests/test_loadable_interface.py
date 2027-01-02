@@ -74,6 +74,29 @@ class LowestVersion(unittest.TestCase):
             self.assertEqual(minor_of(data), 0)
             self.assertEqual([refusal(data, minor) for minor in range(NEXT + 1)], [0] * (NEXT + 1))
 
+    def test_extension_callback_contract_and_existing_room_are_both_preserved(self):
+        from dataclasses import replace
+        from test_extensions import Folder
+        from tooling import extensions
+        with Folder() as f:
+            # Even copying a context without mentioning any new field reads the whole record.
+            (f.root / 'extension.cpp').write_text("""#include <opxy/extension/Extension.hpp>
+namespace opxy { namespace extensions { namespace probe {
+Context saved;
+void changed(const Context& c) { saved = c; }
+extern constexpr Hooks hooks = Hooks().with_context(changed);
+}}}
+""")
+            extension = replace(extensions.extension_at(f.root), id='sift')
+            self.assertEqual(eligible.unseen_services(extension), ['extensionControls'])
+            lfo = replace(extension, capabilities=('multi_lfo',))
+            self.assertEqual(eligible.unseen_services(lfo), ['multi_lfo', 'extensionControls'])
+            self.assertEqual(eligible.unseen_services(replace(lfo, linked=False)), ['multi_lfo'])
+            data = packing.pack_mach(extension, synthetic_part())
+            self.assertEqual(minor_of(data), 11)
+            self.assertEqual((refusal(data, 10), refusal(data, 11)), (7, 0))
+            self.assertEqual(refusal(whole('extension'), 11), 0)
+
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
         self.assertEqual(minor_of(sample), 5)

@@ -39,7 +39,14 @@ struct Context {
     RecordingContext recording;
     /// Whether the sequencer is advancing.
     bool playing;
+    /// The stock page selected now (pages::song is the song page).
+    u32 page;
 };
+/// Stock pages, as Context::page reports them and a claim's "pages" names them.
+namespace pages {
+/// The song page (Shift + Arrange).
+const u32 song = 48;
+} // namespace pages
 /// Pattern edit in stock ticks, with pitch and velocity in note units.
 struct Note {
     /// Stock pattern ticks relative to the pattern origin.
@@ -113,6 +120,22 @@ struct Control {
         : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m)
     {
     }
+    /// True only in the call a withholding claim's owner gets before stock sees a press (the
+    /// owner may then call Actions::withhold); false in the call every extension gets afterwards,
+    /// with accepted false for a press or release that was withheld.
+    bool before_stock = false;
+    /// @brief Capture one input transition, modifier state, and pre-stock dispatch flag.
+    /// @param k Physical key code.
+    /// @param p Down transition.
+    /// @param a Whether stock accepted input.
+    /// @param u Whether no modifier was held.
+    /// @param t Controller time in microseconds.
+    /// @param m Deferred modifier or none.
+    /// @param b True only in the call before stock for a withholding claim.
+    constexpr Control(u32 k, bool p, bool a, bool u, Time t, u32 m, bool b)
+        : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m), before_stock(b)
+    {
+    }
 };
 
 /// Requested operation on the current scene snapshot.
@@ -133,9 +156,10 @@ enum class CheckpointResult {
 };
 
 // Each action needs its permission (profiles/extensions.json) and works only in
-// a queued_control callback for a key the extension claims, once stock accepted
-// it. The SDK validates the context again and owns undo/publication: one stock
-// undo transaction per callback. Append new actions at the end.
+// a queued_control callback for a claim the extension holds, once stock accepted
+// the key (or, for a withholding claim, in the call before stock). The SDK
+// validates the context again and owns undo/publication: one stock undo
+// transaction per callback. Append new actions at the end.
 /// Bind only the host services granted by the extension profile.
 struct Actions {
     /// Add notes to an instrument track's pattern (0-7) beside its existing notes. Returns the
@@ -159,6 +183,30 @@ struct Actions {
                       u32 (*replace)(const Context&, u32, const Note*, u32) = nullptr,
                       CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr)
         : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state)
+    {
+    }
+    /// Keep this press from stock: stock never sees it, nor the release that follows. Only in
+    ///     the queued_control call made before stock for a press that fired a claim that
+    ///     "withholds"; ignored anywhere else. A claim's own, so it needs no permission.
+    void (*withhold)() = nullptr;
+    /// Show a popup with the time it stays up: `milliseconds`, clamped to 250..5000 (notify
+    ///     itself stays up 500). Uses the same popup, permission (notify) and one-per-callback
+    ///     rule as notify.
+    void (*notify_for)(const char* text, u32 milliseconds) = nullptr;
+    /// @brief Bind host services including withholding and timed notifications.
+    /// @param insert Host action granted to the extension.
+    /// @param popup Host action granted to the extension.
+    /// @param replace Host action granted to the extension.
+    /// @param state Persistent history owned by the caller.
+    /// @param keep Host action to withhold a press from stock.
+    /// @param popup_for Host action to show a timed notification popup.
+    constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32),
+                      void (*popup)(const char*),
+                      u32 (*replace)(const Context&, u32, const Note*, u32),
+                      CheckpointResult (*state)(const Context&, CheckpointCommand),
+                      void (*keep)(), void (*popup_for)(const char*, u32) = nullptr)
+        : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state),
+          withhold(keep), notify_for(popup_for)
     {
     }
 };
