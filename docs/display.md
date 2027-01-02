@@ -64,6 +64,15 @@ Several hits between frames can coalesce. A known zero from `heldNotes()`
 means no held notes. An absent count gives no information about release.
 Respect `reducedMotion()` when updating animation.
 
+On a native [extended synth screen](#extended-drawing), use `hasHeldPitches()`
+to check whether this frame contains the track's gates. If it does, use
+`pitchHeld(60)` to light middle C. Several keys can be down at once. A key
+goes dark on release, even if its voice is still audible. `pitchHeld()` returns
+false outside MIDI 0–127 and when the snapshot is unavailable.
+
+Plain screens, split loadable pages, browser previews and older hosts do not
+supply this snapshot. Use `heldNotes()` if you only need the count.
+
 ### Amp envelope
 
 Check `ampEnvelope()` before reading a field. Avoid animating from an unknown

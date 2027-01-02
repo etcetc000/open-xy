@@ -5,6 +5,8 @@
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable
   the experimental `synthVelocity` feature in the machine manifest.
+- Native extended synth screens can [highlight individual held keys](docs/display.md#note-activity)
+  with `hasHeldPitches()` and `pitchHeld()` in SDK 2.x.
 
 ## 0.9.8 beta
 

@@ -166,6 +166,12 @@ template <class Machine> struct ExtendedDrawing {
             if (Machine::played_pad) played.valid = 0;
         }
         draw::Input& input = extended_input;
+#if defined(OPXY_SDK_V2)
+        if (!Machine::kit) {
+            input.trigger_controls[draw::detail::kHeldPitchWords] =
+                controls.track < 8 ? draw::detail::kRequestHeldPitches : 0;
+        }
+#endif
         for (u32 i = 0; i < page_controls; ++i) {
             input.parameters[i] = controls.values[i];
             input.shown[i] = controls.shown[i];
@@ -187,7 +193,7 @@ template <class Machine> struct ExtendedDrawing {
         input.elapsed = o->delta;
         input.track = controls.track;
         input.note_serial = controls.track < 8 ? note_serial(controls.track) : 0;
-        // A kit's played-pad snapshot (KitScreen.hpp); other screens' stays zero.
+        // Only a kit supplies a played pad (KitScreen.hpp).
         if (Machine::played_pad) played_pad_snapshot(controls, input.note_serial, input);
         sdk_display_note_activity(controls.track, &input);
         platform::amp_envelope(controls.track, input.amp);

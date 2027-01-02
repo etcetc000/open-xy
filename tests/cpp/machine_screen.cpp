@@ -46,6 +46,20 @@ int main()
     ++raw.note_serial;
     const auto reset = detail::abi::screen<SynthScreenInput, 0>(raw, history);
     OPXY_REQUIRE(!reset.noteStarted() && !reset.encoders.available && reset.track().isAux());
+    OPXY_REQUIRE(!reset.hasHeldPitches() && !reset.pitchHeld(0) && !reset.pitchHeld(127));
+    raw.track = 0;
+    raw.trigger_controls[0] = 1;
+    raw.trigger_controls[3] = -2147483647 - 1;
+    raw.trigger_controls[4] = 1;
+    const auto keyboard = detail::abi::screen<SynthScreenInput, 0>(raw, history);
+    OPXY_REQUIRE(keyboard.hasHeldPitches() && keyboard.pitchHeld(0) && keyboard.pitchHeld(127));
+    OPXY_REQUIRE(!keyboard.pitchHeld(1) && !keyboard.pitchHeld(126) && !keyboard.pitchHeld(128));
+    OPXY_REQUIRE(!keyboard.pitchHeld(0xffffffffu));
+    raw.trigger_key = 53;
+    OPXY_REQUIRE(!keyboard.hasHeldPitches() && !keyboard.pitchHeld(0));
+    raw.trigger_key = 0;
+    raw.trigger_controls[4] = 0;
+    OPXY_REQUIRE(!keyboard.hasHeldPitches() && !keyboard.pitchHeld(0));
 
     detail::abi::TrackInput tick{};
     detail::abi::TrackOverlay writes{};
