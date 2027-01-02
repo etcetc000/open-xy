@@ -27,7 +27,7 @@ int main() {
     // (not Shift) anywhere, withheld from stock when their owner says so.
     const ExtensionRegistry& known = extension_registry();
     const ClaimCondition* when = known.claim_conditions;
-    CHECK(known.claim_count == 5 && known.claim_keys[0] == 50 && !when[0].page_count &&
+    CHECK(known.claim_count == 6 && known.claim_keys[0] == 50 && !when[0].page_count &&
           when[0].shift == ClaimHold::any && when[0].record == ClaimHold::any && !when[0].withholds);
     CHECK(known.claim_keys[1] == 1 && known.claim_chords[1] && !when[1].page_count && !when[1].withholds);
     for (u32 c = 2; c <= 3; ++c)
@@ -36,5 +36,9 @@ int main() {
               when[c].shift == ClaimHold::held && when[c].record == ClaimHold::any);
     CHECK(known.claim_keys[4] == 52 && when[4].withholds && !when[4].page_count &&
           when[4].shift == ClaimHold::released && when[4].record == ClaimHold::held);
+    // MIX + Record follows the guarded claims without inheriting their conditions.
+    CHECK(known.claim_keys[5] == 5 && known.claim_chords[5] == (1ull << 50) &&
+          !when[5].page_count && !when[5].withholds &&
+          when[5].shift == ClaimHold::any && when[5].record == ClaimHold::any);
     return 0;
 }
