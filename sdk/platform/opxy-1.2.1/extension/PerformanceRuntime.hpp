@@ -15,10 +15,13 @@ void clearRecords();
 /// Retire the active performance before restoring a project.
 void clearLive();
 /// Visit the frozen set used by this save, including its empty-set marker.
+/// @param visit Receives each section key, borrowed data and byte count. The marker has null data.
 void visitWriting(void (*visit)(const char*, const u8*, u32));
 /// Render the one focused panel during selection, before stock paints the page.
 void draw();
 /// Resolve a registered panel before the compositor paints the instrument layer.
+/// @param source Selected page number, or zero when the layer is ineligible.
+/// @return Registered panel slot when a focused frame is ready, otherwise zero.
 u32 panelPage(u32 source);
 /// Get the one post-player transform, if linked.
 /// @return Selected router or null.

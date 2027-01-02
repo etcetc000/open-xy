@@ -106,7 +106,8 @@ struct Frame {
     u32 voiceTicks{}; ///< Release clock shared with the audio processor.
     u8 printed{};     ///< Pattern copies protected from automatic routing.
     u8 moveTrack{};   ///< One-based track for a synchronous input pitch handoff, zero otherwise.
-    u8 before{}, after{}; ///< Pitch pair valid only for that handoff.
+    /// Original pitch during a synchronous handoff.
+    u8 before{}, after{}; ///< Replacement pitch during the same handoff.
 };
 /// Only a router gets an output. A successful send reserves its paired release.
 struct Output {
@@ -134,14 +135,20 @@ struct Message {
 };
 /// Borrowed during input updates on the GUI. No file names or project pointers cross the boundary.
 struct Keys {
-    bool (*hold)(u32 track, u32 key, u32 velocity){}; ///< Zero releases an owned key.
-    bool (*available)(u32 track, u32 key){};          ///< Preflight a new attack.
-    int (*lowest)(u32 track){};                       ///< Lowest physical pitch or -1.
-    bool (*preferences)(u32 slot, void* bytes, u32 count,
-                        bool write){};                         ///< Two fixed settings slots.
-    bool instrument{};                                         ///< Active instrument screen.
-    bool idle{};                                               ///< Storage may be used.
-    bool (*move)(u32 track, u32 from, u32 to, u32 velocity){}; ///< Replace one latched input.
+    /// Send a held key through the current input path. Zero velocity releases the owned key.
+    bool (*hold)(u32 track, u32 key, u32 velocity){};
+    /// Check whether an attack can be accepted without reserving it.
+    bool (*available)(u32 track, u32 key){};
+    /// Lowest physical pitch or -1.
+    int (*lowest)(u32 track){};
+    /// Read or write one of two fixed settings slots.
+    bool (*preferences)(u32 slot, void* bytes, u32 count, bool write){};
+    /// Active instrument screen.
+    bool instrument{};
+    /// Storage may be used.
+    bool idle{};
+    /// Preflight the new pitch, then release the held key and attack its replacement.
+    bool (*move)(u32 track, u32 from, u32 to, u32 velocity){};
 };
 /// Exactly one 64-frame interleaved stereo Q31 block borrowed by the audio callback.
 /// Null samples indicate loss of input. The original bus is never modified.
@@ -225,7 +232,8 @@ struct Surface {
     void (*span)(i32 x, i32 y, u32 width, u8 shade){};
     /// Instrument page numbered from one to four.
     u32 page{};
-    bool (*present)(const Page&){}; ///< Commit a validated frame during Draw.
+    /// Copy a validated frame for the compositor during Draw. Return false on rejection.
+    bool (*present)(const Page&){};
     /// Optional opaque foreground tile below text. One per frame, at most 9216 pixels.
     /// Packed greys, low nibble first, top to bottom then right to left.
     /// Use the accent palette for an active indicator, greyscale otherwise.
