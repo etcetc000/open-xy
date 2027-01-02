@@ -282,6 +282,8 @@ const master_processor::Registration* sdkExtensionsMaster(u32 row){
     static Registration second={"second",&second_processor,other,2,nullptr,nullptr,0,second_transport};
 #ifdef OPXY_M3_ALT_OWNER
     second.parameterCount=8;
+    second.shift=probe_shift;
+    second.shift_count=4;
 #endif
     first.shift=shift_count ? probe_shift : nullptr;
     first.shift_count=shift_count;
@@ -320,6 +322,12 @@ int main() {
         sdk_master_buttons(controller,key);
         require(controller[34]==1 && visible_menu().type==6,"Second M3 opens insert");
         sdk_master_turn(controller,0,turn);
+        const i32 depth = insert_menu.values[0];
+        require(insert_menu.choice(0) == 2, "M3 has its own Shift defaults");
+        shifted = true;
+        sdk_master_turn(controller,0,turn);
+        shifted = false;
+        require(insert_menu.choice(0) == 3 && insert_menu.values[0] == depth, "M3 Shift leaves depth intact");
         const auto saved=insert_menu.signature();
         for (u32 click=10;click<=13;++click) {
             key[0]=click;
@@ -337,10 +345,13 @@ int main() {
         require(transport_calls == 20 && transport_prepares + 1 == audio_prepares[1], "M3 transport before prepare");
         require(audio_processes[0]==20 && audio_processes[1]==20,"Both run once per block");
         require(prepared_values[1][0]==insert_menu.values[0],"Insert retains edits");
+        require(prepared_values[1][parameter_slots] == shift_word(3,6), "M3 Shift reaches prepare");
         pending_insert=insert_state;
         loaded_state(23,{"probe",0,{}});
         require(restore_state(23).type==3 && insert_menu.values[0]>1234,"Both restored");
+        require(insert_menu.choice(0) == 3, "Restored insert retains Shift");
         restore_state(24);
+        require(insert_menu.choice(0) == 2, "New project resets insert Shift");
         require(insert_menu.values[0]==1234,"No stale insert on next project");
         return 0;
     }
