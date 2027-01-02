@@ -14,6 +14,20 @@
 #pragma clang diagnostic pop
 #endif
 
+#include "ScreenOrder.hpp"
+#include <opxy/track_control/Views.hpp>
+
+extern "C" {
+opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
+extern void (*sdk_screen_show)(opxy::u32) __asm__("sdk_screen_show");
+extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
+int sdk_screen_owned(opxy::u32) __asm__("sdk_screen_owned");
+void sdk_send_refresh() __asm__("sdk_send_refresh");
+opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
+void sdk_input_monitor_frame(opxy::u32, opxy::u32) __asm__("sdk_input_monitor_frame");
+opxy::u32 sdk_sample_screen(opxy::u32) __asm__("sdk_sample_screen");
+}
+
 namespace {
 using opxy::i32;
 using opxy::u32;
@@ -208,11 +222,40 @@ u32 selected = 0;
 u32 stock_selected() { return selected; }
 int ready_now = 1, ready_checks;
 int ready() { ++ready_checks; return ready_now; }
+const u32 hud_page = 219, other_hud = 222;
+u32 foreground = kInstrumentController, held_keys, requests, decisions, decision_track;
+u32 player_refreshes, player_page;
+bool register_screen, want_screen, hud_ready = true, visible;
+using opxy::hardware::InstrumentTrack;
+using opxy::hardware::Module;
+opxy::track_control::InstrumentFrame last_frame{InstrumentTrack{opxy::hardware::InstrumentId::Track1},
+                                               Module::M1, 0, 0, false, false, false};
+const u32* stock_controller() { return &foreground; }
+u32 held_key(u32 key) { return key < 32 && (held_keys & (1u << key)); }
+bool request_screen(const opxy::track_control::InstrumentFrame& frame) {
+    ++requests;
+    last_frame = frame;
+    return want_screen && frame.heldTracks != 0;
+}
+void screen_decision(opxy::core::Optional<InstrumentTrack> track, bool shown) {
+    ++decisions;
+    decision_track = track ? track.value().number() : 0;
+    visible = shown;
+}
+u32 player_refresh(u32) { ++player_refreshes; return player_page; }
 u32 page_checks;
 void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
+    if (register_screen) {
+        opxy::track_control::Overlay legacy{*overlay, {}};
+        require(!legacy.offerInstrumentScreen(request_screen, screen_decision), "Missing opt-in accepted");
+        opxy::track_control::Overlay writes{*overlay, {}, sdk_control_offer_screen};
+        require(!writes.offerInstrumentScreen(nullptr, screen_decision) &&
+                !writes.offerInstrumentScreen(request_screen, nullptr), "Incomplete registration accepted");
+        require(writes.offerInstrumentScreen(request_screen, screen_decision), "Registration rejected");
+    }
     if (check_stored_read) {
         last_reader = input->read_stored;
         require(last_reader(0, 7, read_value), "Current pattern missing");
@@ -345,13 +388,19 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     // aux machine as every real one is.
     {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true, false},
     {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
-    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11, nullptr, {}, false, true},
+    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11,
+     reinterpret_cast<const char*>(hud_page), {}, false, true},
+    // A second synthetic AUX slot exercises deterministic arbitration.
+    {reinterpret_cast<const char*>(43), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 1u << 10,
+     reinterpret_cast<const char*>(other_hud), {}, false, false},
     {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
-opxy::u32 sdk_control_machine_count = 3;
+opxy::u32 sdk_control_machine_count = 4;
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+    if (address == 0x8c0944b0) return reinterpret_cast<Address>(&stock_controller);
+    if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(&held_key);
     if (address >= kLive && address < kLive + sizeof(table))
         return reinterpret_cast<Address>(table) + (address - kLive);
     if (address == 0x8d58f65c) return reinterpret_cast<Address>(&effective_octave);
@@ -389,7 +438,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&stock_key_handler);
     if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&stock_clock);
     if (address == 0x8c091d6c) return reinterpret_cast<Address>(&stock_select_track);
-    if (address == 0x080238bc) return reinterpret_cast<Address>(&page_word);
+    if (address == kInstrumentPage) return reinterpret_cast<Address>(&page_word);
     if (address == 0x8c0b19c4) return reinterpret_cast<Address>(&stock_page_set);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
         return reinterpret_cast<Address>(project_bytes) + (address - kProjectAt);
@@ -402,6 +451,189 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
             return reinterpret_cast<Address>(&(block >= 16 ? second_bases : bases)[track][at / 4]);
     }
     std::abort();
+}
+
+int sdk_screen_owned(u32 page) {
+    return page == hud_page ? hud_ready : page == opxy::platform::kFirstModPage + 700 || page == 218 || page == 220 || page == other_hud;
+}
+u32 send_refreshes, monitor_starts, monitor_pages;
+u32 artwork_calls, artwork_page;
+void show_artwork(u32 page) {
+    ++artwork_calls;
+    artwork_page = page;
+}
+void sdk_send_refresh() { ++send_refreshes; }
+u32 sdk_sample_screen(u32 page) { return page == 2 ? 221 : 0; }
+void sdk_input_monitor_frame(u32 slot, u32 page) {
+    if (slot == 0) ++monitor_starts;
+    if (slot == 63 && page == 63) ++monitor_pages;
+}
+
+// Use stock's traversal order and post-incremented slot pointer. A substitute
+// must appear exactly at the source layer and disappear from its usual slot.
+static void check_frame(u32 source, u32 replacement, u32 position) {
+    opxy::platform::ScreenCursor cursor{};
+    bool visited[256] = {};
+    u32 count = 0;
+    const u32 send_before = send_refreshes, starts_before = monitor_starts, pages_before = monitor_pages;
+    const u32 before = player_refreshes, artwork_before = artwork_calls;
+    do {
+        const u32 slot = cursor.slot / 4;
+        require(slot < 256 && !visited[slot], "Screen slot visited twice");
+        visited[slot] = true;
+        const bool drawing = (replacement == hud_page || replacement == other_hud) && cursor.page == source;
+        require(control::from_control(1) == (drawing ? 77 : 0),
+                "AUX display words unavailable or leaked to another layer");
+        require(!control::from_control(control::display_words), "Display word outside the ABI");
+        if (cursor.page == source && (slot != (replacement ? replacement : source) || count != position)) {
+            std::fprintf(stderr, "Source %u expected slot %u at %u, got %u at %u\n",
+                         source, replacement ? replacement : source, position, slot, count);
+            require(false, "Wrong instrument layer");
+        }
+        ++count;
+        cursor.slot += 4;
+    } while (sdk_screen_next(&cursor, source));
+    require(visited[74] == !(source == 74 && replacement), "Menu visibility");
+    require(count == (replacement && source < 255 ? 254u : 255u), "Wrong slot count");
+    require(!visited[255], "The loader slot must remain unused by resident pages");
+    if (source < 255) require(visited[source] == !replacement, "Missing screen slot");
+    const u32 expected_page = replacement ? replacement : source == 2 ? 221 : source;
+    require(artwork_calls == artwork_before + 1 && artwork_page == expected_page,
+            "Loader did not receive exactly one artwork request for the winning page");
+    require(player_refreshes == before + 1, "Player did not refresh once per frame");
+    require(send_refreshes == send_before + 1 && monitor_starts == starts_before + 1,
+            "Missing or repeated first-slot refresh");
+    require(monitor_pages == pages_before + (source == 63), "Live input frame dispatch changed");
+    require(!sdk_drawing_instrument, "Display scope leaked past the final slot");
+}
+
+static void check_instrument_screen() {
+    requests = decisions = 0;
+    sdk_screen_substitute = player_refresh;
+    sdk_screen_show = show_artwork;
+    selected_byte = selected = 2;
+    aux_engines[11] = 42;
+    register_screen = want_screen = true;
+    tick(0, "Offering a screen wrote a parameter");
+    require(sdk_instrument_screen, "Active AUX screen not registered");
+    held_keys = (1u << 16) | (1u << 1);
+    shift = 1;
+    page_word = 2;
+    check_frame(1, hud_page, 1);
+    require(visible && decision_track == 3 && decisions == 1 && requests == 1, "Missing page-one decision");
+    require(last_frame.track.number() == 3 && last_frame.page == 1 && last_frame.module == Module::M3 && last_frame.shift &&
+            last_frame.tempo && !last_frame.instrument && last_frame.heldTracks == 4, "Wrong frame gesture state");
+    check_frame(218, hud_page, 1);
+    check_frame(220, hud_page, 1);
+    require(visible && requests == 3 && decisions == 3, "Callbacks ran at slot frequency");
+    want_screen = false;
+    check_frame(220, 0, 1);
+    require(!visible, "Loaded instrument did not recover its page");
+    want_screen = true;
+    hud_ready = false;
+    check_frame(1, 0, 1);
+    require(!visible, "Unregistered page kept the screen");
+    hud_ready = true;
+    player_page = 83;
+    check_frame(46, player_page, 46);
+    require(!visible, "Controller displaced an active player");
+    player_page = 0;
+    foreground = 0;
+    const u32 before = requests;
+    check_frame(1, 0, 1);
+    require(!visible && requests == before, "Non-instrument controller offered page one");
+    foreground = kInstrumentController;
+    page_word = 3;
+    check_frame(1, 0, 1);
+    require(!visible && requests == before, "Instrument HUD appeared over the LFO");
+    page_word = 0;
+    want_screen = false;
+    check_frame(1, 0, 1);
+    require(!visible && decisions == 9, "Declined frame kept a previous selection");
+    want_screen = true;
+    check_frame(1, hud_page, 1);
+    require(last_frame.module == Module::M1, "M1 mapping");
+    page_word = 1;
+    check_frame(46, hud_page, 46);
+    require(last_frame.module == Module::M2, "M2 mapping");
+    // A player wins while the gesture is held. Release before it exits.
+    player_page = 83;
+    check_frame(46, player_page, 46);
+    held_keys = 0;
+    check_frame(46, player_page, 46);
+    player_page = 0;
+    check_frame(46, 0, 46);
+    require(!visible && !last_frame.heldTracks, "Released screen resumed after player exit");
+    held_keys = (1u << 14) | (1u << 21) | (1u << 2);
+    check_frame(46, hud_page, 46);
+    require(last_frame.heldTracks == 129 && last_frame.instrument, "Wrong outer track bits");
+    // Only the registered virtual page can lend its foreground position.
+    check_frame(opxy::platform::kFirstModPage + 700, hud_page, 1);
+    require(visible, "Loaded instrument declined its HUD");
+    check_frame(opxy::platform::kFirstModPage + 701, 0, 0);
+    require(!visible, "Unregistered page offered a HUD");
+    check_frame(256, 0, 0);
+    require(!visible, "Invalid source page substituted");
+    check_frame(2, hud_page, 2);
+    require(!sdk_screen_sample_page(), "Sample overlay covered an active controller");
+    want_screen = false;
+    check_frame(2, 0, 2);
+    require(sdk_screen_sample_page() == 221, "Declined frame lost the sample overlay");
+    want_screen = true;
+    selected = 12;
+    check_frame(63, 0, 63);
+    require(!visible && !decision_track, "Aux input page inherited an instrument selection");
+    selected = 2;
+    check_frame(1, hud_page, 1);
+    aux_engines[10] = 43;
+    tick(0, "Competing registrations wrote a parameter");
+    require(!visible && !decision_track, "Losing controller retained its display");
+    check_frame(1, other_hud, 1);
+    aux_engines[10] = 0;
+    tick(0, "Returning to the remaining provider wrote a parameter");
+    check_frame(1, hud_page, 1);
+    aux_engines[10] = 42;
+    check_frame(1, 0, 1);
+    require(!visible && !sdk_instrument_screen, "Duplicate controller kept the screen");
+    aux_engines[10] = 0;
+    tick(0, "Restoring provider after duplicate wrote a parameter");
+    check_frame(1, hud_page, 1);
+    project_loading = 1;
+    check_frame(1, 0, 1);
+    require(!visible && !sdk_instrument_screen, "Loading project kept the offer");
+    project_loading = 0;
+    tick(0, "Restoring provider after load wrote a parameter");
+    check_frame(1, hud_page, 1);
+    aux_engines[11] = 40;  // replaced between the GUI tick and the next frame
+    check_frame(1, 0, 1);
+    require(!visible && decision_track == 0 && !sdk_instrument_screen,
+            "Departed provider retained its callback");
+    tick(0, "Foreign controller wrote a parameter");
+    require(!sdk_instrument_screen, "Controller without its own AUX screen registered");
+    aux_engines[11] = 42;
+    tick(0, "Restoring provider wrote a parameter");
+    check_frame(1, hud_page, 1);
+    mute_flags(project_bytes[6], 11) |= 2;
+    check_frame(1, 0, 1);
+    require(!visible && !sdk_instrument_screen, "Muted AUX screen persisted until another tick");
+    mute_flags(project_bytes[6], 11) &= ~2u;
+    tick(0, "Unmuting provider wrote a parameter");
+    check_frame(1, hud_page, 1);
+    project_word = 0;
+    check_frame(1, 0, 1);
+    require(!visible && !sdk_instrument_screen, "Missing project retained its display");
+    project_word = kProjectAt;
+    tick(0, "Restoring provider after project change wrote a parameter");
+    check_frame(1, hud_page, 1);
+    register_screen = false;
+    tick(0, "Withdrawing a screen wrote a parameter");
+    require(!visible && !sdk_instrument_screen, "Withdrawn subscription retained its screen");
+    register_screen = true;
+    tick(0, "Renewing a screen wrote a parameter");
+    check_frame(1, hud_page, 1);
+    sdk_control_forget();
+    require(!visible && decision_track == 0 && !sdk_instrument_screen,
+            "Project reset kept the old screen");
 }
 
 int main() {
@@ -1104,6 +1336,7 @@ int main() {
     require(!seen_note_count, "Unselected aux machine received input");
     selected = 11;
     route_choice = 3;
+    register_screen = true;
     tick(0, "Starting route wrote an overlay");
     sdk_control_activity(11, 60, 90, true);
     tick(0, "Routing press wrote an overlay");
@@ -1112,7 +1345,10 @@ int main() {
     tick(0, "Holding routed note wrote an overlay");
     require(sounding_count == 1, "Routed note expired");
     sdk_control_activity(11, 60, 0, false);
+    register_screen = false;
     tick(0, "Routing release wrote an overlay");
+    require(!sdk_instrument_screen && decisions == 1 && decision_track == 0,
+            "Routed release kept a withdrawn AUX display");
     require(sounding_count == 0, "Release not routed");
     sdk_control_activity(11, 61, 90, true);
     tick(0, "Routing second press wrote an overlay");
@@ -1848,5 +2084,9 @@ int main() {
             "The page didn't get E3's release");
     require(handled_count == handled_before, "Stock saw an encoder press the page took");
     shift = 0;
+
+    engines[2] = 0;
+    own_turns = shift = 0;
+    check_instrument_screen();
     return 0;
 }

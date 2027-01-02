@@ -70,6 +70,9 @@
 // Own turns: the turn hooks (SynthControls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "TrackControl.hpp"
+#ifdef OPXY_INSTRUMENT_SCREEN
+#include "InstrumentOffer.hpp"
+#endif
 #ifdef OPXY_MULTI_LFO
 #include "MultiLfo.hpp"
 #endif
@@ -467,8 +470,6 @@ u8 owning_page_keys[control::all_tracks]; ///< Overlay::own_page_keys, by track.
 u32 native_filter_track = kNoTrack; ///< The track showing stock's filter page at its page's request.
 u32 shifted_page_track = kNoTrack; ///< The track whose page took Shift + M1.
 u8 page_key_taken[kPageKeys]; ///< 1 + the track whose page took each one's press, 0: stock's.
-/// The instrument controller's page word (synth_pages.cpp): 0 on the engine page.
-const u32 kInstrumentPageWord = 0x080238bc;
 /// The track keys (stock's queued key numbers, track 1..8) and what became of each press: 1 + the track whose page
 /// took it, 0: stock's. The time of each one's last press taken, for the double press.
 const u32 kTrackKeys[8] = {14, 15, 16, 17, 18, 19, 20, 21};   // 1.2.1: 8c092628 / 8c092304 cases 0xe..0x15, table 8400b6d8
@@ -561,7 +562,7 @@ const ControlMachine* owner(u32 track);
 bool page_shown(u32 t) {
     // The auxiliary screen can still report the previous instrument selection during a transition.
     if (t >= control::all_tracks || word(kScreen) > (t < control::tracks ? 0u : 1u) || word(kProjectLoading)) return false;
-    if (t < control::tracks && return_on_instrument[t] && (word(kInstrumentPageWord) || leave_due == 1)) return false;
+    if (t < control::tracks && return_on_instrument[t] && (word(kInstrumentPage) || leave_due == 1)) return false;
     return hosts[t] && owner(t) == hosts[t];
 }
 /// The player key on an aux page whose keyboard plays an instrument track (Overlay::play_keys_on): that track is
@@ -657,6 +658,84 @@ const ControlMachine* owner(u32 track) {
     }
     return nullptr;
 }
+#ifdef OPXY_INSTRUMENT_SCREEN
+/// One active provider for all eight instruments. The lowest eligible AUX slot wins.
+struct ScreenProvider {
+    const ControlMachine* machine; ///< Registered machine, null when withdrawn.
+    u32 host; ///< Zero-based AUX index.
+    opxy::track_control::InstrumentScreen hooks; ///< GUI callbacks retained until the next tick.
+};
+/// Provider visible to the compositor between ticks.
+ScreenProvider activeScreen{};
+/// Scratch registration. Only the current control callback can submit an offer.
+opxy::track_control::InstrumentScreen* collectingScreen;
+
+/// @brief Receive the opted-in controller's callback pair during control().
+/// @param screen Callbacks copied before the caller returns.
+extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen) {
+    if (collectingScreen) *collectingScreen = screen;
+}
+
+/// @brief Collect a controller's proposal once per GUI frame.
+/// @param selected Stock selection in this layout.
+/// @param offer Response consumed immediately by the compositor.
+void offerScreen(u32 selected, InstrumentOffer& offer);
+
+/// @brief Change providers and release the old selection before the next draw.
+/// @param next Winner of the last tick, or an empty provider on withdrawal.
+void bindScreen(const ScreenProvider& next) {
+    if (activeScreen.machine == next.machine && activeScreen.host == next.host &&
+        activeScreen.hooks.request == next.hooks.request &&
+        activeScreen.hooks.selected == next.hooks.selected) return;
+    if (activeScreen.hooks.selected) activeScreen.hooks.selected({}, false);
+    activeScreen = next;
+    sdk_instrument_screen = next.machine ? offerScreen : nullptr;
+}
+
+/// @brief Recheck ownership once per frame without scanning instrument engines.
+/// @return False during project changes or when the Aux provider is no longer unique and active.
+bool screenOwnerReady() {
+    if (word(kProjectLoading) || !word(OPXY_STOCK(840a0524))) return false;
+    const auto& machine = *activeScreen.machine;
+    const u32 host = activeScreen.host;
+    if (control_engine(host) != machine.engine() || machine.ready() != 1 || muted(host)) return false;
+    // An Aux engine never counts as a copy on an instrument track.
+    for (u32 t = control::tracks; t < control::all_tracks; ++t) {
+        if (t != host && control_engine(t) == machine.engine()) return false;
+    }
+    return true;
+}
+
+/// @brief Offer only the provider's registered page on foreground instrument frames.
+/// @param selected Layout page, or zero for an invalid source.
+/// @param offer Frame-local response. Even an ineligible frame reports loss of selection.
+void offerScreen(u32 selected, InstrumentOffer& offer) {
+    if (!screenOwnerReady()) {
+        bindScreen({});
+        return;
+    }
+    const u32 track = selected_track();
+    offer.selected = activeScreen.hooks.selected;
+    if (track >= control::tracks) return;
+    offer.track = opxy::hardware::InstrumentTrack::fromNumber(track + 1);
+    if (!selected || selected == activeScreen.machine->page_id() ||
+        top_controller_vtable() != kInstrumentController) return;
+    const u32 module = word(kInstrumentPage);
+    if (module > 2) return;
+    const auto key = stock<u32(u32)>(OPXY_STOCK(8d5b7d7c));
+    constexpr u32 firstTrackKey = 14;
+    constexpr u32 instrumentKey = 2;
+    u32 heldTracks = 0;
+    for (u32 t = 0; t < control::tracks; ++t) {
+        if (key(firstTrackKey + t)) heldTracks |= 1u << t;
+    }
+    const opxy::track_control::InstrumentFrame frame{
+        offer.track.value(), static_cast<opxy::hardware::Module>(module + 1), selected, heldTracks,
+        shift_held(), key(static_cast<u32>(opxy::hardware::Key::Metronome)) != 0, key(instrumentKey) != 0};
+    if (activeScreen.hooks.request(frame)) offer.page = activeScreen.machine->page_id();
+}
+#endif
+
 bool plain_instrument(u32 track) {
     if (track >= control::tracks) return false;
     const u32 engine = control_engine(track);
@@ -1254,6 +1333,10 @@ extern "C" bool sdkTapeGraph(i32 elapsed) {
 /// @param index Zero-based position in the selected table.
 /// @return Published display word for the selected controller.
 extern "C" i32 sdk_control_display(u32 index) {
+#ifdef OPXY_INSTRUMENT_SCREEN
+    if (sdk_drawing_instrument && activeScreen.machine)
+        return index < control::display_words ? shown_words[activeScreen.host][index] : 0;
+#endif
     const u32 track = selected_track();
     return track < control::all_tracks && index < control::display_words ? shown_words[track][index] : 0;
 }
@@ -1371,6 +1454,9 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 /// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
+#ifdef OPXY_INSTRUMENT_SCREEN
+    bindScreen({});
+#endif
 #ifdef OPXY_TAPE_HOST
     forget_filter_menu();
     tape_sends.reset();
@@ -1464,7 +1550,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     // The filter picker temporarily covers the instrument page. Keep the
     // filter until the underlying page changes or its track loses ownership.
     if (native_filter_track != kNoTrack && (native_filter_track != byte(kSelectedTrack) ||
-        word(kProjectLoading) || (!word(kScreen) && word(kInstrumentPageWord) != 2))) native_filter_track = kNoTrack;
+        word(kProjectLoading) || (!word(kScreen) && word(kInstrumentPage) != 2))) native_filter_track = kNoTrack;
     // the keyboard's previous instrument follows the selection, not only key presses.
     remember_instrument(byte(kSelectedTrack));
     remember_aux(byte(kSelectedTrack));
@@ -1477,6 +1563,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
     if (word(kProjectLoading)) {
+#ifdef OPXY_INSTRUMENT_SCREEN
+        bindScreen({});
+#endif
 #ifdef OPXY_TAPE_HOST
         publish_tape_host(0);
 #endif
@@ -1535,6 +1624,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     was_playing = playing;
     wanted_count = 0;
     bool loaded = false;
+#ifdef OPXY_INSTRUMENT_SCREEN
+    ScreenProvider nextScreen{};
+#endif
 #ifdef OPXY_TAPE_HOST
     u32 tape_host = 0;
 #endif
@@ -1665,7 +1757,17 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         overlay.leave_by_key = 0;
         overlay.return_on_instrument = overlay.take_record_play = 0;
         overlay.own_steps = overlay.step_lights = overlay.step_focus = overlay.step_red = 0;
+#ifdef OPXY_INSTRUMENT_SCREEN
+        opxy::track_control::InstrumentScreen registration{};
+        collectingScreen = &registration;
+#endif
         m->control(copy, &input, &overlay);
+#ifdef OPXY_INSTRUMENT_SCREEN
+        collectingScreen = nullptr;
+        if (!nextScreen.machine && m->unique && (m->aux & (1u << t)) && m->page &&
+            !input.muted && registration.request && registration.selected)
+            nextScreen = {m, t, registration};
+#endif
         control_ready_forget();
         input.read_stored = nullptr;
         if (t < control::tracks) return_on_instrument[t] = overlay.return_on_instrument != 0;
@@ -1706,7 +1808,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         // engine page, the machine's, comes back.
         if (t < control::tracks && (owning_page_keys[t] || return_on_instrument[t]) &&
             byte(kSelectedTrack) == t && word(kScreen) == 0 && !word(kProjectLoading) &&
-            word(kInstrumentPageWord) != 0 && native_filter_track != t)
+            word(kInstrumentPage) != 0 && native_filter_track != t)
             stock<void(u32)>(OPXY_STOCK(8c0b19c4))(0);
         if (overlay.play && !play_due) {
             play_due = 1;
@@ -1752,6 +1854,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         shown_tracks |= 1u << t;
         merge(t);
     }
+#ifdef OPXY_INSTRUMENT_SCREEN
+    bindScreen(nextScreen);
+#endif
 #ifdef OPXY_TAPE_HOST
     publish_tape_host(tape_host);
 #endif
@@ -1767,7 +1872,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     if (leave_due == 1 && return_from != kNoTrack) {
         // A screen change may have won the race between the key queue and this tick.
         const bool there = return_from < control::tracks ?
-            !word(kScreen) && !word(kInstrumentPageWord) && return_on_instrument[return_from] :
+            !word(kScreen) && !word(kInstrumentPage) && return_on_instrument[return_from] :
             word(kScreen) == kAuxScreen && owning_track_keys[return_from];
         if (return_from != byte(kSelectedTrack) || word(kProjectLoading) || !there) leave_due = 0;
         return_from = kNoTrack;
