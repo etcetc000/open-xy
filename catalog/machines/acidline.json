@@ -1,0 +1,31 @@
+{
+  "id": "acidline",
+  "kind": "synth",
+  "maintainer": "kristapskristaps",
+  "status": "published",
+  "repository": "https://github.com/kristapskristaps/xy-machines",
+  "tag": "acidline-v1.2.0",
+  "commit": "71045781d5b70cae3cf936a7ba676cd91a80efb8",
+  "path": "machines/acidline",
+  "keywords": [
+    "analog",
+    "bass"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "71045781d5b70cae3cf936a7ba676cd91a80efb8",
+    "firmware_sha256": "64221a20921b9dba408448c618b0eda3d2dd9fd3d89fab5923ad418b251a841a",
+    "runs": 1,
+    "block_percent": 4.011597,
+    "peak_percent": 4.768444,
+    "midpoint_percent": 3.727779,
+    "combined_percent": 2.751202,
+    "worst_setting": {
+      "control": 5,
+      "label": "Shape",
+      "value": 1789569705,
+      "option": "Square"
+    },
+    "report": "https://github.com/kristapskristaps/xy-machines/releases/tag/acidline-v1.2.0"
+  }
+}

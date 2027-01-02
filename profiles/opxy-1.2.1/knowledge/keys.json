@@ -1,0 +1,16 @@
+[
+  {"name": "Metronome", "value": 1, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#extension-events", "description": "Tempo button.", "since": "1.2.1"},
+  {"name": "M1", "value": 6, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#sample-engines", "description": "Module 1 press or release.", "since": "1.2.1", "module": 1},
+  {"name": "M2", "value": 7, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#sample-engines", "description": "Module 2 press or release.", "since": "1.2.1", "module": 2},
+  {"name": "M3", "value": 8, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#sample-engines", "description": "Module 3 press or release.", "since": "1.2.1", "module": 3},
+  {"name": "M4", "value": 9, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#sample-engines", "description": "Module 4 press or release.", "since": "1.2.1", "module": 4},
+  {"name": "ClickDarkGray", "value": 10, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#synthesis-drum-transport", "description": "Encoder 1 press.", "since": "1.2.1"},
+  {"name": "ClickMidGray", "value": 11, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#synthesis-drum-transport", "description": "Encoder 2 press.", "since": "1.2.1"},
+  {"name": "ClickLightGray", "value": 12, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#synthesis-drum-transport", "description": "Encoder 3 press.", "since": "1.2.1"},
+  {"name": "ClickWhite", "value": 13, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#synthesis-drum-transport", "description": "Encoder 4 press.", "since": "1.2.1"},
+  {"name": "Sample", "value": 23, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#sample-engines", "description": "Sample button.", "since": "1.2.1"},
+  {"name": "Record", "value": 50, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#extension-events", "description": "Record button.", "since": "1.2.1"},
+  {"name": "Minus", "value": 53, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#extension-events", "description": "Minus button.", "since": "1.2.1"},
+  {"name": "Plus", "value": 54, "confidence": "verified", "provenance": "docs/abi-1.2.1.md#extension-events", "description": "Plus button.", "since": "1.2.1"},
+  {"name": "None", "value": 256, "confidence": "observed", "provenance": "docs/abi-1.2.1.md#extension-events", "description": "SDK sentinel for no modifier.", "since": "1.2.1"}
+]

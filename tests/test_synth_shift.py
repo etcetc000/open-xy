@@ -1,4 +1,5 @@
 """A synth's Shift row (SDK 1.13): its definition, generated adapters and packing."""
+from tooling import platform_files
 import copy
 from dataclasses import replace
 from fractions import Fraction
@@ -15,9 +16,11 @@ from tooling import native
 from tooling.definitions import (shift_choices, shift_field, shift_preset_params, shift_q31, shift_words, synth_shift,
                                  validate_definition)
 from tooling.firmware import active_services
+from tooling.formats import ldr, mapped_offset
 from tooling.machines import check_preset, machine_at
 from tooling.pipeline import config
 from machine_fixtures import FOLDER, fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +98,7 @@ class Definition(unittest.TestCase):
         params = shift_preset_params(definition, values)
         self.assertEqual(len(params), 4)
         self.assertTrue(all(0 <= p <= 0x7fff for p in params))
-        # drum_storage.hpp drum_put/drum_get: 15 bits a word, 7 a field, model 0 in 56..59.
+        # DrumStorage.hpp drum_put/drum_get: 15 bits a word, 7 a field, model 0 in 56..59.
         bits = sum(p << (15 * w) for w, p in enumerate(params))
         fields = [bits >> (7 * i) & 127 for i in range(8)]
         self.assertEqual(fields, [shift_field(p, values.get(p['id'], p['default'])) for p in synth_shift(definition)])
@@ -111,6 +114,22 @@ class Definition(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_preset(preset, 'probeshift')
 
+    def test_the_builder_kit_keeps_the_row_in_own_presets(self):
+        # The builder installs a Shift-row synth's own presets with their row, as
+        # sdk.py build does (core.mjs presetFiles accepts it since SDK 1.13); only a
+        # sample engine's presets lose their regions, whose samples the builder omits.
+        import contextlib, io
+        from dataclasses import replace
+        from tooling.browser_kit import kit_presets
+        from machine_fixtures import fixture
+        preset = dict(version=4, platform='OP-XY', type='probeshift', engine=dict(params=[0] * 8),
+                      regions=[dict(model='fm slap', params=[1, 2, 3, 4], sample='')] * 24)
+        notes = io.StringIO()
+        with contextlib.redirect_stderr(notes):
+            kept = kit_presets(replace(fixture('probeshift'), presets={'row': preset}))
+        self.assertEqual(kept, {'row': preset})
+        self.assertEqual(notes.getvalue(), '')
+
     def test_its_presets_and_locks_use_the_kits_services(self):
         profile = config()
         users = native.service_users([fixture('probeshift')])
@@ -121,7 +140,7 @@ class Definition(unittest.TestCase):
         # Export's region choice packs the row first; import's neutral offsets stay a kit's.
         self.assertEqual(symbols['0x8d4e74b0'], 'extensions_preset_export_regions')
         self.assertEqual(symbols['0x8d4e39c0'], 'extensions_drum_compare_r0')
-        hooks = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        hooks = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         for stub in ('extensions_drum_preset_import', 'extensions_drum_export_empty',
                      'extensions_drum_export_parameters', 'extensions_drum_export_gain'):
             body = hooks[hooks.index(stub + ':'):hooks.index('.size ' + stub)]
@@ -187,8 +206,8 @@ class Packing(unittest.TestCase):
         values = {'noise': 0.3, 'octave': 0.75, 'balance': 0.2}
         fields = [shift_field(e, values.get(e['id'], e['default'])) for e in synth_shift(definition)]
         params = shift_preset_params(definition, values)
-        source = r'''#include "synth_shift.hpp"
-#include "drum_storage.hpp"
+        source = r'''#include "SynthShift.hpp"
+#include "DrumStorage.hpp"
 #include <cstdio>
 using namespace opxy;
 namespace row = opxy::platform::synth_shift;
@@ -236,8 +255,8 @@ int main() {
             (folder / 'test.cpp').write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(folder / 'test.cpp'), '-o', str(binary)]
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                       *platform_files.FLAGS, str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -249,7 +268,7 @@ class Generation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             text = adapters.generate_voice(Path(directory), fixture('probeshift')).read_text()
             plain = adapters.generate_voice(Path(directory), fixture('probesynth')).read_text()
-        self.assertIn('#include "synth_shift.hpp"', text)
+        self.assertIn('#include "SynthShift.hpp"', text)
         self.assertIn('static const opxy::u8 kShiftDefaults[8] = {0, 25, 2, 0, 0, 0, 50, 50};', text)
         self.assertIn('static const opxy::u8 kShiftTops[8] = {100, 100, 4, 100, 100, 0, 100, 100};', text)
         self.assertIn('static const opxy::u32 kShiftBuckets[8] = {0u, 0u, 429496729u, 0u, 0u, 0u, 0u, 0u};', text)
@@ -274,10 +293,10 @@ class Generation(unittest.TestCase):
                       '{8, {0, 0, 5, 0, 0, 1, 0, 0}, {0, 25, 2, 0, 0, 0, 50, 50}, probeshift_shift_titles};', table)
         self.assertIn('probeshift_format, false, true, 0, 0, 0, {1, 1, 1, 1}, nullptr, {0, 0, 0, 0}, &probeshift_shift_row},', table)
         # Entries caption as slots 8..15; the absent one (13) has no caption.
-        format_ = table[table.index('static bool probeshift_format'):table.index('static bool probesynth_format')]
-        for slot in (8, 9, 10, 11, 12, 14, 15):
-            self.assertIn(f'case {slot}', format_)
-        self.assertNotIn('case 13', format_)
+        body = table.split('LegacyCaption probeshift_captions[] = {')[1].split('};')[0]
+        slots = [line.split('LegacyStyle::')[1].split(',')[0] for line in body.splitlines() if 'LegacyStyle::' in line]
+        self.assertEqual(len(slots), 16)
+        self.assertEqual([i for i in range(8, 16) if slots[i] == 'Stock'], [13])
         self.assertIn('probesynth_format, false, false, 0, 0},', table)
 
     def test_the_preview_renders_sixteen_words(self):
@@ -294,6 +313,59 @@ class Generation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             table = adapters.generate_synth_controls(Path(directory), [effect]).read_text()
         self.assertIn('probefx_format, true, false, 0, 0, 1, {3, 1, 1, 1}, probefx_shift_titles},', table)
+
+
+class ShiftPress(unittest.TestCase):
+    """Holding Shift and pressing an encoder switches a Shift-row synth's pages, as a press
+    without Shift does (SynthControls.cpp sdk_synth_shift_press, reached through
+    synth_shift_hooks.s). test_drum_services runs it on the host (drum_gui.cpp)."""
+
+    def test_the_hook_replaces_the_shifted_handlers_call_of_stocks_action(self):
+        profile = config()
+        hooks = [p for p in profile['patches'] if p.get('symbol') == 'sdk_synth_shift_press_hook']
+        self.assertEqual(len(hooks), 1)
+        hook = hooks[0]
+        # CALL 8c0b270e; R1 = 0; JUMP.S 8c0b28f6, in the instrument controller's shifted key handler.
+        self.assertEqual((hook['kind'], int(hook['address'], 16), hook['length'], hook['before'], hook['call'],
+                          hook['service']), ('hook', 0x8c0b2a5e, 8, 'ffe358fe0160492f', True, 'synth_shift'))
+        self.assertEqual(profile['services']['synth_shift'], ['synthShift'])
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_shift_hooks.s').read_text()
+        body = stub[stub.index('sdk_synth_shift_press_hook:'):stub.index('.size sdk_synth_shift_press_hook')]
+        for line in ('CALL sdk_synth_shift_press;', 'R1 = 0;', 'P0.H = stock_8c0b28f6;', 'P0.L = stock_8c0b28f6;', 'JUMP (P0);'):
+            self.assertIn(line, body)
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/synth/SynthControls.cpp').read_text()
+        press = source[source.index('void sdk_synth_shift_press(u32 track'):]
+        press = press[:press.index('\n}\n')].split('\n')
+        # Stock's action first, as the replaced call made it; then only a synth with a row.
+        self.assertEqual(press[1].strip(), 'stock<void(u32, u32, u32)>(OPXY_STOCK(8c0b270e))(track, code, last);')
+        self.assertIn('!shift_of(m, track))', '\n'.join(press))
+
+    def test_only_a_build_with_a_shift_row_links_and_patches_it(self):
+        profile = config()
+        shift, plain = fixture('probeshift'), fixture('probesynth')
+        self.assertEqual(native.UNIT_SERVICES['synth_shift_hooks'], 'synth_shift')
+        self.assertIn('synth_shift', active_services(profile, native.service_users([shift])))
+        for users in (native.service_users([plain]), ['drum', 'padMix', 'drumline_page', 'synth', 'effect', 'sample']):
+            self.assertNotIn('synth_shift', active_services(profile, users))
+        units = lambda machines: [step for _name, m, step in native.plan(machines) if m is None]
+        self.assertIn('synth_shift_hooks', units([shift, plain]))
+        self.assertNotIn('synth_shift_hooks', units([plain]))
+        # The last shared object, so a build without it links every other where it did.
+        self.assertEqual(units([shift])[-1], 'synth_shift_hooks')
+
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Set OPXY_TEST_STOCK_OS to the stock os.ldr')
+    def test_the_site_matches_the_stock_os(self):
+        data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        blocks = ldr(data)
+        hook = next(p for p in config()['patches'] if p.get('symbol') == 'sdk_synth_shift_press_hook')
+        offset = int(hook['file_offset'], 16)
+        self.assertEqual(mapped_offset(blocks, int(hook['address'], 16), hook['length']), offset)
+        self.assertEqual(data[offset:offset + hook['length']].hex(), hook['before'])
+        word = lambda address: int.from_bytes(data[mapped_offset(blocks, address, 4):][:4], 'little')
+        # The instrument controller's shifted key handler (its vtable, 8400dff8, + 16), and
+        # its jump table's entries for encoder codes 10..13.
+        self.assertEqual(word(0x8400dff8 + 16), 0x8c0b28a8)
+        self.assertEqual([word(0x8400e324 + 4 * (code - 2)) for code in range(10, 14)], [0x8c0b2a56] * 4)
 
 
 if __name__ == '__main__':

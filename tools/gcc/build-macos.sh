@@ -71,5 +71,10 @@ make -j"$jobs" all-gcc MAKEINFO=true || {
 }
 make install-gcc MAKEINFO=true
 
+make -j"$jobs" all-target-libgcc MAKEINFO=true
+make install-target-libgcc MAKEINFO=true
+# Drop build paths and normalize the archive's timestamps and owner IDs.
+"$out/bin/bfin-elf-objcopy" --strip-debug -D "$out/lib/gcc/bfin-elf/8.0.0/libgcc.a"
+
 rm -rf "$work"
 echo "Tools: $out/bin  Bundle: $out (record reviewed hashes in profiles/toolchains.json before use)"

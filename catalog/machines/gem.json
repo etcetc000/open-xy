@@ -1,0 +1,29 @@
+{
+  "id": "gem",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "published",
+  "repository": "https://github.com/johnnywagner/open-xy-gem",
+  "tag": "v1.1.3",
+  "commit": "ca97bab19016c33356bf3bb51b374daf72d5ff97",
+  "path": ".",
+  "keywords": [
+    "fm",
+    "bell"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "ca97bab19016c33356bf3bb51b374daf72d5ff97",
+    "firmware_sha256": "83d5e7037eef21cd563bd920a44f8ded3c97333621dadb18a4acd5268b9aeab7",
+    "runs": 1,
+    "block_percent": 2.348363,
+    "peak_percent": 2.731365,
+    "midpoint_percent": 2.291905,
+    "combined_percent": 2.291905,
+    "worst_setting": {
+      "control": 2,
+      "label": "clang",
+      "value": 1610612735
+    }
+  }
+}

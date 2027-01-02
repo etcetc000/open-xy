@@ -1,0 +1,30 @@
+{
+  "id": "resonator",
+  "kind": "synth",
+  "maintainer": "johnnywagner",
+  "status": "published",
+  "repository": "https://github.com/johnnywagner/open-xy-resonator",
+  "tag": "v1.1.3",
+  "commit": "05783ab4a619d3ad9243554b55446d7192fe197a",
+  "path": ".",
+  "keywords": [
+    "physical",
+    "percussion",
+    "bell"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "05783ab4a619d3ad9243554b55446d7192fe197a",
+    "firmware_sha256": "83d5e7037eef21cd563bd920a44f8ded3c97333621dadb18a4acd5268b9aeab7",
+    "runs": 1,
+    "block_percent": 2.040131,
+    "peak_percent": 2.581827,
+    "midpoint_percent": 1.943999,
+    "combined_percent": 1.879911,
+    "worst_setting": {
+      "control": 2,
+      "label": "texture",
+      "value": 536870911
+    }
+  }
+}

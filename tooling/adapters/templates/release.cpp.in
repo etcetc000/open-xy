@@ -1,0 +1,4 @@
+int @PREFIX@_release(void* self) {
+    sdk_pool.noteRelease(static_cast<Handle*>(self));
+    return 0;
+}

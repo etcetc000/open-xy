@@ -1,6 +1,6 @@
 // Host contract checks for the actual GUI policy with stock-boundary doubles.
 // One translation unit, so the doubles take the platform declarations' symbol names on every host.
-#include <sample_progress.cpp>
+#include <SampleProgress.cpp>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>

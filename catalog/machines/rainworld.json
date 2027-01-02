@@ -1,0 +1,24 @@
+{
+  "id": "rainworld",
+  "kind": "effect",
+  "maintainer": "lowlevelgamedev",
+  "status": "published",
+  "repository": "https://github.com/meemknight/OPXY-Rainworld-effect",
+  "tag": "v1.0.0",
+  "commit": "3a548a149629faf8d579c2b55ea7f55d25a7ca32",
+  "path": ".",
+  "keywords": [
+    "lofi",
+    "reverb",
+    "ambient",
+    "modulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v2",
+    "commit": "b4664957697390fd157dac8132e036cf197116c4",
+    "firmware_sha256": "a726548a41e3be607375407b463ffef188d39270243a949382a3be70cde33a90",
+    "runs": 3,
+    "block_percent": 2.821393,
+    "peak_percent": 3.199817
+  }
+}
