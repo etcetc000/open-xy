@@ -1,7 +1,11 @@
-"""Opt-in release delivery: real native adapter, host ABI and browser WASM."""
-from tooling import platform_files
+"""Opt-in synth note and release delivery: real native adapter, host ABI and browser WASM."""
+from tooling import custom_preview, platform_files, preview_doctor
 import copy
+from functools import cache
+import io
+import json
 import os
+from contextlib import redirect_stdout
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,30 +15,39 @@ import unittest
 
 from tooling.adapters import generate_voice, generate_voice_preview
 from tooling.definitions import validate_definition
-from tooling.preview import VOICE_EXPORTS, FLAGS, MEMORY
+from tooling.preview import SYNTH_EXPORTS, VOICE_EXPORTS, FLAGS, MEMORY, compile_preview
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
 from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-WASM_CXX = os.environ.get('OPXY_TEST_PREVIEW_CXX', 'clang++')
 CORE = '''#pragma once
 #include <opxy/audio.hpp>
 namespace probe {
-struct Voice { unsigned owner, starts, releases, destroys; };
+struct Voice { opxy::u16 owner; opxy::u8 pending, strike; unsigned starts, releases, destroys; };
 struct Shared { unsigned releases, destroys, last_owner; };
 }
 '''
 ENGINE = '''#include "core.h"
 namespace probe {
-void initialize(Voice& v, Shared&, unsigned owner) { v.owner=owner; v.starts=v.releases=v.destroys=0; }
-void start(Voice& v, Shared&, unsigned) { ++v.starts; }
+void initialize(Voice& v, Shared&, unsigned owner) { v={}; v.owner=owner; }
+void start(Voice& v, Shared&, unsigned) { ++v.starts; v.strike=v.pending; v.pending=0; }
 void release(Voice& v, Shared& s, unsigned owner) { ++v.releases; ++s.releases; s.last_owner=owner; }
 void destroy(Voice& v, Shared& s, unsigned owner) { ++v.destroys; ++s.destroys; s.last_owner=owner; }
 void render(Voice& v, Shared&, unsigned, opxy::Output out, opxy::Parameters, opxy::Pitch) {
-    for (unsigned i=0;i<64;++i) out[i]=v.releases ? 100 : 1000;
+    for (unsigned i=0;i<64;++i) out[i]=v.releases ? 100 : v.strike ? v.strike << 16 : 1000;
 }
+}
+'''
+# Only the new WASM probe opts in. Summing detects duplicate hooks before a start.
+WASM_NOTE = '''namespace probe {
+void note(Voice& v, Shared&, opxy::u32 velocity) { v.pending+=velocity; }
+}
+'''
+# A v1 machine may name a helper `note`; the preview must not call it.
+TRAP_NOTE = '''namespace probe {
+void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
 }
 '''
 NATIVE = r'''#include "voice.cpp"
@@ -122,20 +135,92 @@ class SynthRelease(unittest.TestCase):
                     '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,p/(name+'.cpp'),'-o',binary])
                 self.run_command([binary])
 
-    @unittest.skipUnless(shutil.which(WASM_CXX) and shutil.which('node'),'WASM compiler and Node required')
+    @staticmethod
+    @cache
+    def wasm_compiler():
+        compiler = os.environ.get('OPXY_TEST_PREVIEW_CXX', 'clang++')
+        node = shutil.which('node')
+        if not node:
+            raise unittest.SkipTest('Node required for browser previews')
+        try:
+            preview_doctor.probe(compiler, node)
+        except ValueError as error:
+            raise unittest.SkipTest(str(error)) from error
+        return compiler
+
+    def test_kit_preview_ignores_a_function_named_note(self):
+        compiler = self.wasm_compiler()
+        kit = fixture('probekit21')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            # The generated wrapper includes this local variant of the kit's engine.
+            (out / 'engine.cpp').write_text((kit.root / 'engine.cpp').read_text(encoding='utf-8') + '''
+namespace probekit21 {
+void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
+}
+''', encoding='utf-8')
+            # The preview contract plays the kit, so calling the synth hook would trap.
+            compile_preview(compiler, kit.definition, out, kit.root, kind='drum')
+
     def test_wasm_noteoff_retrigger_steal_and_old_modules(self):
+        compiler = self.wasm_compiler()
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
             (p/'core.h').write_text(CORE)
-            (p/'engine.cpp').write_text(ENGINE)
             source=generate_voice_preview(p,definition())
             binary=p/'engine.wasm'
-            for exports in (VOICE_EXPORTS,tuple(x for x in VOICE_EXPORTS if x!='opxy_release')):
-                self.run_command([WASM_CXX,*FLAGS,'-I'+str(ROOT/'sdk/include'),source,
+            legacy=tuple(x for x in VOICE_EXPORTS if x!='opxy_release')
+            for mode,exports,defines,hook in [
+                    ('v2',SYNTH_EXPORTS,('-DOPXY_SDK_V2=1','-DOPXY_SYNTH_VELOCITY=1'),WASM_NOTE),
+                    ('v1',SYNTH_EXPORTS,(),TRAP_NOTE),
+                    ('release',VOICE_EXPORTS,(),''),
+                    ('legacy',legacy,(),'')]:
+                (p/'engine.cpp').write_text(ENGINE + hook)
+                self.run_command([compiler,*FLAGS,*defines,'-I'+str(ROOT/'sdk/include'),source,
                     ROOT/'sdk/platform/blackfin/memory.cpp','-o',binary,'-Wl,--no-entry',
                     '-Wl,-z,stack-size=16384',f'-Wl,--initial-memory={MEMORY}',f'-Wl,--max-memory={MEMORY}',
                     *('-Wl,--export='+x for x in exports)])
-                self.run_command(['node',ROOT/'tools/check_synth_release.mjs',binary,
-                                  '1' if 'opxy_release' in exports else '0'])
+                self.run_command(['node',ROOT/'tools/check_synth_release.mjs',binary,mode])
+
+    def test_custom_preview_build_gates_the_strike_hook_on_the_contract(self):
+        compiler = self.wasm_compiler()
+        # The preview contract plays notes at default velocity and checks the synth export.
+        for sdk, expected, keyed in ((None, 0, False), ('1.47', 0, False), ('^2.1', 102, False), ('^2.1', 102, True)):
+            with self.subTest(sdk=sdk, keyed=keyed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                folder = root / 'machine'
+                with redirect_stdout(io.StringIO()):
+                    custom_preview.scaffold(folder, 'strikecheck', 'Strike Check', schema=1)
+                manifest = folder / 'machine.json'
+                if sdk is None:
+                    manifest.unlink()
+                elif expected:
+                    # Keep the schema-1 definition but use the v2 display callback.
+                    record = json.loads(manifest.read_text())
+                    record['sdk'] = sdk
+                    record['experimental'] = ['synthVelocity'] + (['synthNoteKey'] if keyed else [])
+                    manifest.write_text(json.dumps(record))
+                    display = folder / 'display.cpp'
+                    text = display.read_text().replace('opxy::draw::Input', 'opxy::SynthScreenInput')
+                    text = text.replace('input.elapsed', 'input.elapsed()').replace('input.reduced_motion', 'input.reducedMotion()')
+                    display.write_text(text.replace('input.parameters[3]', 'input.position(3)'))
+                (folder / 'engine.cpp').write_text('''#include "core.h"
+namespace strikecheck {
+inline void initialize(Voice& v, Shared&, opxy::u32) { v.phase = 0; }
+inline void note(Voice& v, Shared&, opxy::u32 velocity) { v.phase += velocity; }
+inline void start(Voice& v, Shared&, opxy::u32@KEY@) {
+    @CHECK_KEY@
+    if (v.phase != @EXPECTED@) __builtin_trap();
+    v.phase = 0;
+}
+inline void destroy(Voice&, Shared&, opxy::u32) {}
+inline void render(Voice&, Shared&, opxy::u32, opxy::Output out, opxy::Parameters, opxy::Pitch) {
+    for (unsigned i = 0; i < opxy::block_frames; ++i) out[i] = 1000;
+}
+}
+'''.replace('@EXPECTED@', str(expected)).replace('@KEY@', ', opxy::u32 key' if keyed else '')
+                    .replace('@CHECK_KEY@', 'if (key < 48 || key > 80 || (key & 1)) __builtin_trap();' if keyed else ''))
+                with redirect_stdout(io.StringIO()):
+                    custom_preview.build(compiler, folder, root / 'preview')
 
 if __name__=='__main__': unittest.main()

@@ -47,8 +47,8 @@ int slot_of(const void* voice) {
         if (voice == &voices[i].voice) return static_cast<int>(i);
     return -1;
 }
-// Every byte of a handle after its method table (seen, asked, slot, wants and,
-// with the release callback, released); the table's address differs by build.
+// Every byte after the method table, including both flags, velocity and machine.
+// The table's address differs by build.
 void handle_state(const Handle& h) {
     const unsigned char* bytes = reinterpret_cast<const unsigned char*>(&h);
     for (unsigned k = sizeof(void*); k < sizeof(Handle); ++k) mix(bytes[k]);
@@ -97,7 +97,10 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 int call(void* handle, unsigned entry) {
     count_stale();
     const void* const* table = *static_cast<const void* const* const*>(handle);
-    const int result = reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
+    using Start = int (*)(void*, opxy::u32, opxy::u32);
+    const int result = entry == 4
+        ? reinterpret_cast<Start>(const_cast<void*>(table[entry]))(handle, 60, 127)
+        : reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
     state(handle);
     return result;
 }

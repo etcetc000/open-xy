@@ -21,8 +21,9 @@ VOICE_EXPORTS = ('opxy_preview_abi', 'opxy_state_bytes', 'opxy_state_alignment',
                  'opxy_block_frames', 'opxy_output_channels', 'opxy_sample_rate', 'opxy_output_peak_q31', 'opxy_voice_capacity',
                  'opxy_voice_state', 'opxy_initialize', 'opxy_start', 'opxy_release', 'opxy_destroy', 'opxy_render', 'opxy_preview_model',
                  '__heap_base')
+SYNTH_EXPORTS = VOICE_EXPORTS + ('opxy_note',)
 DISPLAY_EXPORTS = tuple('opxy_display_' + name for name in ('abi', 'state_bytes', 'input_bytes', 'frame_bytes', 'state',
-                                                            'input', 'frame', 'reset', 'render', 'valid', 'sample'))
+                                                            'input', 'frame', 'reset', 'render', 'valid', 'set_tempo', 'sample'))
 # An extended display's: what its input appends, and the browser's control gestures.
 EXTENDED_EXPORTS = ('opxy_display_extension', 'opxy_display_audio_words', 'opxy_control_source', 'opxy_control_event')
 # A synth's audio snapshots (audioWords), and with the transport its handshake.
@@ -117,9 +118,10 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
               ROOT / ('sdk/host/DisplayPreviewExtended.cpp' if extended else 'sdk/host/DisplayPreview.cpp')]
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, root,
              *(root / extra for extra in includes), *([] if generated else [out])]
+    exports = (VOICE_EXPORTS + DRUM_EXPORTS if kind == 'drum' else SYNTH_EXPORTS) + DISPLAY_EXPORTS
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
-    exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
-    exports += DRUM_EXPORTS if kind == 'drum' else ()
+    if kind == 'synth' and synth_shift(definition):
+        exports += ('opxy_display_shift',)
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
@@ -137,6 +139,7 @@ def effect_exports(definition):
     exports = EFFECT_EXPORTS
     if 'display' in resources:
         exports += tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display_sample')
+        exports += ('opxy_display_set_send',)
         exports += ('opxy_display_shift',) if shift_parameters(definition) else ()
         exports += EXTENDED_EXPORTS if extended_display(resources['display']) else ()
     return exports + (EFFECT_AUDIO_EXPORTS if audio_telemetry.enabled(definition) else ())

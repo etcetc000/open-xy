@@ -53,6 +53,15 @@ jobs:
           python tools/check_private_files.py --tree HEAD
           python tools/check_private_files.py --history
       - run: python -m pip install numpy==2.3.5
+      - name: Preview toolchain
+        timeout-minutes: 5
+        run: |
+          # The runner image may already carry Clang and wasm-ld.
+          if ! command -v clang++ >/dev/null || ! command -v wasm-ld >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
+          fi
+          python sdk.py doctor --preview --cxx clang++
       - name: Source checks
         run: python sdk.py check
       - name: Style of new SDK C++ files
@@ -71,13 +80,7 @@ jobs:
         timeout-minutes: 5
         # The first-machine walkthrough end to end: scaffold, C++/Wasm preview,
         # stale-source rejection and the documented audible edit. No firmware.
-        run: |
-          # The runner image may already carry Clang and wasm-ld.
-          if ! command -v clang++ >/dev/null || ! command -v wasm-ld >/dev/null; then
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
-          fi
-          python tools/check_first_machine.py --cxx clang++
+        run: python tools/check_first_machine.py --cxx clang++
       - name: C++ reference
         run: |
           archive=doxygen-1.18.0.linux.bin.tar.gz

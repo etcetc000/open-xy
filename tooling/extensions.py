@@ -13,6 +13,7 @@ import re
 import sys
 import base64
 import hashlib
+from .contract import MAX_EXTENSIONS
 from .contributors import validate_source_boundary
 from .formats import require
 from .pipeline import PROFILE as FIRMWARE_PROFILE, ROOT, document
@@ -31,7 +32,6 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 # The site's row and details: one line saying what it does and how, and an
 # optional note for its one limit. Short on purpose: people scan, not read.
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
-MAX_EXTENSIONS = 16
 HEADER = 'sdk/include/opxy/extension/Extension.hpp'
 DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceSeed|DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
 RUNTIME = 'sdk/platform/common/extension/ExtensionRuntime.hpp'

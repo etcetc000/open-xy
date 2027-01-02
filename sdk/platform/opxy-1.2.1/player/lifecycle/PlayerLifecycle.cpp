@@ -281,6 +281,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
+    player_roots(object).clear(); // Ownership is transient, even when restoring a kept state.
     life->global_seen = 0;  // globalState: the stored bytes again (PlayerGlobal.cpp)
     life->turns_seen = 0;   // encoderTurns: the build zeroed the turn counts' events (Players.cpp)
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {

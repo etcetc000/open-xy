@@ -75,10 +75,11 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
     }
     const unsigned char* row = descRecord(d, bytes, 1, kShiftBytes);
     s.machine =
-        loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
+        loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(s.number), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
-                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()));
+                      reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()),
+                      (get32(d + 8) & 16) != 0);
     return 0;
 }
 // What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the
@@ -341,7 +342,7 @@ constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
 /// The sizes this table of a player has had.
 constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
 /// The sizes each table an ExtensionRecord points to has had.
-constexpr RecordSize kHooksSizes[] = {{0, 32}, {9, sizeof(opxy::extensions::Hooks)}};
+constexpr RecordSize kHooksSizes[] = {{0, 32}, {11, sizeof(opxy::extensions::Hooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
 /// The sizes this table an ExtensionRecord points to has had.

@@ -76,11 +76,11 @@ class LowestVersion(unittest.TestCase):
 
     def test_extension_hooks_keep_the_original_eight_words(self):
         new = whole('extension')
-        self.assertEqual(minor_of(new), 9)
-        self.assertEqual([refusal(new, m) for m in range(10)], [7] * 9 + [0])
-        previous = TABLES.replace('{0, 32}, {9, sizeof(opxy::extensions::Hooks)}',
+        self.assertEqual(minor_of(new), 11)
+        self.assertEqual([refusal(new, m) for m in range(12)], [7] * 11 + [0])
+        previous = TABLES.replace('{0, 32}, {11, sizeof(opxy::extensions::Hooks)}',
                                   '{0, sizeof(opxy::extensions::Hooks)}')
-        with base(8, interface.MINORS[:9], previous):
+        with base(10, interface.MINORS[:11], previous):
             old = whole('extension')
         self.assertEqual(minor_of(old), 0)
         self.assertEqual([refusal(old, m) for m in range(NEXT + 1)], [0] * (NEXT + 1))
@@ -111,7 +111,7 @@ class LowestVersion(unittest.TestCase):
         part = synthetic_part(imports=[ordinal], fixups=[])
         for kind in ('synth', 'extension'):
             data = whole(kind, part)
-            required = max(first, 9) if kind == 'extension' else first
+            required = max(first, 11) if kind == 'extension' else first
             self.assertEqual(minor_of(data), required)
             self.assertEqual(refusal(data, required - 1), 7)
             self.assertEqual(refusal(data, required), 0)
@@ -153,7 +153,7 @@ class LowestVersion(unittest.TestCase):
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
                     self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
-                                     ({'sample': 5, 'extension': 9}.get(kind, 0), 0), kind)
+                                     ({'sample': 5, 'extension': 11}.get(kind, 0), 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
@@ -229,7 +229,7 @@ class Lists(unittest.TestCase):
     def test_every_table_with_sizes_is_a_whole_files(self):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
         self.assertEqual(sorted([*machine, *extension]), sorted(loadable_abi.SIZES.values()))
-        self.assertEqual((interface.tables_minor('drum'), interface.tables_minor('extension')), (0, 9))
+        self.assertEqual((interface.tables_minor('drum'), interface.tables_minor('extension')), (0, 11))
 
 
 class Check(unittest.TestCase):

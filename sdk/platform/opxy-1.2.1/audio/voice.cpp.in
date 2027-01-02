@@ -8,6 +8,7 @@
 #include "SynthControls.hpp"
 #include "VoiceZero.hpp"
 #include <opxy/q31.hpp>
+#include <opxy/synth/VoiceNote.hpp>
 #include "VoicePool.hpp"
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
@@ -35,8 +36,8 @@ struct SdkVoices {
     opxy::u32 outputs() const { return @OUTPUT_FRAMES@; }
     bool stereo() const { return @CHANNELS@ == 2; }
     bool startable() const;
-    void begin(Slot& slot, opxy::u32 id);
-    void restart(Slot& held, opxy::u32 id);
+    void begin(Slot& slot, opxy::u32 id, opxy::u32 velocity);
+    void restart(Slot& held, opxy::u32 id, opxy::u32 velocity);
     void destroy(Slot& slot, opxy::u32 owner);
     void release(Slot& slot, opxy::u32 owner);
     void render(Slot& held, opxy::u32 owner, opxy::i32* output, const opxy::i32* parameters, opxy::u32 voice);
@@ -46,6 +47,11 @@ struct SdkVoices {
 // The pool's arrays under the names a heap arena and a track stage use.
 static Slot (&voices)[kVoices] = sdk_pool.voices;
 @VOICE_ARENA@static Shared shared;
+#if defined(OPXY_SYNTH_NOTE_KEY)
+// One byte per stock handle, allocated only by a key-aware machine. A waiting
+// note may start from another voice's render. Owner IDs are one-based.
+static opxy::u8 sdk_note_keys[opxy::platform::pool::kVoiceIndices];
+#endif
 @AUDIO_STORAGE@static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
@@ -56,15 +62,26 @@ extern "C" {
 extern const void* const @PREFIX@_vtable[];
 @IDLE_SETTLED@}
 inline bool SdkVoices::startable() const { return @VOICE_STARTABLE@; }
+// A pending note can start during another handle's render. Read the new owner's
+// velocity here, not the fading voice's or the most recent start on the track.
+static inline void sdk_onset(Voice& voice, opxy::u32 id, opxy::u32 velocity) {
+    sdk_voice_note::call(voice, shared, velocity);
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    using Start = void (*)(Voice&, Shared&, opxy::u32, opxy::u32);
+    static_cast<Start>(&@NAMESPACE@::start)(voice, shared, id, sdk_note_keys[id - 1]);
+#else
+    @NAMESPACE@::start(voice, shared, id);
+#endif
+}
 // Gives a voice to a note: zeroed (its declared zeroed prefix), initialized and started.
-inline void SdkVoices::begin(Slot& slot, opxy::u32 id) {
+inline void SdkVoices::begin(Slot& slot, opxy::u32 id, opxy::u32 velocity) {
     opxy::platform::zero_voice(@VOICE_OF_SLOT@);
 @IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
-    @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);
+    sdk_onset(@VOICE_OF_SLOT@, id, velocity);
 }
-inline void SdkVoices::restart(Slot& held, opxy::u32 id) {
+inline void SdkVoices::restart(Slot& held, opxy::u32 id, opxy::u32 velocity) {
     Slot* slot = &held;
-@IDLE_START@    @NAMESPACE@::start(@VOICE_OF_HELD@, shared, id);
+@IDLE_START@    sdk_onset(@VOICE_OF_HELD@, id, velocity);
 }
 inline void SdkVoices::destroy(Slot& slot, opxy::u32 owner) { @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, owner); }
 inline void SdkVoices::release(Slot& slot, opxy::u32 owner) { @RELEASE_CALL@ }
@@ -75,15 +92,34 @@ inline void SdkVoices::render(Slot& held, opxy::u32 owner, opxy::i32* output, co
 @AUDIO_END@@IDLE_FOLLOW@    }
 }
 extern "C" {
-int @PREFIX@_start(void* self) {
-    sdk_pool.start(static_cast<Handle*>(self));
+// On OS 1.2.1, stock slot 4 supplies the MIDI strike in its third word (R2).
+int @PREFIX@_start(void* self, opxy::u32 key = 128, opxy::u32 velocity = sdk_voice_note::kFullVelocity) {
+    Handle* handle = static_cast<Handle*>(self);
+#if defined(OPXY_SYNTH_VELOCITY)
+    // A second start while waiting replaces the pending onset.
+    handle->velocity = static_cast<opxy::u8>(sdk_voice_note::clampVelocity(velocity));
+#else
+    (void)velocity;
+#endif
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    sdk_note_keys[sdk_pool.owner(handle) - 1] = static_cast<opxy::u8>(key < 128 ? key : 128);
+#else
+    (void)key;
+#endif
+    sdk_pool.start(handle);
     return 0;
 }
 int @PREFIX@_destroy(void* self) {
     sdk_pool.end(static_cast<Handle*>(self));
     return 0;
 }
-void* @PREFIX@_factory(opxy::u32 index) { return sdk_pool.factory(index, @PREFIX@_vtable); }
+void* @PREFIX@_factory(opxy::u32 index) {
+    Handle* handle = sdk_pool.factory(index, @PREFIX@_vtable);
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    if (handle) sdk_note_keys[index] = 128;
+#endif
+    return handle;
+}
 int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
     sdk_pool.render(static_cast<Handle*>(self), output, parameters);
     return 0;

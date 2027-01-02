@@ -132,7 +132,7 @@ must be NUL-terminated, fit the editor limit and contain at most 15 ASCII
 letters, digits, spaces, hyphens or sharps. The SDK replaces the working string
 and refreshes the text field. The stock editor still handles manual editing,
 confirm and cancel. A date toggle can also return `NameFeedback` for a short stock popup.
-The callback has no storage or file actions. A loaded provider needs interface 1.9.
+The callback has no storage or file actions. A loaded provider needs interface 1.11.
 The loader zero-fills the new callback for older extensions.
 
 ## USB host drivers
@@ -710,7 +710,7 @@ a local machine or extension and put this in `platform/demo/platform-extension.j
   "schema": 1,
   "id": "demo",
   "status": "prototype",
-  "sdk": {"version": "2.0.0"},
+  "sdk": {"version": "2.1.0"},
   "profile": "opxy-1.2.1",
   "headers": "include",
   "units": [{"source": "service.cpp", "role": "gui"}],

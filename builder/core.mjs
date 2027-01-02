@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'af953752ab440f441435c9084aebf4936f0a5b5400a8dad8c3feda440066e13e';
+export const PROFILE_SHA256 = 'ac489c6a7bcc3c71342b8f24915ab13bb8fc2c1f46047a8648172a6a199def69';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1221,7 +1221,7 @@ export async function openKit(kit) {
     'Invalid grayscale design');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
   const extensions = kit.extensions ?? [];
-  check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
+  check(Array.isArray(extensions) && extensions.length <= CONTRACT_MAX_EXTENSIONS, 'Invalid extension collection');
   check(!kit.objects.some(o => o.name === 'sdk/extension_collection.o') || Array.isArray(kit.extensions),
     'This kit predates extension selection. Export a new kit to choose extensions.');
   check(extensions.filter(e => e?.live_input === true).length <= 1, 'Only one live input processor can be included');
@@ -1442,7 +1442,7 @@ export async function openKit(kit) {
       loader.abi.join('.') === loader.interface &&
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
-      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
+      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= CONTRACT_MAX_HELD + CONTRACT_MAX_EXTENSIONS &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -3685,6 +3685,7 @@ function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity, fiel
 const CONTRACT_SETTINGS_SCHEMA = 'open-xy.settings';
 const CONTRACT_STATE_SCHEMA = 'open-xy.state';
 const CONTRACT_MAX_HELD = 256;
+const CONTRACT_MAX_EXTENSIONS = 16;
 const CONTRACT_MAX_SKIPPED = 32;
 const CONTRACT_VERSION = 1;
 const CONTRACT_JSON_BYTES = 32768;
@@ -3721,11 +3722,11 @@ export function parseSettings(bytes) {
   return {enabled, options, value, how: 'ok'};
 }
 
-// A mod's numbers in state.json: one from its kind's pool, and a page (tooling/contract.py Numbers). Engines and
+// A mod's numbers in state.json: one from its kind's pool, and a page unless none was free (tooling/contract.py Numbers). Engines and
 // effects are one space, as stock's are; players' numbers and pages are each their own.
 const heldPool = n => ['engine', 'effect', 'player'].filter(p => Object.hasOwn(n, p)).join();
-const heldNumbers = n => isPlainObject(n) && [n[heldPool(n)], n.page].every(k => Number.isInteger(k) && k >= 1 && k <= 255);
-const heldSlots = n => [`${heldPool(n) === 'player' ? 'player' : 'engine'} ${n[heldPool(n)]}`, `page ${n.page}`];
+const heldNumbers = n => isPlainObject(n) && [n[heldPool(n)], ...(Object.hasOwn(n, 'page') ? [n.page] : [])].every(k => Number.isInteger(k) && k >= 1 && k <= 255);
+const heldSlots = n => [`${heldPool(n) === 'player' ? 'player' : 'engine'} ${n[heldPool(n)]}`, ...(n.page ? [`page ${n.page}`] : [])];
 
 // Of each part of state.json: its fields' values as they stand in the file, whether an entry with these is whole, and
 // the most entries.
@@ -3783,7 +3784,7 @@ export function parseState(bytes) {
 // state.json bytes with `numbers` {id: {engine, page}} (or effect, or player) held as well (tooling/contract.py seed), or null when the
 // device's file stays as it is: unreadable, too new, or with nothing to add. An ID the device holds keeps its
 // numbers, and a number it holds for another ID, or may hold in what this version doesn't know, isn't given. A page of
-// null, or one it doesn't give, becomes a free one of `pages` (ownPages): projects find a machine by its number.
+// null, or one it doesn't give, becomes a free one of `pages` (ownPages), or none when none is free: projects find a machine by its number.
 export function seedState(existingBytesOrNull, numbers, pages = []) {
   const {numbers: held, skipped, how, kept} = parseState(existingBytesOrNull);
   if (how === 'invalid' || how === 'too-new') return null;
@@ -3792,11 +3793,10 @@ export function seedState(existingBytesOrNull, numbers, pages = []) {
   let added = 0;
   for (const [id, asked] of Object.entries(numbers).sort(([a, m], [b, n]) => (m.page === null) - (n.page === null) || byAscii(a, b))) {
     const page = asked.page !== null && !taken.has('page ' + asked.page) ? asked.page
-      : pages.length ? preferred(pages, id).find(p => !taken.has('page ' + p)) : undefined;
-    if (page === undefined) continue;
+      : pages.length ? preferred(pages, id).find(p => !taken.has('page ' + p)) ?? null : null;
     const given = {...asked, page}, slots = heldSlots(given);
     if (Object.hasOwn(held, id) || kept.ids.has(id) || slots.some(s => taken.has(s)) || Object.keys(all).length >= CONTRACT_MAX_HELD) continue;
-    all[id] = given; slots.forEach(s => taken.add(s)); added++;
+    all[id] = page === null ? {[heldPool(asked)]: asked[heldPool(asked)]} : given; slots.forEach(s => taken.add(s)); added++;
   }
   if (!added) return null;
   const section = (part, entries, text) => {
@@ -3805,7 +3805,7 @@ export function seedState(existingBytesOrNull, numbers, pages = []) {
     return `"${part}": {\n${rows.map(row => '  ' + row).join(',\n')}${rows.length ? '\n' : ''}}`;
   };
   const result = utf8.encode(['{"schema": "open-xy.state", "schema_version": 1',
-    section('numbers', all, n => `"${heldPool(n)}": ${n[heldPool(n)]}, "page": ${n.page}`),
+    section('numbers', all, n => `"${heldPool(n)}": ${n[heldPool(n)]}${n.page ? `, "page": ${n.page}` : ''}`),
     section('skipped', skipped, x => `"crc32": "${x.crc32}", "reason": "${x.reason}"`), ...kept.top].join(',\n') + '}\n');
   check(parseState(result).how === 'ok', 'The seeded numbers exceed the contract limits');
   return result;
@@ -3816,7 +3816,7 @@ export function seedState(existingBytesOrNull, numbers, pages = []) {
 export const packagedNumbers = (numbers, ids, rules = null) => Object.fromEntries(ids.flatMap(id => {
   const n = Object.hasOwn(numbers ?? {}, id) ? numbers[id] : null;
   const stockPage = rules !== null && !Object.hasOwn(n ?? {}, 'player') && (n?.page === rules.effect_page || rules.sample_pages.includes(n?.page));
-  return heldNumbers(n) ? [[id, {[heldPool(n)]: n[heldPool(n)], page: stockPage ? null : n.page}]] : [];
+  return heldNumbers(n) ? [[id, {[heldPool(n)]: n[heldPool(n)], page: stockPage ? null : n.page ?? null}]] : [];
 }));
 // The pages a machine may be given on the OP–XY (tooling/contract.py own_pages): none a fixed machine's, one this site
 // reserves, or the last.

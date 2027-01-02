@@ -198,7 +198,15 @@
     "detectable": true
   },
   {
-    "exports": 288,
+    "exports": 289,
+    "detectable": true
+  },
+  {
+    "exports": 290,
+    "detectable": true
+  },
+  {
+    "exports": 290,
     "detectable": true,
     "package": [
       "uses name_editor"

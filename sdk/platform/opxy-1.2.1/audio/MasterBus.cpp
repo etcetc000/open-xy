@@ -69,6 +69,9 @@ typedef opxy::platform::Address Address;
 /// The audio board's parameter setter (stock's master EQ, 8d511b80's own call, is in L1: loaded whole
 ///     below).
 OPXY_STOCK_AT(kStockSet, 8d50eb8c);
+/// The numbers stock sends it: the master EQ's. It stores by number without a bound, so one a machine or an extension
+/// sent before its audio part was there would be stored over the master's own state.
+const u32 stock_parameters = 4;
 // Whether a selection links the master processor. The empty asm keeps the compiler from
 // assuming two functions' addresses differ (as DeviceIdentity.cpp's forward).
 /// @brief Whether a selection links the master processor.
@@ -110,5 +113,5 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
     if (sdk_studio_receive(id, value)) return;
     if (sdk_tape_receive(id, value)) return;
     if (processor_linked()) sdk_processor_receive(base, id, value);
-    else stock<void(u32, u32, i32)>(kStockSet)(base, id, value);
+    else if (id < stock_parameters) stock<void(u32, u32, i32)>(kStockSet)(base, id, value);
 }

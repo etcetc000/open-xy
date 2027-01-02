@@ -84,7 +84,7 @@
 
 #include "LoadStock.hpp"
 
-opxy::platform::loaded::Machine* opxy::platform::loaded::bySlot[OPXY_LOAD_SLOTS];
+opxy::platform::loaded::Machine* opxy::platform::loaded::byEngine[256];
 
 namespace {
 // The base's changes to stock's code that an extension's file may switch on, from the firmware profile's

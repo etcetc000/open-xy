@@ -128,7 +128,7 @@ const char* stateOf(u32 reason, bool active, bool accelerated)
     if (!reason) {
         return accelerated ? "accelerated" : "loaded";
     }
-    if (reason == 22 || reason == 25 || reason == kNoNumber) {
+    if (reason == 22 || reason == 25 || reason == contract::kNoNumber) {
         return "off";
     }
     return reason == 24 ? "skipped" : "refused";

@@ -2,7 +2,51 @@
 
 ## Unreleased
 
-- Interface 1.9 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+- Interface 1.11 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+
+- SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.
+
+- SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
+- SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
+
+- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
+  for strike velocity in previews, built-in synths and machine files. Enable
+  the experimental `synthVelocity` feature in the machine manifest.
+
+## 0.9.8 beta
+
+- Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first
+  messages came before its audio part was loaded and were stored over the OP-XY's own audio state: once the drive's gain
+  changed, a little mix turned loud and noisy until the next start. They now wait for the machine, in order, so the
+  settings saved with the project also apply from the start.
+- No other mod's early message can reach the OP-XY's audio state that way either: only its own four master EQ parameters
+  are passed on.
+
+## 0.9.7 beta
+
+- Busy screens draw faster, with the same picture: bars and other rectangles are drawn from their corners, other shapes'
+  outlines are sorted by rows, and shapes that stay hidden are passed over.
+- A machine's `control` runs once an audio block on average instead of on every one of stock's updates. A key, a turn, a
+  note, another selected track or a transport change still runs it at the next update. `input.elapsed_us` gives the time
+  since the last call, as before; code that counts calls instead now counts fewer.
+
+## 0.9.6 beta
+
+- The loader now has room for every saved machine and all extension rows. Previously a start could leave mods
+  off after the first 144. An extension that runs out of room now reports a capacity error.
+
+## 0.9.5 beta
+
+- Machines loaded from files no longer run out of screen pages. Before, each file ever turned on kept a page for good, and
+  once 143 were given a further machine stayed off, even as the only one on ("Open-XY's mod numbers are damaged"). Pages
+  are now given for one start and need no room in stock's table.
+- When every engine, effect or player number is given out, a machine file gets one that the site reserves for its own
+  machines.
+
+## 0.9.4 beta
+
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 
 ## 0.9.3 beta
 
@@ -16,6 +60,8 @@
   it keeps outside the project.
 - On an aux page that takes the track keys (`own_track_keys`), the aux key goes back to the last other aux track, Brain at
   first. Before, there was no way to the other aux tracks from there.
+- On an aux page whose keyboard plays an instrument track (`play_keys_on`), the player key opens that track's player and
+  selects it, and that player now plays the page's keys. Before, the key opened the aux track's own, which plays nothing.
 - When the disk has no room for a project's companion, the screen says "disk full, save again", and after a duplicate
   "no room, copy failed".
 - Interface 1.8: `project_copied`.

@@ -111,6 +111,11 @@ public:
     /// Latest Q31 meter sample, valid when available is set.
     ScreenLevels levels;
 
+    /// @return Project tempo in tenths of BPM, or zero when unavailable.
+    u32 bpmX10() const
+    {
+        return draw::projectTempoX10();
+    }
     /// @return The selected track, including auxiliary tracks.
     hardware::Track track() const
     {
@@ -209,6 +214,7 @@ public:
 
 private:
     friend class KitScreenInput;
+    friend struct EffectScreenInput;
     friend struct detail::abi::ScreenAccess;
     /// Backing record borrowed until this callback returns.
     const draw::Input& raw_;
@@ -233,6 +239,11 @@ struct SampleScreenInput final : ScreenInput {
 };
 /// Input for a send effect.
 struct EffectScreenInput final : ScreenInput {
+    /// @return Signed Q31 input and return levels for the displayed send.
+    draw::SendLevels sendLevels() const
+    {
+        return draw::sendLevels(raw_.track);
+    }
     using ScreenInput::ScreenInput;
 };
 /// Input for a note player.

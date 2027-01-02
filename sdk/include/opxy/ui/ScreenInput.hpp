@@ -1,9 +1,33 @@
 /// @file
 #pragma once
+#include <opxy/detail/abi/DisplayReadings.hpp>
 #include <opxy/ui/Frame.hpp>
 
 namespace opxy {
 namespace draw {
+/// @brief Read the project tempo during a display callback.
+/// @return Tenths of BPM in the range 200 to 3000, or zero when unavailable.
+inline u32 projectTempoX10()
+{
+    return opxy_display_tempo();
+}
+
+/// Meter readings for one send on the GUI processor.
+struct SendLevels {
+    i32 input;      ///< Send input in signed Q31.
+    i32 output;     ///< Effect return in signed Q31.
+    bool available; ///< True even for silence if the meters were read.
+};
+/// @brief Read the send and return meters while drawing an effect.
+/// @param track Firmware track from the display input.
+/// @return Both words or zeroes with available false.
+inline SendLevels sendLevels(u32 track)
+{
+    SendLevels levels{};
+    levels.available = opxy_display_send_levels(track, &levels.input, &levels.output);
+    return levels;
+}
+
 // The track's stock amplitude envelope as Q31 words, 0..0x7fffffff, on the
 // scale of slots: a larger attack or decay is a longer stage, but a larger
 // release is a shorter one (stock reads it mirrored). Sustain is a linear
