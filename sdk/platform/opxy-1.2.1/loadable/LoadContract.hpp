@@ -16,6 +16,8 @@ inline constexpr u32 kIdBytes = 20;
 /// @var kMaxIds
 /// The most enabled mods the settings may name.
 inline constexpr u32 kJsonBytes = 32768, kMaxHeld = 256, kMaxSkipped = 32, kMaxIds = 256;
+/// All the device's extension rows, even if the base already occupies some.
+inline constexpr u32 kExtensionRows = 16;
 /// How reading a contract file went.
 enum How : u32 {
     /// Read, with a schema version this runtime knows.
@@ -129,7 +131,7 @@ struct Pool {
     u32 size;
     /// The numbers the base itself uses, a bit each.
     const u32* taken;
-    /// The numbers the site reserves, a bit each: never given, but a mod that holds one keeps it.
+    /// The numbers the site reserves, a bit each: given only when no other is free.
     const u32* reserved;
 }; // taken, reserved: 8 words, a bit a number
 /// A machine whose numbers are the same in every firmware (tooling/machines/layout.py
@@ -178,7 +180,7 @@ struct Held {
     /// @var Held::number
     /// Its engine, effect or player number, 1-255.
     /// @var Held::page
-    /// Its page number, 1-255.
+    /// The page number an Open-XY before 0.9.5 shows it on, 1-255, or 0 when none was free.
     /// @var Held::pool
     /// The Pools value the number is from.
     u32 number, page, pool;
@@ -455,7 +457,7 @@ inline constexpr const char* kStateFields[] = {"schema", "schema_version", "numb
 /// Reads an entry of "numbers".
 /// @param j The parsed file, or as much as holds the entry.
 /// @param key The entry's ID token.
-/// @param value Its value: a number from one pool, and a page.
+/// @param value Its value: a number from one pool, and a page when one was free.
 /// @param h All zeros; receives the numbers when the entry is Known.
 /// @return How it reads.
 static Entry readEntry(const Json& j, u32 key, u32 value, Held& h)
@@ -476,7 +478,7 @@ static Entry readEntry(const Json& j, u32 key, u32 value, Held& h)
             h.number = n, h.pool = pool, ++pools;
         }
     }
-    return modId(j, key, h.id) && pools == 1 && h.page ? Known : Kept;
+    return modId(j, key, h.id) && pools == 1 ? Known : Kept;
 }
 /// Reads an entry of "skipped".
 /// @param j The parsed file.
@@ -501,7 +503,7 @@ static bool addHeld(Start& o, const Held& h)
 {
     bool ok = o.heldCount < kMaxHeld;
     for (u32 k = 0; ok && k < o.heldCount; ++k) {
-        ok = compare(o.held[k].id, h.id) && o.held[k].page != h.page &&
+        ok = compare(o.held[k].id, h.id) && (!h.page || o.held[k].page != h.page) &&
              (o.held[k].number != h.number || !sameSpace(o.held[k].pool, h.pool));
     }
     if (ok) {
@@ -754,10 +756,10 @@ static const Fixed* fixedOf(const Numbering& g, const char* id, u32 pool)
 /// @param own The mod's own fixed numbers, or null.
 /// @param which The number's pool.
 /// @param n The number.
-/// @return True when the mod may not have it.
+/// @return True when the mod may not have it; no page, 0, is nobody's.
 static bool foreign(const Numbering& g, const Fixed* own, u32 which, u32 n)
 {
-    if (own && n == (which == Pages ? own->page : own->number)) {
+    if (!n || (own && n == (which == Pages ? own->page : own->number))) {
         return false;
     }
     bool is = bit(g.pools[which].taken, n);
@@ -785,7 +787,8 @@ static bool isHeld(const Start& o, u32 which, u32 n, const char* except)
     return false;
 }
 /// The number of a pool that a mod is to have (contract.assign): its fixed one, else the one it
-/// holds where that may stay, else the first free one from its ID's place. Only the last heeds the
+/// holds where that may stay, else the first free one from its ID's place, one the site reserves
+/// only when no other is. Only the last heeds the
 /// kept numbers: no other mod is ever given a fixed one, so an addition can't hold it.
 /// @param o The start, whose held and kept numbers are not free.
 /// @param g What numbers are given from.
@@ -806,10 +809,10 @@ static u32 numberFor(const Start& o, const Numbering& g, const Fixed* own, const
     }
     const Pool& pool = g.pools[which];
     const u32 start = fnv1a(id) % pool.size;
-    for (u32 i = 0; i < pool.size; ++i) {
+    for (u32 i = 0; i < 2 * pool.size; ++i) { // the reserved ones once no other is free
         const u32 n = pool.numbers[(start + i) % pool.size];
-        if (!bit(pool.reserved, n) && !bit(o.keptNumbers, n) && !foreign(g, nullptr, which, n) &&
-            !isHeld(o, which, n, nullptr)) {
+        if (bit(pool.reserved, n) == (i >= pool.size) && !bit(o.keptNumbers, n) &&
+            !foreign(g, nullptr, which, n) && !isHeld(o, which, n, nullptr)) {
             return n;
         }
     }
@@ -869,9 +872,10 @@ static void assign(Start& o, const Numbering& g,
             h.pool = pool;
         }
         const u32 p = numberFor(o, g, own, h.id, Pages, h.page);
-        if (p && p != h.page) {
+        if (p && p != h.page) { // one that had none finds no project changed
+            changed |= h.page != 0;
+            o.given += !h.page && !changed;
             h.page = p;
-            changed = true;
         }
         if (changed) {
             h.moved = true;
@@ -891,7 +895,7 @@ static void assign(Start& o, const Numbering& g,
         const Fixed* const own = fixedOf(g, o.enabled[k], pool);
         const u32 n = numberFor(o, g, own, o.enabled[k], pool, 0);
         const u32 p = numberFor(o, g, own, o.enabled[k], Pages, 0);
-        if (!n || !p) {
+        if (!n) { // it needs no page: that is its slot's (ModPages.hpp)
             continue;
         }
         Held h{{}, n, p, pool, kind, false};
@@ -900,6 +904,29 @@ static void assign(Start& o, const Numbering& g,
         ++o.given;
     }
 }
+/// No machine number available.
+inline constexpr u32 kNoNumber = 26;
+/// No extension row available.
+inline constexpr u32 kNoSlot = 19;
+/// Why an enabled mod could not be planned. An extension never needs a number.
+/// @param o The start after number assignment.
+/// @param id An enabled ID left out of the plan.
+/// @param taken Whether the slot block fit on the heap.
+/// @param kindOf Returns an installed package's kind, or null.
+/// @param context Passed to kindOf.
+/// @return 19 when full, 17 without memory, or 26 without a machine number.
+static u32 leftReason(const Start& o, const char* id, bool taken,
+                      const Kind* (*kindOf)(const char*, void*), void* context)
+{
+    if (!heldOf(o, id)) {
+        const Kind* kind = kindOf(id, context);
+        if (!kind || kind->pool != Extensions) {
+            return kNoNumber;
+        }
+    }
+    return taken ? kNoSlot : 17;
+}
+
 /// The start's slots (contract.plan): the enabled mods with numbers and the enabled extensions,
 /// then the held mods not enabled, each bytewise, at most `slots`. Outcome: 0 load, 22 off (not
 /// enabled), 1 that with no file installed, 24 skipped (its package's CRC is the one state.json
@@ -924,6 +951,7 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
                 bool (*isInstalled)(const char* id, void* context), void* context)
 {
     u32 n = 0;
+    u32 extensions = 0;
     // Merge the two ordered lists twice. Enabled mods have first claim on slots.
     u32 k = 0;
     for (u32 e = 0; e < o.enabledCount && n < slots; ++e) {
@@ -939,6 +967,10 @@ static u32 plan(const Start& o, Planned* out, u32 slots,
             if (!h.kind || h.kind->pool != Extensions) {
                 continue; // no number
             }
+            if (extensions == kExtensionRows) {
+                continue; // excess extensions must not displace machines with numbers
+            }
+            ++extensions;
             copyId(h.id, id);
             h.pool = Extensions;
         }
@@ -1097,7 +1129,10 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
     for (u32 k = 0; k < o.heldCount; ++k) {
         const Held& h = o.held[k];
         w << (k ? ",\n  \"" : "  \"") << h.id << "\": {\"" << kPoolNames[h.pool]
-          << "\": " << h.number << ", \"page\": " << h.page;
+          << "\": " << h.number;
+        if (h.page) {
+            w << ", \"page\": " << h.page;
+        }
         closeEntry(w, j, numbers, h.id, kPoolNames, kNumberFields);
     }
     copyEntries(w, j, numbers, o.held, o.heldCount);
@@ -1120,7 +1155,7 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
                : 0;
 }
 // Board messages between the roles (LoadMessages.hpp kResults, kWant, kAnswer): a message of
-// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total, first,
+// `total` rows of `per` bytes each goes in chunks of at most kBoardBytes, each [type, total16, first16,
 // n] and n rows; the last chunk adds the message's tail. A role takes a message's chunks in order
 // (take): with one out of order or lost, the message is not whole, and the next one starts anew.
 /// @var kBoardBytes
@@ -1129,7 +1164,7 @@ static u32 writeState(const Start& o, char* text, u32 room, const unsigned char*
 /// The bytes before a chunk's rows.
 /// @var kTailBytes
 /// The most bytes a message's tail has.
-inline constexpr u32 kBoardBytes = 249, kChunkHead = 4, kTailBytes = 6;
+inline constexpr u32 kBoardBytes = 249, kChunkHead = 6, kTailBytes = 6;
 /// How many rows fit in one chunk beside the longest tail.
 /// @param per Bytes in a row.
 /// @return The rows.
@@ -1140,7 +1175,7 @@ static u32 chunkRows(u32 per)
 /// Chunk `index` of the message: its bytes in `out` (kBoardBytes), or 0 past its last chunk.
 /// @param type The message's type, its first byte.
 /// @param rows All the message's rows.
-/// @param total How many rows, at most 255.
+/// @param total How many rows, at most 65535.
 /// @param per Bytes in a row.
 /// @param index Which chunk, from 0.
 /// @param tail What the last chunk ends with.
@@ -1150,16 +1185,25 @@ static u32 chunkRows(u32 per)
 static u32 chunk(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 per,
                  u32 index, const unsigned char* tail, u32 tailBytes)
 {
+    if (!per || per > kBoardBytes - kChunkHead - kTailBytes || total > 65535 ||
+        tailBytes > kTailBytes) {
+        return 0;
+    }
     const u32 most = chunkRows(per);
+    if (index > total / most) {
+        return 0;
+    }
     const u32 first = index * most;
-    if (total > 255 || tailBytes > kTailBytes || first > total || (first == total && total)) {
+    if (first == total && total) {
         return 0;
     }
     const u32 n = total - first < most ? total - first : most;
     out[0] = static_cast<unsigned char>(type);
     out[1] = static_cast<unsigned char>(total);
-    out[2] = static_cast<unsigned char>(first);
-    out[3] = static_cast<unsigned char>(n);
+    out[2] = static_cast<unsigned char>(total >> 8);
+    out[3] = static_cast<unsigned char>(first);
+    out[4] = static_cast<unsigned char>(first >> 8);
+    out[5] = static_cast<unsigned char>(n);
     u32 bytes = kChunkHead;
     for (u32 i = 0; i < n * per; ++i) {
         out[bytes++] = rows[first * per + i];
@@ -1196,10 +1240,10 @@ static bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* r
     if (size < kChunkHead || size > kBoardBytes || !per) {
         return false;
     }
-    const u32 total = m[1];
-    const u32 first = m[2];
-    const u32 n = m[3];
-    if (total > most || first > total || n > total - first || size < kChunkHead + n * per ||
+    const u32 total = m[1] | m[2] << 8;
+    const u32 first = m[3] | m[4] << 8;
+    const u32 n = m[5];
+    if (total > most || first > total || n > total - first || n > (size - kChunkHead) / per ||
         size - kChunkHead - n * per > kTailBytes) {
         return false;
     }

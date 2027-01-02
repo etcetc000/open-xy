@@ -16,7 +16,10 @@ def whole(m):
     track stage, its own audio on screen, or an authored display the runtime's renderer does not draw. Its file
     then holds the whole machine, as any other kind's does."""
     from .. import audio_telemetry, track_stage
-    return m.kind == 'synth' and (track_stage.track_stage(m) is not None or bool(audio_telemetry.users([m])) or
+    # A split voice's start entry carries the owner and optional strike only.
+    # Keep the key-aware adapter with its machine, including on older bases.
+    return m.kind == 'synth' and ('synthNoteKey' in getattr(m, 'experimental', ()) or
+                                  track_stage.track_stage(m) is not None or bool(audio_telemetry.users([m])) or
                                   bool(unsupported_display(m.definition['resources'].get('display') or {})))
 
 

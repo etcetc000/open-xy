@@ -13,7 +13,7 @@ import unittest
 from tooling.adapters import generate_voice, generate_voice_preview
 from tooling.definitions import validate_definition
 from tooling.machines import machine_at
-from tooling.preview import VOICE_EXPORTS, FLAGS, MEMORY
+from tooling.preview import SYNTH_EXPORTS, FLAGS, MEMORY
 from tooling import cpu
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
@@ -156,7 +156,7 @@ class StereoSynth(unittest.TestCase):
             self.run_command([WASM_CXX, *FLAGS, '-I' + str(ROOT / 'sdk/include'), source,
                               ROOT / 'sdk/platform/blackfin/memory.cpp', '-o', binary, '-Wl,--no-entry',
                               '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}',
-                              f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + x for x in VOICE_EXPORTS)])
+                              f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + x for x in SYNTH_EXPORTS)])
             self.run_command(['node', ROOT / 'tools/check_synth_stereo.mjs', binary])
 
 

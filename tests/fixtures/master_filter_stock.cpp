@@ -397,6 +397,9 @@ int main() {
     require(stock_audio == calls, "Settled replacement bypasses stock EQ");
     sdk_master_receive(123, message_id, -1);
     sdk_master_receive(123, 2, 456);
+    // A sender whose audio part is not there yet: no number but the master EQ's own is stored by stock.
+    const u32 unclaimed[] = {4, 127, 138, 146, 197, 222, 255};
+    for (u32 id : unclaimed) sdk_master_receive(123, id, 4);
     require(stock_receives == 1, "Virtual IDs including malformed snapshots never reach stock setter");
     require(sdk_master_project() == 567 && sent_packet == initial_packet,
             "New project resets GUI and publishes EQ");

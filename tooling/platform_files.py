@@ -18,7 +18,7 @@ DOMAINS = {
     'display': (
         'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'PathGeometry.hpp',
         'RetainedDrawing.hpp', 'RgbaPalette.hpp', 'Screen.hpp', 'screen.svg', 'ScreenDrawing.hpp',
-        'ScreenHeader.hpp', 'screen_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
+        'ScreenHeader.hpp', 'screen_hooks.s', 'ShapeFill.cpp', 'ShapeFill.hpp', 'shape_fill_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
         'ScreenPlayerDrawing.hpp',
     ),
     'drum': (
@@ -70,7 +70,7 @@ DOMAINS = {
         'AudioRelief.cpp', 'AudioRelief.hpp', 'Barrier.hpp', 'CodeCache.hpp', 'DeviceIdentity.cpp',
         'device_identity_hooks.s', 'floor_hooks.s', 'hook.inc', 'hook.s',
         'L2Data.hpp', 'L2Loader.cpp', 'L2Loader.hpp', 'l2_loader_hooks.s', 'LateBlocks.cpp',
-        'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
+        'LateBlocks.hpp', 'MachineRecord.hpp', 'MachineTables.cpp', 'ModPages.hpp', 'OutputSlack.cpp', 'OutputSlack.hpp',
         'output_slack_hooks.s', 'profiling.s', 'Registration.cpp', 'Registration.hpp',
         'registration_stock.cpp.in', 'shared_pool_hooks.s', 'SharedPool.cpp', 'SharedPool.hpp',
         'startup.cpp.in', 'startup_exit.s', 'startup_label.s.in', 'Stock.hpp', 'StockSymbol.hpp',

@@ -171,6 +171,58 @@ void render(Voice& voice, Shared& shared, opxy::u32 owner,
 A synth declaring [`audioTransport`](../display.md#audio-snapshots)
 takes a final `const opxy::AudioContext&` in `render`.
 
+SDK 2.1 adds an experimental strike callback for synths. Set
+`"sdk": "^2.1"` and include `"synthVelocity"` in the `experimental` list in
+`machine.json`. This enables the callback for built-in synths, [machine
+files](../loadable.md#a-machines-part) and [previews](../preview.md#local-automation).
+A split synth file requests the `synth.velocity` capability so older bases reject
+it. Existing synths with a helper named `note` keep their original behaviour
+unless they opt in. Drum kits keep their existing callbacks.
+
+Define this free function in the machine namespace:
+
+```cpp
+void note(Voice& voice, Shared& shared, opxy::u32 velocity);
+```
+
+The adapter calls `initialize`, `note`, then `start` for a newly assigned
+voice. An in-place restart on a held voice calls `note` then `start` **without
+another `initialize`**. A note waiting for a voice gets its latest velocity
+when it starts. A note cancelled while waiting gets no callback.
+
+Store the strike in each `Voice`. The adapter clamps velocity to 1–127.
+The host CPU estimate and starter sound tests supply 127. Use it to shape
+the attack or timbre. Stock already applies velocity to gain after `render`.
+On OS 1.2.1, a built-in synth that mapped velocity to pitch reproduced
+all six tested MIDI velocities on an OP-XY (16, 32, 56, 80, 104 and 127).
+
+Use the exact signature above. Argument-dependent lookup must find `note` in a namespace associated
+with the underlying `Voice` or `Shared` type. If you alias both types from
+elsewhere, a `note` defined only in the aliasing namespace is invisible.
+The compiler rejects near matches such as `const Shared&`, `int` velocity
+or a velocity passed by reference, including `const opxy::u32&`. Opting in requires a callback the adapter can find.
+
+### Original note key
+
+To distinguish the played key from the changing pitch buffer, use
+`"sdk": "^2.1"` and add `"synthNoteKey"` to the `experimental` list in
+`machine.json`. Replace the three-argument start callback with
+
+```cpp
+void start(Voice& voice, Shared& shared, opxy::u32 owner, opxy::u32 key);
+```
+
+The fourth argument is a MIDI key from 0 to 127, or 128 when unknown.
+Check the range before indexing a table. A waiting voice receives the
+key from its latest start. Pitch bends and legato changes without a new
+start leave that identity alone. Continue to use the pitch buffer for
+the sounding frequency. The callback runs on the audio thread.
+
+This option works with or without `synthVelocity`. When both are enabled,
+`note` delivers velocity immediately before `start`. Browser previews use
+the played key and the host CPU test uses A4 (69). Key-aware synths
+package their own voice adapter in a [whole file](../loadable.md#a-machines-part).
+
 Storage begins zeroed; `owner` is a stable nonzero voice ID, the stock voice
 index plus one. A large voice may declare `static constexpr unsigned
 zeroed_bytes` (a multiple of 4 for word stores) to have only that leading

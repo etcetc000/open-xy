@@ -34,6 +34,9 @@ ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters
 SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
+# One place for every saved machine, including disabled ones, plus all extension rows.
+MAX_EXTENSIONS = 16
+SLOTS = MAX_HELD + MAX_EXTENSIONS
 MAX_SKIPPED = 32
 # The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
 # its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
@@ -45,14 +48,15 @@ SKIP_FIELDS = {'crc32': r'[0-9a-f]{8}', 'reason': r'[a-z0-9-]{1,23}'}  # a skip'
 
 
 class Numbers(NamedTuple):
-    """What a mod holds: its number, its page, and the pool the number is from."""
+    """What a mod holds: its number, the page an Open-XY before 0.9.5 shows it on (None: none was free), and the pool
+    the number is from."""
     number: int
-    page: int
+    page: int | None
     pool: str = ENGINE
 
     def slots(self):
         """What no other mod may hold as well."""
-        return {(PLAYER if self.pool == PLAYER else ENGINE, self.number), (PAGE, self.page)}
+        return {(PLAYER if self.pool == PLAYER else ENGINE, self.number), *([(PAGE, self.page)] if self.page else [])}
 
 
 class Kept(NamedTuple):
@@ -178,7 +182,7 @@ def numbers_of(n):
     if not all(type(v) is int and 1 <= v <= 255 for v in known.values()):
         raise ValueError('a number out of range')
     pools = [p for p in NUMBER_POOLS if p in known]
-    return Numbers(known[pools[0]], known[PAGE], pools[0]) if len(pools) == 1 and PAGE in known else None
+    return Numbers(known[pools[0]], known.get(PAGE), pools[0]) if len(pools) == 1 else None
 
 
 def skip_of(s):
@@ -296,7 +300,7 @@ def write_state(numbers, skipped, before=None):
 
     held = {id: Numbers(*n) for id, n in numbers.items()}
     parts = ['{"schema": "open-xy.state", "schema_version": 1',
-             section('numbers', {id: entry('numbers', id, f'"{n.pool}": {n.number}, "page": {n.page}', (*NUMBER_POOLS, PAGE))
+             section('numbers', {id: entry('numbers', id, f'"{n.pool}": {n.number}' + (f', "page": {n.page}' if n.page else ''), (*NUMBER_POOLS, PAGE))
                                  for id, n in held.items()}, numbers_of),
              section('skipped', {id: entry('skipped', id, f'"crc32": "{crc_text(crc)}", "reason": "{reason}"', SKIP_FIELDS)
                                  for id, (crc, reason) in skipped.items()}, skip_of),
@@ -347,8 +351,8 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None, kept=
     takes, moves to the first free number in that pool; then each fixed machine that holds others gets
     its own; then each id in `ids` holding none gets its fixed numbers, or its first free number and page
     from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken, fixed,
-    `reserved` and held numbers are never given, but one of `reserved` that is held stays; an id for which
-    a pool has no free number keeps its old number (or gets none). `pools`, `taken`: as contract.pools gives
+    and held numbers are never given, one of `reserved` only when no other is free; an id for which
+    a pool has no free number keeps its old number (or gets none, and without a page it needs none). `pools`, `taken`: as contract.pools gives
     them. `kinds`: {id: the pool its installed package's number is from}; an id not in it keeps its pool, and
     a new one takes an engine number. An extension takes none, and gives back what its id holds: None in the
     result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool.
@@ -377,9 +381,9 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None, kept=
         if id in now:
             used |= now[id].slots()
         start = fnv1a(id) % len(pools[pool])
-        return next((n for n in pools[pool][start:] + pools[pool][:start]
-                     if n not in taken[pool] and n not in reserved.get(pool, ()) and n not in kept.numbers and
-                     (space(pool), n) not in owned | used), None)
+        free = [n for n in pools[pool][start:] + pools[pool][:start]
+                if n not in taken[pool] and n not in kept.numbers and (space(pool), n) not in owned | used]
+        return next((n for n in free if n not in reserved.get(pool, ())), free[0] if free else None)
 
     given = dict(dropped)
     pool_of = lambda id: kinds.get(id, now[id].pool if id in now else ENGINE)
@@ -400,7 +404,7 @@ def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None, kept=
         pool = pool_of(id)
         mine = own(id, pool)
         n, page = number(id, pool, mine and mine.number, None), number(id, PAGE, mine and mine.page, None)
-        if n is None or page is None:
+        if n is None:  # it needs no page (sdk/platform/opxy-1.2.1/runtime/ModPages.hpp)
             continue
         now[id] = given[id] = Numbers(n, page, pool)
     return given
@@ -423,7 +427,7 @@ def seed(state_data, numbers):
     holds keeps its numbers, and a given number the device holds for another id is not seeded
     (the loader numbers that mod itself), nor one that may be another's in what this version doesn't
     know (kept). A page of None (machines on a stock page have none of their own in a layout), or one
-    not seeded, becomes a free one: projects find a machine by its number."""
+    not seeded, becomes a free one, or none when none is free: projects find a machine by its number."""
     held, skipped, how, other = read_state(state_data)
     if how in (INVALID, TOO_NEW):
         return None
@@ -437,8 +441,8 @@ def seed(state_data, numbers):
         if given.page is None or (PAGE, given.page) in used:
             start = fnv1a(id) % len(pages)
             given = given._replace(page=next((p for p in pages[start:] + pages[:start]
-                                              if (PAGE, p) not in used), given.page))
-        if given.page is None or used & given.slots():
+                                              if (PAGE, p) not in used), None))
+        if used & given.slots():
             continue
         added[id] = given
         used |= given.slots()
@@ -473,7 +477,7 @@ def merge_settings(settings_data, enable):
     return result
 
 
-def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()):
+def plan(enabled, held, skipped, how, crcs, no_modules, slots=SLOTS, extensions=()):
     """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
     enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
     are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'not-installed' (that,
@@ -483,10 +487,16 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
     (state damaged, too-new or full). `crcs`: each installed package's CRC. New numbers come from assign (state OK or MISSING). `slots`: the most a
     start plans (loadable.SLOTS)."""
     out = []
+    excess = []
+    rows = 0
     for id in enabled:
         if id in held:
-            number, page = held[id][:2]
+            number, page = held[id][0], held[id][1] or 0
         elif id in extensions:
+            if rows == MAX_EXTENSIONS:
+                excess.append((id, 0, 0, 'load'))
+                continue
+            rows += 1
             number = page = 0
         else:
             out.append((id, 0, 0, 'no-number'))
@@ -501,6 +511,6 @@ def plan(enabled, held, skipped, how, crcs, no_modules, slots=144, extensions=()
             outcome = 'load'
         out.append((id, number, page, outcome))
     for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
-        out.append((id, *held[id][:2], 'off' if id in crcs else 'not-installed'))
+        out.append((id, held[id][0], held[id][1] or 0, 'off' if id in crcs else 'not-installed'))
     numbered = [x for x in out if x[3] != 'no-number']
-    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:]
+    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:] + excess

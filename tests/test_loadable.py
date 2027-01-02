@@ -567,6 +567,21 @@ class Contract(unittest.TestCase):
         self.assertEqual(set(C.state(seeded)[0]), {'mine', 'off', 'd'})
         self.assertEqual(C.kept(seeded), kept)
 
+    def test_a_mod_gets_a_number_when_no_page_is_free(self):
+        from tooling import contract as C
+        pools, taken = dict(self.POOLS[0], effect=[1, 8], page=[83, 84]), self.POOLS[1]
+        full = {'x': C.Numbers(90, 83), 'y': C.Numbers(1, 84, 'effect')}
+        new = C.assign(['new'], full, pools, taken)
+        self.assertEqual((list(new), new['new'].page), (['new'], None))
+        written = C.write_state({**full, **new}, {})
+        self.assertIn(f'  "new": {{"engine": {new["new"].number}}},\n'.encode(), written)
+        self.assertEqual(C.state(written), ({**full, **new}, {}, C.OK))
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {})
+        # It takes a page once one is free, and an effect the site's reserved number when no other is left.
+        del full['x']
+        self.assertEqual(C.assign(['new'], {**full, **new}, pools, taken), {'new': new['new']._replace(page=83)})
+        self.assertEqual(C.assign(['fx'], full, pools, taken, {'fx': 'effect'}, reserved={'effect': {8}})['fx'].number, 8)
+
     def test_what_a_later_version_adds_is_not_mistaken_for_damage(self):
         from tooling import contract as C
         for old, new in ((b'"page" :101', b'"page" :256'), (b'"kit":100', b'"engine":"100"'), (b'"engine":93', b'"engine":0'),
@@ -649,6 +664,10 @@ class Contract(unittest.TestCase):
                          {'mine': 100, 'other': 8, 'a': 61, 'b': 42, 'c': 101, 'e': 102})  # not d: its number is held
         self.assertEqual((seeded['mine'].page, seeded['e'].page), (90, 92))
         self.assertTrue({seeded[id].page for id in 'abc'} <= set(C.own_pages()))
+        # With no page free it has the number alone.
+        full = C.write_state({f'm{i}': (i + 103, p) for i, p in enumerate(C.own_pages())}, {})
+        self.assertEqual(C.state(C.seed(full, {'a': C.Numbers(61, None, 'effect'), 'c': C.Numbers(101, C.own_pages()[0])}))[0]['c'],
+                         C.Numbers(101, None))
 
     def test_each_kind_takes_its_pools_numbers(self):
         from tooling import contract as C
@@ -893,7 +912,7 @@ class Glue(unittest.TestCase):
 
     def test_stock_edits_for_loading(self):
         # Every machine loads at start: the loadable service edits stock for the
-        # content it serves and for the processors' agreement: the board receiver's default case, which takes its
+        # content it serves, for drawing shapes faster and for the processors' agreement: the board receiver's default case, which takes its
         # message, and the audio role's background tick, which it shares with the audio transport
         # and the L2 loader, its handler running theirs too. Builds without a machine file are unchanged.
         from tooling import native
@@ -908,14 +927,17 @@ class Glue(unittest.TestCase):
             ('0x8d5b18c4', 'sdk_loader_board'),
             # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
             # entries, presets read through FileManager::read_file, samples the WAV reader opens, the preset scan's folders.
-            ('0x8d520d50', 'sdk_loader_page'), ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
+            ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
             ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
             ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4fda5c', 'sdk_loader_wav_open'),
             ('0x8d4fd85a', 'sdk_loader_wav_seek'), ('0x8d4eb948', 'sdk_loader_dir_open'),
             ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close'),
             # Stock's preset jobs: the preset's machine is loaded before the job ends.
-            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end')])
-        self.assertTrue(all(p['call'] for p in own))
+            ('0x8d4e56e4', 'sdk_loader_preset'), ('0x8d4df15c', 'sdk_loader_preset_end'),
+            # Stock's shapes, faster (display/ShapeFill.cpp): entered by a jump, at the functions' entries.
+            ('0x8d5ecdfc', 'sdk_shape_reset'), ('0x8d5ed8a4', 'sdk_shape_line'), ('0x8d5ed96c', 'sdk_shape_move'),
+            ('0x8d5eda84', 'sdk_shape_sort'), ('0x8d5edb28', 'sdk_shape_sorted'), ('0x8d5ede3c', 'sdk_shape_fill')])
+        self.assertTrue(all(p['call'] != p['symbol'].startswith('sdk_shape_') for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
         self.assertIn('loadable', profile['services']['audio_tick'])
         for services, symbol in (({'loadable'}, 'sdk_loader_tick_hook'), ({'loadable', 'l2_loader'}, 'sdk_loader_tick_hook'),
@@ -1042,7 +1064,7 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('loaded::bySlot[k] =', register)  # prepared, not activated
+        self.assertNotIn('loaded::byEngine[s.number] =', register)  # prepared, not activated
         self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
@@ -1073,11 +1095,11 @@ class Glue(unittest.TestCase):
         # Built with ID 0 (stock asserts on an occupied page slot), then given its page back.
         self.assertIn('base_construct(&o->base, 0, assetOf(k));', show)
         self.assertIn('o->base.page = slots[k].page;', show)
-        # Only the page that shows has its artwork: stock's pass leaves the slots' out, and showing another frees it.
-        self.assertIn('if (pageObject(k) == o) return;', body('void sdkLoaderPage(opxy::screen::Base* o) {'))
+        # Only the page that shows has its artwork and a place in stock's table: showing another frees them.
+        self.assertIn('stock_screen_slots[kShownPlace] = nullptr;', body('void leavePage(u32 k) {'))
         shown = body('void showPage(u32 page) {')
         # As stock starts a screen (8d520d34): artwork loaded, texts spaced by their size, then the page's init.
-        steps = [shown.index(s) for s in ('leavePage(art_slot);', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
+        steps = [shown.index(s) for s in ('leavePage(art_slot);', 'stock_screen_slots[kShownPlace] = o;', '(OPXY_STOCK(8d520ce0))(o)', '(OPXY_STOCK(8d521028))(o->svg)',
                                           '(o->vtable)[4])(o)')]
         self.assertEqual(steps, sorted(steps))
         frame = body('void sdkLoaderFrame() {')
@@ -1389,8 +1411,8 @@ int main(int argc, char** argv) {
     readState(s, saved, read_all(argv[2], saved, sizeof saved), tokens);
 @NUMBERS@
     assign(s, {pools, fixed, sizeof fixed / sizeof *fixed}, package, nullptr);
-    Planned slots[32];
-    const u32 count = plan(s, slots, 32, no_crc, package, [](const char*, void*) { return true; }, nullptr);
+    static Planned slots[@SLOTS@];
+    const u32 count = plan(s, slots, @SLOTS@, no_crc, package, [](const char*, void*) { return true; }, nullptr);
     std::printf("%s %u %u\n", kHows[s.state], s.given, count);
     for (u32 k = 0; k < count; ++k)
         std::printf("%s %u %u %u\n", slots[k].id, slots[k].number, slots[k].page, slots[k].outcome);
@@ -1461,9 +1483,9 @@ int startup_policy() {
 // "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
 // every chunk but the second, the message then sent again whole.
 int chunks() {
-    static unsigned char rows[255 * 7], got[255 * 7], m[kBoardBytes];
+    static unsigned char rows[@SLOTS@ * 7], got[@SLOTS@ * 7], m[kBoardBytes];
     const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
-    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254};
+    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, @SLOTS@};
     const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
     for (u32 per : pers)
         for (u32 total : totals) {
@@ -1477,12 +1499,12 @@ int chunks() {
                     if (!bytes) break;
                     ++count;
                     largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, 254);
+                    if (index != drop) whole += take(a, m, bytes, got, per, @SLOTS@);
                 }
                 if (drop != ~0u && count > 1) {
                     if (whole) return 3;
                     for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
-                        whole += take(a, m, bytes, got, per, 254);
+                        whole += take(a, m, bytes, got, per, @SLOTS@);
                 }
                 const bool same = !std::memcmp(rows, got, a.got * per);
                 const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
@@ -1490,9 +1512,9 @@ int chunks() {
                             drop == ~0u ? "all" : "lost", whole, a.got, same, tailed);
             }
         }
-    unsigned char bad[kBoardBytes] = {1, 3, 2, 2};  // two rows from row 2 of 3: past the end
+    unsigned char bad[kBoardBytes] = {1, 3, 0, 2, 0, 2};  // two rows from row 2 of 3: past the end
     Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254), take(a, bad, 3, got, 7, 254));
+    std::printf("bad %d %d\n", take(a, bad, kChunkHead + 14, got, 7, @SLOTS@), take(a, bad, 3, got, 7, @SLOTS@));
     return 0;
 }
 
@@ -1501,6 +1523,9 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
+    if (leftReason(start, "xt1", true, packageKind, nullptr) != 19 ||
+        leftReason(start, "xt1", false, packageKind, nullptr) != 17 ||
+        leftReason(start, "en1", true, packageKind, nullptr) != 26) return 4;
     static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
     static Token tokens[kTokens];
     readSettings(start, text, read(argv[1], text, sizeof text), tokens);
@@ -1530,8 +1555,8 @@ int main(int argc, char** argv) {
     for (u32 i = 0; i < start.heldCount; ++i)
         if (start.held[i].moved) std::printf("moved %s\n", start.held[i].id);
 
-    static Planned slots[144];
-    const u32 count = plan(start, slots, 144, packageCrc, packageKind, isInstalled, nullptr);
+    static Planned slots[@SLOTS@];
+    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, isInstalled, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u %s\n", slot.id, slot.number, slot.page, slot.outcome, slot.kind ? slot.kind->name : "none");
@@ -1561,7 +1586,7 @@ class RuntimeContractTests(unittest.TestCase):
                            for id, pool in (kinds or {}).items())
         source = root / 'start.cpp'
         program = source.with_suffix('.exe' if os.name == 'nt' else '')
-        source.write_text(START_HARNESS.replace('@PACKAGES@', packages).replace(
+        source.write_text(START_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)).replace('@PACKAGES@', packages).replace(
             '@NUMBERS@', f'{rows}    const Pool pools[] = {{{pools}}};\n'
                          f'    const Fixed fixed[] = {{{loader_source.fixed_rows()}}};'), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(source)], check=True, capture_output=True)
@@ -1570,7 +1595,7 @@ class RuntimeContractTests(unittest.TestCase):
     @staticmethod
     def build_contract(root):
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
-        harness.write_text(CONTRACT_HARNESS, encoding='utf-8')
+        harness.write_text(CONTRACT_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
         return program
 
@@ -1594,7 +1619,7 @@ class RuntimeContractTests(unittest.TestCase):
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
         overflow = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
-        too_many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(150)})
+        over_old_limit = document('settings', modules={f'en{i:03d}': {'enabled': True} for i in range(164)})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
         fixed = document('settings', modules={id: {'enabled': True} for id in ('enfix', 'fxfix', 'fxa', 'enbase')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
@@ -1614,7 +1639,7 @@ class RuntimeContractTests(unittest.TestCase):
             'unsorted held and skipped with interleaved new IDs': (enabled, None, document(
                 'state', numbers={k: dict(engine=i, page=i) for i, k in enumerate(('zzz', 'off', 'crashy', 'bbb'), 101)},
                 skipped={k: dict(crc32='9f3a12bc', reason='crashed') for k in ('zzz', 'crashy', 'aaa')})),
-            'reverse order with more held than slots': (many, None, document(
+            'reverse order with more held than enabled': (many, None, document(
                 'state', numbers={f'm{i:03d}': dict(engine=i, page=i) for i in range(150, 0, -1)})),
             'missing state assigns fresh numbers': (enabled, None, None),
             'damaged state holds no new numbers': (enabled, None, b'{not json'),
@@ -1636,7 +1661,9 @@ class RuntimeContractTests(unittest.TestCase):
             'held numbers the base has now': (enabled, None, C.write_state({'a': (64, 100), 'zeta': (101, 82), 'off': (102, 103)}, {})),
             'oversized settings': (overflow, None, held),
             'more than 64 slots': (many, None, None),
-            'more than the slots': (too_many, None, None),
+            'past the former slot limit': (over_old_limit, None, None),
+            'more extensions than rows': (document('settings', modules={
+                f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
             'more effects than numbers': (effects, None, None),
             'held numbers of every kind': (kinds, None, kinds_held),
@@ -1661,7 +1688,12 @@ class RuntimeContractTests(unittest.TestCase):
             'a damaged state of fixed machines': (fixed, None, C.write_state(
                 {'enfix': (34, 83), 'fxa': (1, 90, 'effect'), 'zeta': (91, 92)}, {}) + b'}'),
             'reserved numbers that are held': (enabled, None, C.write_state({'a': (100, 101), 'zeta': (97, 98)}, {})),
-            'reserved numbers are not given': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'reserved numbers are given last': (document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(140)}), None, None),
+            'no page is left': (enabled, None, C.write_state({f'm{i:03d}': (66 + i, 83 + i) for i in range(172)}, {})),
+            'the reserved page is the last one left': (enabled, None, C.write_state(
+                {f'm{i:03d}': (66 + i, 84 + i) for i in range(171) if 84 + i != 101}, {})),
+            'held numbers without a page': (enabled, None, C.write_state({'a': (90, None), 'off': (95, None), 'zeta': (97, 98)}, {})),
+            'a damaged state without a page': (enabled, None, C.write_state({'a': (90, None), 'zeta': (97, 98)}, {}) + b'}'),
             'extensions among the machines': (extensions, None, C.write_state({'zeta': (90, 90)}, {'xtb': (7, 'crashed')})),
             'extensions with no state': (extensions, None, None),
             'extensions with a damaged state': (extensions, None, b'{not json'),
@@ -1715,7 +1747,9 @@ class RuntimeContractTests(unittest.TestCase):
                                    if n.number not in taken[n.pool] and n.page not in taken[C.PAGE] and
                                    not n.slots() & others(id) and kinds.get(id) != 'extension'}
                     assigned = C.assign(ids, numbers, *Contract.POOLS, kinds, kept=C.kept(state), **numbers_of_base) if C.can_assign(state_how) else {}
-                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None]
+                    # One that only gets the page it lacked has not moved.
+                    moved = [id for id in sorted(assigned) if id in numbers and assigned[id] is not None and
+                             assigned[id] != numbers[id]._replace(page=numbers[id].page or assigned[id].page)]
                     numbers.update(assigned)
                     numbers = {id: held for id, held in numbers.items() if held is not None}
                     slots, _ = C.plan(ids, numbers, skipped, state_how, {**dict.fromkeys([*kinds, 'off'], 0), 'crashy': 0x9F3A12BC}, no_mods,
@@ -1731,6 +1765,35 @@ class RuntimeContractTests(unittest.TestCase):
                         after = C.write_state(numbers, skipped, state)
                         expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
                     self.assertEqual(out, expected)
+
+    def test_every_saved_machine_and_extension_fits_even_when_the_last_machine_is_disabled(self):
+        from tooling import contract as C
+        pools, taken = loader_source.base_numbers(())
+        from tooling.pipeline import config
+        fixed = C.fixed_numbers(config()['identities'])
+        kinds = {id: n.pool for id, n in fixed.items()}
+        kinds.update({f'm{i:03d}': pool for i, pool in enumerate(
+            [C.ENGINE] * 193 + [C.EFFECT] * 33 + [C.PLAYER] * 26)})
+        held = C.assign(sorted(kinds), {}, pools, taken, kinds, fixed=fixed)
+        self.assertEqual(len(held), C.MAX_HELD)
+        extensions = [f'xt{i:02d}' for i in range(C.MAX_EXTENSIONS)]
+        enabled = sorted([*list(held)[:C.MAX_ENABLED - len(extensions)], *extensions])
+        kinds.update(dict.fromkeys(extensions, 'extension'))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            program = self.start_program(root, dict(pools=pools, taken=taken), kinds)
+            settings, state, after = (root / s for s in ('settings', 'state', 'after'))
+            state.write_bytes(C.write_state(held, {}))
+            for ids in (sorted(held), enabled):
+                settings.write_bytes(C.merge_settings(None, ids))
+                lines = subprocess.run([program, settings, state, after], check=True, timeout=10,
+                                       capture_output=True, text=True).stdout.splitlines()
+                plan, left = C.plan(ids, held, {}, C.OK, kinds, False, extensions=extensions)
+                self.assertFalse(left)
+                self.assertEqual(len(plan), len(set(held) | set(ids)))
+                self.assertEqual(lines, [f'ok 0 {len(plan)}', *[
+                    f'{id} {number} {page} {0 if outcome == "load" else 22}' for id, number, page, outcome in plan]])
+                self.assertFalse(after.exists())
 
     def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
         # Regression: a fresh device (state.json absent, e.g. WebUSB/ZIP loader-base install)
@@ -1897,12 +1960,12 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
                                    timeout=10).stdout.splitlines()
         expected = []
         for per in (7, 1):
-            rows = (249 - 4 - 6) // per
-            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254):
+            rows = (249 - 6 - 6) // per
+            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, 256, xymod.SLOTS):
                 count = max(1, -(-total // rows))
-                largest = 4 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
+                largest = 6 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
                 if per == 7 and count > 1:
-                    largest = max(largest, 4 + (total - (count - 1) * rows) * per + 6)
+                    largest = max(largest, 6 + (total - (count - 1) * rows) * per + 6)
                 expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
                              for case in ('all', 'lost')]
         expected.append('bad 0 0')
@@ -2221,8 +2284,7 @@ class StandalonePackaging(unittest.TestCase):
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)
-        # The page numbers an empty base leaves free are what limit a start, not the slots.
-        self.assertGreaterEqual(xymod.SLOTS, len(contract.own_pages()))
+        self.assertEqual(xymod.SLOTS, contract.MAX_HELD + contract.MAX_EXTENSIONS)
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()
@@ -2549,16 +2611,18 @@ int main(int argc, char** argv) {
 
 READY_HARNESS = r'''
 #include <cstdio>
-typedef unsigned u32;
+#include "ModPages.hpp"
+using opxy::u32;
 namespace opxy { namespace screen { struct Base { const void* svg; }; } namespace platform {
 struct Record { const char* page; }; struct Screen { char* state; };
 } }
 using opxy::platform::Record;
 u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(symbol)); }
-struct Slot { u32 page; int record; };
-opxy::screen::Base base = {nullptr}, other, *stock_screen_slots[3] = {nullptr, &base, nullptr};  // hidden: no artwork
+struct Slot { int record; };
+opxy::screen::Base base = {nullptr}, other;
+char* page_objects[3] = {reinterpret_cast<char*>(&base), reinterpret_cast<char*>(&base), nullptr};  // hidden: no artwork
 // A machine or player, one without its record, and one whose page is missing.
-Slot slots[3] = {{1, 1}, {1, 0}, {2, 1}};
+Slot slots[3] = {{1}, {0}, {1}};
 const u32 slot_count = 3;
 bool audio_role;
 int recordReady(const Slot& s, const opxy::platform::Screen*) { return s.record; }
@@ -2573,7 +2637,7 @@ int main() {
         std::printf("\n");
     }
     // What a part's own page_ready asks: its page in its place, another there, and none.
-    const Record first = {reinterpret_cast<const char*>(1)}, second = {reinterpret_cast<const char*>(2)};
+    const Record first = {reinterpret_cast<const char*>(0x10000)}, second = {reinterpret_cast<const char*>(0x10002)};
     const opxy::platform::Screen own = {reinterpret_cast<char*>(&base)}, wrong = {reinterpret_cast<char*>(&other)};
     std::printf("%d%d%d\n", sdkLoaderScreenReady(&first, &own), sdkLoaderScreenReady(&first, &wrong),
                 sdkLoaderScreenReady(&second, &own));
@@ -2611,7 +2675,8 @@ class RuntimeReadyTests(unittest.TestCase):
             root, program = Path(temp), Path(temp) / ('ready.exe' if os.name == 'nt' else 'ready')
             (root / 'ready.inc').write_text('\n'.join(parts), encoding='utf-8')
             (root / 'ready.cpp').write_text(READY_HARNESS, encoding='utf-8')
-            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-o', str(program), str(root / 'ready.cpp')],
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}', '-o',
+                            str(program), str(root / 'ready.cpp')],
                            check=True, capture_output=True, text=True)
             out = subprocess.run([str(program)], check=True, capture_output=True, text=True, timeout=10).stdout
         # By role, GUI first: only a missing record or page counts.

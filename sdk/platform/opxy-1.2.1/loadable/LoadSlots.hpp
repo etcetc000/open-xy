@@ -113,7 +113,7 @@ struct Slot {
     /// @var Slot::number
     /// Its engine, effect or player number, or an extension's row in the extension table.
     /// @var Slot::page
-    /// Its screen page number; 0 for an extension.
+    /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
     /// Why it can't run until the restart, 1-31 (docs/loadable.md), or 0.
     u32 reason; // why it can't run this session: found at the start, or by both processors'
@@ -271,7 +271,7 @@ struct Slot {
     u32 artAt, artBytes, artCrc;
 };
 // Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points and the published voice pool pointers (bySlot) are fixed at kSlots.
+// stock entry points are fixed at kSlots. Loaded synths publish by engine number.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;

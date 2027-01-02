@@ -1397,17 +1397,6 @@
     },
     {
       "kind": "hook",
-      "name": "Machine loader: the start's pass over every page's artwork, which leaves a loaded machine's until it shows",
-      "address": "0x8d520d50",
-      "file_offset": "0x157fac",
-      "length": 4,
-      "before": "ffe3c8ff",
-      "symbol": "sdk_loader_page",
-      "service": "loadable",
-      "call": true
-    },
-    {
-      "kind": "hook",
       "name": "Machine loader: svg_loader's read of a page's SVG file, the generic page's and a loaded synth's artwork from the base and its .xymod",
       "address": "0x8d56d6b6",
       "file_offset": "0x1a4912",
@@ -1537,6 +1526,72 @@
       "symbol": "sdk_loader_preset_end",
       "service": "loadable",
       "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: an outline emptied",
+      "address": "0x8d5ecdfc",
+      "file_offset": "0x224054",
+      "length": 6,
+      "before": "083200e80000",
+      "symbol": "sdk_shape_reset",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: a line of an outline, its corner kept while the outline may be rectangles",
+      "address": "0x8d5ed8a4",
+      "file_offset": "0x224afc",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_line",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the start of an outline's polygon",
+      "address": "0x8d5ed96c",
+      "file_offset": "0x224bc4",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_move",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the sort of an outline's cells, by rows",
+      "address": "0x8d5eda84",
+      "file_offset": "0x224cdc",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_sort",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: an outline's cells for a painter",
+      "address": "0x8d5edb28",
+      "file_offset": "0x224d80",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_sorted",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the solid fill of an outline, rectangles from their corners",
+      "address": "0x8d5ede3c",
+      "file_offset": "0x225094",
+      "length": 4,
+      "before": "00e80500",
+      "symbol": "sdk_shape_fill",
+      "service": "loadable",
+      "call": false
     },
     {
       "kind": "hook",

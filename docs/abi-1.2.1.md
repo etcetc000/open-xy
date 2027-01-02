@@ -619,7 +619,7 @@ and then completes the stock epilogue it replaced.
 | Table | Size | Never use | Notes |
 | --- | --- | --- | --- |
 | Engines | 256 (relocated) | 33 (stock "none"), IDs stock registers | IDs above 32 exist only with the relocated tables |
-| Screen pages | 256 (relocated) | 81 (stock "none") | Sample engines show stock page 2 or 7 instead |
+| Screen pages | 256 (relocated) | 81 (stock "none"), 255 (the shown mod's page) | Sample engines show stock page 2 or 7 instead |
 | Effects | 63 (relocated) | 19 (stock "none"), IDs stock registers, stock engine IDs (2–4, 6, 7, 20, 22, 29–33) | Free IDs: 1, 8, 11, 21, 23–28, 34–62; all effects use page 21 |
 
 Presets store the engine **name**. Projects store the engine **number**.
@@ -690,6 +690,14 @@ adapters' own cut never fires (only the idle sends act). The hook is the
   choke fade.
 
 ## Synth voices
+
+The common onset path reads the parent voice's key byte at +0x50 and
+velocity byte at +0x54 before calling method +16 at `8d51b1ae`. With
+[`synthNoteKey`](machines/synth.md#original-note-key), the adapter keeps
+the key separately for each of the 256 stock indices until that owner
+starts. A file using the key carries the whole adapter. The split
+voice entry keeps its owner and strike convention.
+
 
 Stock asks the factory for a voice object per voice index and calls
 it through an 11-entry method table (for sample engines the index is a voice
@@ -860,7 +868,9 @@ Stock paints the screen slots in ascending page order each frame, so page
 numbers are layers. The compositor's loop advance is hooked: when the selected
 page is an owned synth's, it is painted right after slot 0, beneath stock
 overlays such as the octave indicator. Every other slot keeps its order and
-page IDs are unchanged.
+page IDs are unchanged. The last slot is for the mod's page that shows, whose
+number is past the table ([pages](loadable.md#pages)): it is painted only
+out of order, never in its turn.
 
 The stock SVG parser **asserts (halts) on a number with five or more decimal
 places**, and parses exponents on a separate, unverified path. Every authored
@@ -995,6 +1005,28 @@ as audio does. Changing from a larger machine therefore keeps a valid name
 and icon until the user edits the destination.
 The [API guide](parameters.md#alternate-controls) describes saved-selector compatibility.
 
+### Drawn shapes
+
+Stock draws every visible shape again each frame. A path's outline is a 64-byte object of its Anti-Grain
+rasterizer, in 1/32 pixels: a reset (`8d5ecdfc`), a start (`8d5ed96c`), lines (`8d5ed8a4`), and for a painter
+its cells in order (`8d5edb28`, which closes the outline and sorts it with `8d5eda84`). A cell is one pixel that a
+line crosses, 8 bytes, and the solid fill (`8d5ede3c`) walks them all. The screen's memory rows are its columns
+([Developer tools](#developer-tools)), so a bar along the screen has two cells for every pixel of its length.
+
+A build with the machine loader hooks those six entries
+([`ShapeFill.cpp`](../sdk/platform/opxy-1.2.1/display/ShapeFill.cpp)):
+
+- While every line of an outline runs along a row or a column, it keeps the corners in the outline's first
+  block instead of making cells (state bit 8 at +56). The solid fill reads them as rectangles and draws those
+  from the corners, with the opacity the cells would give. Rectangles that share a pixel, any other polygon,
+  more than 60 corners, or another painter get their cells: the corners go through stock's own functions,
+  and the outline keeps cells until its next reset (bit 9).
+- An outline with cells is sorted by rows: its cells are counted by row, placed, and each row put in order.
+  One over 2,048 rows tall or 65,535 cells is sorted by comparing.
+
+Every pixel is stock's: `tests/test_shape_fill.py` compares both with stock's way, done pixel by pixel, on
+random outlines. A build without the loader has stock's bytes there.
+
 ### Hidden pages
 
 [`SynthPages.cpp`](../sdk/platform/opxy-1.2.1/synth/SynthPages.cpp) runs once per
@@ -1018,7 +1050,10 @@ when it changed.
 `8c0baacc`, the GUI's per-tick update, calls the void leaf `8d580074` just
 before the sequencer tick. That call at `8c0baade` routes through
 `sdk_gui_tick` ([`TrackControl.cpp`](../sdk/platform/opxy-1.2.1/track/TrackControl.cpp)),
-which makes the original call first. Then it treats any live value that
+which makes the original call first. The rest waits until 2.9 ms have passed
+since it last ran, unless a key, a turn, a note or one of the SDK's own presses
+waits, the selected track or the sequencer's state changed, or a live value
+differs from the one written. Then it treats any live value that
 differs from the one it last wrote as stock's, and runs every instrument
 track's synth with [track control](machines/track-control.md#track-control) in track order (track
 engines from `8d58781c`; a unique one only while no other track holds the same
@@ -3451,7 +3486,9 @@ bit, read from stock:
 | A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
 
 Previews, stock machines' own notes and the SDK's track-control notes pass flags
-without bit 1 and never reach a player. Note start never writes its source
+without bit 1 and never reach a player. A key an aux page plays on another track
+(`play_keys_on`) gets the bits stock's key path sets for that track, less bit 0: bit 1
+while its player is on (`8d57f29c`) and bit 3 for a player with its own routing (`8d57f260`). Note start never writes its source
 (`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
 passes both through. So the service's stub, entered by the hooked call in note
 start's frame, writes `sdk_player_note_source` (one byte): source 0 is
@@ -3593,6 +3630,13 @@ the value hook's stand-in vector puts the same choices in the bars. The effect's
 keeps its slot from `init(object, slot)`, reads word 36 of track 14 or 15
 from `84eab39c + slot × 0xe8`, and passes the DSP its eight words and each
 control's choice as a ninth to twelfth.
+
+**Send meters.** Stock's FX page (`8d53b676`) moves its two meter
+lines by the GUI's level table at `080376e4`, a word per meter that the setter
+at `8d4d666a` writes and flags. Entry 26 + send is the send's input and
+28 + send its return (send A 0, B 1); the page converts each word as a signed
+Q31 value and moves its `vu_in` and `vu_out` lines by `trunc(70 × word / 2^31)`
+px, down when positive and up when negative. The SDK reads the same two words on request from the GUI processor.
 
 ## A synth's Shift row
 
@@ -3751,7 +3795,9 @@ vtable method while Shift is held. Keys 10–13 are encoder clicks. Stock
 continuous stepping is `8d4d6cc8`; an actual edit uses dirty marker `8d585ee8`.
 B3 virtual IDs 128–137, and in a build with the [device identity](#device-identity)
 138–145, are consumed before stock's unbounded parameter setter
-`8d50eb8c`, including malformed values. ID 128 begins a parameter transaction:
+`8d50eb8c`, including malformed values. A tape machine's IDs 161–222 are its own in a loader base, and
+never reach that setter: until its audio part is there, `TapeHost.cpp` keeps them, in order.
+Of the numbers nothing takes, only stock's own 0–3 go on to the setter. ID 128 begins a parameter transaction:
 selection in bits 0–4 (0 is EQ, 1–16 the extension's row plus one), count in bits
 5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
 IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence
