@@ -1626,7 +1626,7 @@ void emit(u32) {}
 contract::Held saved_numbers[2] = {};
 const u32 saved_count = 2;
 const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
-const u32 kTakenNumbers[4][8] = {{1u << 18}};
+const u32 kTakenNumbers[3][8] = {{1u << 18}};
 #include "section.cpp"
 void ask(const char* what, u32 number) { std::printf("%s %#x\n", what, number); }
 u32 named(u32 pool, const char* id, const char* name = nullptr) {
@@ -1637,7 +1637,8 @@ void unlisted(const char* what, u32 number) {
     std::printf("%s %#x %s\n", what, here, slots[here - 0x10000].id);
 }
 int main() {
-    std::strcpy(slots[0].id, "first"), slots[0].number = 0x10000, slots[0].pool = contract::Engines;
+    for (u32 k = 0; k < slot_room; ++k) slots[k].number = 0x10000 + k;  // as slotsTake gives them
+    std::strcpy(slots[0].id, "first"), slots[0].pool = contract::Engines;
     slots[1].pool = slots[2].pool = contract::Players;
     std::strcpy(saved_numbers[0].id, "karplus"), saved_numbers[0].pool = contract::Engines, saved_numbers[0].number = 36;
     std::strcpy(saved_numbers[1].id, "wrong"), saved_numbers[1].pool = contract::Engines, saved_numbers[1].number = 18;  // stock's

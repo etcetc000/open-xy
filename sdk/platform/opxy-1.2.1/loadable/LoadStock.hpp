@@ -213,7 +213,7 @@ const opxy::platform::l2_loader::Blob* sdkL2Owner(u32 pc) __asm__("sdk_l2_owner"
 extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
 /// The numbers the base itself uses.
 /// @return Eight words a pool, a bit a number.
-extern const opxy::u32 kTakenNumbers[4][8] __asm__("sdk_loader_taken"); // by contract::Pools
+extern const opxy::u32 kTakenNumbers[3][8] __asm__("sdk_loader_taken"); // by contract::Pools
 /// The rows the built-in machines have in the searched tables.
 /// @return Rows in each table.
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");

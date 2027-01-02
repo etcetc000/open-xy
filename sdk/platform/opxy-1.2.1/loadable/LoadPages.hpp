@@ -305,6 +305,7 @@ bool slotsTake(u32 count, u32 left, u32 saved)
             sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
             slot_room = count;
             for (u32 k = 0; k < count; ++k) {
+                slots[k].number = opxy::platform::kFirstModNumber + k;
                 slots[k].page = opxy::platform::kFirstModPage + k;
             }
             startRecords(records);

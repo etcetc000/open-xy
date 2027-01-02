@@ -437,7 +437,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 _sections, symbols = elf32((built / 'analysis/module.elf').read_bytes())
                 base_addr = memory_profile(config(), memory)['module_base']
                 offset = symbols['sdk_loader_taken']['value'] - base_addr
-                actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
+                actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(24)]
                 self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
                 if not with_l2:
                     self.assertEqual(set(info0['rejected']),

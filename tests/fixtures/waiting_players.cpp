@@ -345,7 +345,7 @@ char left_out[1][contract::kIdBytes];
 const u32 saved_count = 0;
 const contract::Held saved_numbers[1] = {};
 const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
-const u32 kTakenNumbers[4][8] = {};
+const u32 kTakenNumbers[3][8] = {};
 #include "loader_missing.inc"
 namespace {
 // The slots of a loader base: <first> of no player, then one per player, off for `reason`.
@@ -355,8 +355,8 @@ void start_loader(const char* reason, u32 first) {
     if (!std::strcmp(reason, "nomemory")) heap_most = 8192;
     for (u32 k = 0; k < first; ++k) {
         std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
-        slots[k].number = opxy::platform::kFirstModNumber + k;
     }
+    for (u32 k = 0; k < kSlots; ++k) slots[k].number = opxy::platform::kFirstModNumber + k;
     waiting_players = waiting_rows;
     slot_count = first;
     if (!std::strcmp(reason, "absent")) return;

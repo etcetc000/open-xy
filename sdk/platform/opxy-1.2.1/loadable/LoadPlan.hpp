@@ -361,7 +361,6 @@ bool readContract()
         for (u32 i = 0; i < 15; ++i) {
             s.name[i] = s.id[i];
         }
-        s.number = opxy::platform::kFirstModNumber + k;
         s.pool = planned[k].pool;
         s.effect = s.pool == contract::Effects;
         s.kind = planned[k].kind;

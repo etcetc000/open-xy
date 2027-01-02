@@ -65,6 +65,7 @@ const contract::Kind* packageKind(const char*, void*) { return nullptr; }
 bool packageInstalled(const char*, void*) { return false; }
 bool slotsTake(u32 count, u32, u32) {
     slot_room = count;
+    for (u32 k = 0; k < count; ++k) slots[k].number = opxy::platform::kFirstModNumber + k;
     return true;
 }
 struct ModRecord {} no_slot_record;
@@ -77,7 +78,7 @@ void addCompanion(const Slot&) {}
 void addPlayer(u32) {}
 struct { char name[32]; } mod_records[kSlots];
 const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
-const u32 kTakenNumbers[4][8] = {};
+const u32 kTakenNumbers[3][8] = {};
 namespace {
 #include "loadable_contract.inc"  // closes it, as LoadMissing.hpp does
 

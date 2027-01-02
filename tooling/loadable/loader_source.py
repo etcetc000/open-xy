@@ -84,7 +84,7 @@ def folder_of(root):
 
 
 RECORDS_OBJECT = 'sdk/loadable_records.o'
-TAKEN_POOLS = ('engine', 'effect', 'player', 'page')  # the pools, in the runtime's order (LoadContract.hpp Pools)
+TAKEN_POOLS = ('engine', 'effect', 'player')  # the pools of numbers, in the runtime's order (LoadContract.hpp Pools)
 # Byte sizes of one searched-table row across all four tables on 32-bit Blackfin
 # (SynthControls 56 + LfoMachine 20 + ControlMachine 80 + CompanionMachine 16), plus the
 # trailing empty CompanionMachine row (LoadRows.hpp tablesStart static_assert).

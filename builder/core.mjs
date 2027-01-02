@@ -1685,13 +1685,13 @@ export function recordsObject(machines, {allowEmpty = false} = {}) {
 
 // The numbers identities occupy, as each pool's bitmask (8 u32 words) for the startup loader, on top of `pools`
 // (tooling/loadable/loader_source.py hold).
-const LOADER_POOLS = ['engine', 'effect', 'player', 'page'];
+const LOADER_POOLS = ['engine', 'effect', 'player'];
 function loaderBitmasks(rules, identities, pools = {}) {
   const held = Object.fromEntries(LOADER_POOLS.map(pool => [pool, new Set(pools[pool])]));
   for (const identity of identities) {
     for (const entry of occupied(rules, identity)) {
       const [slot, n] = entry.split(' ');
-      held[slot].add(Number(n));
+      held[slot]?.add(Number(n));  // a page is in none
       if (slot === 'engine') held.effect.add(Number(n));  // stock reads an effect's number as its engine
     }
   }
@@ -1711,7 +1711,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
   const rules = kit.profile.identities;
-  const taken = loaderBitmasks(rules, builtInMachines.map(m => numbers[m.id]).filter(Boolean), {engine: rules.effects, page: [rules.pages - 1]});
+  const taken = loaderBitmasks(rules, builtInMachines.map(m => numbers[m.id]).filter(Boolean), {engine: rules.effects});
   const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
   const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
@@ -1723,7 +1723,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const {capabilities} = loader;
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
-  const exportsAt = 0x94, capsAt = exportsAt + 4 * exportSymbols.length;
+  const exportsAt = 0x74, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
   const capOffsets = [];
   let cursor = capStringsAt;
@@ -1748,10 +1748,10 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   // .rodata payload
   w32(52 + 0x00, l2);
   LOADER_POOLS.flatMap(pool => taken[pool]).forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
-  w32(52 + 0x84, rows);
-  w32(52 + 0x88, space);
-  w32(52 + 0x8c, capabilities.length);
-  w32(52 + 0x90, builtInGuiBytes);
+  w32(52 + 0x64, rows);
+  w32(52 + 0x68, space);
+  w32(52 + 0x6c, capabilities.length);
+  w32(52 + 0x70, builtInGuiBytes);
   capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
   encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
   // .symtab
@@ -1759,7 +1759,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
     w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
   };
   for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
-  const fixedOffsets = [0x00, 0x04, 0x84, 0x88, 0x8c, 0x90, exportsAt];
+  const fixedOffsets = [0x00, 0x04, 0x64, 0x68, 0x6c, 0x70, exportsAt];
   fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
   const exportSymBase = 5 + fixedOffsets.length;
   uniqueExports.forEach((_sym, i) => symbol(exportSymBase + i, at[fixedOffsets.length + i], 0, 0x10, 0));

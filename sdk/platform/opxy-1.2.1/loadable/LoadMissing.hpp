@@ -66,7 +66,6 @@ u32 addMissing(u32 pool, const char* id, const char* name)
     if (!name || !contract::displayName(name, textLength(name), s.name)) {
         __builtin_memcpy(s.name, id, length < sizeof s.name ? length : sizeof s.name - 1);
     }
-    s.number = opxy::platform::kFirstModNumber + k;
     s.pool = pool;
     s.effect = pool == contract::Effects;
     s.off = s.reason = whyMissing(s.id);
