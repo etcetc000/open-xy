@@ -6,6 +6,8 @@
 
 using namespace opxy;
 
+static u32 tempo;
+extern "C" u32 opxy_display_tempo() { return tempo; }
 static draw::SampleOverview overview{};
 extern "C" const draw::SampleOverview* opxy_sample_overview() { return &overview; }
 
@@ -27,6 +29,9 @@ int main()
     raw.levels = {1, 2, 3, 4};
     raw.selected_key = 9;
     const auto first = detail::abi::screen<KitScreenInput, 14>(raw, history);
+    OPXY_REQUIRE(first.bpmX10() == 0);
+    tempo = 1375;
+    OPXY_REQUIRE(first.bpmX10() == 1375);
     OPXY_REQUIRE(!first.noteStarted() && first.track().isInstrument() && first.isShiftHeld());
     OPXY_REQUIRE(first.selectedKey() == 9 && first.normalized(Id::Last).toPercent() == 100);
     OPXY_REQUIRE(first.audio.words.size() == 1 && first.audio.words[0] == 42);

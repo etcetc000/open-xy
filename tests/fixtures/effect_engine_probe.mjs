@@ -19,6 +19,19 @@ for (let i = 0; i < total; ++i) {
   const want = i < 64 ? 0 : input[i - 64];
   assert.ok(Math.abs(left[i] - want) < 1e-6 && Math.abs(right[i] - want) < 1e-6, `frame ${i}: ${left[i]} vs ${want}`);
 }
+if (process.argv[3] === 'readings') {
+  const display = new PreviewDisplay(module);
+  const input = shownControls(Array(8).fill(0), [0, 1, 2, 3]);
+  function read(track, bpmX10, send) {
+    const args = effectTickArguments({input, track, shift: 0, choices: [0, 0, 0, 0]}, 34, false, null, null, bpmX10);
+    args.at(-1).send = send;
+    return display.tick(...args)[0];
+  }
+  assert.equal(read(14, 1220, {in: 8, out: -5}), 1233);
+  assert.equal(read(15, 1080, {in: -6, out: 1}), 1073);
+  assert.equal(read(15, 1080, {in: 0, out: 0}), 1080);
+  assert.equal(read(14, 1080, null), 1079);
+}
 if (process.argv[3] === 'wide') {
   const display = new PreviewDisplay(module);
   const page = { input: shownControls(Array(8).fill(0), [0, 1, 2, 3]), track: 14, shift: 0, choices: [0, 0, 0, 0] };

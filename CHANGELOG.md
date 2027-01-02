@@ -6,7 +6,10 @@
   Extensions can reserve shortcuts for specific pages and held keys and ask
   for a second press before passing a key to the device. See the
   [extension guide](docs/extensions.md). New extension files require loader
-  interface 1.9. Older extension files still work on the new base.
+  interface 1.11. Older extension files still work on the new base.
+
+- SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
+- SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
 
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable

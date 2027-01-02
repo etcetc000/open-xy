@@ -426,7 +426,7 @@ A build with the loader can also take an extension from a file at start
 `sdk.py catalog package`. The same source serves both for eligible extensions.
 Extensions using `loop_bars` or `play_from` must be built into the firmware so the
 builder can install the bar transport hooks. Existing extension files keep their
-original callbacks. New extension files need a base with interface 1.9 or later.
+original callbacks. New extension files need a base with interface 1.11 or later.
 
 A build's collection lists its extensions after its machines; that order is the
 callback order, and those loaded from files come after it. Native builds include the whole collection. The site's Extensions step follows
@@ -510,7 +510,7 @@ in the build's firmware profile fails the build with a message naming it.
 The `multi_lfo` settings extension enables four LFOs in total on each of the
 eight instrument tracks and on every Aux track with the stock LFO page,
 including FX I and FX II. The site offers it as a file, which now requires
-interface 1.9 or later. Older Four LFOs files still load from interface 1.7 ([how](loadable.md#four-lfos)). While it is off the
+interface 1.11 or later. Older Four LFOs files still load from interface 1.7 ([how](loadable.md#four-lfos)). While it is off the
 LFO page is stock's, and a project keeps its other three LFOs unchanged
 ([companions](projects.md#sections)). Hold Shift and turn encoder 1 on that page to
 choose one. A popup identifies the number. Stock controls edit the selected
