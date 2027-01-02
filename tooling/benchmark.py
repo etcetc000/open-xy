@@ -547,7 +547,7 @@ def append_callback(path, m):
     PadSettings (*volatile assign)(const SampleAssignment*) = &{m.prefix}_sample_assign;
     settings = assign(&assignment);"""
         if resources.get('sampleAnalysis'):
-            values['PREPARE'] = f"""    const u32 words = {m.id}::analysis_words(sample);
+            values['PREPARE'] = f"""    const u32 words = {m.prefix}_analysis_words(&sample, {resources['sampleAnalysis']//4}u);
     if (!words || words > {resources['sampleAnalysis']//4}u || words > 1048576u) return stats;
     Memory analysis_memory(words * 4u);
     if (!analysis_memory.data) return stats;

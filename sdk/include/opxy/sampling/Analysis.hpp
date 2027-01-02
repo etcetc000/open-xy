@@ -36,6 +36,7 @@ enum PrepareStatus : u32 {
 };
 // A machine declaring sampleAnalysis implements, in its namespace:
 //   struct Preparation;  // job state, value-initialized before each sample
+//   u32 analysis_words(const SampleView&, u32 available_words);  // optional alternative to the form below
 //   u32 analysis_words(const SampleView&);  // storage the sample needs; 0 declines it
 //   bool prepare_begin(Preparation&, const SampleView&, u32* storage, u32 words);
 //   PrepareStatus prepare_step(Preparation&, u32 frames, u32& cursor);

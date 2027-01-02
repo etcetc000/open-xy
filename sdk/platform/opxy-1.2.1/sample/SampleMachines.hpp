@@ -7,6 +7,22 @@
 #include "../drum/DrumMachines.hpp"
 
 namespace opxy { namespace platform {
+/// @brief Ask a fixed-size machine how many words the sample needs.
+/// @param size Machine sizing callback.
+/// @param sample Retained source sample.
+/// @return Requested storage in 32-bit words, or zero to decline.
+inline u32 size_analysis(u32 (*size)(const SampleView&), const SampleView& sample, u32) {
+    return size(sample);
+}
+/// @brief Let a machine omit optional data when memory is limited.
+/// @param size Machine sizing callback.
+/// @param sample Retained source sample.
+/// @param available Whole words still available within both limits.
+/// @return Requested storage in 32-bit words, or zero to decline.
+inline u32 size_analysis(u32 (*size)(const SampleView&, u32), const SampleView& sample, u32 available) {
+    return size(sample, available);
+}
+
 // One sample machine: its identity, readiness check and declared callbacks.
 // A callback a machine does not declare is null. The table holds the selected
 // machines' rows, copied from their records at startup (MachineTables.cpp).
@@ -32,7 +48,7 @@ struct SampleMachine {
     /// Bytes of stock heap its cached analyses may hold.
     u32 analysis_budget;
     /// Dispatch analysis words through the registration for sample voice playback.
-    u32 (*analysis_words)(const SampleView*);
+    u32 (*analysis_words)(const SampleView*, u32 available_words);
     /// Dispatch prepare begin through the registration for sample voice playback.
     u32 (*prepare_begin)(const SampleView*, u32*, u32);
     /// Dispatch prepare step through the registration for sample voice playback.

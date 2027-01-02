@@ -79,12 +79,14 @@ void @PREFIX@_slice_clock(const opxy::SampleSlice* input, opxy::SampleSliceRate*
 #endif
 #if @ANALYSIS@
 // One preparation at a time, on the stock file worker (SampleCache.cpp).
-opxy::u32 @PREFIX@_analysis_words(const opxy::SampleView*) __asm__("@PREFIX@_analysis_words");
+opxy::u32 @PREFIX@_analysis_words(const opxy::SampleView*, opxy::u32) __asm__("@PREFIX@_analysis_words");
 opxy::u32 @PREFIX@_prepare_begin(const opxy::SampleView*, opxy::u32*, opxy::u32) __asm__("@PREFIX@_prepare_begin");
 opxy::u32 @PREFIX@_prepare_step(opxy::u32, opxy::u32*) __asm__("@PREFIX@_prepare_step");
 opxy::u32 @PREFIX@_prepared(opxy::SampleAnalysis*) __asm__("@PREFIX@_prepared");
 static @NAMESPACE@::Preparation preparation;
-opxy::u32 @PREFIX@_analysis_words(const opxy::SampleView* sample) { return @NAMESPACE@::analysis_words(*sample); }
+opxy::u32 @PREFIX@_analysis_words(const opxy::SampleView* sample, opxy::u32 available) {
+    return opxy::platform::size_analysis(@NAMESPACE@::analysis_words, *sample, available);
+}
 opxy::u32 @PREFIX@_prepare_begin(const opxy::SampleView* sample, opxy::u32* storage, opxy::u32 words) {
     preparation = @NAMESPACE@::Preparation();
     return @NAMESPACE@::prepare_begin(preparation, *sample, storage, words);
