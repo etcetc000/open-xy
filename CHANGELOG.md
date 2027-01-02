@@ -6,6 +6,10 @@
   and play finished takes after master dynamics on a native loader build. A panel
   can also offer confirmed deletion of a stopped take.
 
+- [Note player pages](docs/machines/player.md#frame-clock-and-focus) can track focus and update while playback is stopped.
+
+- [Master effects](docs/extensions/master-filter.md#shift-row) can follow the audio clock and save up to four Shift choices per project.
+
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 
 - SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.

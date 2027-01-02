@@ -46,6 +46,7 @@ def tables_minor(kind):
     text = tables_source()
     return max(int(minor) for name in table_lists(kind)
                if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
+               name != 'kRegistrationSizes' and  # only a master processor has one, marked by uses masterControls
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
                for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1]))
 
@@ -67,7 +68,7 @@ def package_uses(manifest, sections):
     uses = {section(b'SUMS', *xymod.KNOWN[b'SUMS'][:2])}  # container.pack adds it
     for tag, _data, *word in sections:
         uses.add(section(tag, *((word[0] >> 8 & 255, word[0] & 255) if word else xymod.KNOWN[tag][:2])))
-    # This need also identifies the longer hooks table, first understood by 1.12.
+    # This need also identifies the longer hooks table, first understood by 1.14.
     if 'recorder.stereo' in manifest.get('needs', ()):
         uses.add('need recorder.stereo')
     uses.update(f'uses {name}' for name in manifest.get('uses', ()))

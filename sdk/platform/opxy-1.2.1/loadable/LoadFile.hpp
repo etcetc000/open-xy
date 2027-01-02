@@ -350,7 +350,7 @@ constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionH
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kLiveInputSizes[] = {{0, sizeof(op::LiveInput)}};
 /// The sizes this table an ExtensionRecord points to has had.
-constexpr RecordSize kRegistrationSizes[] = {{0, sizeof(op::master_processor::Registration)}};
+constexpr RecordSize kRegistrationSizes[] = {{0, 20}, {12, sizeof(op::master_processor::Registration)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kDrumlinePageSizes[] = {{0, sizeof(op::DrumlinePage)}};
 /// The sizes this table an ExtensionRecord points to has had.

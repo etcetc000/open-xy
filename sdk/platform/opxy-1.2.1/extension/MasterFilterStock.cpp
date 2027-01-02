@@ -68,6 +68,8 @@ i32 selection_step, /**< Integral gain increment per transition step. */
     selection_sign; /**< Direction of the transition gain change. */
 /// Reference to audio processor used by master-bus processing.
 const master::Processor *audio_processor;
+/// The active registration's clock callback stays with it through its fade out.
+void (*audio_transport_callback)(const Transport&);
 /// Tracks whether audio ready applies during master-bus processing.
 bool audio_ready;
 i32 eq_left[block_frames], /**< Fixed storage for eq left in master-bus processing. */
@@ -88,7 +90,18 @@ void publish(bool reset_audio = false) {
                                       static_cast<i32>((sequence << 10) | (count << 5) | (reset_audio ? 512u : 0u) | menu.type));
     for (u32 i = 0; i < count; ++i)
         stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(message_id + 1 + i, menu.values[i]);
-    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>(sequence));
+    // The commit carries the shift row's choices as one mixed-radix index, the
+    // first control most significant (shift_row::encode's order), above the
+    // sequence's low bits. Tooling keeps the product of choice counts within 2^21.
+    const Shift *row = shifts(count, menu.type);
+    if (!count) {
+        stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>(sequence));
+        return;
+    }
+    u32 index = 0;
+    for (u32 i = 0; i < count; ++i)
+        index = index * row[i].choices + shift_choice(menu.values[parameter_slots + i], row[i].choices);
+    stock<void(u32, i32)>(OPXY_STOCK(8d4dc84c))(commit_id, static_cast<i32>((index << sequence_bits) | (sequence & sequence_mask)));
 }
 /// @brief Publish edit during master-bus processing.
 /// @param before Value captured before applying the change.
@@ -193,6 +206,24 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
         const u32 encoder = position & 3u;
         if (menu.type) {
             u32 count = 0;
+            // While Shift is held, a processor with a shift row turns its choices:
+            // one per detent, clamped; positions beyond the row turn nothing.
+            const Shift *row = shifts(count);
+            if (count && shift_held()) {
+                if (encoder < count) {
+                    const u32 before = menu.signature(), n = row[encoder].choices;
+                    i32 &value = menu.values[parameter_slots + encoder];
+                    i32 choice = static_cast<i32>(shift_choice(value, n));
+                    choice = event[1] > 255 ? 255 : event[1] < -255 ? 0 : choice + event[1];
+                    if (choice < 0)
+                        choice = 0;
+                    if (choice >= static_cast<i32>(n))
+                        choice = n - 1;
+                    value = shift_word(static_cast<u32>(choice), n);
+                    publish_edit(before);
+                }
+                return;
+            }
             const Parameter *p = master_processor::parameters(count);
             const u32 slot = menu.shown[encoder];
             if (slot < count) {
@@ -230,6 +261,28 @@ void sdk_master_frame(void *object, i32 elapsed) {
     master_processor::frame(elapsed);
 }
 
+namespace {
+/// @brief Check the sequence and unpack the Shift choices, if any.
+/// @param state Pending transaction. Discard it if this call fails.
+/// @param word Commit payload from the GUI.
+/// @param sequence Sequence number from the matching header.
+/// @return True for a matching sequence and a valid combination of choices.
+bool unpack_shift(State &state, u32 word, u32 sequence) {
+    u32 count = 0;
+    const Shift *row = shifts(count, state.type);
+    if (!count) return word == sequence;
+    if ((word & sequence_mask) != (sequence & sequence_mask)) return false;
+    u32 index = word >> sequence_bits;
+    for (u32 i = count; i-- > 0;) {
+        const u32 n = row[i].choices;
+        if (!n)
+            return false;
+        state.values[parameter_slots + i] = shift_word(index % n, n);
+        index /= n;
+    }
+    return index == 0;
+}
+} // namespace
 void sdk_master_receive(u32 base, u32 id, i32 value) {
     // The receiver only publishes bounded state. DSP lifecycle runs at block boundaries.
     static bool staged_reset;
@@ -242,7 +295,9 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
             u32 count=0;master_processor::parameters(count,staged.type);
             if((staged.type && !registration(staged.type)) || staged_count!=count || staged_count>parameter_slots)staging=false;
         } else if(staging && id==commit_id) {
-            if(value>=0 && static_cast<u32>(value)==staged_sequence && staged_mask==((1u<<staged_count)-1)) {
+            const u32 word=static_cast<u32>(value);
+            if(value>=0 && staged_mask==((1u<<staged_count)-1) &&
+               unpack_shift(staged,word,staged_sequence)) {
                 if(staged_reset || staged.type!=audio_state.type)++audio_epoch;
                 audio_state=staged;
             }
@@ -282,6 +337,7 @@ void sdk_master_process(void* object,i32* left,i32* right) {
     if(!audio_processor && audio_state.type) {
         if(const Registration* const entry=registration(audio_state.type)) {
             audio_processor=entry->processor;
+            audio_transport_callback=entry->transport;
             audio_processor->reset();active_state=audio_state;active_epoch=audio_epoch;
             fading_out=false;ramp(32768);
         }
@@ -294,6 +350,10 @@ void sdk_master_process(void* object,i32* left,i32* right) {
     if(run_stock) {
         for(u32 i=0;i<block_frames;++i){eq_left[i]=left[i];eq_right[i]=right[i];}
         stock_whole<void(void*,i32*,i32*),0x11a02c10>()(object,eq_left,eq_right);
+    }
+    if(audio_transport_callback) {
+        const Transport transport=audio_transport();
+        audio_transport_callback(transport);
     }
     audio_processor->prepare(active_state.values);
     audio_processor->process(left,right);
@@ -316,7 +376,7 @@ namespace {
 void apply(const State& state) {
     menu.reset();
     menu.type = menu.candidate = state.type;
-    for (u32 i = 0; i < parameter_slots; ++i)
+    for (u32 i = 0; i < master_slots; ++i)
         menu.values[i] = menu.bank[state.type ? state.type : first_processor()][i] = state.values[i];
     master_processor::reset_project();
 }

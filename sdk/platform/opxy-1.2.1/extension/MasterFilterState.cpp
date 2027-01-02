@@ -48,6 +48,17 @@ const Parameter* parameters(u32& count, u32 type) {
 /// @param count Number of valid elements.
 /// @return The current processor's, or the first's while the EQ plays.
 const Parameter* parameters(u32& count) { return parameters(count, menu.type ? menu.type : first_processor()); }
+const Shift* shifts(u32& count, u32 type) {
+    const auto* entry = registration(type);
+    count = entry && entry->shift ? entry->shift_count : 0;
+    return count ? entry->shift : nullptr;
+}
+const Shift* shifts(u32& count) { return shifts(count, menu.type ? menu.type : first_processor()); }
+u32 Menu::choice(u32 control) const {
+    u32 count = 0;
+    const Shift* row = shifts(count);
+    return control < count ? shift_choice(values[parameter_slots + control], row[control].choices) : 0;
+}
 /// @brief Clear pending during master-bus processing.
 void clear_pending() { pending_project = 0; }
 /// @brief Selection observed by this update.
@@ -55,7 +66,7 @@ void clear_pending() { pending_project = 0; }
 State current() {
     if (!menu.initialized) menu.reset();
     State state = {}; state.type = menu.type;
-    for (u32 i=0;i<parameter_slots;++i) state.values[i]=menu.values[i];
+    for (u32 i=0;i<master_slots;++i) state.values[i]=menu.values[i];
     return state;
 }
 /// @brief Resolve defaults for master-bus processing.
@@ -65,6 +76,8 @@ State defaults(u32 type) {
     State state = {}; state.type = registration(type) ? type : 0;
     u32 count=0; const Parameter* p=parameters(count,state.type ? state.type : first_processor());
     for(u32 i=0;i<count;++i)state.values[i]=p[i].initial;
+    const Shift* row = shifts(count, state.type ? state.type : first_processor());
+    for (u32 i = 0; i < count; ++i) state.values[parameter_slots + i] = row[i].initial;
     return state;
 }
 /// @brief Keep a project's choice until stock switches to the project.
@@ -86,12 +99,21 @@ bool adopt(State& state) {
     }
     State found=defaults(type);
     u32 count=0;const Parameter* p=parameters(count,eq ? first_processor() : type);
+    u32 length = 0;
+    const Shift* row = shifts(length, eq ? first_processor() : type);
     for(u32 v=0;v<kept.count;++v) {
         u32 slot=0;
         while(slot<count && !same(p[slot].id,kept.values[v].id))++slot;
         if(slot==count && count && kept.count==1 && same(kept.values[v].id,"sweep"))slot=0;
         if(slot<count)found.values[slot]=kept.values[v].value;
-        else if(eq)return false;
+        else {
+            u32 i = 0;
+            while (i < length && !same(row[i].id, kept.values[v].id)) ++i;
+            if (i < length) {
+                const u32 choices = row[i].choices;
+                found.values[parameter_slots + i] = shift_word(shift_choice(kept.values[v].value, choices), choices);
+            } else if (eq) return false;
+        }
     }
     kept.owner[0]=0;state=found;return true;
 }
@@ -115,20 +137,27 @@ bool save_state(Saved& saved) {
     copy(saved.owner,entry ? entry->id : "eq");
     const Parameter* p=parameters(saved.count);
     for(u32 i=0;i<saved.count;++i){copy(saved.values[i].id,p[i].id);saved.values[i].value=now.values[i];}
+    u32 length = 0;
+    const Shift* row = shifts(length);
+    for (u32 i = 0; i < length; ++i) {
+        auto& item = saved.values[saved.count++];
+        copy(item.id, row[i].id);
+        item.value = now.values[parameter_slots + i];
+    }
     return true;
 }
 u32 Menu::signature() const {
     u32 hash=type;
-    for(u32 i=0;i<parameter_slots;++i)hash=(hash^static_cast<u32>(values[i]))*16777619u;
+    for(u32 i=0;i<master_slots;++i)hash=(hash^static_cast<u32>(values[i]))*16777619u;
     return hash;
 }
 void Menu::reset() {
     initialized=true;
     for(u32 n=0;n<=max_processors;++n) {
         const State initial=defaults(n);
-        for(u32 i=0;i<parameter_slots;++i)bank[n][i]=initial.values[i];
+        for(u32 i=0;i<master_slots;++i)bank[n][i]=initial.values[i];
     }
-    for(u32 i=0;i<parameter_slots;++i)values[i]=bank[0][i];
+    for(u32 i=0;i<master_slots;++i)values[i]=bank[0][i];
     for(u32 i=0;i<page_controls;++i)shown[i]=i;
     type=candidate=0;open=false;
 }
@@ -136,11 +165,11 @@ void Menu::show(){if(!initialized)reset();candidate=type;open=true;}
 void Menu::confirm(){
     if(open) {
         kept.owner[0]=0;
-        if(type<=max_processors)for(u32 i=0;i<parameter_slots;++i)bank[type][i]=values[i];
+        if(type<=max_processors)for(u32 i=0;i<master_slots;++i)bank[type][i]=values[i];
         const u32 next=registration(candidate) ? candidate : 0;
         if(next!=type) {
             type=next;
-            for(u32 i=0;i<parameter_slots;++i)values[i]=bank[type ? type : first_processor()][i];
+            for(u32 i=0;i<master_slots;++i)values[i]=bank[type ? type : first_processor()][i];
             for(u32 i=0;i<page_controls;++i)shown[i]=i;
         }
     }

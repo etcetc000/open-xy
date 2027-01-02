@@ -51,6 +51,14 @@ struct Display {
     void (*reset)();             ///< Clear animation history on activation.
     void (*parameterReset)(u32); ///< Indicate the slot returned to its default.
 };
+/// One enumerated Shift control. The DSP reads the midpoint of the chosen bucket.
+struct Shift {
+    const char* id; ///< Saved parameter identifier.
+    const char* title; ///< Short title on the knob.
+    const char* const* labels; ///< One caption per choice.
+    u32 choices; ///< Number of labels, 2 to 256.
+    i32 initial; ///< Default stepped Q31 word.
+};
 /// A master processor, chosen in place of stock's master EQ.
 struct Registration {
     const char* id;                     ///< What projects save it under (state_id).
@@ -58,6 +66,9 @@ struct Registration {
     const Parameter* parameters;        ///< In slot order.
     u32 parameterCount;                 ///< At most parameter_slots.
     const Display* display;             ///< Its page.
+    const Shift* shift = nullptr; ///< Optional row of Shift settings.
+    u32 shift_count = 0; ///< Number of entries, up to four.
+    void (*transport)(const Transport&) = nullptr; ///< Optional audio clock before prepare().
 };
 } // namespace master_processor
 

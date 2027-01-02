@@ -96,6 +96,11 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
             self.assertEqual(minor_of(data), 11)
             self.assertEqual((refusal(data, 10), refusal(data, 11)), (7, 0))
             self.assertEqual(refusal(whole('extension'), 11), 0)
+            master = replace(extension, master_processor={'artwork': 'test.svg'})
+            self.assertIn('masterControls', eligible.unseen_services(master))
+            data = packing.pack_mach(master, synthetic_part())
+            self.assertEqual(minor_of(data), 12)
+            self.assertEqual((refusal(data, 11), refusal(data, 12)), (7, 0))
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
@@ -116,6 +121,13 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
                 # An interface revision can add fields without adding exports.
                 first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] == entry['exports'])
                 self.assertEqual(minor_of(packed(synthetic_file(part))), first)
+
+    def test_player_clock_is_required_only_if_imported(self):
+        ordinal = xymod.EXPORT_NAMES.index('sdk_player_ui_controls')
+        data = whole('player', synthetic_part(imports=[ordinal], fixups=[]))
+        self.assertEqual(minor_of(data), 13)
+        self.assertEqual((refusal(data, 12), refusal(data, 13)), (7, 0))
+        self.assertEqual(minor_of(whole('player')), 0)
 
     def test_companion_state_requires_a_base_with_the_mailbox(self):
         ordinal = xymod.EXPORT_NAMES.index('_opxy_companion_words')

@@ -30,6 +30,14 @@ void display(DisplayState& state, const opxy::SynthScreenInput& input, Frame& fr
 }
 ```
 
+### Extra text slots for note players
+
+A note player targeting SDK 2.1 can set `"largeTexts": 1` in
+`resources.display` to raise the limit on `texts` from 32 to 256. Declare
+only the slots the page draws. Each additional text takes 36 bytes in the
+frame, plus the retained drawing and artwork. This works with ordinary and
+affine frames. Other screens keep their existing budgets.
+
 ## Display activation
 
 The native renderer calls `display_reset` when an owned synth page becomes

@@ -63,6 +63,7 @@ DISPLAY_FIELDS = ('stateBytes', 'stateAlignment', 'paths', 'points', 'nodes', 't
 DISPLAY_LIMITS = dict(paths=(0, 4), points=(0, 64), nodes=(1, 512), texts=(0, 32), palette=(1, 16))
 # More text slots than these need SDK 1.3 and 1.7 (tooling.machines).
 SDK_1_2_TEXTS, SDK_1_6_TEXTS = 4, 16
+LARGE_PLAYER_TEXTS = 256
 # Nodes a display could hold before SDK 1.8.
 SDK_1_7_NODES = 256
 # Extended drawing (SDK 1.20, docs/display.md#extended-drawing): optional display
@@ -293,6 +294,10 @@ SYNTH_POSITIONS = 4
 # An effect's shift row (SDK 1.7) packs its choices into one Q31 word; this many
 # combinations keep each one's bucket over a thousand codes wide.
 SHIFT_STATES = 1 << 20
+# A master processor's shift row crosses the B3 transport as one mixed-radix index in
+# the 21 bits of its commit word above the sequence (sdk/platform/opxy-1.2.1/
+# extension/MasterProcessor.hpp sequence_bits, docs/abi-1.2.1.md#master-processor-capability).
+MASTER_SHIFT_STATES = 1 << 21
 # A synth's Shift row (SDK 1.13): up to eight controls, entry i under the engine
 # page's page i // 4 at position i % 4, packed four to a track word in 7-bit
 # fields (sdk/platform/opxy-1.2.1/synth/SynthShift.hpp). A continuous entry steps
@@ -389,6 +394,10 @@ def validate_legacy(value, kind, *, sdk=None):
         require(resources.get('encoderTurns', 0) in (0, 1), 'encoderTurns must be 0 or 1')
         require(resources.get('noteSource', 0) in (0, 1), 'noteSource must be 0 or 1')
         require(resources.get('tonePitch', 0) in (0, 1), 'tonePitch must be 0 or 1')
+        require(type(resources.get('playerUiClock', 0)) is int and resources.get('playerUiClock', 0) in (0, 1),
+                'playerUiClock must be 0 or 1')
+        require(not resources.get('playerUiClock') or resources.get('controlUpdates') == 1,
+                'playerUiClock needs controlUpdates')
         require(not resources.get('globalState') or resources.get('projectState') == 1,
                 'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
         require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,
@@ -563,10 +572,13 @@ def validate_shift(shift, kind, names, definition=None):
     # A player's (SDK 1.16): one to four enums of 2..255 choices, each kept in its
     # own word beside the player's State (Players.cpp), so no packing limit. As in
     # a synth's Shift row, entry i sits under page i / 4, encoder i % 4, so a paged
-    # player's ("press": "page") holds up to eight.
+    # player's ("press": "page") holds up to eight. A master processor's: one to four
+    # enums, as an effect's, packed into its transport's commit word
+    # (MasterFilterStock.cpp publish), so at most MASTER_SHIFT_STATES combinations.
     most = 2 * SYNTH_POSITIONS if kind == 'player' and paged(definition or {}) else SYNTH_POSITIONS
-    require(kind in ('effect', 'player') and isinstance(shift, list) and 1 <= len(shift) <= most,
-            'An effect\'s or player\'s shift row holds one to four controls, a paged player\'s one to eight')
+    require(kind in ('effect', 'player', 'master') and isinstance(shift, list) and 1 <= len(shift) <= most,
+            'An effect\'s, player\'s or master processor\'s shift row holds one to four controls, '
+            'a paged player\'s one to eight')
     count = 1
     for i, parameter in enumerate(shift):
         validate_at(parameter, f'/shift/{i}')
@@ -576,8 +588,9 @@ def validate_shift(shift, kind, names, definition=None):
         require(parameter['id'] not in names, 'Duplicate parameter identity')
         names.add(parameter['id'])
         count *= len(parameter['mapping']['labels'])
-    require(kind == 'player' or count <= SHIFT_STATES,
-            'A shift row holds at most %d combinations of its choices' % SHIFT_STATES)
+    states = MASTER_SHIFT_STATES if kind == 'master' else SHIFT_STATES
+    require(kind == 'player' or count <= states,
+            'A shift row holds at most %d combinations of its choices' % states)
 
 
 def validate_synth_shift(shift, names, definition):
@@ -756,7 +769,12 @@ def validate_display(display, kind=None):
     require(not (isinstance(display, dict) and 'kind' in display),
             'This display uses a contract from before SDK 1.0: see docs/migration/v1-to-v2.md')
     optional = tuple(k for k in EXTENDED_KEYS if isinstance(display, dict) and k in display)
-    keys(display, (*DISPLAY_FIELDS, *optional), 'display')
+    large_texts = isinstance(display, dict) and 'largeTexts' in display
+    keys(display, (*DISPLAY_FIELDS, *optional, *(('largeTexts',) if large_texts else ())), 'display')
+    if large_texts:
+        require(kind == 'player', 'largeTexts is for a note player screen')
+        require(type(display['largeTexts']) is int and display['largeTexts'] == 1,
+                'Display largeTexts must be 1')
     for name in optional:
         high = EXTENDED_RANGES.get(name, 1)
         require(type(display[name]) is int and 0 <= display[name] <= high, 'Display %s must be 0..%d' % (name, high))
@@ -765,6 +783,8 @@ def validate_display(display, kind=None):
             'Extended drawing is for synth, controller, effect, drum kit and note player screens')
     for name, (low, high) in DISPLAY_LIMITS.items():
         high = EXTENDED_LIMITS.get(name, high) if extended else high
+        if name == 'texts' and large_texts:
+            high = LARGE_PLAYER_TEXTS
         low = 0 if name == 'palette' and display.get('affine') else low
         require(type(display[name]) is int and low <= display[name] <= high,
                 'Display %s must be %d..%d' % (name, low, high))

@@ -783,7 +783,7 @@ void recorderPanel(const recorder::Panel&) {}
             tools = resolve_toolchain(blackfin_compiler().parent, blackfin_compiler().parents[1])
             index = native.package_machines(out, *tools, [source])
             self.assertEqual(index['packages'][0]['needs'], ['recorder.stereo'])
-            self.assertEqual(index['packages'][0]['interface'], '1.12')
+            self.assertEqual(index['packages'][0]['interface'], '1.14')
             data = (out / 'probe.xymod').read_bytes()
         placed = reference_loader.place_machine(data, AT, END, EXPORTS, 'probe', ())
         def word(address):
