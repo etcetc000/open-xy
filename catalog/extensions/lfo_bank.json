@@ -1,0 +1,10 @@
+{
+  "id": "lfo_bank",
+  "kind": "extension",
+  "maintainer": "johnnywagner",
+  "status": "draft",
+  "repository": "https://github.com/johnnywagner/open-xy-four-lfos-menu",
+  "tag": "v0.1.4",
+  "commit": "0d7f4be9fc81b036785c0de5d9cefc668b82e7ba",
+  "path": "."
+}
