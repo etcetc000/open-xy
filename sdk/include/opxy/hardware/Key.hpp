@@ -8,8 +8,12 @@ namespace extensions {
 namespace keys {
 /// Stock key code for metronome in controller events.
 const u32 metronome = static_cast<u32>(hardware::Key::Metronome);
+/// Stock key code for m1 in controller events (m1 + 0..3: M1-M4).
+const u32 m1 = static_cast<u32>(hardware::Key::M1);
 /// Stock key code for record in controller events.
 const u32 record = static_cast<u32>(hardware::Key::Record);
+/// Stock key code for stop in controller events.
+const u32 stop = static_cast<u32>(hardware::Key::Stop);
 /// Stock key code for minus in controller events.
 const u32 minus = static_cast<u32>(hardware::Key::Minus);
 /// Stock key code for plus in controller events.

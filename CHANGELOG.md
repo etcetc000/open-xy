@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Interface 1.11 adds an optional name suggestion callback. Previously packaged extensions keep loading.
+- Interface 1.12 adds an optional name suggestion callback. Previously packaged extensions keep loading.
 
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 

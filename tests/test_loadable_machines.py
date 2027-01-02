@@ -999,13 +999,13 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
             folder = Path(tools).parent
             index = native.package_machines(root / 'out', folder, folder.parent, list(made.values()))
             rows = {p['id']: p for p in index['packages']}
-            # Both settings files contain the 1.11 Hooks table, even without callbacks.
-            self.assertEqual(rows['lfos']['interface'], '1.11')
+            # Both settings files contain the 1.12 Hooks table, even without callbacks.
+            self.assertEqual(rows['lfos']['interface'], '1.12')
             memory = rows['lfos']['memory']  # the GUI processor's loader takes it, and the audio processor needs none
             self.assertEqual([memory[role]['working'] for role in ('gui', 'audio')], [452 * 1024, 0])
             self.assertLess(memory['gui']['data'] + memory['gui']['page'], 4096)
             self.assertEqual(rows['longer']['memory']['gui']['working'], 0)
-            self.assertEqual(rows['longer']['interface'], '1.11')
+            self.assertEqual(rows['longer']['interface'], '1.12')
             manifest = container.unpack((root / 'out/lfos.xymod').read_bytes())['manifest']
             self.assertEqual(manifest['uses'], ['multi_lfo'])
         base = native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True}))
