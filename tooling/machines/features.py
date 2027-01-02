@@ -11,6 +11,7 @@ LIFECYCLE = {
     'synthNoteKey': 'experimental',
     'heldRootUpdates': 'experimental',
     'ampEnvelope': 'experimental',
+    'instrumentScreen': 'experimental',
     'settled': 'experimental',
     'usbHost': 'experimental',
     'parameterEdit': 'removed',
@@ -44,6 +45,11 @@ def machine_features(record, version, definition, timed_step):
     allowed = used | ({'settled'} if record.get('kind') in ('synth', 'drum') else set())
     if record.get('kind') == 'synth':
         allowed.update(('synthVelocity', 'synthNoteKey'))
+    if 'instrumentScreen' in names:
+        control = resources.get('trackControl', {})
+        require(record.get('kind') == 'controller' and control.get('unique') and control.get('aux'),
+                'instrumentScreen requires a unique Aux controller')
+        allowed.add('instrumentScreen')
     unused = set(names) - allowed
     require(not unused, f'Remove unused experimental features from machine.json: {sorted(unused)}')
     for name in sorted(used):
