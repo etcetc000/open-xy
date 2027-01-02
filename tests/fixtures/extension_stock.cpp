@@ -13,6 +13,10 @@ static const void* offered_event;
 opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void* event) { offered_event = event; return preview_route; }
 opxy::u32 sdk_control_track_key(const opxy::u32*) { return 0; }
 opxy::u32 sdk_control_record_key(const opxy::u32*) { return 0; }
+// A selection without the bend_keys capability resolves the router's two bend calls to
+// kit_absent (tooling.native.service_fallbacks): 0 is "not taken" and "no tick".
+extern "C" int sdk_bend_latch_take(const opxy::u32*) { return 0; }
+extern "C" int sdk_bend_latch_tick() { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 

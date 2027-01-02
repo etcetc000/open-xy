@@ -33,6 +33,7 @@ DOMAINS = {
     ),
     'extension': (
         'MultiLfo.hpp', 'MultiLfoInternal.hpp', 'MultiLfoDots.cpp', 'MultiLfoLocks.hpp', 'MultiLfoRecall.cpp', 'MultiLfoFrame.cpp', 'MultiLfoPresets.cpp', 'MultiLfoAudio.cpp', 'MultiLfoAudio.hpp', 'MultiLfoAudioStock.cpp', 'MultiLfoControl.cpp', 'MultiLfoSend.cpp', 'MultiLfoState.cpp', 'multi_lfo_hooks.s', 'page_layer_hooks.s',
+        'BendLatch.cpp', 'BendLatch.hpp',
         'DevTools.cpp', 'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
         'live_input_hooks.s', 'LiveInputMenu.cpp', 'LiveInputStock.cpp', 'LiveInputTransport.hpp',
