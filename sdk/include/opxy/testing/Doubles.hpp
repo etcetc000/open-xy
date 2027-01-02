@@ -14,6 +14,8 @@ namespace testing {
 struct DisplayState {
     /// Simulated GUI tempo in tenths of BPM, zero when unavailable.
     u32 bpmX10;
+    /// Meter snapshots for FX I and FX II.
+    draw::SendLevels sends[2];
     /// Source PCM borrowed from the current assignment.
     draw::SampleOverview sample;
     /// Simulated Shift row values for the test display.

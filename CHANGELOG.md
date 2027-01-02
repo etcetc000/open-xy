@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
 - SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
 
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)

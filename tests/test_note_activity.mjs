@@ -30,7 +30,9 @@ function fixture(abi = 2, inputBytes = {1:68, 2:76, 3:84, 4:88, 5:104, 6:112, 7:
   // Store the optional tempo argument in scratch memory outside the drawing input.
   if (readings) functions.push({name:'opxy_display_set_tempo', type:2,
     body:[0x41,...signed(5000),0x20,0,0x36,2,0]});
-  const types = vector([[0x60,0,1,0x7f], [0x60,0,0], [0x60,1,0x7f,0]]);
+  if (readings) functions.push({name:'opxy_display_set_send', type:3,
+    body:[0,1,2].flatMap(i => [0x41,...signed(5012 + 4*i),0x20,i,0x36,2,0])});
+  const types = vector([[0x60,0,1,0x7f], [0x60,0,0], [0x60,1,0x7f,0], [0x60,3,0x7f,0x7f,0x7f,0]]);
   const exports = vector([[...name('memory'),2,0], ...functions.map((f,i) => [...name(f.name),0,...unsigned(i)])]);
   const bodies = vector(functions.map(f => { const bytes = [0,...f.body,0x0b]; return [...unsigned(bytes.length),...bytes]; }));
   return new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,
@@ -225,4 +227,22 @@ test('project tempo is optional and never replaces the played drum snapshot', ()
   for (const bad of [199, 3001, 1.5, -1, '1200']) assert.throws(() => tick(display, bad), /tempo/);
   assert.deepEqual(new Uint8Array(display.memory), before);
   tick(new PreviewDisplay(fixture(7)), 1300);
+});
+
+test('send readings follow the displayed send and distinguish silence from no data', () => {
+  const display = new PreviewDisplay(fixture(7, 152, true));
+  const tick = (track, send) => display.tick(input(), 34, 0, track, false, null, 0, 0, [0,0,0,0],
+    null, {pan:0, level:0}, 0, null, null, null, 0, null, null, {send});
+  const words = new Int32Array(display.memory, 5012, 3);
+  tick(14, {in:0x7fffffff, out:-0x80000000});
+  assert.deepEqual([...words], [14,0x7fffffff,-0x80000000]);
+  tick(15, {in:0, out:0});
+  assert.deepEqual([...words], [15,0,0]);
+  const before = new Uint8Array(display.memory).slice();
+  for (const bad of [{in:0x80000000,out:0}, {out:0,in:1.5}, {}, 7])
+    assert.throws(() => tick(14, bad), /send/);
+  assert.throws(() => tick(0, {in:0,out:1}), /send/);
+  assert.deepEqual(new Uint8Array(display.memory), before);
+  tick(15, null);
+  assert.deepEqual([...words], [0,0,0]);
 });

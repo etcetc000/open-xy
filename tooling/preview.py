@@ -139,6 +139,7 @@ def effect_exports(definition):
     exports = EFFECT_EXPORTS
     if 'display' in resources:
         exports += tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display_sample')
+        exports += ('opxy_display_set_send',)
         exports += ('opxy_display_shift',) if shift_parameters(definition) else ()
         exports += EXTENDED_EXPORTS if extended_display(resources['display']) else ()
     return exports + (EFFECT_AUDIO_EXPORTS if audio_telemetry.enabled(definition) else ())

@@ -17,7 +17,7 @@ INTERNAL_NAMES = re.compile(r'\bopxy\s*::\s*(?:platform|detail)\s*::')
 EXTENSIONS = frozenset(('extension', 'double_tap', 'live_input', 'usb_host', 'drumline_page',
                         'master_processor', 'master_filter', 'sample_studio'))
 TRACE = re.compile(r'^(\.+) (.+)$')
-DISPLAY = ('opxy_display_tempo', 'opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display',
+DISPLAY = ('opxy_display_tempo', 'opxy_display_send_levels', 'opxy_sample_overview', 'opxy_synth_shift', 'sdk_control_copies', 'sdk_control_display',
            'sdk_control_project_name', 'sdk_control_project_copied')
 
 
