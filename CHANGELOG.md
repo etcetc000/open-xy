@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
+- SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
 
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable
