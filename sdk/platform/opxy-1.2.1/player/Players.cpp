@@ -20,6 +20,7 @@
 #include "PlayerPlans.hpp"
 #include "PlayerControls.hpp"
 #include "Registration.hpp"
+#include "PlayerUiClock.hpp"
 
 extern "C" {
 void* sdk_player_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("sdk_player_build");
@@ -134,6 +135,14 @@ const Player* paged(u32 track) {
 const u32 kSettleFrames = 20;
 /// GUI frames so far (sdk_player_substitute).
 volatile u32 gui_frames;
+// A generation changes at the factory entry, including same-type rebuilds.
+// The compositor samples it; it alone writes the UI publication below.
+/// Build generation for each track, incremented at factory entry.
+volatile u32 ui_build_generation[kTracks];
+/// Current focus, written only by the GUI.
+PlayerUiPublication ui_publication;
+/// Last published frame and owner.
+PlayerUiMailbox ui_mailbox;
 /// Fixed storage for settle until in scheduling held chords on the player clock.
 volatile u32 settle_until[kTracks];
 
@@ -227,6 +236,22 @@ int register_player_page(const Record* record, const Screen* screen) {
 /// @param track Zero-based stock track index.
 /// @return The encoded result `track < kTracks ? rows[track] : 0`.
 u32 player_row(u32 track) { return track < kTracks ? rows[track] : 0; }
+
+// Same-processor GUI/sequencer readers only. The factory generation rejects
+// the old focus immediately after a same-type rebuild, before the next frame.
+/// @param track Zero-based track index.
+/// @param type Player type assigned by this base.
+/// @return The compositor snapshot for this player instance.
+PlayerUiSnapshot player_ui_snapshot(u32 track, u32 type) {
+    return ui_mailbox.read(track, type, track < kTracks ? ui_build_generation[track] : 0);
+}
+void player_ui_controls(void* object, u32 type, u32* frame, u32* epoch, u32* focused) {
+    const u32 track = *reinterpret_cast<const u32*>(bytes(object) + 4);
+    const auto sample = player_ui_snapshot(track, type);
+    *frame = sample.frame;
+    *epoch = sample.focusEpoch;
+    *focused = sample.focused ? 1u : 0u;
+}
 
 /// @brief Resolve player controls for scheduling held chords on the player clock.
 /// @param object Borrowed object supplied by the current stock callback.
@@ -333,6 +358,7 @@ void sdk_player_become(void* object, const Player* p) {
 /// @param flag Bit or state controlling this operation.
 /// @return Pointer into the storage used for scheduling held chords on the player clock.
 void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if (track < kTracks) ui_build_generation[track] = ui_build_generation[track] + 1;
     if (flag && track < kTracks) settle_until[track] = gui_frames + kSettleFrames;  // a menu build
     const Player* p = player_owned(type);
     if (!p) return reinterpret_cast<void*>(kContinue);
@@ -481,12 +507,22 @@ u32 sdk_player_substitute(u32 selected) {
     sdk_project_notice_frame();
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
-    if (selected != kMaestroPage) return 0;
+    if (selected != kMaestroPage) {
+        ui_publication.observe(gui_frames, false, 0, 0, 0);
+        ui_mailbox.publish(ui_publication);
+        return 0;
+    }
     const u32 track = selected_track();
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
-        if (p && p->page && p->page_ready && player_object(track, p->vtable) && p->page_ready() == 1)
+        if (p && p->page && p->page_ready && player_object(track, p->vtable) && p->page_ready() == 1) {
+            ui_publication.observe(gui_frames, track < kTracks, track, p->type(),
+                                   track < kTracks ? ui_build_generation[track] : 0);
+            ui_mailbox.publish(ui_publication);
             return static_cast<u32>(reinterpret_cast<Address>(p->page));
+        }
     }
+    ui_publication.observe(gui_frames, false, 0, 0, 0);
+    ui_mailbox.publish(ui_publication);
     return 0;
 }

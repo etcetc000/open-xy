@@ -394,6 +394,10 @@ def validate_legacy(value, kind, *, sdk=None):
         require(resources.get('encoderTurns', 0) in (0, 1), 'encoderTurns must be 0 or 1')
         require(resources.get('noteSource', 0) in (0, 1), 'noteSource must be 0 or 1')
         require(resources.get('tonePitch', 0) in (0, 1), 'tonePitch must be 0 or 1')
+        require(type(resources.get('playerUiClock', 0)) is int and resources.get('playerUiClock', 0) in (0, 1),
+                'playerUiClock must be 0 or 1')
+        require(not resources.get('playerUiClock') or resources.get('controlUpdates') == 1,
+                'playerUiClock needs controlUpdates')
         require(not resources.get('globalState') or resources.get('projectState') == 1,
                 'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
         require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,

@@ -198,6 +198,8 @@ def machine_at(root, identity=None):
     if kind == 'player' and 'globalState' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
     # A player that keeps running after a reset (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'playerUiClock' in definition['resources']:
+        require_sdk(version, (2, 1), "A player's UI clock (playerUiClock)")
     if kind == 'player' and 'heldRootUpdates' in definition['resources']:
         require_sdk(version, (2, 0), "A player's heldRootUpdates")
     if kind == 'player' and 'runAfterReset' in definition['resources']:

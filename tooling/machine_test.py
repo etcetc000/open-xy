@@ -135,9 +135,15 @@ def drawn_player(m, host_cxx, scratch):
 {view["HISTORY"]}#include <cstdio>
 namespace opxy_page_check {{
 typedef {player_frame(display)} Frame;
-template<class S> auto next_update(S& s, const opxy::player::Controls& c, opxy::player::Update& u, int)
+#if OPXY_PLAYER_UI_CLOCK
+using PlayerSnapshot = opxy::player::UiControls;
+#else
+using PlayerSnapshot = opxy::player::Controls;
+#endif
+
+template<class S> auto next_update(S& s, const PlayerSnapshot& c, opxy::player::Update& u, int)
     -> decltype(update(s, c, u)) {{ return update(s, c, u); }}
-template<class S> bool next_update(S&, const opxy::player::Controls&, opxy::player::Update&, long) {{ return false; }}
+template<class S> bool next_update(S&, const PlayerSnapshot&, opxy::player::Update&, long) {{ return false; }}
 {m.definition['id']}::State state;
 {m.definition['id']}::DisplayState display_state;
 Frame frame;
@@ -149,7 +155,7 @@ static_assert(__is_trivial({m.definition['id']}::DisplayState) && __is_standard_
 }}
 int main() {{
     namespace subject = {m.definition['id']};
-    opxy::player::Controls controls = {{}};
+    opxy_page_check::PlayerSnapshot controls = {{}};
     const opxy::i32 defaults[8] = {{{words}}};
     for (int i = 0; i < 8; ++i) controls.value[i] = defaults[i];
     controls.lowest_key = 53;
@@ -161,6 +167,11 @@ int main() {{
     input.amp.attack = input.amp.decay = input.amp.sustain = input.amp.release = opxy::draw::envelope_unavailable;
     int invalid = 0;
     for (int n = 0; n < 720; ++n) {{
+#if OPXY_PLAYER_UI_CLOCK
+        controls.ui_frame = static_cast<opxy::u32>(n + 1);
+        controls.ui_focused = 1;
+        controls.ui_focus_epoch = 1;
+#endif
         opxy::player::Plan plan;
         if (n == 30) subject::press(opxy_page_check::state, controls, 60, 100, plan);
         if (n == 600) subject::release(opxy_page_check::state, 60);
@@ -175,7 +186,7 @@ int main() {{
             input.parameters[i] = controls.value[row + i];
         }}
         subject::display(opxy_page_check::display_state, static_cast<const subject::State&>(opxy_page_check::state),
-                         static_cast<const opxy::player::Controls&>(controls),
+                         static_cast<const opxy_page_check::PlayerSnapshot&>(controls),
                          {view["SCREEN"]}, opxy_page_check::frame);
         invalid += !opxy::draw::valid(opxy_page_check::frame);
     }}

@@ -122,6 +122,13 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
                 first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] == entry['exports'])
                 self.assertEqual(minor_of(packed(synthetic_file(part))), first)
 
+    def test_player_clock_is_required_only_if_imported(self):
+        ordinal = xymod.EXPORT_NAMES.index('sdk_player_ui_controls')
+        data = whole('player', synthetic_part(imports=[ordinal], fixups=[]))
+        self.assertEqual(minor_of(data), 13)
+        self.assertEqual((refusal(data, 12), refusal(data, 13)), (7, 0))
+        self.assertEqual(minor_of(whole('player')), 0)
+
     def test_companion_state_requires_a_base_with_the_mailbox(self):
         ordinal = xymod.EXPORT_NAMES.index('_opxy_companion_words')
         first = next(i for i, row in enumerate(interface.MINORS) if row['exports'] > ordinal)
