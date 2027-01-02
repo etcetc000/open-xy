@@ -6,6 +6,8 @@
   and play finished takes after master dynamics on a native loader build. A panel
   can also offer confirmed deletion of a stopped take.
 
+- Machines and extensions can include a short How to use guide in the builder and their .xymod files.
+
 - SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.
 
 - SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).

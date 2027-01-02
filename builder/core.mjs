@@ -2454,6 +2454,7 @@ export function packageMachine(pkg) {
     kind: pkg.kind,
     ...(pkg.features ? {features: [...pkg.features]} : {}),  // an aux track machine's role (browseKind)
     description: pkg.description ?? '',
+    ...(pkg.how_to ? {how_to: pkg.how_to} : {}),
     origin: pkg.source ? pkg.origin ?? 'catalog' : 'personal',
     ...(pkg.source ? {source: pkg.source} : {}),
     ...Object.fromEntries(['updated', 'cpu', 'keywords'].filter(key => pkg[key] !== undefined).map(key => [key, pkg[key]])),

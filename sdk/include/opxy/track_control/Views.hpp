@@ -109,8 +109,10 @@ public:
     /// @brief Borrow the queue of edits for this control tick.
     /// @param raw Host record backing the borrowed view.
     /// @param permissions Operations declared by this controller.
-    explicit Overlay(detail::abi::TrackOverlay& raw, Permissions permissions)
-        : raw_(raw), permissions_(permissions)
+    /// @param offer Registration service for this controller, absent without the opt-in.
+    explicit Overlay(detail::abi::TrackOverlay& raw, Permissions permissions,
+                     void (*offer)(const InstrumentScreen&) = nullptr)
+        : raw_(raw), permissions_(permissions), offer_(offer)
     {
     }
     /// @brief Queue an instrument word overlay for the current tick.
@@ -163,6 +165,19 @@ public:
     {
         raw_.own_turns = capture;
     }
+    /// @brief Renew an experimental screen offer during this GUI tick.
+    /// @param request Decide whether to offer this controller's page on M1 through M3.
+    /// @param selected Receive the final decision each frame and on withdrawal.
+    /// @return False without the instrumentScreen opt-in or either callback.
+    [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
+                                             InstrumentScreen::Selected selected)
+    {
+        if (!offer_ || !request || !selected) {
+            return false;
+        }
+        offer_({request, selected});
+        return true;
+    }
     /// @return The writable words shared with the controller display.
     core::Span<i32> display()
     {
@@ -174,6 +189,8 @@ private:
     detail::abi::TrackOverlay& raw_;
     /// Operations this controller can request during this callback.
     const Permissions permissions_;
+    /// Available only during the host's control callback.
+    void (*offer_)(const InstrumentScreen&);
 };
 } // namespace track_control
 } // namespace v2

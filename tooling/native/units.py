@@ -98,6 +98,9 @@ def sdk_unit_defines(profile, machines):
                 'The stereo recorder needs a loader base with output slack (enable CPU)')
     if {'loadable', 'multi_lfo', 'aux'} <= set(services):
         defines += ('-DOPXY_RECORDER',)
+
+    if any('instrumentScreen' in getattr(m, 'experimental', ()) for m in machines):
+        defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
