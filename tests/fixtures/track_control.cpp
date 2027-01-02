@@ -101,9 +101,17 @@ void stock_key_handler(const u32* event) {
     }
 }
 void stock_shift_set(u32 held) { shift = held; }
+// Stock's track selection without a screen change (8c091d6c).
+u32 selections;
+void stock_select_track(u32 track, u32 slide);
 void stock_clock(__UINT64_TYPE__* time) { *time = (static_cast<__UINT64_TYPE__>(3) << 32) | 77; }
 control::Key seen_keys[control::key_capacity];
 unsigned char selected_byte;
+void stock_select_track(u32 track, u32 slide) {
+    if (slide) std::abort();
+    ++selections;
+    selected_byte = static_cast<unsigned char>(track);
+}
 control::Turn seen_turns[control::turn_capacity];
 // Stock's live notes: those sounding, counts of note-ons and note-offs, and
 // the velocity of the last.
@@ -123,7 +131,8 @@ i32& value(u32 track, u32 index) { return table[track * control::track_parameter
 void stock_tick() { ++ticks; }
 u32 led_calls;
 void stock_led_tick(u32, opxy::u16*) { ++led_calls; }
-u32 stock_engine(u32 track) { return track < 16 ? engines[track] : 0; }
+u32 engine_looks[16];
+u32 stock_engine(u32 track) { if (track < 16) ++engine_looks[track]; return track < 16 ? engines[track] : 0; }
 u32 telemetry25, lfo_publishes;
 unsigned char cv_lfo_on;
 void stock_lfo_publish(u32, u32, i32, i32) { ++lfo_publishes; }
@@ -197,7 +206,8 @@ void notes(std::initializer_list<control::Note> list) {
 // 8d4d6f14: the GUI's selected track.
 u32 selected = 0;
 u32 stock_selected() { return selected; }
-int ready() { return 1; }
+int ready_now = 1, ready_checks;
+int ready() { ++ready_checks; return ready_now; }
 u32 page_checks;
 void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
@@ -292,9 +302,16 @@ void plan_stored(std::initializer_list<control::Entry> entries) {
     stored_script_count = 0;
     for (const control::Entry& e : entries) stored_script[stored_script_count++] = e;
 }
+/// One of stock's updates, a pass over the machines' time after the last at least.
+void pass() {
+    static u32 last;
+    if (cycles - last < 400 * 2900) cycles = last + 400 * 2900;
+    last = cycles;
+    sdk_gui_tick();
+}
 void tick(u32 expected_writes, const char* message) {
     writes = 0;
-    sdk_gui_tick();
+    pass();
     require(writes == expected_writes, message);
 }
 }
@@ -371,6 +388,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8d5be290) return reinterpret_cast<Address>(&stock_milliseconds);
     if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&stock_key_handler);
     if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&stock_clock);
+    if (address == 0x8c091d6c) return reinterpret_cast<Address>(&stock_select_track);
     if (address == 0x080238bc) return reinterpret_cast<Address>(&page_word);
     if (address == 0x8c0b19c4) return reinterpret_cast<Address>(&stock_page_set);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
@@ -499,11 +517,11 @@ int main() {
 
     // Each tick carries the time since the last, from the 400 MHz core clock
     // (0 after a reset, at most a second), and the tempo and song position.
-    cycles += 400 * 2500;
+    cycles += 400 * 2900;
     ticks96 = 480;
     playing[1] = 1;
     tick(0, "Timing rewrote the overlay");
-    require(seen_elapsed == 2500 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
+    require(seen_elapsed == 2900 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
     cycles += 400u * 5000000u;
     playing[1] = 0;
     tick(0, "Timing rewrote the overlay");
@@ -600,11 +618,11 @@ int main() {
     // A new/load project can reuse the same buffer: discard without touching it.
     aux_engines[11] = 40;
     for (u32 s = 0; s < 3; ++s) mute_flags(s, 11) = 0;
-    plan({{0, 1, 0, 1000}}); sdk_gui_tick();
+    plan({{0, 1, 0, 1000}}); pass();
     require(value(0, 1) == 1000, "Overlay before the replacement not written");
     sdk_control_forget();
     bases[0][1] = 1234; value(0, 1) = 1234;
-    plan({}); sdk_gui_tick();
+    plan({}); pass();
     require(bases[0][1] == 1234 && value(0, 1) == 1234 && applied_count == 0,
             "Old overlay leaked into a replacement project");
 
@@ -757,6 +775,89 @@ int main() {
     require(runs == loading_runs + 1 && aux_ticks == loading_aux + 2, "Machines not back after the load");
     plan({});
     tick(1, "Overlay not released");
+
+    // One pass checks a machine's registration a few times at most, however many tracks ask; outside a pass every
+    // question is a check; and a machine whose registration went runs no more, from the next pass on.
+    ready_checks = 0;
+    tick(0, "Nothing to write");
+    require(ready_checks >= 1 && ready_checks <= 3, "Registration checked over and over in one pass");
+    // Nor does it look up a track's engine more than that; outside a pass every question is a look, so that a track
+    // whose engine changed is seen at once.
+    for (u32& looks : engine_looks) looks = 0;
+    tick(0, "Nothing to write");
+    for (u32 track = 0; track < 8; ++track)
+        require(engine_looks[track] >= 1 && engine_looks[track] <= 2, "A track's engine looked up over and over in one pass");
+    const u32 engine_was = engines[3];
+    require(opxy::platform::instrument_engine(3) == engine_was, "Wrong engine");
+    engines[3] = 77;
+    require(opxy::platform::instrument_engine(3) == 77, "A look kept outside the pass");
+    engines[3] = engine_was;
+    ready_checks = 0;
+    require(opxy::platform::control_ready(sdk_control_machines[0]) && opxy::platform::control_ready(sdk_control_machines[0]) &&
+                ready_checks == 2, "A check kept outside the pass");
+    const u32 ready_runs = runs;
+    ready_now = 0;
+    tick(0, "A machine out of place wrote");
+    require(runs == ready_runs && !opxy::platform::control_ready(sdk_control_machines[0]), "A machine out of place ran");
+    ready_now = 1;
+    tick(0, "Nothing to write");
+    require(runs == ready_runs + 1, "Machine not back in place");
+
+    // Between two passes, 2.9 ms apart, a tick with nothing waiting runs no machine; one with another track selected or
+    // a value stock has set under an overlay runs them at once, and so does the next tick once the time is up.
+    plan({{0, 1, 0, 1000}});
+    tick(1, "Overlay not written");
+    const u32 gated_runs = runs;
+    cycles += 400 * 1000;
+    sdk_gui_tick();
+    require(runs == gated_runs && value(0, 1) == 1000, "Machines ran again within a block");
+    value(0, 1) = 1200;
+    sdk_gui_tick();
+    require(runs > gated_runs && value(0, 1) == 1000, "Stock's value left under an overlay");
+    const u32 edited_runs = runs, selected_was = selected_byte;
+    sdk_gui_tick();
+    require(runs == edited_runs, "Machines ran again within a block");
+    selected_byte = selected_was ? 0 : 1;
+    sdk_gui_tick();
+    require(runs > edited_runs, "Another track's selection waited");
+    selected_byte = static_cast<unsigned char>(selected_was);
+    sdk_gui_tick();
+    const u32 timed_runs = runs;
+    cycles += 400 * 2900;
+    sdk_gui_tick();
+    require(runs > timed_runs, "Machines didn't run once the time was up");
+    plan({});
+    cycles += 400 * 2900;
+    tick(1, "Overlay not released");
+
+    // Passes keep their pace whatever stock's is: as many as the time holds, though stock's ticks never meet it.
+    for (u32 period : {700u, 1000u, 1900u, 2400u}) {
+        pass();
+        const u32 before = runs, count = 5800000 / period;
+        for (u32 n = 0; n < count; ++n) { cycles += 400 * period; sdk_gui_tick(); }
+        require(runs - before >= 1980 && runs - before <= 2020, "Passes fell behind their time");
+    }
+
+    // The selected track's values are never a pass old, with a machine there or not.
+    selected_byte = 3;
+    pass();
+    for (i32 n = 0; n < 8; ++n) {
+        value(3, 6) = 2000 + n;
+        pass();
+        require(input.values[3][6] == 2000 + n, "The selected track's value came late");
+    }
+    selected_byte = static_cast<unsigned char>(selected_was);
+
+    // Every track's values reach the machines within four passes, however many of stock's ticks lie between two.
+    for (u32 between = 0; between < 8; ++between) {
+        for (u32 track = 0; track < control::all_tracks; ++track) value(track, 5) = static_cast<i32>(3000 + between * 100 + track);
+        for (u32 n = 0; n < 4; ++n) {
+            for (u32 idle = 0; idle < between; ++idle) sdk_gui_tick();
+            pass();
+        }
+        for (u32 track = 0; track < control::all_tracks; ++track)
+            require(input.values[track][5] == static_cast<i32>(3000 + between * 100 + track), "A track's values never reached the machines");
+    }
 
     // An aux machine's engine on tracks 1-8 runs nothing there and is no copy.
     aux_engines[11] = 0;
@@ -1360,6 +1461,37 @@ int main() {
         tick(0, "Release it");
         require(handled_count == 2 && handled[0][0] == 14 + from - 8, "Back to the aux track before");
     }
+    // The player key on an aux page: stock's, and for the instrument track the page's keyboard plays.
+    const u32 player_down[4] = {22, 0x7f, 0, 0}, player_up[4] = {22, 0, 0, 0};
+    selected_byte = 11;
+    play_keys = own_track = 0;
+    tick(0, "A page with its own keyboard");
+    handled_count = selections = 0;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && !selections && selected_byte == 11,
+            "Without play_keys_on the aux track keeps the player key");
+    play_keys = 1 + 4;
+    tick(0, "A page playing track 5");
+    require(!sdk_control_record_key(player_up) && !selections, "A release selects nothing");
+    for (u32 screen : {5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        require(!sdk_control_record_key(player_down) && !selections, "The player key moved another screen's track");
+    }
+    screen_word = 1;
+    require(!sdk_control_record_key(player_down) && selections == 1 && selected_byte == 4 && !handled_count,
+            "The player key didn't go to stock with the played track selected");
+    screen_word = 8;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && selections == 1,
+            "A second press on the player page is stock's");
+    // With Shift its page opens first, unshifted, under stock's list.
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    shift = 1;
+    handled_count = 0;
+    require(!sdk_control_record_key(player_down) && selections == 2 && selected_byte == 4 && shift == 1, "Shift + player");
+    require(handled_count == 2 && handled[0][0] == 22 && handled[0][1] == 0x7f && !handled[0][4] &&
+            handled[1][0] == 22 && !handled[1][1], "The player page under the list");
+    shift = play_keys = 0;
     selected_byte = 11;
     handled_count = own_track = screen_word = 0;
     tick(0, "Reset navigation");

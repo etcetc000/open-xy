@@ -3,6 +3,9 @@
 // 0..255. Stock renders each sounding index once per 64-sample block, asks for
 // an index's object before each note there, and ends a note by no longer
 // rendering it. The adapter's clock is the CPU cycle count, here simulated.
+#include "core.h"
+// A global helper visible before the adapter is not a machine hook.
+void note(probe::Voice&, probe::Shared&, opxy::u32);
 #include "voice.cpp"
 #include <cstring>
 #include <initializer_list>
@@ -19,8 +22,12 @@ namespace {
 typedef int (*Method)(void*);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 void* handle[256];
-int call(unsigned index, unsigned entry) {
+int call(unsigned index, unsigned entry, opxy::u32 velocity = 127) {
     const void* const* table = *static_cast<const void* const* const*>(handle[index]);
+    if (entry == 4) {
+        using Start = int (*)(void*, opxy::u32, opxy::u32);
+        return reinterpret_cast<Start>(const_cast<void*>(table[entry]))(handle[index], 60, velocity);
+    }
     return reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle[index]);
 }
 // The owner a voice index renders as, 0 for silence; -1 when output changes
@@ -88,7 +95,7 @@ int main() {
     if (destroyed[1] || !block({{0, 1}, {1, 2}, {200, 201}})) return 5;
     // A note that still holds its voice keeps it: no new initialize.
     const unsigned before = initialized();
-    call(1, 4);
+    call(1, 4, 1);  // no hook: the softest retrigger leaves the rendered level unchanged
     if (initialized() != before || !block({{0, 1}, {1, 2}, {200, 201}})) return 6;
     // A fourth note while all sound takes a voice past its first 8 blocks, the
     // one whose note started first: that note fades out over its next block and

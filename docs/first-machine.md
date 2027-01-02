@@ -1,7 +1,9 @@
 # Your first machine
 
-The default starter requests `^2.0` in `machine.json` and uses schema 2 in
-`definition.json`. Edit that definition and rebuild to regenerate `Frame`,
+The default synth starter requests `^2.1` in `machine.json` because its sound
+test supports the optional [strike callback](machines/synth.md#lifecycle). The effect
+starter requests `^2.0`. Both use schema 2 in `definition.json`.
+Edit that definition and rebuild to regenerate `Frame`,
 `params::Id` and `params::kTable`. Keep labels in one place. Look for a
 [public helper](api.md) first. If the SDK lacks a feature, use the
 [local experiment workflow](extensions.md#local-platform-extensions).

@@ -3,6 +3,8 @@ file's callback table (loaded_voice.cpp.in). The pool is the one every built-in 
 inlines (VoicePool.hpp), so the adapter's own trace runs through it unchanged; and a change to
 that glue in the base reaches a loaded synth whose file stays byte for byte the same."""
 import copy
+import json
+from unittest.mock import patch
 import os
 from pathlib import Path
 import shutil
@@ -38,7 +40,7 @@ extern "C" const void* const probe_audio[5] __asm__("probe_audio");
 extern "C" const opxy::u32 probe_voice_layout[2] __asm__("probe_voice_layout");
 typedef loaded::Slot Slot;
 static const opxy::u32 host_increments[64] = {};
-loaded::Machine* opxy::platform::loaded::bySlot[256];
+loaded::Machine* opxy::platform::loaded::byEngine[256];
 #define ROW(k) OPXY_LOADED_ROW(k, nullptr)
 static loaded::Methods rows[] = {ROW(0), ROW(1), ROW(2), ROW(3), ROW(4), ROW(5), ROW(6), ROW(7)};
 static loaded::Machine* host_machine() {
@@ -50,7 +52,7 @@ static loaded::Machine* host_machine() {
         if (!loaded::valid(shape) || loaded::blockBytes(shape) > sizeof block) std::abort();
         machine = loaded::build(block, rows, 0, shape, reinterpret_cast<const loaded::Audio*>(probe_audio), false, nullptr,
                                 nullptr, host_increments);
-        loaded::bySlot[0] = machine;
+        loaded::byEngine[0] = machine;
     }
     return machine;
 }
@@ -84,10 +86,10 @@ DRIVER = r'''#include "voice.cpp"
 opxy::u32 sdk_voice_ticks() { return 0; }
 int main() {
     void* handle = probe_factory(3);
-    typedef int (*Method)(void*);
+    typedef int (*Start)(void*, opxy::u32, opxy::u32);
     typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
     const void* const* table = *static_cast<const void* const* const*>(handle);
-    reinterpret_cast<Method>(const_cast<void*>(table[4]))(handle);
+    reinterpret_cast<Start>(const_cast<void*>(table[4]))(handle, 60, 127);
     opxy::i32 output[64], controls[8] = {6};
     reinterpret_cast<Render>(const_cast<void*>(table[2]))(handle, output, controls);
     std::printf("%d\n", static_cast<int>(output[0]));
@@ -123,9 +125,11 @@ def run(command, **kwargs):
 
 
 class LoadedVoices(unittest.TestCase):
-    def host_build(self, folder, sources, includes=()):
+    def host_build(self, folder, sources, includes=(), v2=False, strike=False):
         binary = folder / ('test.exe' if os.name == 'nt' else 'test')
         result = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                      *(['-DOPXY_SYNTH_VELOCITY=1'] if strike else ()),
+                      *(['-DOPXY_SDK_V2=1'] if v2 else ()),
                       *('-I' + str(p) for p in (*includes, ROOT / 'sdk/include', *platform_files.INCLUDES, folder)), *sources, '-o', binary])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return binary
@@ -136,6 +140,48 @@ class LoadedVoices(unittest.TestCase):
         (folder / 'engine.cpp').write_text(engine, encoding='utf-8')
         generate_loaded_voice(folder, m).rename(folder / 'stub.cpp')
         return folder / 'stub.cpp'
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_loaded_strikes_keep_the_owner_through_waits_and_restarts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            stub = self.stub(folder, probe(1), test_voices.VELOCITY_ENGINE)
+            bridge = harness(1).replace('nullptr, host_increments);', 'nullptr, host_increments, true);')
+            bridge += """
+namespace probe { extern unsigned initializations, hooks, starts; }
+inline int probe_render(void* h, opxy::i32* out, const opxy::i32* controls) { return loaded::render(h, out, controls); }
+inline int probe_destroy(void* h) { return loaded::destroy(h); }
+inline int probe_start(void* h) { return loaded::start(h, 60, 127); }
+"""
+            (folder / 'voice.cpp').write_text(bridge, encoding='utf-8')
+            driver = folder / 'driver.cpp'
+            driver.write_text(test_voices.VELOCITY_DRIVER, encoding='utf-8')
+            result = run([self.host_build(folder, [driver, stub], v2=True, strike=True)])
+            self.assertEqual(result.returncode, 0, 'loaded velocity step %d failed' % result.returncode)
+
+    def test_note_key_keeps_its_adapter_without_changing_the_split_start_entry(self):
+        from tooling.loadable import eligible
+        m = probe(1)
+        for strike in ((), ('synthVelocity',)):
+            m.experimental = strike + ('synthNoteKey',)
+            self.assertTrue(eligible.whole(m))
+            self.assertFalse(eligible.in_parts(m))
+
+    def test_strike_requires_a_compatible_loader_only_when_requested(self):
+        for enabled in (False, True):
+            m = probe(1)
+            m.experimental = ('synthVelocity',) if enabled else ()
+            with patch.object(packing, 'encode_part', return_value=b''), \
+                 patch.object(packing, 'stated', side_effect=lambda head, sections: head), \
+                 patch.object(packing, 'pack', side_effect=lambda head, sections, **kw: (head, dict(sections))):
+                header, sections = packing.pack_machine(m, {'requests': []}, voice=(12, 4, 12, 1, 0, 1, 0))
+            self.assertEqual(bool(descriptors.DESC_HEAD.unpack_from(sections[b'DESC'])[2] & 16), enabled)
+            raw = json.dumps(header).encode()
+            self.assertEqual(reference_loader.manifest_reason(raw, m.id), (0, ''))
+            old = tuple(c for c in xymod.CAPABILITIES if c != 'synth.velocity')
+            with patch.object(reference_loader, 'CAPABILITIES', old):
+                self.assertEqual(reference_loader.manifest_reason(raw, m.id),
+                                 (21, 'synth.velocity') if enabled else (0, ''))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_adapter_trace_runs_through_the_base_pool(self):
@@ -156,8 +202,10 @@ int main() { return host_machine()->pool.policy.voices == 28 ? 0 : 1; }
                 stub = self.stub(folder, probe(capacity), test_voices.ENGINE)
                 (folder / 'voice.cpp').write_text(harness(capacity), encoding='utf-8')
                 (folder / 'test.cpp').write_text(source, encoding='utf-8')
-                result = run([self.host_build(folder, [folder / 'test.cpp', stub])])
-                self.assertEqual(result.returncode, 0, 'trace step %d failed' % result.returncode)
+                for v2 in (False, True):
+                    with self.subTest(v2=v2):
+                        result = run([self.host_build(folder, [folder / 'test.cpp', stub], v2=v2)])
+                        self.assertEqual(result.returncode, 0, 'trace step %d failed' % result.returncode)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_base_change_reaches_a_loaded_synth_without_a_rebuild(self):
@@ -185,7 +233,7 @@ int main() { return host_machine()->pool.policy.voices == 28 ? 0 : 1; }
             self.assertEqual(heard, [(4 << 16) + 6, ((4 << 16) + 6) // 2])
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-    def test_shared_methods_keep_each_slots_voice_and_level(self):
+    def test_shared_methods_keep_each_engines_voice_and_level(self):
         # Reusing stock voice index 255 on another machine must leave each handle bound to its own pool.
         source = r'''#include "voice.cpp"
 opxy::u32 sdk_voice_ticks() { return 0; }
@@ -194,18 +242,18 @@ int main() {
     loaded::Audio audio[16] = {};
     void* handles[16];
     for (unsigned i = 0; i < 16; ++i) {
-        const auto slot = static_cast<opxy::u8>(143 - i);
+        const auto slot = static_cast<opxy::u8>(255 - i);
         const loaded::Shape shape = {12, 4, 12, 2, 0, 1, i & 4 ? i + 1 : 0};
         audio[i] = *reinterpret_cast<const loaded::Audio*>(probe_audio);
         if (i & 1) audio[i].release = audio[i].destroy;
         auto* m = loaded::build(blocks[i], rows, slot, shape, &audio[i], i & 2, nullptr, nullptr, host_increments);
-        loaded::bySlot[slot] = m;
+        loaded::byEngine[slot] = m;
         handles[i] = loaded::factory(*m, 255);
         if (!handles[i] || loaded::factory(*m, 256)) return 1;
     }
     for (unsigned i = 0; i < 16; ++i) {
         auto* h = loaded::handleOf(handles[i]);
-        if (h->vtable != rows[i % 8] || &loaded::machineOf(h) != loaded::bySlot[143 - i]) return 2;
+        if (h->vtable != rows[i % 8] || &loaded::machineOf(h) != loaded::byEngine[255 - i]) return 2;
         if (loaded::level(h) != (i & 4 ? static_cast<int>(i + 1) : 0)) return 3;
         if ((h->vtable[7] == reinterpret_cast<const void*>(&loaded::release)) != bool(i & 1)) return 4;
         if ((h->vtable[8] == reinterpret_cast<const void*>(&loaded::stereo)) != bool(i & 2)) return 5;

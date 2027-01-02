@@ -246,7 +246,9 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
         }
         return;
     }
-    stock<void(u32,u32,i32)>(OPXY_STOCK(8d50eb8c))(base,id,value);
+    // Stock's own numbers are 0-3 (the master EQ's). Its setter stores by number without a bound, so one a machine or an
+    // extension sent before its audio part was there would be stored over the master's own state.
+    if (id<4) stock<void(u32,u32,i32)>(OPXY_STOCK(8d50eb8c))(base,id,value);
 }
 namespace {
 /// @brief Handle ramp during master-bus processing.

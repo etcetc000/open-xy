@@ -7,6 +7,9 @@ LIFECYCLE = {
     'hidePages': 'experimental',
     'step': 'experimental',
     'globalState': 'experimental',
+    'synthVelocity': 'experimental',
+    'synthNoteKey': 'experimental',
+    'heldRootUpdates': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
     'usbHost': 'experimental',
@@ -33,12 +36,14 @@ def machine_features(record, version, definition, timed_step):
         return names
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
-    used = {key for key in ('romFloat', 'globalState', 'ampEnvelope') if resources.get(key)}
+    used = {key for key in ('romFloat', 'globalState', 'heldRootUpdates', 'ampEnvelope') if resources.get(key)}
     if definition.get('hidePages'):
         used.add('hidePages')
     if timed_step:
         used.add('step')
     allowed = used | ({'settled'} if record.get('kind') in ('synth', 'drum') else set())
+    if record.get('kind') == 'synth':
+        allowed.update(('synthVelocity', 'synthNoteKey'))
     unused = set(names) - allowed
     require(not unused, f'Remove unused experimental features from machine.json: {sorted(unused)}')
     for name in sorted(used):

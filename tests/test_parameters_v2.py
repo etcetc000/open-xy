@@ -17,6 +17,7 @@ from tooling import definition_v2, definitions, parameter_math, parameters
 from tooling.adapters.registration import default_preset
 from tooling.custom_preview import scaffold
 from tooling.machines import machine_at
+from tooling.machines.versions import V2_VERSION
 from tooling.migrate import migrate
 from tooling.pipeline import NO_WINDOW, ROOT
 
@@ -297,7 +298,7 @@ int main() {
                 path = Path(folder) / name
                 scaffold(path, name, 'New', kind, controls=n, schema=2)
                 machine = machine_at(path)
-                self.assertEqual(machine.sdk, (2, 0))
+                self.assertEqual(machine.sdk, V2_VERSION[:2])
                 d = machine.definition
                 self.assertEqual(d['schema'], 2)
                 for file in [*path.glob('*.cpp'), *path.glob('*.h')]:
