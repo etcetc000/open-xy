@@ -1,8 +1,8 @@
 // The USB host glue of the 1.2.1 adapter with stock doubles at their mapped addresses: the
 // usb_host_ready event, driver registration, the probe and remove trampolines, the log, and
 // the control, SET_INTERFACE and bulk transfer services. Compiled by tests/test_usb_host.py.
-#include <extension_runtime.cpp>
-#include <usb_host.cpp>
+#include <ExtensionRuntime.cpp>
+#include <UsbHost.cpp>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -126,14 +126,21 @@ void on_ready(const usb::Registry& registry) {
     add_results[4] = registry.add(driver_b);
     add_results[5] = registry.add(driver_a);  // the table holds two
 }
-const extensions::Hooks hooks = extensions::Hooks().with_usb_host_ready(on_ready);
+void on_detail(const extensions::InputActivity&) {}
+void on_activity() {}
+const extensions::Hooks hooks = extensions::Hooks().with_usb_host_ready(on_ready)
+    .with_input_activity(on_detail).with_input_activity(on_activity);
+const extensions::Hooks hooks_reverse = extensions::Hooks().with_input_activity(on_detail)
+    .with_input_activity(on_activity).with_usb_host_ready(on_ready);
 u32 claim_keys[] = {0}, action_claims[] = {0};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0};
-ExtensionEntry collection[] = {{"usbtest", 0, 0, &hooks}};
+const __UINT64_TYPE__ claim_chords[] = {{}};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
+ExtensionRecord collection[] = {{extension_kind, "usbtest", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr}};
+const ExtensionRecord* const listed[] = {&collection[0]};
 }
 
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 1; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) { count = 1; return listed; }
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {0, 0, 0, false}; }
 RecordingContext extension_context(bool& playing) { playing = false; return {}; }
@@ -143,6 +150,13 @@ i32 extension_collision_radius(u32) { return 0; }
 bool extension_record_held() { return false; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
 void extension_notify(const char*) {}
+extensions::Motion extension_motion() { return {}; }
+extensions::InputMonitor extension_input_monitor() { return {}; }
+bool extension_monitor_input(bool) { return false; }
+const CheckpointBackend& extension_checkpoint_backend() {
+    static const CheckpointBackend backend = {};
+    return backend;
+}
 
 // The test translates the stock addresses the glue uses: functions and the memory they touch.
 Address host_stock_address(Address address) {
@@ -177,6 +191,9 @@ u32 request_word(u32 offset) { u32 value; std::memcpy(&value, request_image + of
 }
 
 int main() {
+    CHECK(hooks.usb_host_ready == on_ready && hooks.input_activity_details == on_detail &&
+          hooks.input_activity == on_activity && hooks_reverse.usb_host_ready == on_ready &&
+          hooks_reverse.input_activity_details == on_detail && hooks_reverse.input_activity == on_activity);
     // An RTL8153 on a high-speed link: its second configuration is being tried.
     device_image[0x00] = 3;
     device_image[0x04] = 0x85;  // the stack keeps the address in the low seven bits

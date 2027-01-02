@@ -1,12 +1,12 @@
-// Stock Drumline's second page (drumline.hpp), built twice: with a
+// Stock Drumline's second page (Drumline.hpp), built twice: with a
 // drumline_page extension (DRUMLINE_ON: the generated startup's
 // sdk_drumline_get answers the service) and without (null). The real shared
 // hooks run against host doubles of stock 1.2.1: the per-key editor call
 // (sdk_drum_edit), the generic turn (sdk_synth_turn) and its step count
 // (sdk_param_steps), scramble and the frame's refresh, note start's payload
-// builder and its publication (drum_locks.cpp), project load's track check,
+// builder and its publication (DrumLocks.cpp), project load's track check,
 // the dbox page's texts and the dbox render wrapper. The extension's part, its
-// page table (sdk_drumline_page_extension) and processor, is this fixture's:
+// page table (in sdk_extension_parts) and processor, is this fixture's:
 // MD KIT's shape (FILTER, SRR, FX I, FX II) as tooling/extensions.py lays it
 // out (test_drumline.py PAGE), with a processor that records its calls.
 #include <cmath>
@@ -16,12 +16,15 @@
 #include <cstring>
 #include <initializer_list>
 #include <opxy/audio.hpp>
-#include "stock.hpp"
-#include "drumline.hpp"
-#include "drum_locks.hpp"
-#include "lock_handles.hpp"
-#include "synth_controls.hpp"
+#include "Stock.hpp"
+#include "Drumline.hpp"
+#include "ExtensionRecord.hpp"
+#include "DrumLocks.hpp"
+#include "LockHandles.hpp"
+#include "SynthControls.hpp"
 
+extern "C" int sdk_engine_waiting(opxy::u32) __asm__("sdk_engine_waiting");
+int sdk_engine_waiting(opxy::u32) { return 0; }
 extern "C" {
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
     __asm__("sdk_drum_lock_note");
@@ -36,9 +39,9 @@ extern const DboxRender sdk_dbox_methods[4] __asm__("sdk_dbox_methods");
 const void* sdk_drumline_service() __asm__("sdk_drumline_service");
 }
 
-// drum_send.cpp's, which this fixture does not link.
+// DrumSend.cpp's, which this fixture does not link.
 opxy::u16 sdk_drum_send_dbox[opxy::platform::kDboxVoices];
-// The step-lock handles (lock_handles.cpp), which this fixture does not link:
+// The step-lock handles (LockHandles.cpp), which this fixture does not link:
 // a double over the real pool, a handle for each held step it locks, and the
 // handle the next note start takes (as the sequencer's step hook notes it).
 namespace {
@@ -67,8 +70,8 @@ bool opxy::platform::step_locks::held_set(opxy::u32, opxy::u32 key, opxy::u32 fi
     ++held_sets;
     return true;
 }
-// The calls every build links from startup (lock_handles.hpp), which the kit
-// paths of synth_controls.cpp and drum_values_stock.cpp make: here through the
+// The calls every build links from startup (LockHandles.hpp), which the kit
+// paths of SynthControls.cpp and DrumValuesStock.cpp make: here through the
 // double, as the drum_locks service would answer them.
 extern "C" opxy::u32 sdk_project_locks_held_value(opxy::u32 track, opxy::u32 key, opxy::u32 field, opxy::i32* value) {
     return value && opxy::platform::step_locks::held_value(track, key, field, *value) ? 1 : 0;
@@ -124,7 +127,7 @@ u32 count(u32) { return 8; }
 bool format(u32, i32, char*) { return false; }
 
 u32 get_engine(u32 track) { return track < 16 ? engines[track] : 0; }
-// The key stock edits (stock.hpp drum_edit_key): the one it holds for editing
+// The key stock edits (Stock.hpp drum_edit_key): the one it holds for editing
 // (0x8400dfc8, -1 none), else the last played (8d4d6cb0), `key`. The track's
 // "selected" key (8d4d6c98) is another byte nothing may read.
 u32 edit_latch = 0xffffffffu;
@@ -193,7 +196,7 @@ u32 builder(u32 project, u32 track, u32 note, u32, u32, u32, u32) {
     return sdk_drum_lock_publish(project, track, note - 53, payload);
 }
 // 8d5acb9c: the tick's flush of a track's changed live words, which a padMix
-// kit's note start runs before its payload (drum_locks.cpp); nothing to flush here.
+// kit's note start runs before its payload (DrumLocks.cpp); nothing to flush here.
 void flush(u32 project, u32) { CHECK(project == kProject); }
 void note(u32 track, u32 note) { sdk_drum_lock_note(kProject, track, note, engines[track], 0, 0, 0); }
 void neutral_live() { for (u32 i = 0; i < 8 * 58; ++i) live[i] = 0x40000000; }
@@ -219,15 +222,18 @@ u32 host_dbox_index(const unsigned char* self) {
 extern "C" {
 static const u8 pad_bits[] = {5, 4};
 static const char* const pad_labels[] = {"FILTER", "SRR"};
-const DrumMachine sdk_drum_machines[] = {
+static const DrumMachine sdk_drum_machines_rows[] = {
     {reinterpret_cast<const char*>(41), ready, 1, defaults, label, name, count, 0, nullptr, nullptr, 1,
      2, pad_bits, 1, pad_labels, nullptr}
 };
-const u32 sdk_drum_machine_count = 1;
-const SynthControls sdk_synth_controls[] = {
+const DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
+u32 sdk_drum_machine_count = 1;
+u8 sdk_drum_possible[256] = {};
+static const SynthControls sdk_synth_controls_rows[] = {
     {reinterpret_cast<const char*>(41), ready, {4,5,6,7,0,1,2,3}, 0, {}, format, false, true}
 };
-const u32 sdk_synth_control_count = 1;
+const SynthControls* sdk_synth_controls = sdk_synth_controls_rows;
+u32 sdk_synth_control_count = 1;
 }
 
 Address opxy::platform::host_stock_address(Address address) {
@@ -321,11 +327,10 @@ const DrumlinePage line_page = {kTag, &probe, line_parameters, 4};
 // The same page's first two parameters only: encoders 2 and 3 have none.
 const DrumlinePage short_page = {kTag, &probe, line_parameters, 2};
 #endif
-const DrumlinePage* shown_page = &line_page;
 }
 
-// The extension's object's accessor (tooling/extensions.py generate_drumline_page).
-const DrumlinePage* sdk_drumline_page_extension() { return shown_page; }
+// The active extensions' parts (ExtensionRuntime.cpp): none until its extension is active.
+ExtensionParts sdk_extension_parts;
 // The generated startup's (tooling/startup.py): the service while the build links it.
 const void* sdk_drumline_get() {
 #ifdef DRUMLINE_ON
@@ -354,7 +359,7 @@ opxy::drumline::Choices choices_of_word(u32 word) {
     drumline_unpack(line_page, drumline_codes_of(line_page, word), c);
     return c;
 }
-// A send pair of two old 3-bit codes, and of two amounts (drum_send.hpp).
+// A send pair of two old 3-bit codes, and of two amounts (DrumSend.hpp).
 u32 old_pair(u32 fx1, u32 fx2) { return drum_send_pair(drum_send_index_of_code(fx1), drum_send_index_of_code(fx2)); }
 u32 amounts(u32 fx1, u32 fx2) { return drum_send_pair(drum_send_index_of_amount(fx1), drum_send_index_of_amount(fx2)); }
 // Whether a payload carries these choices, a send as its 3-bit code (drum_send_shown).
@@ -479,7 +484,7 @@ void packing() {
     CHECK(!drumline_lock_choice(p.parameters[2], 9, choice) && drumline_lock_choice(p.parameters[2], 8, choice) && choice == 7);
     {
         // A kit's fields (0..5) lock nothing of Drumline's; the page's put their choices
-        // in place, a send's its index in the pair (either lock form, drum_locks.hpp).
+        // in place, a send's its index in the pair (either lock form, DrumLocks.hpp).
         i32 values[step_locks::kFields] = {50, -3, 7, 2, 4, 5};
         opxy::drumline::Choices c = make_choices(12, 5, 3, 0);
         u32 pair = old_pair(3, 0);
@@ -648,14 +653,14 @@ void pages() {
         CHECK(fields(kLine, 53) == (kTag << 16 | 1u << 11));
     }
     // An encoder past the page's parameters: nothing, and not stock's either.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     {
         const u32 kept = fields(kLine, 53), reps = republished, edits = stock_edits;
         sdk_drum_edit(53, 2, up, 0);
         sdk_drum_edit(53, 3, down, 0);
         CHECK(fields(kLine, 53) == kept && republished == reps && stock_edits == edits);
     }
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     // Each track keeps its own page.
     const u32 edits1 = stock_edits;
     selected = kOther;
@@ -773,11 +778,11 @@ void page_texts() {
     sdk_drumline_page(page);
     CHECK(values("L4", "S5", "33", "TRK"));
     // A page of two parameters: encoders 2 and 3 show blank titles and values.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     stock_texts();
     sdk_drumline_page(page);
     CHECK(shows(4, "FILTER") && shows(5, "SRR") && shows(6, "") && shows(7, "") && values("L4", "S5", "", ""));
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     sdk_synth_press(1);                       // back to page 1
     // Another engine's page is left alone.
     selected = kKit;
@@ -847,13 +852,13 @@ void locks() {
     sdk_synth_turn(kProject, kLine, 3, turning(3));
     CHECK(step_locks::held_value(kLine, 53, drumline_pool_field(3), v) && v == drum_send_lock_of(drum_send_index_of_amount(2)));
     // Past a two-parameter page's parameters a turn does nothing, stock's lock neither.
-    shown_page = &short_page;
+    sdk_extension_parts.page = &short_page;
     {
         const u32 t = turns, s = held_sets;
         CHECK(sdk_synth_turn(kProject, kLine, 2, turning(1)) == 0 && sdk_synth_turn(kProject, kLine, 3, turning(-1)) == 0);
         CHECK(turns == t && held_sets == s);
     }
-    shown_page = &line_page;
+    sdk_extension_parts.page = &line_page;
     // Shift: stock's own lock of words 4..7, as before.
     shifted = true;
     sdk_synth_turn(kProject, kLine, 6, 0);
@@ -961,13 +966,38 @@ void render_wrapper() {
     CHECK(!std::memcmp(rendered, filtered, sizeof(rendered)) && plain(out, filtered) && processes == processes1);
     std::puts("render ok");
 }
-#else
-// Without the service the per-key editor and the dbox page are stock's, a
-// press switches nothing, publications are the builder's own and Drumline is
-// no step-lock handle client.
-void stock_behaviour() {
+// A voice that sounds when the page becomes active stays stock's to its end; its next hit is the page's.
+void a_page_that_starts_late() {
+    const i32 params[58] = {};
+    i32 out[block_frames];
+    unsigned char* voice = dbox_objects[2];   // index 6
+    std::memset(voice, 0, 0x230);
+    i32 region[8] = {0x12345600, 1, 2, 3, 4, 0x40000000, 0x00500000, 0x08000000};
+    carry(region, 16, 3, 7, 7);
+    sdk_extension_parts.page = nullptr;
+    const u32 starts0 = starts, processes0 = processes;
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(plain(out, region) && !sdk_drum_send_dbox[6]);
+    sdk_extension_parts.page = &line_page;
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(!std::memcmp(rendered, region, sizeof(rendered)) && plain(out, region) && !sdk_drum_send_dbox[6]);
+    CHECK(starts == starts0 && processes == processes0);
+    std::memset(voice + 0x30, 0, 4);
+    sdk_dbox_render(voice, out, region, params);
+    CHECK(starts == starts0 + 1 && plain(out, region, kProcessed) && sdk_drum_send_dbox[6] == old_pair(7, 7));
+}
+#endif
+// Without a page, linked or not, the per-key editor and the dbox page are stock's, a
+// press switches nothing and publications are the builder's own. What a pad holds for a
+// page stays. Only a build that can have a page keeps its steps' locks (`linked`).
+void stock_behaviour(bool linked) {
     selected = kLine;
     stock_pad(kLine);
+    fields(kLine, 53) = kTag << 16 | 0x7ff;
+    record(kLine, 53)[kDrumSendByte[0]] = 0x55;
+    unsigned char pad[0x80];
+    std::memcpy(pad, record(kLine, 53), sizeof(pad));
+    republished = 0;
     const u32 before = fields(kLine, 53);
     sdk_synth_press(2);
     for (u32 control = 0; control < 8; ++control) {
@@ -975,7 +1005,7 @@ void stock_behaviour() {
         sdk_drum_edit(53, control, up, 0);
         CHECK(stock_edits == edits + 1 && edited_control == control);
     }
-    CHECK(fields(kLine, 53) == before && !republished);
+    CHECK(fields(kLine, 53) == before && !republished && !std::memcmp(pad, record(kLine, 53), sizeof(pad)));
     neutral_live();
     note(kLine, 53);
     CHECK(!std::memcmp(published, built, sizeof(built)));
@@ -983,23 +1013,25 @@ void stock_behaviour() {
     stock_texts();
     sdk_drumline_page(page);
     CHECK(text_sets == 0 && icons[2][0x5c] == 1 && values("", "40", "64", "47"));
-    CHECK(!drumline_track(kLine) && !step_locks::handle_client(kLine) && step_locks::handle_client(kKit));
+    CHECK(!drumline_track(kLine) && step_locks::handle_client(kLine) == linked && step_locks::handle_client(kKit));
     std::puts("stock behaviour ok");
 }
-#endif
 }
 
 int main() {
     packing();
     filter_words_are_stocks();
 #ifdef DRUMLINE_ON
+    stock_behaviour(true);
+    sdk_extension_parts.page = &line_page;
     pages();
     publications_carry_the_choices();
     page_texts();
     locks();
     render_wrapper();
+    a_page_that_starts_late();
 #else
-    stock_behaviour();
+    stock_behaviour(false);
 #endif
     return 0;
 }

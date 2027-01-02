@@ -5,7 +5,7 @@
 | Browser preview (`sdk.py preview`, `new`) | Python 3.11+, NumPy, Node 22.12+, Clang with the wasm32 target | Any |
 | SDK checks (`sdk.py check`) | Python 3.11+, Node 22.12+ | Any |
 | Native firmware (`sdk.py compile`, `build`) | The pinned Blackfin+ binutils and GCC 8 bundle below | Pinned hosts below |
-| Release browser kit (`sdk.py kit`) | The same, on the release host | Windows x86_64 |
+| Release checks, kits and site deploys | Pinned tools, host C++17 and [site tools](builder.md#web-development) | Windows x86_64 or Apple-silicon macOS |
 
 `python sdk.py doctor --preview` checks the preview tools, and
 `python sdk.py doctor --toolchain [<dir>]` checks the native binutils.
@@ -49,15 +49,17 @@ a rebuild reproduces the pinned files wherever the checkouts live
 | Host | Compiler built by | Output |
 | --- | --- | --- |
 | `windows-x86_64` (release) | `build-gcc.sh` | Reference module bytes |
-| `darwin-arm64` | `build-macos.sh` | Valid module; not byte-identical to the reference |
+| `darwin-arm64` (release) | `build-macos.sh` | Independently reproducible on Apple silicon |
 | `linux-x86_64` | `build-linux.sh` | Valid module; not byte-identical to the reference |
 
 GCC 8 sorts with the host C library's `qsort`, which orders equal elements
 differently on each host, so some units get a different but equally valid
 instruction order. The binutils produce identical bytes on Windows and macOS.
-Published browser kits therefore come only from the release host named in
-[`profiles/toolchains.json`](../profiles/toolchains.json); `sdk.py kit` refuses
-on any other host.
+The `release` entry in [the tool pins](../profiles/toolchains.json) names
+the Windows reference build. Windows x86_64 and Apple-silicon macOS can
+each build a release from source. Verify a package on the platform that
+built it. The independent rebuild checks the recorded host, compiler, tools
+and output bytes. To switch platforms, start a fresh build.
 
 Every tool file is hash-checked before it runs. Source and install paths are
 compiled into the tools, so a rebuild matches its pins only at the same paths.
@@ -72,11 +74,16 @@ helpers. The SDK selects only the required arithmetic members and their
 dependencies from the hash-checked `lib/gcc/bfin-elf/8.0.0/libgcc.a`; it
 keeps the SDK's existing integer division implementations. Browser kits
 select the same helpers for each chosen collection. Builds that need no
-helpers gain no runtime objects.
+helpers gain no runtime objects. A machine declaring
+[`romFloat`](api.md#rom-float) takes its single-precision operations from the
+chip's boot ROM instead; everything else, such as its comparisons and any
+`double` or 64-bit arithmetic, still needs these members.
 
-The Windows compiler profile includes this archive. The current macOS
-profile does not, so a native build needing these helpers fails with
-`no authenticated arithmetic runtime`. Other macOS builds are unaffected.
+All three compiler profiles pin the Blackfin arithmetic archive. The macOS
+and Linux scripts compile it with the Blackfin compiler. They remove debug
+paths and normalize archive timestamps and owner IDs for reproducible builds.
+The SDK checks the archive before compilation, even when the selected machines
+need no arithmetic helpers.
 
 These helpers are part of GCC, licensed under GPL-3.0-or-later with the GCC
 Runtime Library Exception. The toolchain download includes the license
@@ -95,8 +102,9 @@ hash are part of the host's reviewed pins (`download` in
 `profiles/toolchains.json`). `linux-x86_64` has no release archive yet: build
 its tools into `local/toolchain` ([on Linux](build.md#on-linux)).
 
-Each downloadable host's tools are published as assets of this repository's
-`toolchain-1` GitHub release:
+The Windows bundle is in the `toolchain-1` release. The macOS bundle with
+the arithmetic runtime is in `toolchain-2`. Each release includes these files
+for the hosts it supplies.
 
 | Asset | Contents |
 | --- | --- |
@@ -121,32 +129,31 @@ assets are reproducible from the same inputs.
 
 Each of these has failed a build that passed somewhere else first.
 
-- **One definition for shared code.** The native build compiles each source
-  file on its own and turns its weak definitions into global ones
-  ([`normalize_object`](../tooling/native.py)), so nothing is merged at link
-  time. An inline function the compiler keeps out of line, or a static inside
-  one, is then defined once per file that uses it, and two of them fail to
-  link: a machine's `engine.cpp` and `display.cpp`, or two machines in one
-  firmware sharing a header. `draw.hpp`'s free helpers, such as
-  `opxy::draw::sine`, are `static inline`, so each file keeps its own copy.
-  The arithmetic headers' helpers (`q15.hpp`, `q31.hpp`, `divide.hpp` and
-  the like) are still plain `inline`; none clashes today. Make a free helper in your own shared
-  headers `static inline`, and move a static out of an inline function to
-  one definition at file scope. A class's member functions can't be
-  file-local, so they still need care. A build fails, naming both machines
-  and the symbol, when two machines in its collection define the same one.
-  Check a set links with `sdk.py compile`, giving every machine that will
-  share the firmware.
+- **One definition for shared code.** The native build and browser kit use the
+  same objects. Within one machine the SDK keeps one copy of identical
+  read-only inline definitions, including functions and C++17 constant
+  tables. A callback or table shared by the engine and display has one
+  address. The SDK checks code, data and relocation targets before sharing
+  them. If definitions differ or reference private symbols, put the
+  definition in one source file and a declaration in the header.
+  Writable inline data, such as a static inside an inline function
+  or a non-`const` `inline` variable, stays global and fails to link when two
+  files define it: move it to one definition at file scope. A build also fails,
+  naming both machines and the symbol, when two machines in its collection
+  define the same inline or global symbol, so keep a machine's code in its own
+  namespace. Check a set links with `sdk.py compile`, giving every machine
+  that will share the firmware.
 - **Define tables once.** A `static` table in a header is copied into every
   file that includes it: one machine's memory fell from 242 to 139 KiB when
   its tables became one `extern` definition in one file.
-- **No 64-bit or bit-count helpers.** A 64-bit multiply or divide, including
-  a widening `(long long)a * b`, and `__builtin_clz` call libgcc helpers
-  (`__muldi3`, `__divdi3`, `__clzsi2`) that the module doesn't have, so the
-  link fails with `undefined reference`. 32-bit `/` and `%` link, from the
-  SDK's [own helpers](../sdk/platform/blackfin/divide.s), but are slow
-  ([CPU](api.md#cpu)). Keep products in 32 bits or split them, as
-  [`q31.hpp`](../sdk/include/opxy/q31.hpp) does, and find a top bit with a
+- **Avoid 64-bit and bit-count helpers.** A 64-bit multiply or divide,
+  including a widening `(long long)a * b`, and `__builtin_clz` call libgcc
+  helpers (`__muldi3`, `__divdi3`, `__clzsi2`). They come from the
+  [arithmetic runtime](#hosts) and cost extra [CPU time](api.md#cpu).
+  32-bit `/` and `%` link from the
+  SDK's [own helpers](../sdk/platform/blackfin/divide.s) but are slow too.
+  Keep products in 32 bits or split them, as
+  [`q31.hpp`](../sdk/include/opxy/math/Q31.hpp) does, and find a top bit with a
   table or a binary search.
 - **Unused functions fail.** Native builds and `sdk.py test`'s host tests use
   `-Wall -Werror`, so an unused `static` function stops the build; the browser

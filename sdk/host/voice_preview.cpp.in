@@ -1,6 +1,10 @@
-// SDK preview voices and storage for any synth. Never linked into firmware.
+// SDK preview voices and storage for synths and drum kits. Never linked into firmware.
 #include "core.h"
 #include "engine.cpp"
+#if @SYNTH@ && defined(OPXY_SYNTH_VELOCITY)
+#include <opxy/synth/VoiceNote.hpp>
+static opxy::u8 note_velocity[8];
+#endif
 using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
@@ -9,7 +13,7 @@ static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHAR
               "Declared shared size differs from the compiled type");
 static Voice voices[8];
 static Shared shared;
-static opxy::u32 owner(Voice* voice) { return static_cast<opxy::u32>(voice - voices) + 1; }
+@AUDIO_STORAGE@static opxy::u32 owner(Voice* voice) { return static_cast<opxy::u32>(voice - voices) + 1; }
 // A drum kit's previewed model (the harness's Shift / Model control); unused by synths.
 static opxy::u32 drum_model;
 extern "C" {
@@ -23,12 +27,36 @@ opxy::u32 opxy_sample_rate() { return 44100; }
 opxy::u32 opxy_output_peak_q31() { return @PEAK@; }
 opxy::u32 opxy_voice_capacity() { return 8; }
 Voice* opxy_voice_state(opxy::u32 index) { return index < 8 ? &voices[index] : nullptr; }
-void opxy_initialize(Voice* voice) { @NAMESPACE@::initialize(*voice, shared, owner(voice)); }
-void opxy_start(Voice* voice) { @NAMESPACE@::start(*voice, shared, owner(voice)); }
+void opxy_initialize(Voice* voice) {
+#if @SYNTH@ && defined(OPXY_SYNTH_VELOCITY)
+    note_velocity[voice - voices] = sdk_voice_note::kFullVelocity;
+#endif
+    @NAMESPACE@::initialize(*voice, shared, owner(voice));
+}
+#if @SYNTH@
+/// Prime this voice's next start with a strike in stock units (1..127).
+void opxy_note(Voice* voice, opxy::u32 velocity) {
+#if defined(OPXY_SYNTH_VELOCITY)
+    note_velocity[voice - voices] = static_cast<opxy::u8>(sdk_voice_note::clampVelocity(velocity));
+#else
+    (void)voice;
+    (void)velocity;
+#endif
+}
+#endif
+void opxy_start(Voice* voice) {
+#if @SYNTH@ && defined(OPXY_SYNTH_VELOCITY)
+    auto& velocity = note_velocity[voice - voices];
+    sdk_voice_note::call(*voice, shared, velocity);
+    // An unprimed retrigger, like any start from an older runner, gets a full strike.
+    velocity = sdk_voice_note::kFullVelocity;
+#endif
+    @NAMESPACE@::start(*voice, shared, owner(voice));
+}
 void opxy_release(Voice* voice) { @RELEASE_CALLBACK@ }
 void opxy_destroy(Voice* voice) { @NAMESPACE@::destroy(*voice, shared, owner(voice)); }
 void opxy_preview_model(opxy::u32 model) { drum_model = model; }
 void opxy_render(Voice* voice, opxy::i32* output, const opxy::i32* parameters, const opxy::u32* pitch) {
-    @DRUM_SELECT@@NAMESPACE@::render(*voice, shared, owner(voice), output, parameters, pitch);
+    @DRUM_SELECT@@AUDIO_CONTEXT@@NAMESPACE@::render(*voice, shared, owner(voice), output, parameters, pitch@AUDIO_ARGUMENT@);
 }
-@DRUM_KEYS@}
+@DRUM_KEYS@@AUDIO_EXPORTS@}

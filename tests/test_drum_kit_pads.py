@@ -11,7 +11,7 @@ from tooling.firmware import absolute_target
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
-HOOKS = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text(encoding='utf-8')
+HOOKS = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text(encoding='utf-8')
 
 
 def hook(address):
@@ -40,7 +40,7 @@ class KitPads(unittest.TestCase):
     def test_a_held_pads_strip_is_drawn_over_the_kit_page(self):
         # Stock paints in order, so the strip goes after the page, as the track-hold
         # strip's page follows a track's; drum_hold_strip.cpp runs its frame in CI.
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/screen_drawing.hpp').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/display/ScreenDrawing.hpp').read_text(encoding='utf-8')
         frame = source[source.index('static void frame('):]
         self.assertLess(frame.index('draw(&o->base);'), frame.index('draw_hold_strip(controls.track, elapsed);'))
         # No hook: the strip is Drumline's own, driven from the kit's frame.

@@ -28,7 +28,7 @@ class Element {
 const original = '<g id="anim_panel"><circle id="anim_node_0" cx="0" cy="0" r="10" fill="#ff3300" stroke="#00aaff" stroke-width="1"/><circle id="anim_palette_0" cx="640" cy="0" r="1" fill="#00aaff" stroke="#ff3300" stroke-width="1"/></g>';
 const grayscale = original.replaceAll('#ff3300', '#bbbbbb').replaceAll('#00aaff', '#666666');
 const wasm = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0); // Public empty WASM module.
-const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8');
+const screenTemplate = readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8');
 const machine = {
   id:'animated', name:'Animated', artwork:original, grayscaleArtwork:grayscale,
   controls:['Blend', 'Width', 'Level', 'Motion'],
@@ -55,8 +55,8 @@ function kitApi() {
 const kitMachine = {...machine, id:'kit', name:'Kit', controls:['CTRL 1', 'CTRL 2', 'CTRL 3', 'CTRL 4', 'CTRL 5', 'CTRL 6', 'CTRL 7', 'CTRL 8'],
   preview:{...machine.preview, kit:{models:3, padMix:true, groups:[{label:'TRX', count:2}, {label:'EFM', count:1}]}}};
 
-async function harness({machines = [machine], delayed = false} = {}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+async function harness({machines = [machine], delayed = false, keptInColour = undefined} = {}) {
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const document = {createElement:tag => new Element(tag)};
@@ -87,7 +87,7 @@ async function harness({machines = [machine], delayed = false} = {}) {
       if (!delayed) resolve(module);
     });
   }});
-  const dialog = createGraphicsDialog({elements:Object.fromEntries(elements), configuration:config, snapshots, document,
+  const dialog = createGraphicsDialog({elements:Object.fromEntries(elements), configuration:config, snapshots, document, keptInColour,
     onChange() { invalidations++; }, urlApi:{
       createObjectURL(blob) { const url = 'blob:preview-' + ++nextUrl; blobs.set(url, blob); return url; },
       revokeObjectURL(url) { blobs.delete(url); },
@@ -176,6 +176,14 @@ test('a drum kit renders its first key as the kit sets it up, with its model, ch
     drum:[2, 0, [1, 0, 0, 0], null, {pan:0, level:0, pad:[0, 0, 0, 0]}, 0]});
   // The model's labels and 0..127 values; the machine's own header text wins; an unnamed slot is blank.
   assert.ok((await h.artwork(0)).includes(headerSvg(['PTCH', 'DEC', 'RAMP', ''], ['64', 'WIDE', '0', ''])));
+});
+
+test('Aux controller snapshots use the CV track without an instrument note', async () => {
+  const h = await harness({machines:[{...machine, kind:'synth', features:['trackControl', 'auxTrack']}]});
+  h.open(); await h.dialog.settled();
+  assert.equal(h.ticks.length, 1);
+  assert.equal(h.ticks[0].track, 11);
+  assert.equal(h.ticks[0].serial, 0);
 });
 
 test('bulk install actions reset selected exceptions, retain unselected exceptions, and reuse snapshots', async () => {
@@ -356,4 +364,32 @@ test('stock-only selections disable bulk actions and keep the installation defau
   assert.equal(h.config.summary(h.machines()).enabled, false);
   assert.equal(h.config.settings([]).graphics, 'colorful');
   assert.equal(h.invalidations(), 0);
+});
+
+test('each machine is headed, and its appearance select labelled, by its builder title, falling back to its name', async () => {
+  const machines = [{...machine, title:'Animated Pad'}, {...machine, id:'second', name:'Second'}];
+  const h = await harness({machines}); h.open(); await h.dialog.settled();
+  assert.deepEqual(h.figures().map(figure => figure.children[0].textContent), ['Animated Pad', 'Second']);
+  assert.deepEqual(h.figures().map(figure => figure.children[3].children[1].attributes['aria-label']),
+    ['Animated Pad screen appearance', 'Second screen appearance']);
+  h.close();
+});
+
+test('a machine file known to stay in colour shows its colour screen and says so, with no look to choose', async () => {
+  // One whose file can't be recoloured (its artwork drawn as it is), and one whose preview is missing for good.
+  const refused = {...machine, id:'refused', name:'Refused', loadable:true, preview:undefined};
+  const missing = {id:'missing', name:'Missing', loadable:true, previewFile:{file:'missing.preview.json'}};
+  const h = await harness({machines:[refused, missing, machine], keptInColour:m => m.loadable === true});
+  h.defaultGraphics('grayscale');
+  h.open(); await h.dialog.settled();
+  const [first, second, third] = h.figures();
+  assert.equal(first.children.length, 3);  // title, screen, caption: no selector
+  assert.match(first.children[2].textContent, /^Stays in colour: its file can’t be recoloured/);
+  assert.ok((await h.artwork(0)).includes(original));
+  assert.equal(second.children[2].textContent, 'Stays in colour: its file can’t be recoloured');
+  assert.doesNotMatch(second.children[2].textContent, /Stock screen/);
+  assert.equal(second.children[1].children[0].textContent, 'Its screen isn’t available in the browser.');
+  // A machine without a known refusal keeps its selector and its grayscale screen.
+  assert.equal(third.children.length, 4);
+  assert.ok((await h.artwork(2)).includes(grayscale));
 });

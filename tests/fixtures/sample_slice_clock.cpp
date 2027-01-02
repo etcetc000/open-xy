@@ -1,13 +1,15 @@
-#include <sample_slice_clock.cpp>
-#include <drum_machines.hpp>
+#include <SampleSliceClock.cpp>
+#include <DrumMachines.hpp>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <cmath>
 using namespace opxy;
 using namespace opxy::platform;
-// sample_machines.cpp routes owned drum kits; this fixture has none.
+// SampleMachines.cpp routes owned drum kits; this fixture has none.
+u8 sdk_drum_possible[256];
 const DrumMachine* sdk_drum_machine(u32) { return nullptr; }
+bool sdk_drum_kit_engine(u32) { return false; }
 static void check(bool value) { if (!value) std::abort(); }
 static u32 bits(float value) { u32 result; std::memcpy(&result, &value, 4); return result; }
 static float number(u32 value) { float result; std::memcpy(&result, &value, 4); return result; }
@@ -28,11 +30,12 @@ static void rate_callback(const SampleSlice* input, SampleSliceRate* output) {
     *output = SampleSliceRate{stationary ? 0u : input->rate * input->bpm_x10, 44100 * input->settings, 4096};
 }
 extern "C" {
-const SampleMachine sdk_sample_machines[] = {
+static const SampleMachine sdk_sample_machines_rows[] = {
     {reinterpret_cast<const char*>(35), 7, ready, defaults, nullptr, nullptr, nullptr,
-     0, nullptr, nullptr, nullptr, nullptr, rate_callback}
+     0, nullptr, nullptr, nullptr, nullptr, rate_callback, 0, 0}
 };
-const u32 sdk_sample_machine_count = 1;
+const SampleMachine* sdk_sample_machines = sdk_sample_machines_rows;
+u32 sdk_sample_machine_count = 1;
 }
 static const volatile u16* project() { return tempo; }
 static i32 parameter(u32 context, u32 track, u32 index, u32 include_live) {

@@ -1,0 +1,20 @@
+{
+  "id": "cpu",
+  "name": "CPU",
+  "description": "Block trims, output slack, governor, pitch, fast helpers, hot code, fast memory and on-chip L2 for code and FX, all on",
+  "note": "Governor on: cuts later, misses bursts. Every speed-up on; nothing to set.",
+  "claims": [],
+  "actions": [],
+  "capabilities": [
+    "block_trims",
+    "output_slack",
+    "load_governor",
+    "pitch_constants",
+    "fast_helpers",
+    "hot_code",
+    "l2_loader",
+    "l2_wide",
+    "l2_data",
+    "fast_memory"
+  ]
+}

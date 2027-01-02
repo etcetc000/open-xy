@@ -1,0 +1,10 @@
+{
+  "id": "tiltmic",
+  "kind": "extension",
+  "maintainer": "kristapskristaps",
+  "status": "published",
+  "repository": "https://github.com/kristapskristaps/xy-machines",
+  "tag": "tiltmic-v0.1.2",
+  "commit": "c10e493a4af78b7dc3576ec793c8471a94baa1b4",
+  "path": "extensions/tiltmic"
+}

@@ -1,0 +1,22 @@
+{
+  "id": "earthshine",
+  "kind": "effect",
+  "maintainer": "codebrulee",
+  "status": "published",
+  "repository": "https://github.com/codebrulee/xyphemera",
+  "tag": "earthshine-v1.0.4",
+  "commit": "3e5eb801a5d723c66f0ff2849eec96bdd5b6fd37",
+  "path": "earthshine",
+  "keywords": [
+    "reverb",
+    "ambient"
+  ],
+  "cpu": {
+    "benchmark": "opxy-effect-callback-v2",
+    "commit": "3e5eb801a5d723c66f0ff2849eec96bdd5b6fd37",
+    "firmware_sha256": "e9977ffab4449219dbec568e33e5d5a957c254ebb4a208327f1399e023c66277",
+    "runs": 1,
+    "block_percent": 7.756161,
+    "peak_percent": 10.516518
+  }
+}

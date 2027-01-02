@@ -1,10 +1,13 @@
-#include <sample_callbacks.cpp>
+#include <SampleCallbacks.cpp>
+#include <sample_table.cpp>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
-#include "drum_machines.hpp"
+#include "DrumMachines.hpp"
 // This fixture contains only a sample engine; synthesis-kit ownership is absent.
+opxy::u8 sdk_drum_possible[256];
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
+bool sdk_drum_kit_engine(opxy::u32) { return false; }
 // The probe's engine ID: on the device the linker supplies the symbol's value;
 // here it is the address of a definition, the same on every use.
 extern "C" { const char probe_engine_id[1] __asm__("probe_engine_id") = {}; }
@@ -45,13 +48,13 @@ extern "C" void probe_drum_panel(opxy::PadSettings value, const opxy::SampleRegi
 static void check(bool value) { if (!value) std::abort(); }
 static opxy::u16 project[2] = {1230, 0xffff};
 static bool project_present = true;
-static opxy::u32 audio_tempo = 0x42f00000u; // Cached audio tempo: 120 BPM.
+// The audio clock's cached tempo (the data symbol stock_audio_tempo, Stock.hpp): 120 BPM.
+extern "C" const volatile opxy::u32 stock_audio_tempo[2] __asm__("stock_audio_tempo") = {0x42f00000u, 0};
 static const volatile opxy::u16* project_data() { return project_present ? project : nullptr; }
 static unsigned assignment_engine(unsigned track) { check(track == 0); return kProbe; }
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d584210) return reinterpret_cast<Address>(&project_data);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&assignment_engine);
-    if (address == kAudioBpm) return reinterpret_cast<Address>(&audio_tempo);
     std::abort();
 }
 int main() {

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tooling import catalog, cpu_measurement
 from tooling.benchmark import cases
-from tooling.profile_report import aggregate, create, package_data
+from tooling.profile_report import aggregate, catalog_peak_run, create, package_data
 from tooling.formats import sha
 from machine_fixtures import fixture
 from test_catalog import PUBLISHED, document
@@ -101,6 +101,11 @@ class Measurements(unittest.TestCase):
                     aggregate(broken, expected, identity, machine.id, 'e'*40, None)
 
     def test_report_binds_clean_committed_sources_and_omits_device_identity(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked):
+                self.check_report_sources(linked)
+
+    def check_report_sources(self, linked):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             machine_root = root / 'machine'
@@ -112,8 +117,15 @@ class Measurements(unittest.TestCase):
             catalog.git('-c', 'user.name=Test', '-c', 'user.email=test@example.com',
                         '-c', 'commit.gpgsign=false', 'commit', '-m', 'Fixture', cwd=machine_root)
             commit = catalog.git('rev-parse', 'HEAD', cwd=machine_root).strip()
-            machine = SimpleNamespace(id='probesynth', root=machine_root,
-                                      files=lambda: {'external/probesynth/engine.cpp': source})
+            if linked:
+                checkout = root / 'linked'
+                catalog.git('worktree', 'add', '--detach', str(checkout), commit, cwd=machine_root)
+                machine_root = checkout
+                source = checkout / 'engine.cpp'
+            files = {'external/probesynth/engine.cpp': source}
+            if linked:
+                files['external/probesynth/.git'] = machine_root / '.git'
+            machine = SimpleNamespace(id='probesynth', root=machine_root, files=lambda: files)
             expected = cases([fixture('probesynth')], sweep=True)
             package = root / 'package'
             (package / 'candidate').mkdir(parents=True)
@@ -122,7 +134,7 @@ class Measurements(unittest.TestCase):
             firmware = b'non-firmware test placeholder'
             (package / 'candidate/os.ldr').write_bytes(firmware)
             report = dict(profiling=True, benchmark_cases=expected,
-                          sources={'external/probesynth/engine.cpp': sha(source.read_bytes())})
+                          sources={key: sha(path.read_bytes()) for key, path in files.items()})
             report_bytes = json.dumps(report).encode()
             (package / 'analysis/compile-report.json').write_bytes(report_bytes)
             (package / 'manifest.json').write_text(json.dumps(dict(profiling=True, files={
@@ -308,7 +320,9 @@ class Measurements(unittest.TestCase):
                   [dict(captures[0], complete=False), *captures[1:]],
                   [dict(captures[0], frames=frames[:-1]), *captures[1:]]]
         silent = copy.deepcopy(captures)
-        silent[0]['frames'][-1]['payload_hex'] = '00' * 120
+        # probesample's run (cases list machines by kind, then ID).
+        sample_at = next(i for i, c in enumerate(expected) if c['name'] == 'probesample')
+        silent[0]['frames'][sample_at]['payload_hex'] = '00' * 120
         broken.append(silent)
         # A single capture is refused for the same faults.
         broken += [[dict(captures[0], package={})], [dict(captures[0], errors=['CRC'])],
@@ -352,6 +366,20 @@ class Measurements(unittest.TestCase):
         self.assertAlmostEqual(result['voice_peak_percent'], 400000/65535, places=5)
         self.assertEqual((len(values), len(runs), silent), (1, len(own), []))
         cpu_measurement.validate(result, 'drum', 'e'*40)
+        # Extra fixed workloads stay visible without changing the catalog benchmark.
+        from tooling.benchmark import drum_probes
+        with drum_probes(['probedrum:0:64'], [drum], True):
+            extra = cases([drum])
+        readings = iter(averages)
+        frames = [frame(30000 if row['drum']['filtered'] else 20000)
+                  if row.get('drum', {}).get('run') == 'fixed' else frame(next(readings)) for row in extra]
+        trial = dict(capture, expected_cases=extra, frames=frames)
+        record, _, _, detail, _, _ = aggregate([trial], extra, identity, 'probedrum', 'e'*40, None)
+        self.assertEqual(record, result)
+        self.assertEqual(len(detail), len(own) + 2)
+        peak = catalog_peak_run(detail)
+        self.assertNotIn(peak['drum']['run'], ('filter', 'fixed'))
+        self.assertEqual(next(high for run, _, high in detail if run == peak), record['peak_percent'])
         # A saturated run names itself, and a heavy voice warns as a synth's does.
         averages[own[-2]] = 65535
         with self.assertRaisesRegex(ValueError, 'the heaviest model, 8 voices'):
@@ -439,6 +467,94 @@ class Measurements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'voice_peak_percent'):
             cpu_measurement.validate({k: v for k, v in dict(measurement('drum'), voice_peak_percent=5.0).items()
                                       if k != 'peak_percent'}, 'drum')
+
+    def test_a_synths_track_stage_is_published_beside_its_voice_and_added_once(self):
+        expected = cases([fixture('probestage')], sweep=True)
+        own = [i for i, c in enumerate(expected) if c['source'] == 'sdk']
+        stage = own[-1]
+        self.assertTrue(expected[stage]['stage'])
+        identity = dict(firmware_sha256='a'*64)
+        averages = [1000] * len(expected)
+        averages[stage] = 700
+        peaks = [None] * len(expected)
+        peaks[stage] = 9000     # the stage's worst block: above every voice run's, kept apart
+        captures = [dict(mode='benchmark', package=identity, expected_cases=expected, complete=True, errors=[],
+                         collector_sha256='d'*64, frames=[frame(a, p) for a, p in zip(averages, peaks)], utc=str(i))
+                    for i in range(2)]
+        result, _values, _case, runs, _combinations, _silent = aggregate(captures, expected, identity, 'probestage',
+                                                                       'e'*40, None)
+        self.assertAlmostEqual(result['block_percent'], 100000/65535, places=5)
+        self.assertAlmostEqual(result['peak_percent'], 200000/65535, places=5)
+        self.assertAlmostEqual(result['stage_percent'], 70000/65535, places=5)
+        self.assertAlmostEqual(result['stage_peak_percent'], 900000/65535, places=5)
+        self.assertNotIn(expected[stage], [run for run, _median, _peak in runs])
+        cpu_measurement.validate(result, 'synth', 'e'*40, legacy=False)
+        # One voice with its track's stage: the worst case and the recommendation add them.
+        self.assertEqual(cpu_measurement.track_cost(result, 'peak_percent'),
+                         round(result['peak_percent'] + result['stage_peak_percent'], 6))
+        self.assertEqual(cpu_measurement.worst_case(result), (cpu_measurement.track_cost(result, 'peak_percent'), 'peak'))
+        self.assertIn('(a voice with its track stage)', cpu_measurement.high(result))
+        self.assertIn('with its track stage', cpu_measurement.above_recommended(result))
+        light = dict(measurement('synth'), block_percent=2.0, peak_percent=2.5, midpoint_percent=1.0, combined_percent=1.5)
+        self.assertIsNone(cpu_measurement.high(light))
+        self.assertIsNone(cpu_measurement.above_recommended(light))
+        self.assertIn('Mean 3.600%', cpu_measurement.above_recommended(dict(light, stage_percent=1.6, stage_peak_percent=2.1)))
+        self.assertIsNone(cpu_measurement.high(dict(light, stage_percent=1.0, stage_peak_percent=2.0)))
+        self.assertIn('4.600%', cpu_measurement.high(dict(light, stage_percent=1.0, stage_peak_percent=2.1)))
+        # An average-only record adds the stage's mean.
+        average = {k: v for k, v in dict(light, stage_percent=2.6, stage_peak_percent=3.0).items() if k != 'peak_percent'}
+        self.assertEqual(cpu_measurement.worst_case(average), (4.6, 'average'))
+        # A silent or failed stage run is refused, as is a saturated one.
+        for average_value, message in ((0, 'track stage run'), (65535, 'track stage')):
+            broken = [dict(c, frames=[frame(average_value if i == stage else a, p) for i, (a, p) in
+                                      enumerate(zip(averages, peaks))]) for c in captures]
+            with self.subTest(average=average_value), self.assertRaisesRegex(ValueError, message):
+                aggregate(broken, expected, identity, 'probestage', 'e'*40, None)
+        # The fields: both or neither, a synth sweep's only, the worst at least the mean.
+        for change in ({'stage_percent': 1.0}, {'stage_peak_percent': 1.0},
+                       {'stage_percent': 2.0, 'stage_peak_percent': 1.0}, {'stage_percent': 0, 'stage_peak_percent': 1.0},
+                       {'stage_percent': 1.0, 'stage_peak_percent': 100}, {'stage_percent': True, 'stage_peak_percent': 1.0},
+                       {'stage_percent': float('nan'), 'stage_peak_percent': 1.0}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'cpu:'):
+                cpu_measurement.validate(dict(measurement('synth'), **change), 'synth')
+        for kind in ('effect', 'sample', 'drum'):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'unexpected measurement fields'):
+                cpu_measurement.validate(dict(measurement(kind), stage_percent=1.0, stage_peak_percent=2.0), kind)
+        with self.assertRaisesRegex(ValueError, 'unexpected measurement fields'):
+            cpu_measurement.validate(dict(legacy_synth(), stage_percent=1.0, stage_peak_percent=2.0), 'synth')
+
+    def test_a_new_synth_record_has_stage_fields_exactly_when_its_release_has_a_stage(self):
+        staged, plain = fixture('probestage'), fixture('probesynth')
+        with_stage = dict(measurement('synth'), stage_percent=1.0, stage_peak_percent=2.0)
+        entry = dict(PUBLISHED, kind='synth')
+        for machine, cpu, ok in ((staged, with_stage, True), (plain, measurement('synth'), True),
+                                 (staged, measurement('synth'), False), (plain, with_stage, False)):
+            with self.subTest(machine=machine.id, staged='stage_percent' in cpu), \
+                    patch.object(catalog, 'fetch', lambda entry, cache, machine=machine: machine) as fetched:
+                if ok:
+                    catalog.stage_records([], [dict(entry, cpu=cpu)])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'track stage'):
+                        catalog.stage_records([], [dict(entry, cpu=cpu)])
+        # A moved release that keeps its record is fetched too: a stage it adds needs a new run.
+        moved = dict(entry, cpu=measurement('synth'))
+        with patch.object(catalog, 'fetch', lambda entry, cache: staged):
+            with self.assertRaisesRegex(ValueError, 'track stage'):
+                catalog.stage_records([moved], [dict(moved, commit='b' * 40, tag='v2')])
+            # An older, pre-sweep record carried over cannot hide it either.
+            older = dict(entry, cpu=legacy_synth())
+            with self.assertRaisesRegex(ValueError, 'track stage'):
+                catalog.stage_records([older], [dict(older, commit='b' * 40, tag='v2')])
+        # Without a stage, a moved release keeps its older record.
+        with patch.object(catalog, 'fetch', lambda entry, cache: plain):
+            older = dict(entry, cpu=legacy_synth())
+            catalog.stage_records([older], [dict(older, commit='b' * 40, tag='v2')])
+        # An unchanged record, or another kind, is not fetched.
+        with patch.object(catalog, 'fetch', side_effect=AssertionError('fetched')):
+            catalog.stage_records([dict(entry, cpu=measurement('synth'))],
+                                  [dict(entry, cpu=dict(measurement('synth'), report='https://example.com/x'))])
+            catalog.stage_records([dict(entry, cpu=legacy_synth())],
+                                  [dict(entry, kind='effect', cpu=measurement('effect')), dict(entry, cpu=legacy_synth())])
 
     def test_a_sweep_publishes_its_heaviest_run_beside_the_midpoint(self):
         expected = cases([fixture('probesynth')], sweep=True)

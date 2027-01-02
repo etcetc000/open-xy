@@ -49,7 +49,7 @@ class Profile(unittest.TestCase):
             limits.check_profile(altered)
 
     def test_sdk_mirrors_the_raised_cap(self):
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/stock_sample.hpp').read_text(encoding='utf-8')
+        text = (ROOT / 'sdk/platform/opxy-1.2.1/sample/StockSample.hpp').read_text(encoding='utf-8')
         self.assertRegex(text, r'const u32 kLoaderFrames = \(1u << 20\) - 1;')
         self.assertNotIn('882000', text)
 
@@ -130,7 +130,8 @@ class Service(unittest.TestCase):
             extension_at(without)
 
     def test_capabilities_are_fixed_edit_services(self):
-        self.assertEqual(capabilities(), (limits.SERVICE, 'release_floor'))
+        # The image capabilities (fixed bytes) first; the CPU build capabilities follow (test_cpu_capabilities).
+        self.assertEqual(capabilities()[:2], (limits.SERVICE, 'release_floor'))
 
     def test_an_inactive_build_leaves_the_sites_stock(self):
         profile = copy.deepcopy(config())

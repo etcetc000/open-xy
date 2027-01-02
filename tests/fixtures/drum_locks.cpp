@@ -1,27 +1,31 @@
-// Per-hit locks at note start (drum_locks.cpp): the two hooks inside a host
+// Per-hit locks at note start (DrumLocks.cpp): the two hooks inside a host
 // model of stock 1.2.1's note start. Note start calls the pad payload builder
 // 8d5ad660 (hooked at 8d595b50), which fills the eight payload words from the
 // played pad's record as stock does for Drumline (8d5ad6ec..8d5ad74a) and
 // publishes them through 8d5ad194 (hooked at 8d5ad776), after the track's
 // changed live words (8d5acb9c). The step's locks are the handles' (the real
-// pool, lock_pool.hpp, behind a double of lock_handles.cpp's calls): the step hook
+// pool, LockPool.hpp, behind a double of LockHandles.cpp's calls): the step hook
 // notes a step's handle for its note, which note start takes once.
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "stock.hpp"
-#include "drum_locks.hpp"
-#include "drum_lock_store.hpp"
-#include "lock_pool.hpp"
-#include "drumline.hpp"
+#include "Stock.hpp"
+#include "DrumLocks.hpp"
+#include "DrumLockStore.hpp"
+#include "LockPool.hpp"
+#include "Drumline.hpp"
 // Built without a drumline_page extension: the generated startup's accessor answers null.
 const void* sdk_drumline_get() { return nullptr; }
-#include "synth_controls.hpp"
-// The runtime's synth Shift row (synth_controls.cpp): no synth here.
+#include "SynthControls.hpp"
+// The runtime's synth Shift row (SynthControls.cpp): no synth here.
 bool sdk_synth_shift_engine(opxy::u32) { return false; }
 bool sdk_synth_shift_present() { return false; }
 void sdk_synth_shift_play(opxy::u32, opxy::u32, opxy::u32, const opxy::i32*) {}
+// The generated startup's answer for the loader's slots: the one engine whose machine is not active.
+static opxy::u32 waiting = 0;
+extern "C" int sdk_engine_waiting(opxy::u32) __asm__("sdk_engine_waiting");
+int sdk_engine_waiting(opxy::u32 engine) { return engine == waiting; }
 
 extern "C" {
 opxy::u32 sdk_drum_lock_note(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)
@@ -122,13 +126,15 @@ extern "C" {
 // without pad controls; 34: a kit without padMix.
 static const u8 pad_bits[] = {5, 4};
 static const char* const pad_labels[] = {"FILTER", "SRR"};
-const DrumMachine sdk_drum_machines[] = {
+static const DrumMachine sdk_drum_machines_rows[] = {
     {reinterpret_cast<const char*>(34), ready, 3, defaults, label, name, count},
     {reinterpret_cast<const char*>(40), ready, 3, defaults, label, name, count, 0, nullptr, nullptr, 1},
     {reinterpret_cast<const char*>(41), ready, 3, defaults, label, name, count, 0, nullptr, nullptr, 1,
      2, pad_bits, 1, pad_labels, nullptr}
 };
-const u32 sdk_drum_machine_count = 3;
+const DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
+u32 sdk_drum_machine_count = 3;
+u8 sdk_drum_possible[256] = {};
 }
 
 u32 opxy::platform::step_locks::take_step(u32 track) {
@@ -158,6 +164,11 @@ Address opxy::platform::host_stock_address(Address address) {
 }
 
 int main() {
+    // A pattern's locks are kept for a padMix kit, and for a loadable machine that is not active.
+    CHECK(step_locks::pattern_client(41) && !step_locks::pattern_client(77));
+    waiting = 77;
+    CHECK(step_locks::pattern_client(77) && !step_locks::pattern_client(78));
+    waiting = 0;
     pool.clear();
     // Key 53: set up (type 7, choke group mute1, the set-up value in its pad
     // word's low half), pan 70, level -6 dB, FILTER -3, SRR 9, FX I code 5, FX II 6.

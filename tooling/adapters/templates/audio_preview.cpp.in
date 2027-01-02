@@ -1,0 +1,7 @@
+opxy::u32 opxy_take_audio(opxy::u32 track, opxy::u32* out) { return sdk_audio.take(track, out, @CAPACITY@); }
+opxy::u32 opxy_audio_capacity() { return @CAPACITY@; }
+opxy::u32 opxy_audio_sequence(opxy::u32 track) { return sdk_audio.sequence(track); }
+opxy::u32 opxy_audio_requested(opxy::u32 track) { return sdk_audio.requested_command(track); }
+opxy::u32 opxy_audio_applied(opxy::u32 track) { return sdk_audio.applied_command(track); }
+opxy::u32 opxy_audio_reset_supported() { return @INT@; }
+opxy::u32 opxy_audio_reset(opxy::u32 track, opxy::u32 target) { return sdk_audio.request_reset(track, target); }

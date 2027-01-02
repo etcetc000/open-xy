@@ -139,12 +139,12 @@ class Registration(unittest.TestCase):
     def test_stock_side_names_only_relocated_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             text = generate_registration_stock(directory).read_text(encoding='utf-8')
-        self.assertIn('const Registry kEngines = {%#x, %d, %d,' % (tables.ENGINE_RECORDS, tables.ENGINE_COUNT,
-                                                                     tables.ENGINE_SENTINEL), text)
-        self.assertIn('const Registry kEffects = {%#x, %d, %d,' % (tables.EFFECT_RECORDS, tables.EFFECT_COUNT,
-                                                                     tables.EFFECT_SENTINEL), text)
+        self.assertIn('const Registry kEngines = {reinterpret_cast<Address>(__stock_engine_records), %d, %d,' %
+                      (tables.ENGINE_COUNT, tables.ENGINE_SENTINEL), text)
+        self.assertIn('const Registry kEffects = {reinterpret_cast<Address>(__stock_effect_records), %d, %d,' %
+                      (tables.EFFECT_COUNT, tables.EFFECT_SENTINEL), text)
         self.assertIn('const Pages kPages = {%d,' % tables.SCREEN_COUNT, text)
-        self.assertIn('%#x' % tables.SCREEN_SLOTS, text)
+        self.assertIn('reinterpret_cast<Address>(__stock_screen_slots)', text)
         self.assertNotIn('%#x' % tables.STOCK_ENGINE_RECORDS, text)
         self.assertNotIn('%#x' % tables.STOCK_SCREEN_SLOTS, text)
         self.assertNotIn('%#x' % tables.STOCK_EFFECT_RECORDS, text)
@@ -163,7 +163,7 @@ class Registration(unittest.TestCase):
     def test_project_companions_map_every_engine_number(self):
         # Both companion readers hold a map entry for every engine record.
         self.assertEqual((projects.NUMBERS, projects.EFFECT_NUMBERS), (tables.ENGINE_COUNT, tables.EFFECT_COUNT))
-        source = read_text('sdk/platform/opxy-1.2.1/project_companion.cpp')
+        source = read_text('sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp')
         self.assertIn('const u32 kNumbers = %d;' % tables.ENGINE_COUNT, source)
         self.assertIn('const u32 kEffectNumbers = %d;' % tables.EFFECT_COUNT, source)
 
