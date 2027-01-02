@@ -282,6 +282,8 @@ def machine_at(root, identity=None):
         require_sdk(version, (1, 7), 'An effect\'s shift row ("shift")')
     if synth_shift(definition):
         require_sdk(version, (1, 13), 'A synth\'s Shift row ("shift")')
+    if definition['resources'].get('display', {}).get('largeTexts'):
+        require_sdk(version, (2, 1), 'Large note player text budget (largeTexts)')
     if kind == 'synth' and definition['resources']['display']['texts'] > SDK_1_2_TEXTS:
         require_sdk(version, (1, 3), 'More than %d display text slots' % SDK_1_2_TEXTS)
     if 'display' in definition['resources'] and definition['resources']['display']['texts'] > SDK_1_6_TEXTS:
