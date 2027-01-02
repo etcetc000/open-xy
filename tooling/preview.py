@@ -23,7 +23,7 @@ VOICE_EXPORTS = ('opxy_preview_abi', 'opxy_state_bytes', 'opxy_state_alignment',
                  '__heap_base')
 SYNTH_EXPORTS = VOICE_EXPORTS + ('opxy_note',)
 DISPLAY_EXPORTS = tuple('opxy_display_' + name for name in ('abi', 'state_bytes', 'input_bytes', 'frame_bytes', 'state',
-                                                            'input', 'frame', 'reset', 'render', 'valid', 'sample'))
+                                                            'input', 'frame', 'reset', 'render', 'valid', 'set_tempo', 'sample'))
 # An extended display's: what its input appends, and the browser's control gestures.
 EXTENDED_EXPORTS = ('opxy_display_extension', 'opxy_display_audio_words', 'opxy_control_source', 'opxy_control_event')
 # A synth's audio snapshots (audioWords), and with the transport its handshake.
@@ -139,6 +139,7 @@ def effect_exports(definition):
     exports = EFFECT_EXPORTS
     if 'display' in resources:
         exports += tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display_sample')
+        exports += ('opxy_display_set_send',)
         exports += ('opxy_display_shift',) if shift_parameters(definition) else ()
         exports += EXTENDED_EXPORTS if extended_display(resources['display']) else ()
     return exports + (EFFECT_AUDIO_EXPORTS if audio_telemetry.enabled(definition) else ())

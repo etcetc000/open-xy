@@ -27,9 +27,9 @@ export async function loadSend(status) {
 // levels unavailable (null).
 const ZERO_AMP = Object.freeze({ attack: 0, decay: 0, sustain: 0, release: 0 });
 const NO_NOTES = new NoteActivity();
-export function effectTickArguments(page, elapsed, reducedMotion, encoders, audio) {
+export function effectTickArguments(page, elapsed, reducedMotion, encoders, audio, bpmX10 = 0) {
   return [page.input, elapsed, 0, page.track, reducedMotion, NO_NOTES, 0, page.shift, page.choices,
-          ZERO_AMP, { pan: 0, level: 0 }, 0, null, encoders, null, 0, audio, null];
+          ZERO_AMP, { pan: 0, level: 0 }, 0, null, encoders, null, 0, audio, null, { bpmX10 }];
 }
 
 // An effect without a page of its own: its controls and their values, plainly. The device
@@ -162,7 +162,8 @@ export class Send {
     const page = effectPageInput(this.controls, this.values, this.shown, this.shiftHeld);
     const encoders = this.display.encodersAt ? this.encoders.snapshot() : null;
     try {
-      this.scene.apply(this.display.tick(...effectTickArguments(page, elapsed, reducedMotion, encoders, audio)));
+      this.scene.apply(this.display.tick(...effectTickArguments(page, elapsed, reducedMotion, encoders, audio,
+        this.transport ? Math.round(this.tempo * 10) : 0)));
       // A gesture's immediate redraw has no elapsed time; the next timed frame still sees it.
       if (elapsed > 0) this.encoders.clear();
     } catch (error) {

@@ -85,8 +85,8 @@ class LowestVersion(unittest.TestCase):
 
     def test_extension_hooks_need_the_longer_table(self):
         extension = whole('extension')
-        self.assertEqual(minor_of(extension), 10)
-        self.assertEqual([refusal(extension, m) for m in range(11)], [7] * 10 + [0])
+        self.assertEqual(minor_of(extension), 12)
+        self.assertEqual([refusal(extension, m) for m in range(13)], [7] * 12 + [0])
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
@@ -156,7 +156,7 @@ class LowestVersion(unittest.TestCase):
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
                     self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
-                                     ({'sample': 5, 'extension': 10}.get(kind, 0), 0), kind)
+                                     ({'sample': 5, 'extension': 12}.get(kind, 0), 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
@@ -233,7 +233,7 @@ class Lists(unittest.TestCase):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
         self.assertEqual(sorted([*machine, *extension]), sorted(loadable_abi.SIZES.values()))
         self.assertEqual(interface.tables_minor('drum'), 0)
-        self.assertEqual(interface.tables_minor('extension'), 10)
+        self.assertEqual(interface.tables_minor('extension'), 12)
 
 
 class Check(unittest.TestCase):

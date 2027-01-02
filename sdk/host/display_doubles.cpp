@@ -2,6 +2,23 @@
 #include <opxy/testing/Doubles.hpp>
 using namespace opxy;
 extern "C" {
+#ifndef OPXY_PROVIDES_opxy_display_send_levels
+bool opxy_display_send_levels(u32 track, i32* input, i32* output)
+{
+    if (track < 14 || track > 15) return false;
+    const auto& levels = testing::displayState().sends[track - 14];
+    if (!levels.available) return false;
+    *input = levels.input;
+    *output = levels.output;
+    return true;
+}
+#endif
+#ifndef OPXY_PROVIDES_opxy_display_tempo
+u32 opxy_display_tempo()
+{
+    return testing::displayState().bpmX10;
+}
+#endif
 #ifndef OPXY_PROVIDES_opxy_sample_overview
 const draw::SampleOverview* opxy_sample_overview()
 {

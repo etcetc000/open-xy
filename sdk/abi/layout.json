@@ -179,6 +179,8 @@
  "_sdk_control_project_name": "u32 sdk_control_project_name ( char * , u32 )",
  "_opxy_companion_words": "u32 * opxy_companion_words ( u32 , u32 )",
  "_sdk_control_project_copied": "u32 sdk_control_project_copied ( )",
+ "_opxy_display_tempo": "u32 opxy_display_tempo ( )",
+ "_opxy_display_send_levels": "bool opxy_display_send_levels ( u32 , i32 * , i32 * )",
  "__ZN4opxy9benchmark8allocateEm": "void * ( u32 )",
  "__ZN4opxy9benchmark7releaseEPv": "void ( void * )",
  "__ZN4opxy8platform13legacyCaptionERKNS0_13LegacyCaptionElPc": "bool ( const LegacyCaption & , i32 , char * )",
