@@ -324,6 +324,18 @@ class TrackControl(unittest.TestCase):
             self.assertIn(unit, native.SDK_UNITS)
             self.assertEqual(native.UNIT_SERVICES[unit], 'control')
 
+    def test_nothing_waits_for_a_tick_by_number(self):
+        # Most of stock's ticks run no pass, so a tick picked by its number may never be one that does.
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/track/TrackControl.cpp').read_text(encoding='utf-8')
+        self.assertNotRegex(source, r'gui_ticks\s*[&%]|\^\s*gui_ticks')
+
+    def test_loaded_and_built_in_pages_pass_over_hidden_shapes_alike(self):
+        built_in = (ROOT / 'sdk/include/opxy/detail/ui/Validate.hpp').read_text(encoding='utf-8')
+        loaded = (ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadPages.hpp').read_text(encoding='utf-8')
+        for text, start in ((built_in, 'bool extended_valid('), (loaded, 'bool frameValid(')):
+            body = text[text.index(start):]
+            self.assertLess(re.search(r'node\.paint == (?:Paint::|draw::)hidden', body).start(), body.index('node_valid(node)'))
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_platform_adapter_overlays_and_restores(self):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'

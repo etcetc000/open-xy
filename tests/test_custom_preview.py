@@ -63,7 +63,7 @@ class CustomPreviewTests(unittest.TestCase):
         self.assertEqual((m.kind, m.dry_parameter, m.identity), ('effect', 2, {'effect': None, 'page': 21}))
         # Starters target this SDK and name no numbers: each build gives them.
         for record in (json.loads((f / 'machine.json').read_text()) for f in (folder, self.source)):
-            self.assertEqual(record['sdk'], '^2.0')
+            self.assertEqual(record['sdk'], '^2.1' if record['kind'] == 'synth' else '^2.0')
             self.assertNotIn('identity', record)
         with self.assertRaises(ValueError):
             custom.scaffold(self.root / 'other', 'drive', 'Drive', 'player')

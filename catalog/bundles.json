@@ -40,6 +40,9 @@
     {"url": "bundles/field.json", "sha256": "c002eacf8f30d0ccf6277d159f25e7c3d18739ad741f64949444aacfdd9c6c7a", "release": "0.9.2"},
     {"url": "bundles/field.json", "sha256": "e7cc3a2a9cde89f159a0ffc7c78fb50b2481d9b859654e40023d20f57d912daf", "release": "0.9.3"},
     {"url": "bundles/field.json", "sha256": "1138d75bb0b2f67dd57a82c75afc5c5a3f1b35ab5d523691667dc74456ed94ab", "release": "0.9.4"},
-    {"url": "bundles/field.json", "sha256": "1138d75bb0b2f67dd57a82c75afc5c5a3f1b35ab5d523691667dc74456ed94ab", "release": "0.9.5"}
+    {"url": "bundles/field.json", "sha256": "1138d75bb0b2f67dd57a82c75afc5c5a3f1b35ab5d523691667dc74456ed94ab", "release": "0.9.5"},
+    {"url": "bundles/field.json", "sha256": "1138d75bb0b2f67dd57a82c75afc5c5a3f1b35ab5d523691667dc74456ed94ab", "release": "0.9.6"},
+    {"url": "bundles/field.json", "sha256": "412e4028be23ba190373a71166dd06b462c96f5e360ed7a11a5f7730f85a46f3", "release": "0.9.7"},
+    {"url": "bundles/field.json", "sha256": "d2581c1ccfe7eb85d2cec699cc47b907f69980354d6ef93343cd37148befd0a5", "release": "0.9.8"}
   ]
 }

@@ -51,6 +51,7 @@ int main() {
     tab = 3;
     // All instrument pages and Aux, each selection and every enable mask.
     // Missing bindings for waveform, Amount and playback state are deliberate.
+    constexpr dots::Pixel kOffWhite = 0xce79; // Stock #CDCDCD in RGB565.
     const u32 kinds[] = {0, 1, 2, 3, 6, 0};
     for (page = 26; page <= 31; ++page) {
         screen = page == 31;
@@ -66,8 +67,11 @@ int main() {
                 CHECK(ml::sdkLfoDots(buffer) == 123);
                 for (u32 i = 0; i < 4; ++i) {
                     const auto* center = pixels + dots::kOrigin + 30 * i;
-                    CHECK(center[0] == ((mask & (1u << i)) ? 0xffff : 0));
-                    CHECK(center[5] && bool(center[10]) == (front == i));
+                    const bool on = mask & (1u << i);
+                    CHECK(center[0] == (on ? kOffWhite : 0));
+                    CHECK(center[5] == (on ? kOffWhite : dots::gray(150)));
+                    CHECK(center[6] == dots::gray(on ? 102 : 74)); // Rim at 127/256 coverage.
+                    CHECK(center[10] == (front == i ? kOffWhite : 0));
                 }
             }
         }

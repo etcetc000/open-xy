@@ -274,6 +274,8 @@ def controls_defines(m):
         features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
                     (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
         contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+        if m.kind == 'synth' and 'synthVelocity' in getattr(m, 'experimental', ()):
+            contract += ('-DOPXY_SYNTH_VELOCITY=1',)
         if roles.grants(m, 'deviceSeed'):
             contract += ('-DOPXY_DEVICE_SEED=1',)
         if kit_tone_pitch(m):
@@ -318,7 +320,8 @@ def own_unit_defines(m):
     from ..machine_modules import flags
     # A track control machine that does not declare pageKeys can't name them, so its file needs no base that has them.
     keys = ('-DOPXY_NO_PAGE_KEYS=1',) if 'trackControl' in m.definition['resources'] and not page_keys(m) else ()
-    return controls_defines(m) + keys + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
+    held = ('-DOPXY_PLAYER_HELD_ROOTS=1',) if 'heldRootUpdates' in getattr(m, 'experimental', ()) else ()
+    return controls_defines(m) + keys + lifecycle + saved + loops + stored + after + room + held + tuple(flags(m))
 
 
 def sdk_defines(machines):
@@ -421,7 +424,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'hook', 'effect_slot', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_entry', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
-             'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
+             'screen_hooks', 'shape_fill', 'shape_fill_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'voice_recount', 'audio_relief', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'dev_tools', 'stock_browser',
              'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
@@ -457,6 +460,8 @@ UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.S
 UNIT_SERVICES.update(dict.fromkeys(full_memory.UNITS, full_memory.SERVICE))
 # The startup loader of synths kept in their own files (tooling/loadable/).
 UNIT_SERVICES['loadable'] = 'loadable'
+# Stock's shapes, faster: rectangles from their corners, outlines sorted by rows (display/ShapeFill.cpp).
+UNIT_SERVICES.update(dict.fromkeys(('shape_fill', 'shape_fill_hooks'), 'loadable'))
 # SDK units that patch nothing, each linked only when a machine's own C++ includes
 # the header it implements (opxy/<header>.hpp); other builds are unchanged.
 UNIT_HEADERS = {'sample_kernel': 'sample_kernel'}

@@ -140,15 +140,10 @@ bool noModules;
 u32 numbers_given, numbers_moved;
 /// The IDs of the enabled mods left out, in the slot block, which has room for every enabled mod.
 char (*left_out)[contract::kIdBytes]; // in the slot block, room for every enabled mod
-/// For each of them, why: kNoNumber, kNoSlot or 17 (no memory for the slots).
+/// For each of them, why (contract::leftReason).
 u32* left_reason;
 /// How many were left out.
 u32 left_count;
-/// @var kNoNumber
-/// The reason for a mod left out as no number was free.
-/// @var kNoSlot
-/// The reason for a mod left out as it came after the last slot.
-const u32 kNoNumber = 26, kNoSlot = 19;
 /// @var contract_read
 /// Whether readContract has run.
 /// @var contract_ok
@@ -389,6 +384,8 @@ bool readContract()
         emit(put(0, "slots no-room"));
     }
     slot_count = taken ? count : 0;
+    static_assert(contract::kExtensionRows == opxy::platform::extension_rows, "Extension rows");
+    static_assert(kSlots == contract::kMaxHeld + contract::kExtensionRows, "Plan capacity");
     u32 row = sdkExtensionsBuiltIn();
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
@@ -405,10 +402,10 @@ bool readContract()
         if (s.pool == contract::Extensions) {
             s.number = row++;
             if (!s.off && s.number >= opxy::platform::extension_rows) {
-                s.off = kNoSlot;
+                s.off = contract::kNoSlot;
             }
         }
-        if (crash_blamed_slot == 254 && !contract::compare(s.id, crash_blamed_id)) {
+        if (crash_blamed_slot == kPendingCrash && !contract::compare(s.id, crash_blamed_id)) {
             crash_blamed_slot = k;
         }
     }
@@ -422,12 +419,9 @@ bool readContract()
         if (k < slot_count) {
             continue;
         }
-        u32 why = kNoNumber;
-        if (contract::heldOf(o, o.enabled[e])) {
-            why = taken ? kNoSlot : 17; // past kSlots, or no heap for the slots
-        }
         contract::copyId(left_out[left_count], o.enabled[e]);
-        left_reason[left_count++] = why;
+        left_reason[left_count++] =
+            contract::leftReason(o, o.enabled[e], taken, &packageKind, nullptr);
     }
     u32 at =
         put(put(put(put(put(0, "contract settings="), contract::kHows[o.settings]), " next-start="),

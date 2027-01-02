@@ -55,7 +55,7 @@ Slot slotOf(u32 number, const char* id) {
 }
 Slot slot_state[kSlots] = {slotOf(100, "first"), slotOf(101, "second")};
 Slot* slots = slot_state;
-namespace loaded { void* bySlot[kSlots]; }
+namespace loaded { void* byEngine[256]; }
 const u32 slot_count = kSlots, runtime_rows = kSlots;
 ControlMachine runtime_control[kSlots];
 unsigned char records[kSlots][kControlBytes];

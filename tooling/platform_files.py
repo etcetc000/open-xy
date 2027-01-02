@@ -18,7 +18,7 @@ DOMAINS = {
     'display': (
         'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'PathGeometry.hpp',
         'RetainedDrawing.hpp', 'RgbaPalette.hpp', 'Screen.hpp', 'screen.svg', 'ScreenDrawing.hpp',
-        'ScreenHeader.hpp', 'screen_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
+        'ScreenHeader.hpp', 'screen_hooks.s', 'ShapeFill.cpp', 'ShapeFill.hpp', 'shape_fill_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
         'ScreenPlayerDrawing.hpp',
     ),
     'drum': (
