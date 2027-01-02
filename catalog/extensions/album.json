@@ -1,0 +1,10 @@
+{
+  "id": "album",
+  "kind": "extension",
+  "maintainer": "kristapskristaps",
+  "status": "draft",
+  "repository": "https://github.com/kristapskristaps/xy-machines",
+  "tag": "album-v0.1.0-rc.2",
+  "commit": "66fc1f376df6ac3c481e39294d795f088d65ed72",
+  "path": "extensions/album"
+}
