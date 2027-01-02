@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-barcode",
-  "tag": "v1.1.3",
-  "commit": "6597a6985aff4932af2af81323902b73ae24a70f",
+  "tag": "v1.1.4",
+  "commit": "12a01419207ed81ee40032e50b4552a482cfebca",
   "path": ".",
   "keywords": [
     "fm"
