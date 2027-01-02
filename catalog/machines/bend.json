@@ -1,0 +1,21 @@
+{
+  "id": "bend",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Hexagon",
+  "tag": "v1.8.0",
+  "commit": "ce2a3dccdb20f34e1f08050d3efcd76af5164bc7",
+  "path": "bend",
+  "keywords": [
+    "emulation",
+    "lofi"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "cde0abdfdd15f64389134157942237608ff39cf6",
+    "firmware_sha256": "cf1a369f5ad63ce6e1d6e2abec3e08eb1ef546acd0331141f01801d2e5e85207",
+    "runs": 3,
+    "block_percent": 2.575723
+  }
+}

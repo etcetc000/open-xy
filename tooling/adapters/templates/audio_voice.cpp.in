@@ -1,0 +1,3 @@
+static opxy::platform::telemetry::NativeBank<@SHAPE@> sdk_audio;
+extern "C" opxy::platform::telemetry::wire::Bank* @PREFIX@_audio_bank(opxy::u32) __asm__("@PREFIX@_audio_bank");
+extern "C" opxy::platform::telemetry::wire::Bank* @PREFIX@_audio_bank(opxy::u32 track) { return sdk_audio.resolve(track); }

@@ -1,0 +1,7 @@
+static opxy::u32 saved_save(const void* s, opxy::u8* out, opxy::u32 capacity) {
+    return @NAMESPACE@::save(*static_cast<const State*>(s), out, capacity);
+}
+static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {
+    return @NAMESPACE@::load(*static_cast<State*>(s), in, size);
+}
+static const opxy::platform::PlayerSaved player_saved = {"@ID@", &saved_save, &saved_load};

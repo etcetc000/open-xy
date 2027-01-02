@@ -1,16 +1,19 @@
 """Send-effect idling: the send hook skips an effect with nothing to play."""
+from tooling import platform_files
 import os
 import re
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native
 from tooling.firmware import decode_branch
 from tooling.pipeline import config
 from test_sample_services import HOST_CXX
 from test_divide import blackfin_compiler
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -37,20 +40,21 @@ class SendFx(unittest.TestCase):
         return what it prints."""
         with tempfile.TemporaryDirectory(prefix='send-fx-') as folder:
             folder = Path(folder)
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            source = folder / 'send_fx.cpp'
-            source.write_text((PLATFORM / 'send_fx.cpp').read_text())
-            for name in ('send_bus.hpp', 'idle_cut.hpp'):
-                (folder / name).write_text((PLATFORM / name).read_text())
+            (folder / 'Stock.hpp').write_text(stock)
+            copy_unit(folder, 'StockSymbol.hpp')
+            source = folder / 'SendFx.cpp'
+            source.write_text((PLATFORM / 'audio/SendFx.cpp').read_text())
+            for name in ('SendBus.hpp', 'IdleCut.hpp'):
+                copy_unit(folder, name)
             binary = folder / ('send_fx.exe' if os.name == 'nt' else 'send_fx')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            # send_fx_scan.cpp includes send_fx.cpp itself.
+            # send_fx_scan.cpp includes SendFx.cpp itself.
             units = [str(ROOT / 'tests/fixtures' / fixture)] + ([] if fixture == 'send_fx_scan.cpp' else [str(source)])
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                        '-I' + str(ROOT / 'sdk/include'), *units, '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -82,9 +86,9 @@ class SendFx(unittest.TestCase):
         # the input before the call; the effect's left and right output and the result after it.
         with tempfile.TemporaryDirectory(prefix='send-fx-device-') as folder:
             listing = Path(folder) / 'send_fx.s'
-            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding',
-                            '-fno-exceptions', '-fno-rtti', '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
-                            '-S', str(PLATFORM / 'send_fx.cpp'), '-o', str(listing)], check=True, capture_output=True)
+            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
+                            '-fno-exceptions', '-fno-rtti', *platform_files.FLAGS, '-I' + str(ROOT / 'sdk/include'),
+                            '-S', str(PLATFORM / 'audio/SendFx.cpp'), '-o', str(listing)], check=True, capture_output=True)
             text = re.sub(r'//[^\n]*', '', listing.read_text())
         scan = re.compile(r'(R\d) = \[(P\d)\+\+\];\s*LSETUP \(1f, 2f\) LC0 = (P\d);\s*'
                           r'1:\s*(R\d) = ABS \1 \|\| \1 = \[\2\+\+\] \|\| NOP;\s*'

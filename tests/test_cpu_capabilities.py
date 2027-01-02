@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tooling import platform_files
 from unittest import mock
 
 from tooling import extensions, native, settings as image_settings
@@ -55,6 +56,13 @@ class Machines(list):
         self.inputs = inputs or {}
 
 
+def firmware_with(profile):
+    """Replace only the firmware profile, even in a checkout named opxy-sdk."""
+    def read(path):
+        return profile if path == ROOT / extensions.FIRMWARE_PROFILE else document(path)
+    return mock.patch.object(extensions, 'document', read)
+
+
 def registry_with(**capabilities):
     """extensions.document, answering the extension registry with these capabilities added."""
     real = document
@@ -90,8 +98,7 @@ class Registry(unittest.TestCase):
             if marked:
                 extra['build'] = True
             profile['patches'].append(extra)
-            with mock.patch.object(extensions, 'document',
-                                   lambda path: profile if 'opxy-' in str(path) else document(path)):
+            with firmware_with(profile):
                 if marked:
                     extensions.capabilities()
                 else:
@@ -114,7 +121,7 @@ class UnitCapability(unittest.TestCase):
         self.assertEqual(self.REAL, {'build': True, 'units': ['divide', 'memory']})
         self.assertEqual(extensions.unit_capabilities(), {'fast_helpers': ('divide', 'memory')})
         self.assertEqual(native.UNIT_SOURCES, {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',
-                                                                'memory': 'sdk/platform/blackfin/memory_fast.cpp'}})
+                                                                'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}})
         self.assertEqual((native.RUNTIME_ASM, native.RUNTIME_CXX),
                          ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'))
         self.assertEqual(edits_of(config(), 'fast_helpers'), {})
@@ -136,16 +143,16 @@ class UnitCapability(unittest.TestCase):
                                   and 'choices' not in p))
         edit.update(service='fast_helpers', address='0x8d51e4f2')
         profile['patches'].append(edit)
-        with mock.patch.object(extensions, 'document', lambda path: profile if 'opxy-' in str(path) else document(path)):
+        with firmware_with(profile):
             with self.assertRaisesRegex(ValueError, 'Invalid build capability: fast_helpers'):
                 extensions.capabilities()
 
     def test_the_tooling_refuses_sources_the_registry_does_not_name(self):
         for sources in ({'fast_helpers': {'divide': native.UNIT_SOURCES['fast_helpers']['divide']}},
-                        {**native.UNIT_SOURCES, 'other': {'memory': 'sdk/platform/blackfin/memory_fast.cpp'}},
+                        {**native.UNIT_SOURCES, 'other': {'memory': 'sdk/platform/blackfin/MemoryFast.cpp'}},
                         {'fast_helpers': {**native.UNIT_SOURCES['fast_helpers'],
                                           'divide': 'sdk/platform/blackfin/nothing.s'}},
-                        {'fast_helpers': {'memory': 'sdk/platform/blackfin/memory_fast.cpp',
+                        {'fast_helpers': {'memory': 'sdk/platform/blackfin/MemoryFast.cpp',
                                           'nounit': 'sdk/platform/blackfin/divide_fast.s'}}):
             with self.subTest(sources=sources), mock.patch.object(native, 'UNIT_SOURCES', sources):
                 with self.assertRaisesRegex(ValueError, 'The unit capabilities and their sources differ'):
@@ -249,7 +256,7 @@ class Switches(unittest.TestCase):
 
     def test_a_browser_kit_refuses_only_what_changes_machines_code(self):
         # A kit's objects serve every selection, so it cannot carry a capability that changes every
-        # machine's generated code: the registry marks those (`"adapters": true`, idle alone).
+        # machine's generated code. The data switch carries both buffer adapters.
         from tooling import browser_kit
         self.assertEqual(extensions.adapter_capabilities(), ('idle',))
         for shape in ({'adapters': True}, {'build': True, 'adapters': False}, {'build': True, 'units': ['divide'],
@@ -259,6 +266,7 @@ class Switches(unittest.TestCase):
         browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['long_samples', 'block_trims', 'fast_helpers']))])
         with self.assertRaisesRegex(ValueError, "change every machine's generated code.*sdk.py build.*: idle"):
             browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['idle', 'block_trims']))])
+        browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['l2_loader', 'l2_wide', 'l2_data']))])
         # The SDK's cpu extension declares none of them, so a kit carries it whole.
         browser_kit.refuse_adapter_capabilities([extension_at(ROOT / 'extensions' / 'cpu')])
 
@@ -289,13 +297,18 @@ class Switches(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'pinned commits'):
                     browser_kit.extension_origins([cpu], personal=False)
 
-    def test_only_the_registry_mark_changes_generated_adapters(self):
+    def test_only_idle_and_the_buffer_switch_change_generated_adapters(self):
         # For every fixture machine, the generated adapter sources with a build capability's service
-        # differ from those without it exactly when the registry marks it `adapters` (idle): the mark
-        # that keeps it out of browser kits is the code generation's own behavior.
+        # differ only for idle and the data switch. The kit carries both versions of the buffered effect.
+        from dataclasses import replace
         entries = [{'path': str(FIXTURES / name)} for name in
                    ('probesynth', 'probefx', 'probesample', 'probeshift', 'probesources', 'probekit21', 'probecanvas')]
         profile, machines, _definitions = native.configuration(entries)
+        def buffered(m):
+            definition = copy.deepcopy(m.definition)
+            definition['resources']['bufferBytes'] = 65536
+            return replace(m, definition=definition)
+        machines = [buffered(m) if m.kind == 'effect' else m for m in machines]
         base = native.selected_services(profile, machines)
 
         def sources(services):
@@ -311,7 +324,7 @@ class Switches(unittest.TestCase):
         plain = sources(base)
         for name in extensions.build_capabilities():
             with self.subTest(capability=name):
-                self.assertEqual(sources(base | {name}) != plain, bool(REGISTRY[name].get('adapters')))
+                self.assertEqual(sources(base | {name}) != plain, bool(REGISTRY[name].get('adapters')) or name == 'l2_data')
 
     def test_sdk_py_kit_refuses_an_adapters_capability_before_building(self):
         # sdk.py kit refuses it from the collection alone, before the native build or any output.
@@ -347,7 +360,7 @@ class Switches(unittest.TestCase):
             if p.get('service') == 'long_samples':
                 p['kind'] = 'hook'
                 break
-        with mock.patch.object(extensions, 'document', lambda path: profile if 'opxy-' in str(path) else document(path)):
+        with firmware_with(profile):
             with self.assertRaisesRegex(ValueError, 'Invalid capability: long_samples'):
                 extensions.capabilities()
 
@@ -405,21 +418,21 @@ class Built(unittest.TestCase):
 
 
 class Extensions(unittest.TestCase):
-    def test_one_cpu_extension_labelled_experimental(self):
-        # One CPU extension, labelled experimental, always; it carries the
+    def test_one_cpu_extension(self):
+        # One CPU extension, not labelled experimental (owner, 2026-12-29); it carries the
         # load governor (a switch: named, it is on), the fast helpers, hot code and the on-chip loader: no settings,
         # every capability it names is on.
-        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
+        self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu', 'dev'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
-                         ('cpu', 'CPU (experimental)',
+                         ('cpu', 'CPU',
                           ('block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                           'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'fast_memory'),
+                           'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'l2_data', 'fast_memory'),
                           False, {}))
         self.assertNotIn('settings', document(ROOT / 'extensions/cpu/extension.json'))
         for key in ('description', 'note'):
-            self.assertIn('experimental', cpu.text[key].lower(), key)
+            self.assertNotIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
             self.assertNotIn('(off)', cpu.text[key], key)
         self.assertIn('Governor on', cpu.text['note'])
@@ -428,7 +441,7 @@ class Extensions(unittest.TestCase):
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
         self.assertEqual(services, set(CPU) - {'idle'} | {'load_governor', 'pitch_constants', 'fast_helpers',
-                                                          'hot_code', 'l2_loader', 'l2_wide',
+                                                          'hot_code', 'l2_loader', 'l2_wide', 'l2_data',
                                                           'audio_tick'})   # the loader's tick shares its site
         # Without a plan the hot-code step cannot run (sdk.py build warns); with the collection's plan it does.
         self.assertFalse(native.hot_code_on(Machines(cpu), config()))
@@ -511,17 +524,17 @@ class StockAddresses(unittest.TestCase):
     edit's `before` is checked against the image's bytes, not only the profile's own copy."""
     # address -> (unit source, the text that must name the decoded stock address there)
     TARGETS = {
-        '0x8d5116a0': ('send_fx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d511908': ('send_fx.cpp', 'const u32 kProcessSend = {:#x};'),
-        '0x8d51c7a6': ('idle_cut.cpp', 'stock<int(unsigned char*, i32*)>({:#x})(voice, output);'),
-        '0x8d503878': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};\n    CALL (P2);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};'),
-        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {:#x};\n    CALL (P1);'),
+        '0x8d5116a0': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d511908': ('SendFx.cpp', 'OPXY_STOCK_AT(kProcessSend, {address:08x});'),
+        '0x8d51c7a6': ('IdleCut.cpp', 'stock<int(unsigned char*, i32*)>(OPXY_STOCK({address:08x}))(voice, output);'),
+        '0x8d503878': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};\n    CALL (P2);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P1.L = 0x{low:04x}; P1.H = 0x{high:04x};'),
+        '0x8c0c6ffe': ('dsp_block_hooks.s', 'P1 = {address:#x};\n    CALL (P1);'),
     }
     # address -> (unit source, the text that resumes stock at the address right after the replaced bytes)
     RESUMES = {
-        '0x8d503878': ('floor_hooks.s', 'P1.L = 0x{0:04x}; P1.H = 0x{1:04x};\n    JUMP (P1);'),
-        '0x8d50fac4': ('floor_hooks.s', 'P2.L = 0x{0:04x}; P2.H = 0x{1:04x};'),
+        '0x8d503878': ('floor_hooks.s', 'P1.L = stock_{address:08x}; P1.H = stock_{address:08x};\n    JUMP (P1);'),
+        '0x8d50fac4': ('floor_hooks.s', 'P2.L = stock_{address:08x}; P2.H = stock_{address:08x};'),
     }
 
     @staticmethod
@@ -537,23 +550,24 @@ class StockAddresses(unittest.TestCase):
 
     @staticmethod
     def text(form, address):
-        return form.format(address) if '{:' in form else form.format(address & 0xffff, address >> 16)
+        return form.format(address=address, low=address & 0xffff, high=address >> 16)
 
     def test_each_hook_names_the_stock_address_it_replaces(self):
         hooks = {p['address']: p for p in config()['patches'] if p.get('service') in CPU and p['kind'] == 'hook'}
         checked = set()
         for address, (unit, form) in self.TARGETS.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             want = self.text(form, self.stock_target(hooks[address]))
             with self.subTest(address=address):
                 self.assertIn(want, source)
             checked.add(address)
         for address, (unit, form) in self.RESUMES.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             after = int(address, 16) + hooks[address]['length']
             with self.subTest(resume=address):
                 self.assertIn(self.text(form, after), source)
-        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182) and the
+        # The others: the two jump hooks of the track mixes (tests/test_track_hooks.py: back to 8d511182, or to
+        # 8d511088 for a track whose key sends its own amount) and the
         # LFO pass check, which replaces its helper call with the helper's own work (tests/test_floor_hooks.py).
         self.assertEqual(set(hooks) - checked, {'0x8d511014', '0x8d510f04', '0x11a044e6'})
 
@@ -600,7 +614,7 @@ class DataLayout(unittest.TestCase):
                 self.assertEqual(len(records), 5 + len(fills))
 
     def test_every_link_defines_the_data_symbols_where_its_selection_keeps_the_data(self):
-        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/stock.hpp): a
+        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/runtime/Stock.hpp): a
         # link with fast_memory places them where the moves put the data, any other at stock's addresses.
         from tooling import data_moves
         for capabilities, moved in (([], False), (['block_trims'], False), (['fast_memory'], True)):
@@ -616,7 +630,7 @@ class DataLayout(unittest.TestCase):
                 self.assertEqual(defined['stock_fx1_bus'], '0x11906140' if moved else '0x84caa140')
 
     def test_the_deprecated_idle_is_refused_beside_it(self):
-        # idle's send hook (send_fx.cpp) reads moved data at stock's addresses.
+        # idle's send hook (SendFx.cpp) reads moved data at stock's addresses.
         e = extension_at(folder(self, ['idle', 'fast_memory']))
         with self.assertRaisesRegex(ValueError, 'fast_memory and the deprecated idle cannot be built together'):
             native.configuration([{'path': str(FIXTURES / 'probesynth')}, {'extension': str(e.root)}])

@@ -8,7 +8,7 @@ keyed on the whole checkout:
   interpreter), the platform, every Python file of the test folder (each module's process imports them all), the
   environment (fixture paths by their contents), the compilers and other programs found on PATH (a compiler driver
   also by its own report: its -v output and the assembler, linker and runtime library it resolves; a report that
-  cannot be read in full turns reuse and recording off for the run), and the simulator install the tests use.
+  cannot be read in full turns reuse and recording off for the run).
   Another context never sees this one's records.
 - The paths: the name of every file and folder in the checkout (a test may only ask whether a file exists, which
   Python does not report), outside .git, __pycache__, local/checks and node_modules (whose lock file stands for it).
@@ -16,8 +16,9 @@ keyed on the whole checkout:
   traced with an audit hook (sys.addaudithook) from before it imports the tests.
 - A module that starts any program (a compiler, Node, git, another Python) cannot be traced into that program: it is
   also keyed on the contents of every file of the checkout (as for the paths, but with ignored files such as
-  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings). Only
-  the contents of docs/ and of the Markdown files at the root are left out: no program the tests start reads them
+  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings except
+  other branches': every worktree shares those, and making a branch anywhere would change them). Only the contents
+  of docs/ and of the Markdown files at the root are left out: no program the tests start reads them
   (test_check_cache guards it), and a module whose Python reads one is keyed on it.
 - A module that reaches the network, or whose trace failed, is never recorded; nor are the package tests
   (checks.PACKAGE_TESTS), which always run on the package in hand.
@@ -41,12 +42,10 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = 1
+FORMAT = 2  # Domain-qualified SDK paths and generated dependencies.
 MAX_AGE = 21 * 24 * 3600
 PER_MODULE = 4
 MAX_BYTES = 128 << 20
-# The simulator install the stock-code tests run (tests/test_floor_hooks.py CCES).
-CCES = r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1'
 # Programs the tests or the tools they start may run by name: each is keyed by the file PATH finds.
 PROGRAMS = ('g++', 'gcc', 'c++', 'cc', 'clang++', 'clang', 'wasm-ld', 'ld.lld', 'llvm-ar', 'llvm-objcopy', 'node',
             'npm', 'git', 'python', 'python3', 'make', 'cmake', 'ninja')
@@ -113,8 +112,8 @@ def listing_state(path):
         return f'unreadable {error.errno}'
 
 
-def folder_contents(folder, stat_only=False):
-    """Every file's relative path and contents (or, stat_only, size and time) under folder, links followed."""
+def folder_contents(folder):
+    """Every file's relative path and contents under folder, links followed."""
     folder, digest, seen = os.path.realpath(folder), hashlib.sha256(), set()
     if not os.path.isdir(folder):
         return file_state(folder)
@@ -127,14 +126,7 @@ def folder_contents(folder, stat_only=False):
         seen.add(real)
         for name in sorted(names):
             path = os.path.join(top, name)
-            if stat_only:
-                try:
-                    info = os.stat(path)
-                    state = f'{info.st_size}:{info.st_mtime_ns}'
-                except OSError:
-                    state = 'unreadable'
-            else:
-                state = file_state(path)
+            state = file_state(path)
             digest.update(f'{os.path.relpath(path, folder)}\0{state}\n'.encode('utf-8'))
     return digest.hexdigest()
 
@@ -187,14 +179,29 @@ def resolved_tool(printed, driver, path):
 
 def driver_identity(driver, path):
     """A compiler driver as its runs see it: its -v report, and the assembler, linker and runtime library it
-    resolves (each by contents). Queried once per driver per snapshot. Raises DriverUnreadable when a query fails
+    resolves (each by contents). Queried once per driver per snapshot, a failure too. Raises DriverUnreadable when a query fails
     or a tool cannot be found: a constant stand-in would hide a change to it. A clang driver's assembler is built
     in when none is found (the driver's own contents key it), and its runtime is compiler-rt when it finds no
     libgcc."""
     key = (driver, file_state(driver), path)
     with IDENTITIES_LOCK:
         if key in IDENTITIES:
-            return IDENTITIES[key]
+            known = IDENTITIES[key]
+            if isinstance(known, DriverUnreadable):  # asked before in this snapshot: the same answer
+                raise DriverUnreadable(str(known))
+            return known
+    try:
+        identity = _driver_identity(driver, path)
+    except DriverUnreadable as error:
+        with IDENTITIES_LOCK:
+            IDENTITIES[key] = error
+        raise
+    with IDENTITIES_LOCK:
+        IDENTITIES[key] = identity
+    return identity
+
+
+def _driver_identity(driver, path):
     answers = dict(zip(('version', 'assembler', 'linker', 'runtime'), query(driver, DRIVER_QUERIES, path)))
     for part, (code, output) in answers.items():
         if code != 0:
@@ -211,8 +218,6 @@ def driver_identity(driver, path):
         if identity[part] is None:
             raise DriverUnreadable(f'{driver} reports a {part} that cannot be found '
                                    f'({answers[part][1].strip()[-200:]!r})')
-    with IDENTITIES_LOCK:
-        IDENTITIES[key] = identity
     return identity
 
 
@@ -234,8 +239,6 @@ def environment_facts(env):
             continue
         if name in PACKAGE_VARIABLES:
             facts[name] = 'set'
-        elif name == 'OPXY_TEST_CCES':
-            facts[name] = folder_contents(value, stat_only=True)
         elif name.startswith('OPXY_') and value and os.path.exists(value):
             facts[name] = folder_contents(value)
         elif name.startswith('OPXY_') and value:
@@ -246,13 +249,12 @@ def environment_facts(env):
     return facts
 
 
-def context_facts(kind, start, env, cces=None):
+def context_facts(kind, start, env):
     return dict(format=FORMAT, kind=kind, root=str(ROOT), python=sys.version, executable=sys.executable,
                 interpreter=file_state(sys.executable), platform=platform.platform(), machine=platform.machine(),
                 tests={p.name: file_state(p) for p in sorted(Path(start).glob('*.py'))},
                 environment=environment_facts(env),
-                programs={name: program(name, env.get('PATH')) for name in PROGRAMS},
-                cces=folder_contents(env.get('OPXY_TEST_CCES') or cces or CCES, stat_only=True))
+                programs={name: program(name, env.get('PATH')) for name in PROGRAMS})
 
 
 def contents_left_out(relative):
@@ -310,9 +312,25 @@ def git_facts(env, root=ROOT):
         base = git('merge-base', 'HEAD', env.get('OPXY_TEST_BASE_REF') or BASE_REF)[1].strip()
         return dict(head=files(git('ls-tree', '-r', 'HEAD')[1]), index=files(git('ls-files', '-s')[1]),
                     base=files(git('ls-tree', '-r', base)[1]) if base else 'none',
-                    settings=git('config', '--list')[1])
+                    settings=checkout_settings(git('config', '--list', '-z')[1],
+                                               git('symbolic-ref', '-q', 'HEAD')[1].strip()))
     except (OSError, subprocess.SubprocessError) as error:
         return f'unreadable: {error}'
+
+
+def checkout_settings(listed, head):
+    """git config --list -z as this checkout sees it: without other branches' settings (branch.<name>.<key>), which
+    every worktree of the repository shares and which change whenever any of them makes a branch. The checked-out
+    branch's (head: refs/heads/<name>) and the branch section's own (branch.<key>, such as branch.autoSetupMerge)
+    stay."""
+    own = 'branch.' + head[len('refs/heads/'):] + '.' if head.startswith('refs/heads/') else None
+
+    def kept(entry):
+        name = entry.partition('\n')[0]  # git prints the section and key in lower case, the branch name as it is
+        if not name.startswith('branch.') or name.count('.') == 1:
+            return True
+        return bool(own) and name.startswith(own) and '.' not in name[len(own):]
+    return '\0'.join(entry for entry in listed.split('\0') if kept(entry))
 
 
 class Trace:
@@ -415,7 +433,7 @@ class Cache:
 
     def __init__(self, kind, start, env, folder=None, root=ROOT):
         self.folder, self.start, self.env = Path(folder or home()), Path(start), dict(env)
-        self.kind, self.root, self.cces = kind, root, CCES
+        self.kind, self.root = kind, root
         began = time.monotonic()
         self.context, self.paths, self.contents, self.git = self.snapshot()
         self.place = self.folder / self.context[:24]
@@ -428,7 +446,7 @@ class Cache:
         asked again, so a tool changed since the last snapshot is seen."""
         with IDENTITIES_LOCK:
             IDENTITIES.clear()
-        context = digest_text(context_facts(self.kind, self.start, self.env, self.cces))
+        context = digest_text(context_facts(self.kind, self.start, self.env))
         paths, contents = checkout_facts(self.root)
         return context, paths, contents, digest_text(git_facts(self.env, self.root))
 

@@ -1,0 +1,29 @@
+{
+  "id": "groovekit",
+  "kind": "synth",
+  "maintainer": "FoundMotive",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/found-motive-opxy-sdk2",
+  "tag": "v0.56.0-sdk2.1",
+  "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+  "path": "machines/groovekit",
+  "keywords": [
+    "percussion"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+    "firmware_sha256": "375c2fa8d0568b667dd12607f9e4867316198b9704a704aaddf32a5376350ddd",
+    "runs": 1,
+    "block_percent": 6.941329,
+    "peak_percent": 9.355306,
+    "midpoint_percent": 4.18555,
+    "combined_percent": 4.806592,
+    "worst_setting": {
+      "control": 0,
+      "label": "Style",
+      "value": 843654289,
+      "option": "latin"
+    }
+  }
+}

@@ -16,7 +16,8 @@ halfword patches the loader writes after copying:
   layout (inside one segment nothing changes);
 - a relative call or long jump out of the blob: its displacement to a veneer the patches write at the blob's end
   (`P2.H = target; P2.L = target; JUMP (P2)`; P2 is free at a call and at a tail jump);
-- nothing else in the code: data words and calls through a register keep naming the DDR originals (the same code).
+- in a machine file, a long call through a register proven to hold only a call target in the blob
+  (_package_calls). Other calls through registers and data words keep naming their DDR originals.
 
 Constant tables. A table of the hot set (at most l2_hot.TABLE_LIMIT bytes) is copied after the code when it holds no
 pointer (no relocation inside it), every reference the copied code makes to it is a LUIMM16/HUIMM16 immediate
@@ -53,8 +54,18 @@ ALIGN = 32                             # a segment keeps its DDR address modulo 
 MERGE_GAP = 64                         # DDR segments closer than this are one segment (the gap is copied too)
 VENEER = (0xe14a, None, 0xe10a, None, 0x0052)   # P2.H = hi; P2.L = lo; JUMP (P2)
 VENEER_BYTES = 10
-INSTRUMENT, SEND = 0, 1
-SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND}
+INSTRUMENT, SEND, SHARED = 0, 1, 2
+SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND, 'pool': SHARED}
+# The loaded synths' shared voice pool (LoadFile.hpp sdk_loaded_vtables): one blob of class SHARED, number
+# sdk_loaded_engine_id, which the loader wants while a slot selects a split synth with an L2 blob
+# (L2Loader.hpp kShared), so one copy serves every loaded synth.
+POOL = type('Pool', (), dict(id='loaded-pool', kind='pool', prefix='sdk_loaded', loadable=False))()
+
+
+def served(machines, loaded):
+    """The machines the loader plans for: these, and the shared pool of a build that can load synths from their
+    files (`loaded`), whether or not it names one: a loader base serves the synths installed later."""
+    return list(machines) + ([POOL] if loaded else [])
 
 # Stock's debug-log ring (OS 1.2.1): one object in on-chip L2, a FILE* (+0), a 64 KiB text ring indexed & 0xffff (+4)
 # and three words (+0x10004..+0x1000c). Its initialiser (8c0cd794), writer (8c0cd7fa) and "close log file"
@@ -78,12 +89,28 @@ ARENA = ((ARENA_START, ARENA_END),)
 # (0x04000000, the same attributes; the ROM is 0x04000000-0x0407FFFF) and give the freed entry to one 256 KB page of
 # L2 at WIDE_START, L1-cacheable like stock's own L2 (data: write-back, read/write; instruction: as stock's L2). Both
 # boards install the same tables at start-up (cplb_init), so the range is mapped wherever audio runs; the loader uses it
-# only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
+# only after its own check on that board (L2Loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
-# The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (l2_loader.hpp Segment, Patch,
+# The 63 KiB arena and full 256 KiB wide page stay available for code with both switches.
+# Send buffers share only the two pages above that range.
+CODE_END = WIDE_END
+# A build's loader range: False (the arena alone), True (l2_wide: the whole wide page), DATA (l2_wide with l2_data:
+# the wide page up to CODE_END). Every function below that takes `wide` takes one of these.
+DATA = 'l2_data'
+# The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (L2Loader.hpp Segment, Patch,
 # Address), so a blob may pass 64 KiB.
 BLOB_LIMIT = WIDE_END - WIDE_START
+
+
+def code_end(wide):
+    """The end of the loader's second range for `wide` (True or DATA)."""
+    return CODE_END if wide == DATA else WIDE_END
+
+
+def blob_limit(wide):
+    """The largest blob a build with `wide` serves."""
+    return code_end(wide) - WIDE_START if wide else ARENA_END - ARENA_START
 # The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
 TABLE_CAP = 16384
 # (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
@@ -92,10 +119,31 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
               (0x840af3a8, (0x04000000, 0x00043005), (0x04000000, 0x00053005)),
               (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
 
+# The l2_data capability (docs/cpu-capabilities.md#l2_data; L2Data.hpp): send effects' buffers placed at run time in
+# the spare L2's data range (CODE_END..DATA_END, never code), from the top down. Its six edits merge the data
+# page table's four 64 MB DDR pages (0x80000000-0x8FFFFFFF, same attributes) into one 256 MB page and give two freed
+# entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
+# stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16
+# registers before it installs the table). The instruction table is untouched: no code runs there. Booted on an OP-XY
+# in six local test images on 2026-12-08 (local time).
+DATA_SERVICE = 'l2_data'
+DATA_START, DATA_END = 0x08080000, 0x08100000
+DATA_EDITS = ((0x840af338, (0x80000000, 0x0008109d), (0x80000000, 0x0009109d)),
+              (0x840af340, (0x84000000, 0x0008109d), (DATA_START, 0x0004109d)),
+              (0x840af348, (0x88000000, 0x0008109d), (DATA_START + 0x40000, 0x0004109d)),
+              (0x840af350, (0x8c000000, 0x0008109d), (0x70000000, 0x0001009d)),
+              (0x840af358, (0x70000000, 0x0001009d), (0x38000000, 0x0001009d)),
+              (0x840af360, (0x38000000, 0x0001009d), (0xffffffff, 0x00000000)))
+
+
+def data_edits():
+    """The l2_data capability's edits (for the profile): [(address, stock bytes, edited bytes)]."""
+    return [(at, struct.pack('<II', *before), struct.pack('<II', *after)) for at, before, after in DATA_EDITS]
+
 
 def arena(wide=False):
     """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
-    return ARENA + (((WIDE_START, WIDE_END),) if wide else ())
+    return ARENA + (((WIDE_START, code_end(wide)),) if wide else ())
 
 
 def wide_edits():
@@ -144,6 +192,10 @@ def check_profile(profile):
     require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in wide] == wide_edits() and
             all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in wide),
             'Unexpected l2_wide page-table edits')
+    data = [p for p in profile['patches'] if p.get('service') == DATA_SERVICE]
+    require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in data] in
+            ([], data_edits()) and all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in data),
+            'Unexpected l2_data page-table edits')
     hooks = sorted((p['address'], p['symbol']) for p in edits if p['kind'] == 'hook')
     require(hooks == [('0x8d50e740', 'sdk_l2_change_hook'), ('0x8d57c9ea', 'sdk_l2_note_hook')] and
             len(edits) == len(moves) + 2, 'Unexpected l2_loader hooks')
@@ -152,8 +204,13 @@ def check_profile(profile):
             RING_HOME % 32 == RING[0] % 32, 'The ring\'s home is not inside the module reservation')
 
 
-def ring_limit():
-    """The highest address a module may reach in a build with the capability (its .bss included)."""
+def ring_limit(profile=None):
+    """The highest address a module may reach in a build with the capability (its .bss included),
+    or None when the moved ring lives outside (below) the module region."""
+    if profile is not None:
+        from .full_memory import ring_home
+        home = ring_home(profile)
+        return home if home >= profile['module_base'] else None
     return RING_HOME
 
 
@@ -350,7 +407,7 @@ class Link:
 
     def identity(self, obj):
         """The object's name and content hash, as a verdict's key names it (_site_key): one object name may stand
-        for several builds of it (a heap synth's 4 MiB layout units, native.layout_objects), and a verdict proven on
+        for several builds of it (a heap synth's larger layout units, native.layout_objects), and a verdict proven on
         one must never be read for another."""
         o = self.objects.get(obj)
         return None if o is None else f'{obj}@{o.sha256}'
@@ -439,7 +496,7 @@ def machine_plan(program, machine, nodes, where):
         groups.append(mine)
     obj, slots = where
     o = program.objects[obj]
-    vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
+    vtable = l2_hot.audio_vtable(machine)[0].format(machine.prefix)
     found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
     if len(found) != 1:
         return None, f'{vtable}: not one definition'
@@ -568,8 +625,10 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     for obj, name, value, size, label in plan['tables']:
         at = link.section(obj, name)
         tables.append(None if at is None else (at[0] + value, size, obj, label))
-    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take.
+    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take. So is a table at an odd
+    # address or of an odd size (bytes, say): the loader copies halfwords (L2Loader.cpp copy).
     over = {k for k, t in enumerate(tables) if t and t[1] > table_cap}
+    odd = {k for k, t in enumerate(tables) if t and (t[0] | t[1]) & 1}
 
     def table_of(target):
         return next((k for k, t in enumerate(tables) if t and target is not None and t[0] <= target < t[0] + t[1]), None)
@@ -587,7 +646,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
             site = address + off
             k = table_of(target)
             if k is not None:
-                if k in over:
+                if k in over or k in odd:
                     kept.add(k)
                 elif (obj, name) in own and kind in (6, 7) and \
                         link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
@@ -682,6 +741,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                   tables_kept=[dict(name=plan['tables'][k][4], object=plan['tables'][k][0], bytes=plan['tables'][k][3],
                                     reason=escaped[k] if k in escaped
                                     else f'over {table_cap} bytes' if k in over
+                                    else 'not on halfwords (the loader copies halfwords)' if k in odd
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
@@ -689,8 +749,8 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     return record, None
 
 
-def plans(program, machines):
-    """Every served machine's plan, or why it has none: ({owner: plan}, [left])."""
+def plans(program, machines, *, stage=None):
+    """Return ({owner: plan}, refusals). A single-machine package can request a stage root."""
     roots, where = l2_hot.entries(program, machines)
     found, left = {}, []
     for m in machines:
@@ -700,6 +760,12 @@ def plans(program, machines):
         if not nodes:
             left.append(dict(owner=m.id, reason='no audio entry found'))
             continue
+        if stage:
+            node = program.resolve(where[m.id][0], stage)
+            if not node or node[0] != 'F' or program.problem(node):
+                left.append(dict(owner=m.id, reason='no copyable track stage'))
+                continue
+            nodes.add(node)
         hot, out = l2_hot.hot_set(program, nodes)
         reason = l2_hot.judge(program, m.id, hot, out)
         plan_, reason = (None, reason) if reason else machine_plan(program, m, hot, where[m.id])
@@ -723,14 +789,58 @@ def loop_calls(program, machines):
     return out
 
 
+def _package_calls(plan, blob, link, code, compiled, runs):
+    """Point proven long calls at the same blob's code, using ordinary L2 address records."""
+    from .loadable.container import L2PL_LIMITS
+    addresses = blob['addresses']
+    for obj, section in plan['code']:
+        if obj not in compiled:
+            continue  # Hand-written routines need not use GCC's scratch registers.
+        start, size = link.section(obj, section)
+        pairs = {(start + off, kind): target for off, kind, target in link.relocations(obj, section)}
+        for (site, kind), target in pairs.items():
+            if kind != 7 or target not in code.starts or len(addresses) + 2 > L2PL_LIMITS['addresses']:
+                continue
+            dest = blob_offset(runs, target)
+            if dest is None or not start + 2 <= site < start + size - 2:
+                continue
+            reg = link.half(site - 2) - 0xe148  # Pn.H = imm16
+            if not 0 <= reg <= 5 or link.half(site) != target >> 16:
+                continue
+            low = l2_escape.call_pair(code, site - 2, f'P{reg}')
+            if (low is None or low + 4 > start + size or pairs.get((low + 2, 6)) != target or
+                    link.half(low) != 0xe108 + reg or link.half(low + 2) != target & 0xffff):
+                continue
+            addresses.extend(((blob_offset(runs, site), 1, dest), (blob_offset(runs, low + 2), 0, dest)))
+
+
+def finalize_package(plan, proven, link, code, compiled, stage=None):
+    """Add a stage only when both entries fit the portable arena. Otherwise the
+    caller retries the original voice plan, which may use the wide arena."""
+    blob, reason = finalize(plan, proven, link, blob_limit(False))
+    if not blob and not stage:
+        blob, reason = finalize(plan, proven, link, BLOB_LIMIT)
+    if not blob:
+        return None, reason
+    runs = [(a, a + n, o) for a, n, o in blob['segments'] if o < blob['code_bytes']]
+    if stage:
+        word, original = map(link.symbol, stage)
+        offset = blob_offset(runs, original) if original in code.starts else None
+        if offset is None or not word or word % 4 or link.word(word) != original:
+            return None, 'unresolved track stage entry'
+        blob['entries'].append((word, original, offset))
+    _package_calls(plan, blob, link, code, compiled, runs)
+    return blob, None
+
+
 def finalize_all(found, left, proven, link, order, wide=False):
     """The records for the machines `order` names, in that order: (blobs, left). The loader serves the selected
-    machines in slot order (l2_loader.hpp)."""
+    machines in slot order (L2Loader.hpp)."""
     blobs, left = [], [dict(x) for x in left if x['owner'] in order]
     for owner in order:
         if owner not in found:
             continue
-        record, reason = (finalize(found[owner], proven, link, BLOB_LIMIT, l2_hot.TABLE_LIMIT) if wide else
+        record, reason = (finalize(found[owner], proven, link, blob_limit(wide), l2_hot.TABLE_LIMIT) if wide else
                           finalize(found[owner], proven, link, ARENA_END - ARENA_START))
         if reason:
             left.append(dict(owner=owner, reason=reason))
@@ -745,6 +855,7 @@ def finalize_all(found, left, proven, link, order, wide=False):
 def records_data(blobs, at, wide=False):
     """The records as the bytes the link places at `at` (records_text, assembled and relocated): the browser
     builder writes the same bytes (builder/core.mjs l2Records)."""
+    check_split(wide)
     out = bytearray()
     put = lambda fmt, *v: out.extend(struct.pack('<' + fmt, *v))
     put('I', len(blobs))
@@ -783,8 +894,16 @@ def records_bytes(blobs, wide=False):
                       12 * len(b['addresses']) for b in blobs)
 
 
+def check_split(wide):
+    """An l2_data build's code ranges end at or below CODE_END, where its buffers start (L2Data.hpp kFloor; the
+    device refuses data placement otherwise, L2Loader.hpp data_split_ok)."""
+    require(wide != DATA or all(end <= CODE_END for _start, end in arena(wide)),
+            f'l2_data: the loader\'s code range passes {CODE_END:#x}, where the effect buffers start')
+
+
 def records_text(blobs, wide=False):
-    """The records unit: the table the loader reads (l2_loader.hpp Table, Blob, Segment, Entry, Patch, Address)."""
+    """The records unit: the table the loader reads (L2Loader.hpp Table, Blob, Segment, Entry, Patch, Address)."""
+    check_split(wide)
     nl = chr(10)
     lines = [f"/* Generated by tooling/l2_loader.py: the l2_loader capability's records ({len(blobs)} blobs). */",
              f'.section {RECORDS_SECTION},"aw",@progbits', '.align 4', f'.global {TABLE}', f'.type {TABLE}, STT_OBJECT',
@@ -797,8 +916,11 @@ def records_text(blobs, wide=False):
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
                   f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
-        require(all(0 <= off and off + n <= BLOB_LIMIT for _s, n, off in b['segments']),
-                f"{b['owner']}: a segment ends past the largest blob ({BLOB_LIMIT} bytes)")
+        # The records' own bound: the build's range with l2_wide; without it the format's (BLOB_LIMIT, as before
+        # l2_data), since finalize already capped such a blob at the arena.
+        limit = blob_limit(wide) if wide else BLOB_LIMIT
+        require(all(0 <= off and off + n <= limit for _s, n, off in b['segments']),
+                f"{b['owner']}: a segment ends past the largest blob ({limit} bytes)")
         lines += [f'    .long {s:#x}, {n}, {off}' for s, n, off in b['segments']]
         lines.append(f'.Lent{k}:')
         lines += [f'    .long {w:#x}, {o:#x}, {off}' for w, o, off in b['entries']]
@@ -811,7 +933,7 @@ def records_text(blobs, wide=False):
 
 
 def apply(segments_bytes, blob_record, at=0):
-    """What the loader writes into the arena for a blob (the host model of l2_loader.hpp's load): the segments'
+    """What the loader writes into the arena for a blob (the host model of L2Loader.hpp's load): the segments'
     linked bytes at their offsets, then the patches, then the table addresses for arena address `at`.
     `segments_bytes`: [bytes] per segment."""
     out = bytearray(blob_record['bytes'])
@@ -826,9 +948,9 @@ def apply(segments_bytes, blob_record, at=0):
     return bytes(out)
 
 
-def report(blobs, left, records_size, address, wide=False):
+def report(blobs, left, records_size, address, wide=False, ring=None):
     return dict(format='opxy-l2-loader/1', arena=[[f'{a:#x}', f'{b:#x}'] for a, b in arena(wide)],
-                ring_home=f'{RING_HOME:#x}', records_address=f'{address:#x}', records_bytes=records_size,
+                ring_home=f'{(RING_HOME if ring is None else ring):#x}', records_address=f'{address:#x}', records_bytes=records_size,
                 blobs=[dict(owner=b['owner'], number=b['number'], cls=b['cls'], bytes=b['bytes'],
                             code_bytes=b['code_bytes'], segments=len(b['segments']), entries=len(b['entries']),
                             relative_patches=b['relative_patches'], veneers=b['veneers'],

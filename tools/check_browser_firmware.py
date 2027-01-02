@@ -20,7 +20,8 @@ from tooling.adapters import aux_preset_files, catalog_defaults
 from tooling.firmware import active_services, assemble, hook_instruction, hook_symbol, patch_active
 from tooling.machines import number_layout
 from tooling.memory import expanded_profile
-from tooling.native import Collection, configuration, number_suffixes, package_collection, service_users, tail_claims
+from tooling.native import (LOADABLE_BASE, Collection, configuration, number_suffixes, package_collection,
+                            package_loadable_base, service_users, tail_claims)
 
 # What every selection's check reads: loaded once in this process and once in each worker.
 Context = namedtuple('Context', 'directory kit stock content boot_label machines_by_id extension_sources refused')
@@ -68,12 +69,14 @@ def selection_services(kit, result):
                            (['live_input'] if any(e.get('live_input') for e in chosen) else []) +
                            (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []) +
                            # A Sample Studio extension adds its editor and player (core.mjs linkKit: kind sampleStudio).
-                           (['sampleStudio'] if any(e.get('sample_studio') for e in chosen) else []))
+                           (['sampleStudio'] if any(e.get('sample_studio') for e in chosen) else []) +
+                           (['loadable'] if kit.get('loader') else []))
 
 
-def source_selection_services(profile, result, machines_by_id, extension_sources):
+def source_selection_services(profile, result, machines_by_id, extension_sources, loader_base=False):
     selected = Collection((machines_by_id[ident] for ident in result['selected']),
-                          (extension_sources[ident] for ident in result['extensions']))
+                          (extension_sources[ident] for ident in result['extensions']),
+                          {LOADABLE_BASE: True} if loader_base else {})
     return active_services(profile, service_users(selected))
 
 
@@ -186,7 +189,7 @@ def check_numbers(kit, result, symbols):
 
 
 def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool=None, context=None):
-    """GNU-linked 4 MiB modules: their symbols and sizes, and Python's LDR equal to the browser's."""
+    """GNU-linked larger-memory modules: their symbols and sizes, and Python's LDR equal to the browser's."""
     results = directory / 'reference/selections-expanded.json'
     # A profile with the layout must pass its checks here (named errors) before its results are required.
     reviewed = expanded_profile(kit['profile']) if 'experimental_memory' in kit['profile'] else None
@@ -202,13 +205,14 @@ def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_
 
 
 def check_expanded_result(context, result):
-    """One GNU-linked 4 MiB module: its symbols and numbers, and both of Python's LDRs equal to the browser's."""
+    """One GNU-linked larger-memory module: its symbols and numbers, and both of Python's LDRs equal to the browser's."""
     kit, stock = context.kit, context.stock
     reviewed = expanded_profile(kit['profile'])
     prefix = context.directory / 'reference' / result['name']
     module, symbols = check_module(prefix, result, reviewed, context.boot_label)
-    check_numbers(kit, result, symbols)  # every 4 MiB build, the whole collection included
-    services = source_selection_services(reviewed, result, context.machines_by_id, context.extension_sources)
+    check_numbers(kit, result, symbols)  # every larger-memory build, the whole collection included
+    services = source_selection_services(reviewed, result, context.machines_by_id, context.extension_sources,
+                                         loader_base=bool(kit.get('loader')))
     values = selection_settings(kit, result)
     for profiling, suffix in ((True, '.ldr'), (False, '.profiling-off.ldr')):
         image, patch_profile = assembled(stock, module, symbols, reviewed, services, profiling, values)
@@ -259,7 +263,8 @@ def check_selection(context, result):
     prefix = context.directory / 'reference' / result['name']
     module, symbols = check_module(prefix, result, kit['profile'], boot_label)
     numbers = check_numbers(kit, result, symbols)
-    services = source_selection_services(kit['profile'], result, machines_by_id, extension_sources)
+    services = source_selection_services(kit['profile'], result, machines_by_id, extension_sources,
+                                         loader_base=bool(kit.get('loader')))
     values = selection_settings(kit, result)
     if result['name'] in context.refused:
         image, patch_profile = assembled(stock, module, symbols, kit['profile'], services, True, values)
@@ -350,7 +355,8 @@ def load_context(directory, stock_file, content):
     """The kit, stock OS, startup label and sources every selection's check reads."""
     kit = json.loads((directory / 'kit.json').read_text(encoding='utf-8'))
     # Definitions of the machines the kit was built from, wherever they live.
-    collection = configuration(package_collection(directory / 'source'))[1]
+    collection = configuration(package_collection(directory / 'source'),
+                               loader_base=package_loadable_base(directory / 'source'))[1]
     machines_by_id = {m.id: m for m in collection}
     extension_sources = {e.id: e for e in collection.extensions}
     stock = stock_file.read_bytes()
@@ -432,7 +438,7 @@ def verify_generated(directory, stock_file, content, jobs=None):
         each(pool, check_selection, context, selections)
         expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool, context)
     print('Independent GNU/Python verification passed for the checked selections (module, symbols, BSS, LDR, assets, ZIP)'
-          + (f', and {expanded} at the experimental 4 MiB layout (module, symbols, BSS, LDR).' if expanded else '.'))
+          + (f', and {expanded} at the experimental larger layout (module, symbols, BSS, LDR).' if expanded else '.'))
 
 
 def main():

@@ -1,11 +1,11 @@
+#include <opxy/extension/Confirm.hpp>
 #include <opxy/extension.hpp>
 
 // The SDK's adapter test drives this extension through the 1.2.1 adapter and
 // reads what it saw. It is a test fixture, not a shipped extension.
 namespace opxy { namespace extensions { namespace probe {
 struct Seen {
-    u32 contexts, notes_on, notes_off, ticks, activity, controls, motions, settings;
-    u32 setting[2];  // each settings row's value, as last delivered
+    u32 contexts, notes_on, notes_off, ticks, activity, controls, motions, activity_details, asked;
     Context context;
     LiveNote note;
     NoteOff off;
@@ -13,10 +13,17 @@ struct Seen {
     Control control;
     Motion motion;
     InputMonitor monitor;
+    InputActivity input;
 };
 Seen seen = {};
 // What an accepted Record release does: 0 nothing, 1 replace, 2 insert, 3 replace track 3.
 u32 command, written;
+// Whether a press of a withholding claim it holds is kept from stock, with a
+// two-second popup, when the adapter test gives it one.
+bool guard;
+// With guard, ask for a second press through Confirm instead of always withholding.
+bool confirming;
+Confirm confirm;
 const Note take[2] = {{-12, 40, 60, 90}, {480, 60, 64, 100}};
 
 namespace {
@@ -28,8 +35,16 @@ void input_activity() { ++seen.activity; }
 void motion(const Motion& m, const InputMonitor& input, const MotionActions&) {
     ++seen.motions; seen.motion = m; seen.monitor = input;
 }
-void setting(u32 row, u32 value) { ++seen.settings; if (row < 2) seen.setting[row] = value; }
+void input_activity_detail(const InputActivity& n) { ++seen.activity_details; seen.input = n; }
 void queued_control(const Context& c, const Control& k, const Actions& actions) {
+    if (k.before_stock) {
+        ++seen.asked;
+        if (!guard) return;
+        if (confirming && confirm.press(k.key, k.time)) return;
+        actions.notify_for("probed", 2000);
+        actions.withhold();
+        return;
+    }
     ++seen.controls;
     seen.control = k;
     if (k.key != keys::record || k.pressed || !command) return;
@@ -44,7 +59,7 @@ extern constexpr Hooks hooks = Hooks()
     .with_selected_note_off(selected_note_off)
     .with_recording_tick(recording_tick)
     .with_input_activity(input_activity)
-    .with_queued_control(queued_control)
-    .with_setting(setting);
+    .with_input_activity(input_activity_detail)
+    .with_queued_control(queued_control);
 extern constexpr MotionHooks motion_hooks = {motion, nullptr};
 }}}

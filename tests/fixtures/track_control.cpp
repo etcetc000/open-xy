@@ -4,7 +4,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#include <track_control.cpp>
+// The device compiler supports GCC's per-function size setting.
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunknown-attributes"
+#endif
+#include <TrackControl.cpp>
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
 
 namespace {
 using opxy::i32;
@@ -17,10 +25,12 @@ const u32 kBlocks = 0x90000000, kBlockBytes = 0x10000;
 u32 bases[control::tracks][control::track_parameters];
 u32 second_bases[control::tracks][control::track_parameters], pattern[16];
 u32 engines[16], ticks, writes, resets, runs, sets;
-// The machine holding each aux track (aux_tracks.cpp), and its ticks.
+// The machine holding each aux track (AuxTracks.cpp), and its ticks.
 u32 aux_engines[16], aux_ticks;
 i32 seen;  // the value of track 0, parameter 1 the machine was given
 u32 seen_elapsed, seen_bpm, seen_ticks, seen_playing, seen_key, seen_muted;
+u32 seen_note_count, seen_note_overflow, route_choice;
+control::InputNote seen_notes[control::input_note_capacity];
 // The project's scene records (g_project + 0x98, 33 bytes a scene: patterns, then
 // each track's flags, 0x02 muted) and the current scene (g_project + 6), at a
 // stand-in address the word at 840a0524 names.
@@ -43,10 +53,65 @@ u32 script_count;
 // The scripted stored writes for each tick, and what store() answered.
 control::Entry stored_script[control::store_capacity + 2];
 u32 stored_script_count;
+bool check_stored_read;
+i32 read_value;
+bool (*last_reader)(u32, u32, i32&);
 bool stored_ok[control::store_capacity + 2];
 // Machine 40's scripted notes and own turns, and what it was given.
 control::Note note_script[control::note_capacity];
 u32 note_script_count, own_turns, shift, seen_shift, seen_turn_count;
+// The page's keyboard: what machine 40 asks (play_keys_on) and the keys it was given; stock's GUI screen and the
+// selected track's byte.
+u32 play_keys, seen_key_count, screen_word;
+int preview_octaves;
+bool linked_keyboard;
+i32 octave_delta, octaves[8], shown_octave;
+u32 octave_writes;
+i32 effective_octave(u32 t) { return octaves[t] * (t == 4 ? 2 : 1); }
+i32 step_octave(u32 t, i32 step) {
+    ++octave_writes;
+    const i32 limit = t == 4 ? 2 : 4;
+    const i32 next = octaves[t] + step;
+    return octaves[t] = next < -limit ? -limit : next > limit ? limit : next;
+}
+u32 prepare_octave_popup() { return 0; }
+void show_octave_popup(i32 value) { shown_octave = value; }
+// The track keys machine 40 asks for (own_track_keys, keep_double_press), whether it was told its page shows, and
+// stock's millisecond clock (8d5be290).
+u32 own_track, keep_double_mask, seen_page_shown, double_ms_ask, leave_ask, return_ask;
+__UINT64_TYPE__ milliseconds = 1000;
+__UINT64_TYPE__ stock_milliseconds(u32, u32) { return milliseconds; }
+// Play: what machine 40 asks (own_play_key, play, own_stop_key), and the events stock's queued-key handler
+// (8c0b5d58) was handed, with its clock (8d5be3a0) and Shift as stock saw it then (8d51f184). A Play press stock
+// sees unshifted starts the sequencer, unless refused_presses says to ignore it (as stock ignores a shifted one).
+u32 own_play, play_request, own_stop, own_octave, handled_count, refused_presses, seen_play_refused;
+// M1..M4 (own_page_keys), the instrument controller's page word (080238bc) and its setter
+// (8c0b19c4), and the keyboard's previous instrument the machine was told.
+u32 own_page, page_word, seen_last, own_encoder, seen_held;
+void stock_page_set(u32 page) { page_word = page; }
+u32 handled[16][5];
+void stock_key_handler(const u32* event) {
+    if (handled_count >= 16) std::abort();   // too many keys handed to stock
+    for (u32 i = 0; i < 4; ++i) handled[handled_count][i] = event[i];
+    handled[handled_count][4] = shift;
+    ++handled_count;
+    if (event[0] == 51 && event[1] && !shift) {
+        if (refused_presses) --refused_presses;
+        else playing[1] = 1;
+    }
+}
+void stock_shift_set(u32 held) { shift = held; }
+// Stock's track selection without a screen change (8c091d6c).
+u32 selections;
+void stock_select_track(u32 track, u32 slide);
+void stock_clock(__UINT64_TYPE__* time) { *time = (static_cast<__UINT64_TYPE__>(3) << 32) | 77; }
+control::Key seen_keys[control::key_capacity];
+unsigned char selected_byte;
+void stock_select_track(u32 track, u32 slide) {
+    if (slide) std::abort();
+    ++selections;
+    selected_byte = static_cast<unsigned char>(track);
+}
 control::Turn seen_turns[control::turn_capacity];
 // Stock's live notes: those sounding, counts of note-ons and note-offs, and
 // the velocity of the last.
@@ -64,7 +129,10 @@ void require(bool condition, const char* message) {
 i32& value(u32 track, u32 index) { return table[track * control::track_parameters + index]; }
 
 void stock_tick() { ++ticks; }
-u32 stock_engine(u32 track) { return track < 16 ? engines[track] : 0; }
+u32 led_calls;
+void stock_led_tick(u32, opxy::u16*) { ++led_calls; }
+u32 engine_looks[16];
+u32 stock_engine(u32 track) { if (track < 16) ++engine_looks[track]; return track < 16 ? engines[track] : 0; }
 u32 telemetry25, lfo_publishes;
 unsigned char cv_lfo_on;
 void stock_lfo_publish(u32, u32, i32, i32) { ++lfo_publishes; }
@@ -73,7 +141,11 @@ u32 stock_telemetry(u32 id, u32 value) {
     telemetry25 = value;
     return 1;
 }
-u32 stock_track_data(u32 track) { return kBlocks + (track + pattern[track] * 16) * kBlockBytes; }
+bool pattern_unavailable;
+u32 stock_track_data(u32 track) {
+    if (pattern_unavailable) return 0;
+    return kBlocks + (track + pattern[track] * 16) * kBlockBytes;
+}
 void stock_param_set(u32 project, u32 track, u32 index, i32 v) {
     require(project == kProject && track < 16 && index < control::track_parameters, "Invalid set");
     ++sets;
@@ -134,20 +206,36 @@ void notes(std::initializer_list<control::Note> list) {
 // 8d4d6f14: the GUI's selected track.
 u32 selected = 0;
 u32 stock_selected() { return selected; }
-int ready() { return 1; }
+int ready_now = 1, ready_checks;
+int ready() { ++ready_checks; return ready_now; }
 u32 page_checks;
 void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
+    if (check_stored_read) {
+        last_reader = input->read_stored;
+        require(last_reader(0, 7, read_value), "Current pattern missing");
+        i32 untouched = -123;
+        require(!last_reader(control::tracks, 0, untouched) &&
+                !last_reader(0, control::track_parameters, untouched) && untouched == -123,
+                "Invalid stored read changed the output");
+        pattern_unavailable = true;
+        require(!last_reader(0, 7, untouched) && untouched == -123, "Read from an absent pattern");
+        pattern_unavailable = false;
+    }
     require(overlay->count == 0, "Overlay not cleared");
     seen = input->values[0][1];
     seen_elapsed = input->elapsed_us;
     seen_bpm = input->transport.bpm_x10;
     seen_ticks = input->transport.ticks96;
     seen_playing = input->transport.playing;
+    seen_held = input->page_held;
     seen_key = input->page_key;
     seen_muted = input->muted;
+    seen_note_count = input->note_count;
+    seen_note_overflow = input->note_overflow;
+    for (u32 i = 0; i < seen_note_count; ++i) seen_notes[i] = input->notes[i];
     seen_own = input->values[input->track][1];
     require(overlay->display[0] == 0 && overlay->display[3] == 0, "Display words not cleared");
     require(overlay->stored_count == 0, "Stored writes not cleared");
@@ -160,6 +248,36 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(overlay->note_count == 0 && overlay->own_turns == 0, "Notes and own turns not cleared");
     for (u32 i = 0; i < note_script_count; ++i) overlay->notes[overlay->note_count++] = note_script[i];
     overlay->own_turns = own_turns;
+    overlay->play_keys_on = play_keys;
+    overlay->play_octaves = preview_octaves;
+    if (linked_keyboard) {
+        overlay->follow_instrument_octave = 1;
+        overlay->instrument_octave_step = octave_delta;
+        octave_delta = 0;
+    }
+    overlay->own_track_keys = own_track;
+    overlay->keep_double_press = keep_double_mask;
+    overlay->double_press_ms = double_ms_ask;
+    overlay->leave_by_key = leave_ask;
+    require(!overlay->return_on_instrument, "Stale navigation request");
+    overlay->return_on_instrument = return_ask;
+    overlay->own_steps = overlay->take_record_play = return_ask;
+    overlay->step_lights = 0x00f0;
+    overlay->step_focus = 0x0040;
+    overlay->step_red = 0x0060;
+    overlay->own_play_key = own_play;
+    overlay->play = play_request;
+    overlay->own_stop_key = own_stop;
+    overlay->own_octave_keys = own_octave;
+    overlay->own_page_keys = own_page;
+    overlay->own_encoder_keys = own_encoder;
+    seen_last = input->last_instrument;
+    seen_play_refused = input->play_refused;
+    seen_page_shown = input->page_shown;
+    seen_key_count = input->key_count;
+    for (u32 i = 0; i < input->key_count; ++i) seen_keys[i] = input->keys[i];
+    require(overlay->input_route == 0, "Input route not cleared");
+    overlay->input_route = route_choice;
     seen_shift = input->shift;
     seen_turn_count = input->turn_count;
     for (u32 i = 0; i < input->turn_count; ++i) seen_turns[i] = input->turns[i];
@@ -184,19 +302,32 @@ void plan_stored(std::initializer_list<control::Entry> entries) {
     stored_script_count = 0;
     for (const control::Entry& e : entries) stored_script[stored_script_count++] = e;
 }
+/// One of stock's updates, a pass over the machines' time after the last at least.
+void pass() {
+    static u32 last;
+    if (cycles - last < 400 * 2900) cycles = last + 400 * 2900;
+    last = cycles;
+    sdk_gui_tick();
+}
 void tick(u32 expected_writes, const char* message) {
     writes = 0;
-    sdk_gui_tick();
+    pass();
     require(writes == expected_writes, message);
 }
 }
 
-// The hidden-pages check (synth_controls.cpp) runs once per GUI tick.
+// The hidden-pages check (SynthControls.cpp) runs once per GUI tick.
+void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 void sdk_synth_pages() { ++page_checks; }
-u32 page_key;
-void sdk_synth_queue_page_key(u32, u32 key) { page_key = key; }
-u32 sdk_synth_page_key(u32 track) { return track == 2 ? page_key : 0; }
-// The turn hooks' pointer (synth_controls.cpp), which the GUI tick fills in.
+u32 page_key, page_destination = 2;
+void sdk_synth_queue_page_key(u32 track, u32 key) { page_destination = track; page_key = key; }
+u32 sdk_synth_page_key(u32 track) {
+    if (track != page_destination) return 0;
+    const u32 delivered = page_key;
+    page_key = 0;
+    return delivered;
+}
+// The turn hooks' pointer (SynthControls.cpp), which the GUI tick fills in.
 bool (*sdk_control_turn)(u32, u32, const i32*) = nullptr;
 opxy::u32 sdk_benchmark_cycles() { return cycles; }
 // The aux service's entry points, which its startup fills in on the device.
@@ -212,10 +343,10 @@ extern "C" {
 static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     // 40 and 41 may run on tracks 1-8 here, as no real machine does; 42 is an
     // aux machine as every real one is.
-    {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true},
-    {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}},
-    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11, nullptr, {}},
-    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}}};
+    {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true, false},
+    {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
+    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11, nullptr, {}, false, true},
+    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 3;
 }
@@ -223,6 +354,11 @@ opxy::u32 sdk_control_machine_count = 3;
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
     if (address >= kLive && address < kLive + sizeof(table))
         return reinterpret_cast<Address>(table) + (address - kLive);
+    if (address == 0x8d58f65c) return reinterpret_cast<Address>(&effective_octave);
+    if (address == 0x8d58f610) return reinterpret_cast<Address>(&step_octave);
+    if (address == 0x8d54991c) return reinterpret_cast<Address>(&prepare_octave_popup);
+    if (address == 0x8d5497d0) return reinterpret_cast<Address>(&show_octave_popup);
+    if (address == 0x8d58b0e4) return reinterpret_cast<Address>(&stock_led_tick);
     if (address == 0x8d580074) return reinterpret_cast<Address>(&stock_tick);
     if (address == 0x8d4d68b8) return reinterpret_cast<Address>(&stock_lfo_publish);
     if (address == 0x8d4d666a) return reinterpret_cast<Address>(&stock_telemetry);
@@ -241,11 +377,20 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8d59357c) return reinterpret_cast<Address>(&stock_note_time);
     if (address == 0x860c6adc + 0x3048) return reinterpret_cast<Address>(&table_count);
     if (address == 0x8d51f184) return reinterpret_cast<Address>(&stock_shift_key);
+    if (address == 0x8d51f198) return reinterpret_cast<Address>(&stock_shift_set);
     if (address == 0x86bd0080) return reinterpret_cast<Address>(&ticks96);
     if (address == 0x860c9b39) return reinterpret_cast<Address>(&playing[0]);
     if (address == 0x860c9b3a) return reinterpret_cast<Address>(&playing[1]);
     if (address == 0x840a0524) return reinterpret_cast<Address>(&project_word);
     if (address == 0x840a0528) return reinterpret_cast<Address>(&project_loading);
+    if (address == 0x840a0534) return reinterpret_cast<Address>(&selected_byte);
+    if (address == 0x8400b9d0) return reinterpret_cast<Address>(&screen_word);
+    if (address == 0x8d5be290) return reinterpret_cast<Address>(&stock_milliseconds);
+    if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&stock_key_handler);
+    if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&stock_clock);
+    if (address == 0x8c091d6c) return reinterpret_cast<Address>(&stock_select_track);
+    if (address == 0x080238bc) return reinterpret_cast<Address>(&page_word);
+    if (address == 0x8c0b19c4) return reinterpret_cast<Address>(&stock_page_set);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
         return reinterpret_cast<Address>(project_bytes) + (address - kProjectAt);
     if (address >= kBlocks && address < kBlocks + 32 * kBlockBytes) {
@@ -372,17 +517,17 @@ int main() {
 
     // Each tick carries the time since the last, from the 400 MHz core clock
     // (0 after a reset, at most a second), and the tempo and song position.
-    cycles += 400 * 2500;
+    cycles += 400 * 2900;
     ticks96 = 480;
     playing[1] = 1;
     tick(0, "Timing rewrote the overlay");
-    require(seen_elapsed == 2500 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
+    require(seen_elapsed == 2900 && seen_bpm == 1200 && seen_ticks == 480 && seen_playing == 1, "Time not given");
     cycles += 400u * 5000000u;
     playing[1] = 0;
     tick(0, "Timing rewrote the overlay");
     require(seen_elapsed == 1000000 && seen_playing == 0, "Elapsed time not capped");
     // A hidden page key pressed on the host's track reaches the machine.
-    page_key = 4;
+    sdk_synth_queue_page_key(2, 4);
     tick(0, "Page key rewrote the overlay");
     require(seen_key == 4, "Page key not given");
     page_key = 0;
@@ -473,11 +618,11 @@ int main() {
     // A new/load project can reuse the same buffer: discard without touching it.
     aux_engines[11] = 40;
     for (u32 s = 0; s < 3; ++s) mute_flags(s, 11) = 0;
-    plan({{0, 1, 0, 1000}}); sdk_gui_tick();
+    plan({{0, 1, 0, 1000}}); pass();
     require(value(0, 1) == 1000, "Overlay before the replacement not written");
     sdk_control_forget();
     bases[0][1] = 1234; value(0, 1) = 1234;
-    plan({}); sdk_gui_tick();
+    plan({}); pass();
     require(bases[0][1] == 1234 && value(0, 1) == 1234 && applied_count == 0,
             "Old overlay leaked into a replacement project");
 
@@ -562,15 +707,21 @@ int main() {
     playing[1] = 1;
     plan({{0, 7, 0, 640}});
     tick(1, "Overlay not written");
+    bases[0][7] = 123;
+    check_stored_read = true;
     sdk_param_step_set(kProject, 0, 7, 250);
     plan_stored({{0, 7, 0, 555}});
     sets = 0;
     tick(0, "Overlay written over a lock");
+    require(read_value == 123, "Stored read returned the playing lock or queued write");
+    require(!last_reader(0, 7, read_value) && read_value == 123, "Read succeeded outside control()");
     require(sets == 0 && bases[0][7] == 555 && value(0, 7) == 250 && lock_holds(0, 7),
             "Stored write played over a lock");
     plan_stored({});
     plan({});
     tick(0, "Release wrote over the lock");
+    require(read_value == 555, "Stored read missed the committed value");
+    check_stored_read = false;
     require(value(0, 7) == 250, "Lock lost when the overlay was released");
     sdk_control_forget();
     tick(0, "Nothing to write");
@@ -624,6 +775,89 @@ int main() {
     require(runs == loading_runs + 1 && aux_ticks == loading_aux + 2, "Machines not back after the load");
     plan({});
     tick(1, "Overlay not released");
+
+    // One pass checks a machine's registration a few times at most, however many tracks ask; outside a pass every
+    // question is a check; and a machine whose registration went runs no more, from the next pass on.
+    ready_checks = 0;
+    tick(0, "Nothing to write");
+    require(ready_checks >= 1 && ready_checks <= 3, "Registration checked over and over in one pass");
+    // Nor does it look up a track's engine more than that; outside a pass every question is a look, so that a track
+    // whose engine changed is seen at once.
+    for (u32& looks : engine_looks) looks = 0;
+    tick(0, "Nothing to write");
+    for (u32 track = 0; track < 8; ++track)
+        require(engine_looks[track] >= 1 && engine_looks[track] <= 2, "A track's engine looked up over and over in one pass");
+    const u32 engine_was = engines[3];
+    require(opxy::platform::instrument_engine(3) == engine_was, "Wrong engine");
+    engines[3] = 77;
+    require(opxy::platform::instrument_engine(3) == 77, "A look kept outside the pass");
+    engines[3] = engine_was;
+    ready_checks = 0;
+    require(opxy::platform::control_ready(sdk_control_machines[0]) && opxy::platform::control_ready(sdk_control_machines[0]) &&
+                ready_checks == 2, "A check kept outside the pass");
+    const u32 ready_runs = runs;
+    ready_now = 0;
+    tick(0, "A machine out of place wrote");
+    require(runs == ready_runs && !opxy::platform::control_ready(sdk_control_machines[0]), "A machine out of place ran");
+    ready_now = 1;
+    tick(0, "Nothing to write");
+    require(runs == ready_runs + 1, "Machine not back in place");
+
+    // Between two passes, 2.9 ms apart, a tick with nothing waiting runs no machine; one with another track selected or
+    // a value stock has set under an overlay runs them at once, and so does the next tick once the time is up.
+    plan({{0, 1, 0, 1000}});
+    tick(1, "Overlay not written");
+    const u32 gated_runs = runs;
+    cycles += 400 * 1000;
+    sdk_gui_tick();
+    require(runs == gated_runs && value(0, 1) == 1000, "Machines ran again within a block");
+    value(0, 1) = 1200;
+    sdk_gui_tick();
+    require(runs > gated_runs && value(0, 1) == 1000, "Stock's value left under an overlay");
+    const u32 edited_runs = runs, selected_was = selected_byte;
+    sdk_gui_tick();
+    require(runs == edited_runs, "Machines ran again within a block");
+    selected_byte = selected_was ? 0 : 1;
+    sdk_gui_tick();
+    require(runs > edited_runs, "Another track's selection waited");
+    selected_byte = static_cast<unsigned char>(selected_was);
+    sdk_gui_tick();
+    const u32 timed_runs = runs;
+    cycles += 400 * 2900;
+    sdk_gui_tick();
+    require(runs > timed_runs, "Machines didn't run once the time was up");
+    plan({});
+    cycles += 400 * 2900;
+    tick(1, "Overlay not released");
+
+    // Passes keep their pace whatever stock's is: as many as the time holds, though stock's ticks never meet it.
+    for (u32 period : {700u, 1000u, 1900u, 2400u}) {
+        pass();
+        const u32 before = runs, count = 5800000 / period;
+        for (u32 n = 0; n < count; ++n) { cycles += 400 * period; sdk_gui_tick(); }
+        require(runs - before >= 1980 && runs - before <= 2020, "Passes fell behind their time");
+    }
+
+    // The selected track's values are never a pass old, with a machine there or not.
+    selected_byte = 3;
+    pass();
+    for (i32 n = 0; n < 8; ++n) {
+        value(3, 6) = 2000 + n;
+        pass();
+        require(input.values[3][6] == 2000 + n, "The selected track's value came late");
+    }
+    selected_byte = static_cast<unsigned char>(selected_was);
+
+    // Every track's values reach the machines within four passes, however many of stock's ticks lie between two.
+    for (u32 between = 0; between < 8; ++between) {
+        for (u32 track = 0; track < control::all_tracks; ++track) value(track, 5) = static_cast<i32>(3000 + between * 100 + track);
+        for (u32 n = 0; n < 4; ++n) {
+            for (u32 idle = 0; idle < between; ++idle) sdk_gui_tick();
+            pass();
+        }
+        for (u32 track = 0; track < control::all_tracks; ++track)
+            require(input.values[track][5] == static_cast<i32>(3000 + between * 100 + track), "A track's values never reached the machines");
+    }
 
     // An aux machine's engine on tracks 1-8 runs nothing there and is no copy.
     aux_engines[11] = 0;
@@ -818,5 +1052,801 @@ int main() {
     require(!sdk_control_turn_offer(2, 5, up) && seen_shift == 0, "Turn taken after the copy stopped asking");
     engines[2] = 0;
     tick(0, "Nothing to release");
+    // A different AUX machine on CV stores both packed Shift words through stock.
+    aux_engines[11] = 42;
+    value(0, 36) = 10;
+    value(0, 37) = 20;
+    plan_stored({{0, 36, 0, 101}, {0, 37, 0, 202}});
+    const u32 before_shift_sets = sets;
+    tick(0, "A foreign AUX store used the live-only writer");
+    require(sets == before_shift_sets + 2, "A foreign AUX machine bypassed the stock Shift setter");
+    require(base(0, 36) == 101 && value(0, 36) == 101 &&
+            base(0, 37) == 202 && value(0, 37) == 202, "Stored and live Shift words disagree");
+    playing[1] = 1;
+    sdk_param_step_set(kProject, 0, 36, 555);
+    plan_stored({{0, 36, 0, 333}});
+    const u32 before_locked_set = sets;
+    tick(0, "A foreign AUX store overwrote a playing Shift lock");
+    require(sets == before_locked_set && base(0, 36) == 333 && value(0, 36) == 555,
+            "A locked Shift store must change only the saved word");
+    plan_stored({});
+    aux_engines[11] = 0;
+    tick(0, "Ending stored Shift checks wrote an overlay");
+    // Input events reach only the selected subscribed aux machine, in order;
+    // rapid presses are preserved between GUI ticks and overflow is explicit.
+    plan({});
+    aux_engines[11] = 42;
+    selected = 11;
+    tick(0, "Preparing live input wrote an overlay");
+    require(sdk_control_activity != nullptr, "Input receiver not installed");
+    sdk_control_activity(11, 53, 91, true);
+    sdk_control_activity(11, 53, 0, false);
+    sdk_control_activity(11, 54, 76, true);
+    sdk_control_activity(0, 55, 80, true);
+    sdk_control_activity(11, 128, 80, true);
+    tick(0, "Live input wrote an overlay");
+    require(seen_note_count == 3 && !seen_note_overflow, "Live input count wrong");
+    require(seen_notes[0].pitch == 53 && seen_notes[0].velocity == 91 && seen_notes[0].pressed &&
+            seen_notes[1].pitch == 53 && !seen_notes[1].pressed &&
+            seen_notes[2].pitch == 54 && seen_notes[2].pressed, "Live input order wrong");
+    tick(0, "Empty input wrote an overlay");
+    require(!seen_note_count && !seen_note_overflow, "Events repeated on next tick");
+    for (u32 i = 0; i < control::input_note_capacity + 1; ++i) sdk_control_activity(11, i, 99, true);
+    tick(0, "Full input wrote an overlay");
+    require(seen_note_count == control::input_note_capacity && seen_note_overflow, "Overflow not reported");
+    sdk_control_activity(11, 60, 99, true);
+    sdk_control_forget();
+    tick(0, "Project reset wrote an overlay");
+    require(!seen_note_count, "Project reset kept old input");
+    sdk_control_activity(11, 60, 99, true);
+    selected = 2;
+    tick(0, "Switching selection wrote an overlay");
+    require(!seen_note_count, "Unselected aux machine received input");
+    selected = 11;
+    route_choice = 3;
+    tick(0, "Starting route wrote an overlay");
+    sdk_control_activity(11, 60, 90, true);
+    tick(0, "Routing press wrote an overlay");
+    require(sounding_count == 1 && sounding[0].track == 2 && sounding[0].pitch == 60, "Press not routed");
+    cycles += 400000000;
+    tick(0, "Holding routed note wrote an overlay");
+    require(sounding_count == 1, "Routed note expired");
+    sdk_control_activity(11, 60, 0, false);
+    tick(0, "Routing release wrote an overlay");
+    require(sounding_count == 0, "Release not routed");
+    sdk_control_activity(11, 61, 90, true);
+    tick(0, "Routing second press wrote an overlay");
+    route_choice = 4;
+    tick(0, "Changing route wrote an overlay");
+    require(sounding_count == 0, "Route change left note sounding");
+    sdk_control_activity(11, 62, 90, true);
+    tick(0, "Routing third press wrote an overlay");
+    selected = 2;
+    tick(0, "Changing selection wrote an overlay");
+    require(sounding_count == 0, "Selection change left note sounding");
+    selected = 11;
+    sdk_control_activity(11, 63, 90, true);
+    tick(0, "Routing fourth press wrote an overlay");
+    for (u32 i = 0; i <= control::input_note_capacity; ++i) sdk_control_activity(11, i, 90, true);
+    tick(0, "Overflow wrote an overlay");
+    require(sounding_count == 0, "Overflow left note sounding");
+    route_choice = 0;
+
+    // Replace the controller between a GUI tick and the next Shift turn on CV.
+    aux_engines[11] = 40;
+    own_turns = shift = 1;
+    tick(0, "Claiming the AUX encoders wrote an overlay");
+    require(sdk_control_turn_offer(11, 0, up), "AUX owner missed its own turn");
+    aux_engines[11] = 42;
+    require(!sdk_control_turn_offer(11, 1, down), "Old owner swallowed the replacement's Shift turn");
+    tick(0, "Replacing the AUX controller wrote an overlay");
+    require(seen_shift && seen_turn_count == 0, "A turn leaked into the replacement's first tick");
+    require(sdk_control_turn_offer(11, 1, down), "Replacement could not claim its own encoders");
+    tick(0, "Turning the replacement's encoder wrote an overlay");
+    require(seen_turn_count == 1 && seen_turns[0].slot == 1 && seen_turns[0].direction == -1,
+            "Replacement did not receive its own turn");
+    // A unique controller loses its claim if a second copy appears. Even if
+    // that copy departs before the tick, the old queue and claim have expired.
+    aux_engines[11] = 0;
+    engines[2] = 40;
+    tick(0, "Claiming the instrument encoders wrote an overlay");
+    require(sdk_control_turn_offer(2, 0, up), "Instrument owner missed its own turn");
+    engines[3] = 40;
+    require(!sdk_control_turn_offer(2, 0, up), "Duplicate unique controller took a turn");
+    engines[3] = 0;
+    require(!sdk_control_turn_offer(2, 0, up), "Expired claim resumed before the controller ran");
+    tick(0, "Renewing the claim wrote an overlay");
+    require(seen_turn_count == 0 && sdk_control_turn_offer(2, 2, up), "Controller failed to renew a clean claim");
+    project_loading = 1;
+    require(!sdk_control_turn_offer(2, 0, up), "Controller took a turn during project load");
+    project_loading = 0;
+
+    // A page whose keyboard plays an instrument track (play_keys_on): the key plays there and the page sees its
+    // press and release too.
+    engines[2] = 0;
+    aux_engines[11] = 40;
+    selected = 11;
+    selected_byte = 11;
+    play_keys = 1 + 3;
+    tick(0, "Keyboard page wrote an overlay");
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == (0x100u | 3), "The key isn't played on the asked track");
+    tick(0, "Keyboard page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].pitch == 60 && seen_keys[0].pressed == 1 && seen_keys[0].position == 7,
+            "The page didn't see the press");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == (0x100u | 3), "The release isn't played on the asked track");
+    tick(0, "Keyboard page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].pitch == 60 && seen_keys[0].pressed == 0, "The page didn't see the release");
+    tick(0, "Keyboard page wrote an overlay");
+    require(seen_key_count == 0, "A key seen twice");
+    linked_keyboard = true;
+    own_octave = 1;
+    play_keys = 3;
+    octaves[2] = -2;
+    tick(0, "Read track 3 octave");
+    const u32 held = 0x102u | (37u << 16);
+    require(!octave_writes && sdk_control_key_offer(11, 60, 1, nullptr) == held, "Inherit track 3 without writing");
+    octave_delta = 1;
+    tick(0, "Step instrument octave");
+    tick(0, "No repeated edit");
+    require(octave_writes == 1 && octaves[2] == -1 && shown_octave == -1, "Shared octave and popup");
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == (0x102u | (50u << 16)), "Next key follows octave edit");
+    octaves[2] = 1;
+    tick(0, "Instrument changed octave");
+    require(sdk_control_key_offer(11, 62, 1, nullptr) == (0x102u | (75u << 16)), "Follow instrument changes");
+    play_keys = 5;
+    octave_delta = -1;
+    tick(0, "New source with two-octave steps");
+    require(sdk_control_key_offer(11, 63, 1, nullptr) == (0x104u | (40u << 16)), "Read effective two-octave pitch");
+    require(shown_octave == -1 && octaves[2] == 1 && octave_writes == 2, "No edits on previous source");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == held &&
+            sdk_control_key_offer(11, 61, 0, nullptr) == (0x102u | (50u << 16)) &&
+            sdk_control_key_offer(11, 62, 0, nullptr) == (0x102u | (75u << 16)) &&
+            sdk_control_key_offer(11, 63, 0, nullptr) == (0x104u | (40u << 16)), "Held pitches follow original press");
+    linked_keyboard = false;
+    own_octave = 0;
+    play_keys = 4;
+    preview_octaves = 1;
+    tick(0, "Transpose wrote an overlay");
+    const u32 high = 0x103u | (73u << 16);
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == high, "C4 should sound as C5");
+    preview_octaves = -1;
+    play_keys = 1 + 2;
+    tick(0, "Transpose wrote an overlay");
+    const u32 low = 0x102u | (50u << 16);
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == low, "C#4 should sound as C#3");
+    play_keys = 0;
+    preview_octaves = 0;
+    tick(0, "Keyboard page wrote an overlay");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == high && sdk_control_key_offer(11, 61, 0, nullptr) == low,
+            "Releases must follow the original pitch and track after page changes");
+    tick(0, "Keyboard page wrote an overlay");
+    require(sdk_control_key_offer(11, 61, 1, nullptr) == 0, "A plain page took the key");
+    tick(0, "Keyboard page wrote an overlay");
+    require(seen_key_count == 0, "A plain page saw the key");
+
+    // MIDI-in (an event) for another track stays with stock, and ends only its own source's notes.
+    const unsigned char midi_3[8] = {0x92, 60, 90}, midi_12[8] = {0x9b, 60, 90};
+    play_keys = 1 + 3;
+    tick(0, "Keyboard page wrote an overlay");
+    require(sdk_control_key_offer(2, 60, 1, midi_3 + 4) == 0, "The page took another track's MIDI note");
+    require(sdk_control_key_offer(11, 60, 1, nullptr) == (0x100u | 3), "The key isn't played on the asked track");
+    require(sdk_control_key_offer(2, 60, 0, midi_3 + 4) == 0, "The key's press swallowed another track's MIDI release");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == (0x100u | 3), "A MIDI release ended the key");
+    require(sdk_control_key_offer(11, 60, 1, midi_12 + 4) == (0x100u | 3), "MIDI on the page's own track isn't its keyboard");
+    require(sdk_control_key_offer(11, 60, 0, nullptr) == 0, "A key's release ended a MIDI note");
+    require(sdk_control_key_offer(3, 60, 0, midi_12 + 4) == (0x100u | 3), "A MIDI release lost its press on a track change");
+    play_keys = 0;
+    tick(0, "Keyboard page wrote an overlay");
+    tick(0, "Keyboard page wrote an overlay");
+
+    // Input::page_shown: the page's track selected on the instrument/aux screen; another track or screen is not.
+    require(seen_page_shown == 1, "The shown page wasn't told");
+    selected_byte = 3;
+    tick(0, "Hidden page wrote an overlay");
+    require(seen_page_shown == 0, "A page told it shows while another track is selected");
+    selected_byte = 11;
+    screen_word = 5;
+    tick(0, "Hidden page wrote an overlay");
+    require(seen_page_shown == 0, "A page told it shows under another screen");
+    screen_word = 0;
+    tick(0, "Shown page wrote an overlay");
+    require(seen_page_shown == 1, "The page shown again wasn't told");
+
+    // Aux 4 owns the same step strip as an instrument. A change of screen
+    // must not send the release of an owned step to the stock sequencer.
+    {
+        screen_word = 1;
+        return_ask = 1;
+        tick(0, "Aux 4 step claim wrote an overlay");
+        opxy::u16 strip[72] = {};
+        sdk_step_lights(0, strip);
+        require(strip[60] == 152 && strip[61] == 0x4c00 && strip[62] == 0x7f00, "Aux 4 step colors");
+        const u32 down[] = {62, 127, 0, 0}, up[] = {62, 0, 0, 0};
+        require(sdk_control_record_key(down), "Aux 4 lost step press");
+        screen_word = 5;
+        strip[62] = 73;
+        sdk_step_lights(0, strip);
+        require(strip[62] == 73, "Hidden Aux 4 changed lights");
+        require(sdk_control_record_key(up), "Aux 4 leaked step release");
+        tick(0, "Leaving Aux 4 wrote an overlay");
+        require(seen_key_count == 2 && seen_keys[0].position == control::step_key_position + 6 &&
+                seen_keys[0].pressed && !seen_keys[1].pressed, "Aux 4 step delivery");
+        require(!sdk_control_record_key(down), "Hidden Aux 4 took a stock step");
+        screen_word = 1;
+        require(!sdk_control_record_key(up), "Aux 4 took a stock release");
+        return_ask = 0;
+        tick(0, "Aux 4 step release wrote an overlay");
+        require(!sdk_control_record_key(down) && !sdk_control_record_key(up), "Aux 4 kept unclaimed steps");
+        screen_word = 0;
+        led_calls = 0;
+        const u32 m1[] = {6, 127, 0, 0}, release[] = {6, 0, 0, 0};
+        own_page = 3;
+        screen_word = 1;
+        tick(0, "Aux 4 page claim wrote an overlay");
+        shift = 1;
+        require(sdk_control_record_key(m1) && sdk_control_record_key(release), "Aux 4 missed mixer key");
+        shift = 0;
+        own_page = 1;
+        tick(0, "Aux 4 mixer wrote an overlay");
+        require(seen_key == 1 && seen_shift, "Aux 4 lost a short Shift + M1");
+        shift = 1;
+        require(!sdk_control_record_key(m1) && !sdk_control_record_key(release), "Aux 4 blocked the chooser");
+        shift = 0;
+        require(sdk_control_record_key(m1), "Aux 4 missed M1");
+        tick(0, "Aux 4 held M1");
+        require(seen_held == 1 && seen_key == 1, "M1 hold missing");
+        tick(0, "Aux 4 sustained M1");
+        require(seen_held == 1 && !seen_key, "M1 repeated");
+        require(sdk_control_record_key(release), "Aux 4 missed M1 release");
+        own_page = screen_word = 0;
+        tick(0, "Aux 4 released page keys");
+        require(!seen_held, "M1 stayed held");
+    }
+
+    // Track keys (own_track_keys): a plain double press of a key goes to stock (the page is left); with Shift held,
+    // or on a key the page keeps (keep_double_press), both presses stay with the page.
+    own_track = 1;
+    shift = 0;
+    keep_double_mask = 1u << 6;
+    tick(0, "Track key page wrote an overlay");
+    const u32 key3_down[2] = {16, 1}, key3_up[2] = {16, 0}, key7_down[2] = {20, 1}, key7_up[2] = {20, 0};
+    require(sdk_control_track_key(key3_down) == 1 && sdk_control_track_key(key3_up) == 1, "Track key 3 not taken");
+    milliseconds += 100;
+    require(sdk_control_track_key(key3_down) == 0 && sdk_control_track_key(key3_up) == 0,
+            "A plain double press stayed with the page");
+    milliseconds += 1000;
+    tick(0, "Track key page wrote an overlay");
+    require(seen_key_count == 2 && seen_keys[0].position == control::track_key_position + 2 && seen_keys[0].pressed == 1 &&
+            seen_keys[1].pressed == 0, "The page didn't get the first press of a double press");
+    shift = 1;
+    for (u32 n = 0; n < 3; ++n) {
+        require(sdk_control_track_key(key3_down) == 1 && sdk_control_track_key(key3_up) == 1,
+                "A Shift + track key double press left the page");
+        milliseconds += 100;
+    }
+    shift = 0;
+    // A plain press right after Shift presses is a first press, not the second of a double press.
+    require(sdk_control_track_key(key3_down) == 1 && sdk_control_track_key(key3_up) == 1,
+            "A plain press after Shift presses left the page");
+    milliseconds += 1000;
+    for (u32 n = 0; n < 3; ++n) {
+        require(sdk_control_track_key(key7_down) == 1 && sdk_control_track_key(key7_up) == 1,
+                "A kept key's double press left the page");
+        milliseconds += 100;
+    }
+    tick(0, "Track key page wrote an overlay");
+    require(seen_key_count == 14 && seen_keys[2].shift == 1 && seen_keys[6].shift == 0 &&
+            seen_keys[8].position == control::track_key_position + 6, "The page missed kept presses");
+    // a shorter double press window (double_press_ms): a second press after it stays with the
+    // page, one within it goes to stock.
+    double_ms_ask = 200;
+    tick(0, "Track key page wrote an overlay");
+    milliseconds += 1000;
+    require(sdk_control_track_key(key3_down) == 1 && sdk_control_track_key(key3_up) == 1, "Track key 3 not taken");
+    milliseconds += 250;
+    require(sdk_control_track_key(key3_down) == 1 && sdk_control_track_key(key3_up) == 1,
+            "A second press after the page's window left the page");
+    milliseconds += 150;
+    require(sdk_control_track_key(key3_down) == 0 && sdk_control_track_key(key3_up) == 0,
+            "A second press within the page's window stayed with the page");
+    double_ms_ask = 0;
+    milliseconds += 1000;
+    tick(0, "Track key page wrote an overlay");
+    // leave_by_key: stock's press of that track key after control(), its release next tick.
+    handled_count = 0;
+    leave_ask = 1 + 1;
+    tick(0, "Track key page wrote an overlay");
+    leave_ask = 0;
+    require(handled_count == 1 && handled[0][0] == 15 && handled[0][1] == 0x7f, "A leave's press not handed to stock");
+    tick(0, "Track key page wrote an overlay");
+    require(handled_count == 2 && handled[1][0] == 15 && handled[1][1] == 0, "A leave's release not handed to stock");
+    tick(0, "Track key page wrote an overlay");
+    require(handled_count == 2, "A leave handed on twice");
+    handled_count = 0;
+    // A Tape mixer exit has an instrument destination even on the aux bank.
+    return_ask = 1;
+    leave_ask = 2;
+    screen_word = 1;
+    tick(0, "Aux return");
+    leave_ask = 0;
+    require(handled_count == 1 && handled[0][0] == 2 && handled[0][1], "Missing instrument bank press");
+    selected_byte = 3;
+    screen_word = 0;
+    tick(0, "Aux bank release");
+    tick(0, "Instrument key release");
+    require(handled_count == 4 && handled[1][0] == 2 && !handled[1][1] &&
+            handled[2][0] == 15 && handled[2][1] && handled[3][0] == 15 && !handled[3][1],
+            "Aux return missed the instrument key");
+    return_ask = handled_count = 0;
+    // Hidden, the page takes no track key.
+    selected_byte = 3;
+    tick(0, "Hidden page wrote an overlay");
+    require(sdk_control_track_key(key7_down) == 0 && sdk_control_track_key(key7_up) == 0, "A hidden page took a track key");
+    selected_byte = 11;
+    own_track = keep_double_mask = 0;
+
+    // The aux key on an aux page that takes the track keys: back to the last aux track that leaves them to stock.
+    const u32 aux_down[4] = {3, 0x7f, 0, 0}, aux_up[4] = {3, 0, 0, 0};
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Aux page without the track keys");
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "The aux key is stock's by default");
+    last_aux = previous_aux = control::tracks;
+    own_track = 1;
+    for (u32 i = 0; i < 3; ++i) tick(0, "Aux page with the track keys");
+    shift = 1;
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "Shift + the aux key is stock's");
+    shift = 0;
+    for (u32 screen : {0u, 5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "Aux key taken on another screen");
+    }
+    screen_word = 1;
+    // No other aux track selected yet: Brain, pressed and released once each.
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_down), "Aux key press and repeat");
+    tick(0, "Leave for Brain");
+    require(handled_count == 1 && handled[0][0] == 14 && handled[0][1] == 0x7f, "The first aux track without a history");
+    selected_byte = 8;
+    require(sdk_control_record_key(aux_up), "Its release must not reach the destination");
+    tick(0, "Release Brain's key");
+    require(handled_count == 2 && handled[1][0] == 14 && !handled[1][1], "Released once");
+    tick(0, "On Brain");
+    require(!sdk_control_record_key(aux_down) && !sdk_control_record_key(aux_up), "The aux key is stock's elsewhere");
+    // With one selected before: that one. An instrument in between changes nothing.
+    selected_byte = 15;
+    tick(0, "Aux 8");
+    screen_word = 0;
+    selected_byte = 5;
+    tick(0, "An instrument");
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    tick(0, "Leave for aux 8");
+    selected_byte = 15;
+    tick(0, "Release it");
+    require(handled_count == 2 && handled[0][0] == 21 && handled[1][0] == 21 && !handled[1][1], "The last aux track");
+    // Another screen, or a project load, before the tick cancels it; a new project forgets the history.
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    handled_count = 0;
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    screen_word = 7;
+    tick(0, "Another screen");
+    screen_word = 1;
+    tick(0, "Back on the page");
+    require(!handled_count, "No track key into another screen");
+    sdk_control_forget();
+    for (u32 i = 0; i < 3; ++i) tick(0, "Back on the page");
+    require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+    tick(0, "Leave for Brain");
+    selected_byte = 8;
+    tick(0, "Release it");
+    require(handled_count == 2 && handled[0][0] == 14, "A new project starts from Brain");
+    // Back and forth, the page's own first tick (before it asks for the track keys) included.
+    for (u32 round = 0; round < 3; ++round) for (u32 from : {9u, 14u}) {
+        selected_byte = from;
+        tick(0, "Another aux track");
+        own_track = 0;
+        selected_byte = 11;
+        tick(0, "The page before its first overlay");
+        own_track = 1;
+        tick(0, "The page");
+        handled_count = 0;
+        require(sdk_control_record_key(aux_down) && sdk_control_record_key(aux_up), "Aux key tap");
+        tick(0, "Go back");
+        selected_byte = from;
+        tick(0, "Release it");
+        require(handled_count == 2 && handled[0][0] == 14 + from - 8, "Back to the aux track before");
+    }
+    // The player key on an aux page: stock's, and for the instrument track the page's keyboard plays.
+    const u32 player_down[4] = {22, 0x7f, 0, 0}, player_up[4] = {22, 0, 0, 0};
+    selected_byte = 11;
+    play_keys = own_track = 0;
+    tick(0, "A page with its own keyboard");
+    handled_count = selections = 0;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && !selections && selected_byte == 11,
+            "Without play_keys_on the aux track keeps the player key");
+    play_keys = 1 + 4;
+    tick(0, "A page playing track 5");
+    require(!sdk_control_record_key(player_up) && !selections, "A release selects nothing");
+    for (u32 screen : {5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        require(!sdk_control_record_key(player_down) && !selections, "The player key moved another screen's track");
+    }
+    screen_word = 1;
+    require(!sdk_control_record_key(player_down) && selections == 1 && selected_byte == 4 && !handled_count,
+            "The player key didn't go to stock with the played track selected");
+    screen_word = 8;
+    require(!sdk_control_record_key(player_down) && !sdk_control_record_key(player_up) && selections == 1,
+            "A second press on the player page is stock's");
+    // With Shift its page opens first, unshifted, under stock's list.
+    screen_word = 1;
+    selected_byte = 11;
+    tick(0, "Back on the page");
+    shift = 1;
+    handled_count = 0;
+    require(!sdk_control_record_key(player_down) && selections == 2 && selected_byte == 4 && shift == 1, "Shift + player");
+    require(handled_count == 2 && handled[0][0] == 22 && handled[0][1] == 0x7f && !handled[0][4] &&
+            handled[1][0] == 22 && !handled[1][1], "The player page under the list");
+    shift = play_keys = 0;
+    selected_byte = 11;
+    handled_count = own_track = screen_word = 0;
+    tick(0, "Reset navigation");
+
+    // Play (own_play_key): taken while asked for, press and release, and stock never sees it; not asked, stock's.
+    const u32 play_down[4] = {51, 0x7f, 0, 0}, play_up[4] = {51, 0, 0, 0};
+    tick(0, "Play page wrote an overlay");
+    require(sdk_control_record_key(play_down) == 0 && sdk_control_record_key(play_up) == 0, "Play taken unasked");
+    own_play = 1;
+    tick(0, "Play page wrote an overlay");
+    require(sdk_control_record_key(play_down) == 1, "Play's press not taken");
+    own_play = 0;
+    tick(0, "Play page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::play_key_position && seen_keys[0].pressed == 1,
+            "The page didn't get Play's press");
+    require(sdk_control_record_key(play_up) == 1, "Play's release went to stock after its press was taken");
+    tick(0, "Play page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].pressed == 0, "The page didn't get Play's release");
+    require(handled_count == 0, "A taken Play reached stock");
+    // own_play_key 2 only watches: the page gets the press and release (Shift held too) and stock still gets both.
+    own_play = 2;
+    tick(0, "Play page wrote an overlay");
+    shift = 1;
+    require(sdk_control_record_key(play_down) == 0 && sdk_control_record_key(play_down) == 0,
+            "A watched Play's press (or its repeat) kept from stock");
+    own_play = 0;   // the release still reaches the page that watched the press
+    tick(0, "Play page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::play_key_position && seen_keys[0].pressed == 1 &&
+            seen_keys[0].shift == 1, "The page didn't see a watched Play with Shift held");
+    require(sdk_control_record_key(play_up) == 0, "A watched Play's release kept from stock");
+    tick(0, "Play page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].pressed == 0, "The page didn't see a watched Play's release");
+    shift = 0;
+    require(sdk_control_record_key(play_down) == 0 && sdk_control_record_key(play_up) == 0, "Play watched unasked");
+    tick(0, "Play page wrote an overlay");
+    require(seen_key_count == 0, "An unwatched Play reached the page");
+    // Overlay::play: stock's key handler gets a Play press after the tick, its release the next tick.
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    require(handled_count == 1 && handled[0][0] == 51 && handled[0][1] == 0x7f && handled[0][2] == 3 &&
+            handled[0][3] == 77, "Play's press not handed to stock");
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && handled[1][0] == 51 && handled[1][1] == 0, "Play's release not handed to stock");
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && playing[1] == 1, "Play handed to stock twice, or the sequencer didn't start");
+    milliseconds += 1000;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && seen_play_refused == 0, "Play pressed again once the sequencer played");
+
+    // Overlay::play with Shift held: stock is handed an unshifted Play (stock ignores a shifted one), and Shift is
+    // held again after it.
+    playing[1] = 0;
+    handled_count = 0;
+    shift = 1;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    require(handled_count == 1 && handled[0][0] == 51 && handled[0][1] == 0x7f && handled[0][4] == 0 && shift == 1,
+            "Play not handed to stock unshifted while Shift is held");
+    require(playing[1] == 1, "The sequencer didn't start with Shift held");
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && handled[1][1] == 0 && handled[1][4] == 0 && shift == 1, "Play's release not unshifted");
+    shift = 0;
+
+    // A Play stock ignores is pressed again play_retry_ms later, while the sequencer isn't playing.
+    playing[1] = 0;
+    handled_count = 0;
+    refused_presses = 1;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && playing[1] == 0, "Play's first press and release not handed to stock");
+    milliseconds += control::play_retry_ms - 1;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2, "Play pressed again too soon");
+    milliseconds += 1;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 3 && handled[2][0] == 51 && handled[2][1] == 0x7f && playing[1] == 1,
+            "An ignored Play not pressed again");
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 4 && handled[3][1] == 0, "The second Play's release not handed to stock");
+    milliseconds += 1000;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 4 && seen_play_refused == 0, "Play pressed again after the sequencer started");
+
+    // Bounded: after play_tries ignored presses the page is told, once, and nothing more is pressed.
+    playing[1] = 0;
+    handled_count = 0;
+    refused_presses = 100;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    for (u32 n = 0; n < 20; ++n) {
+        tick(0, "Play request wrote an overlay");
+        require(seen_play_refused == 0 || handled_count == 2 * control::play_tries, "Play refused early");
+        if (seen_play_refused) break;
+        milliseconds += control::play_retry_ms;
+    }
+    require(handled_count == 2 * control::play_tries, "Play not pressed exactly play_tries times");
+    tick(0, "Play request wrote an overlay");
+    require(seen_play_refused == 0 || handled_count == 2 * control::play_tries, "Play's refusal not reported once");
+    milliseconds += 10 * control::play_retry_ms;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 * control::play_tries && seen_play_refused == 0, "Play pressed after it was refused");
+
+    // The user's Stop while the SDK waits ends the retries.
+    handled_count = 0;
+    refused_presses = 100;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    tick(0, "Play request wrote an overlay");
+    const u32 stop_down[4] = {52, 0x7f, 0, 0}, stop_up[4] = {52, 0, 0, 0};
+    require(sdk_control_record_key(stop_down) == 0 && sdk_control_record_key(stop_up) == 0, "Stop taken unasked");
+    milliseconds += 10 * control::play_retry_ms;
+    tick(0, "Play request wrote an overlay");
+    require(handled_count == 2 && seen_play_refused == 0, "Play pressed again after the user's Stop");
+
+    // A project loaded meanwhile: the press already made is released, and the new project gets no other.
+    handled_count = 0;
+    play_request = 1;
+    tick(0, "Play request wrote an overlay");
+    play_request = 0;
+    require(handled_count == 1 && handled[0][1] == 0x7f, "Play's press not handed to stock");
+    sdk_control_forget();
+    for (u32 n = 0; n < 8; ++n) {
+        tick(0, "Play request wrote an overlay");
+        require(seen_play_refused == 0, "The new project's page was told of the last one's Play");
+        milliseconds += control::play_retry_ms;
+    }
+    require(handled_count == 2 && handled[1][1] == 0, "Play pressed in the project loaded after it was asked for");
+    refused_presses = 0;
+
+    // Stop (own_stop_key): taken while asked for and the sequencer is stopped, press and release; while it plays,
+    // stock's.
+    own_stop = 1;
+    tick(0, "Stop page wrote an overlay");
+    require(sdk_control_record_key(stop_down) == 1, "Stop's press not taken");
+    own_stop = 0;
+    tick(0, "Stop page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::stop_key_position && seen_keys[0].pressed == 1,
+            "The page didn't get Stop's press");
+    require(sdk_control_record_key(stop_up) == 1, "Stop's release went to stock after its press was taken");
+    tick(0, "Stop page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::stop_key_position && seen_keys[0].pressed == 0,
+            "The page didn't get Stop's release");
+    own_stop = 1;
+    playing[1] = 1;
+    tick(0, "Stop page wrote an overlay");
+    require(sdk_control_record_key(stop_down) == 0 && sdk_control_record_key(stop_up) == 0,
+            "Stop taken while the sequencer plays");
+    playing[1] = 0;
+    selected_byte = 3;
+    tick(0, "Hidden page wrote an overlay");
+    require(sdk_control_record_key(stop_down) == 0 && sdk_control_record_key(stop_up) == 0, "A hidden page took Stop");
+    selected_byte = 11;
+    own_stop = 0;
+
+    // Minus and plus (own_octave_keys: taken while asked for, press and release, Shift held or not,
+    // the sequencer playing or not; stock's otherwise; a hidden page takes neither.
+    const u32 minus_down[4] = {53, 0x7f, 0, 0}, minus_up[4] = {53, 0, 0, 0};
+    const u32 plus_down[4] = {54, 0x7f, 0, 0}, plus_up[4] = {54, 0, 0, 0};
+    tick(0, "Octave page wrote an overlay");
+    require(sdk_control_record_key(minus_down) == 0 && sdk_control_record_key(minus_up) == 0, "Minus taken unasked");
+    own_octave = 1;
+    tick(0, "Octave page wrote an overlay");
+    require(sdk_control_record_key(minus_down) == 1, "Minus's press not taken");
+    require(sdk_control_record_key(minus_down) == 1, "Minus's repeat went to stock");
+    tick(0, "Octave page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::minus_key_position && seen_keys[0].pressed == 1 &&
+            seen_keys[0].shift == 0, "The page didn't get minus's press");
+    own_octave = 0;   // asked no more: a press taken keeps its release with the page
+    tick(0, "Octave page wrote an overlay");
+    require(sdk_control_record_key(minus_up) == 1, "Minus's release went to stock after its press was taken");
+    tick(0, "Octave page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::minus_key_position && seen_keys[0].pressed == 0,
+            "The page didn't get minus's release");
+    require(sdk_control_record_key(plus_down) == 0 && sdk_control_record_key(plus_up) == 0, "Plus taken unasked");
+    own_octave = 1;
+    shift = 1;
+    playing[1] = 1;
+    tick(0, "Octave page wrote an overlay");
+    require(sdk_control_record_key(plus_down) == 1 && sdk_control_record_key(plus_up) == 1, "Shift + plus not taken");
+    tick(0, "Octave page wrote an overlay");
+    require(seen_key_count == 2 && seen_keys[0].position == control::plus_key_position && seen_keys[0].pressed == 1 &&
+            seen_keys[0].shift == 1 && seen_keys[1].pressed == 0, "The page didn't get Shift + plus");
+    shift = 0;
+    playing[1] = 0;
+    selected_byte = 3;
+    tick(0, "Hidden page wrote an overlay");
+    require(sdk_control_record_key(plus_down) == 0 && sdk_control_record_key(plus_up) == 0, "A hidden page took plus");
+    selected_byte = 11;
+    own_octave = 0;
+    aux_engines[11] = 0;
+
+    // a page on an instrument track (machine 40 on track 3) takes M1..M4 (queued keys 6..9)
+    // while it asks (own_page_keys): the press arrives as its page key, stock sees neither press nor release;
+    // Shift + M1 stays stock's (the engine list); another page of the track gives way to the engine page; the
+    // keyboard's previous instrument is the last selected track no control machine runs on.
+    engines[2] = 40;
+    selected_byte = 2;
+    screen_word = 0;
+    page_key = 0;
+    const u32 m2_down[4] = {7, 0x7f, 0, 0}, m2_up[4] = {7, 0, 0, 0};
+    const u32 m1_down[4] = {6, 0x7f, 0, 0}, m1_up[4] = {6, 0, 0, 0};
+    const u32 m4_down[4] = {9, 0x7f, 0, 0}, m4_up[4] = {9, 0, 0, 0};
+    tick(0, "Page keys page wrote an overlay");
+    require(sdk_control_record_key(m2_down) == 0 && sdk_control_record_key(m2_up) == 0, "M2 taken unasked");
+    own_page = 1;
+    tick(0, "Page keys page wrote an overlay");
+    require(sdk_control_record_key(m2_down) == 1 && sdk_control_record_key(m2_up) == 1 && page_key == 2,
+            "M2 not taken as the page's key 2");
+    tick(0, "Page keys page wrote an overlay");
+    require(seen_key == 2, "The page didn't get M2");
+    require(sdk_control_record_key(m4_down) == 1 && sdk_control_record_key(m4_up) == 1 && page_key == 4,
+            "M4 went to stock (the LFO page)");
+    shift = 1;
+    page_key = 0;
+    require(sdk_control_record_key(m1_down) == 0 && sdk_control_record_key(m1_up) == 0 && page_key == 0,
+            "Shift + M1 (the engine list) taken");
+    shift = 0;
+    require(sdk_control_record_key(m1_down) == 1 && sdk_control_record_key(m1_up) == 1 && page_key == 1, "M1 not taken");
+    own_page = 3;
+    return_ask = 1;
+    tick(0, "Tape key ownership");
+    shift = 1;
+    require(sdk_control_record_key(m1_down) && sdk_control_record_key(m1_up), "Tape lost Shift + M1");
+    shift = 0;
+    tick(0, "Tape mixer");
+    require(seen_key == 1 && seen_shift, "a short Shift + M1 turned into a plain track selection");
+    own_page = 7;
+    tick(0, "Filter request");
+    require(page_word == 2, "stock filter did not open");
+    own_page = 0;
+    tick(0, "Filter held");
+    screen_word = 7;
+    tick(0, "Stock picker over the filter");
+    screen_word = 0;
+    tick(0, "Confirm the filter type");
+    require(page_word == 2 && !seen_page_shown, "Closing the picker must keep Filter open");
+    require(page_word == 2 && !seen_page_shown && !sdk_control_record_key(m1_down) &&
+            !sdk_control_record_key(m1_up), "stock filter lost the page or its return key");
+    page_word = 0;
+    own_page = 1;
+    return_ask = 0;
+    tick(0, "Filter returned");
+    page_word = 2;   // the filter page, kept from the track selected before
+    tick(0, "Page keys page wrote an overlay");
+    require(page_word == 0, "The engine page didn't come back");
+    selected_byte = 5;
+    tick(0, "Page keys page wrote an overlay");
+    require(seen_last == 5, "The selected track isn't the previous instrument");
+    selected_byte = 2;
+    tick(0, "Page keys page wrote an overlay");
+    require(seen_last == 5, "The machine's own track became the previous instrument");
+    const u32 bank_down[4] = {2, 0x7f, 0, 0}, bank_up[4] = {2, 0, 0, 0};
+    require(!sdk_control_record_key(bank_down) && !sdk_control_record_key(bank_up), "1-8 belongs to stock by default");
+    return_ask = own_track = 1;
+    tick(0, "Request the previous instrument shortcut");
+    opxy::u16 levels[72] = {};
+    levels[55] = 123;
+    sdk_step_lights(0, levels);
+    require(led_calls == 1 && levels[55] == 123, "Preserve stock lights and tick");
+    for (u32 i = 0; i < 16; ++i) {
+        const u32 down[] = {56 + i, 127, 0, 0}, up[] = {56 + i, 0, 0, 0};
+        require(levels[56+i] == (i == 6 ? 0x7f00 : i == 5 ? 0x2600 : i >= 4 && i < 8 ? 152 : 0), "Wrong step light");
+        shift = i & 1;
+        require(sdk_control_record_key(down), "Step press reached stock");
+        screen_word = 7;
+        require(sdk_control_record_key(down) && sdk_control_record_key(up), "Step release followed page change");
+        tick(0, "Read step events");
+        require(seen_key_count == 2 && seen_keys[0].position == opxy::control::step_key_position + i &&
+                seen_keys[0].pressed && !seen_keys[1].pressed && seen_keys[0].position == seen_keys[1].position,
+                "Give the owner one step press and release");
+        require(!sdk_control_record_key(down), "Hidden page took a step");
+        levels[56+i] = 42;
+        sdk_step_lights(0, levels);
+        require(levels[56+i] == 42, "Hidden page took LEDs");
+        screen_word = 0;
+        require(!sdk_control_record_key(down) && !sdk_control_record_key(up), "Stock step stolen by page");
+        tick(0, "Show step owner");
+    }
+    shift = 0;
+    const u32 arm[] = {50, 127, 0, 0}, unarm[] = {50, 0, 0, 0};
+    const u32 start[] = {51, 127, 0, 0}, end[] = {51, 0, 0, 0};
+    owning_record_key[2] = true;
+    owning_play_key[2] = 2;
+    require(sdk_control_record_key(arm) && sdk_control_record_key(unarm) &&
+            sdk_control_record_key(start) && sdk_control_record_key(end), "Same-tick arm + Play escaped");
+    tick(0, "Consume arm and Play");
+    shift = 1;
+    require(!sdk_control_record_key(bank_down) && !sdk_control_record_key(bank_up), "Shift + 1-8 belongs to stock");
+    shift = 0;
+    for (u32 screen : {1u, 5u, 7u, 8u, 9u}) {
+        screen_word = screen;
+        tick(0, "A stock page is in front of the instrument");
+        require(!seen_page_shown && !sdk_control_track_key(key3_down) && !sdk_control_track_key(key3_up) &&
+                !sdk_control_record_key(bank_down) && !sdk_control_record_key(bank_up), "Hidden page took a key");
+    }
+    screen_word = 0;
+    tick(0, "Back on the instrument");
+    handled_count = 0;
+    require(sdk_control_record_key(bank_down) && sdk_control_record_key(bank_up), "1-8 tap");
+    screen_word = 7;
+    tick(0, "A screen change cancels the pending return");
+    require(!handled_count, "Do not forward the return into another screen");
+    screen_word = 0;
+    tick(0, "Back on the instrument");
+    require(sdk_control_record_key(bank_down) && sdk_control_record_key(bank_down), "1-8 press and repeat");
+    tick(0, "Return to track 6");
+    require(handled_count == 1 && handled[0][0] == 19 && handled[0][1] == 0x7f, "Return selects the previous track");
+    selected_byte = 5;
+    require(sdk_control_record_key(bank_up), "A captured release must not reach the destination");
+    tick(0, "Release the previous track");
+    require(handled_count == 2 && handled[1][0] == 19 && !handled[1][1], "Return releases exactly once");
+    selected_byte = 2;
+    tick(0, "Reopen directly on the control page");
+    previous_instrument = kNoTrack;
+    play_on[2] = 6;
+    require(sdk_control_record_key(bank_down) && sdk_control_record_key(bank_up), "No exit after project load");
+    tick(0, "Return to keyboard target");
+    require(handled_count == 3 && handled[2][0] == 19, "Wrong fallback track");
+    selected_byte = 5;
+    tick(0, "Release fallback");
+    handled_count = return_ask = own_track = 0;
+    selected_byte = 2;
+    tick(0, "Reset navigation");
+    selected_byte = 12;
+    tick(0, "Page keys page wrote an overlay");
+    require(seen_last == 5, "An aux track became the previous instrument");
+    own_page = 0;
+
+    // E1..E4's presses (queued keys 10..13) on a page that asks (own_encoder_keys): press and
+    // release to the page (encoder_key_position + 0..3, Shift held or not), never to stock; unasked, stock's.
+    selected_byte = 2;
+    const u32 e3_down[4] = {12, 0x7f, 0, 0}, e3_up[4] = {12, 0, 0, 0};
+    const u32 handled_before = handled_count;
+    tick(0, "Encoder page wrote an overlay");
+    require(sdk_control_record_key(e3_down) == 0 && sdk_control_record_key(e3_up) == 0, "E3's press taken unasked");
+    own_encoder = 1;
+    tick(0, "Encoder page wrote an overlay");
+    shift = 1;
+    require(sdk_control_record_key(e3_down) == 1 && sdk_control_record_key(e3_down) == 1, "E3's press (and repeat) not taken");
+    tick(0, "Encoder page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::encoder_key_position + 2 && seen_keys[0].pressed == 1 &&
+            seen_keys[0].shift == 1, "The page didn't get Shift + E3's press");
+    own_encoder = 0;   // a press taken keeps its release with the page
+    tick(0, "Encoder page wrote an overlay");
+    require(sdk_control_record_key(e3_up) == 1, "E3's release went to stock after its press was taken");
+    tick(0, "Encoder page wrote an overlay");
+    require(seen_key_count == 1 && seen_keys[0].position == control::encoder_key_position + 2 && seen_keys[0].pressed == 0,
+            "The page didn't get E3's release");
+    require(handled_count == handled_before, "Stock saw an encoder press the page took");
+    shift = 0;
     return 0;
 }

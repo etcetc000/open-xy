@@ -1,4 +1,5 @@
 """zero_voice: a new owner's voice cleared by words, by bytes, or only its declared prefix."""
+from tooling import platform_files
 from pathlib import Path
 import subprocess
 import tempfile
@@ -6,12 +7,13 @@ import unittest
 
 from tooling.definitions import ROOT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 PROGRAM = r'''
 #include <cstring>
-#include "voice_zero.hpp"
+#include "VoiceZero.hpp"
 using opxy::u32;
 struct Whole { u32 a[5]; };                                   // words, all of it
 struct Prefix { static constexpr u32 zeroed_bytes = 8; u32 a[6]; };  // words, the first 8 bytes
@@ -43,7 +45,7 @@ int main() {
 '''
 
 TOO_LONG = r'''
-#include "voice_zero.hpp"
+#include "VoiceZero.hpp"
 struct Voice { static constexpr unsigned zeroed_bytes = 12; unsigned a[2]; };
 void clear(Voice& v) { opxy::platform::zero_voice(v); }
 '''
@@ -55,8 +57,8 @@ class VoiceZero(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, program = Path(directory) / 'zero.cpp', Path(directory) / 'zero'
             source.write_text(text, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
-                                    '-I', str(PLATFORM), str(source), '-o', str(program)], capture_output=True, text=True)
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+                                    *platform_files.FLAGS, str(source), '-o', str(program)], capture_output=True, text=True)
             if not run or built.returncode:
                 return built
             return subprocess.run([str(program)])
@@ -72,8 +74,8 @@ class VoiceZero(unittest.TestCase):
     def test_both_voice_adapters_use_it(self):
         for template, call in (('voice.cpp.in', 'zero_voice(@VOICE_OF_SLOT@);'), ('drum_voice.cpp.in', 'zero_voice(slot->voice);')):
             with self.subTest(template=template):
-                text = (PLATFORM / template).read_text(encoding='utf-8')
-                self.assertIn('#include "voice_zero.hpp"', text)
+                text = (PLATFORM / platform_files.relative(template)).read_text(encoding='utf-8')
+                self.assertIn('#include "VoiceZero.hpp"', text)
                 self.assertIn('opxy::platform::' + call, text)
                 self.assertNotIn('bytes[i] = 0', text)
 

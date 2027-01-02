@@ -301,7 +301,7 @@ class Placement(unittest.TestCase):
 
     def test_the_audio_slots_reach_by_direct_calls_only(self):
         tables = dict(self.OBJECTS)
-        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        m = mock.Mock(prefix='probe', kind='synth', id='probe', loadable=False)
         with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
             self.assertEqual(native.audio_sections([(name, name) for name, _t in self.OBJECTS], [m]), self.HOT)
 
@@ -329,7 +329,7 @@ class Placement(unittest.TestCase):
             [('', 0, 0, 0), ('_probe_vtable', 0, 1, 3), ('render', 0, 0, 1), ('_stock_fn', 0, 1, 0)],
             [(3, 8, 18, 2), (1, 0, 10, 3)]))]
         tables = dict(objects)
-        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        m = mock.Mock(prefix='probe', kind='synth', id='probe', loadable=False)
         with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
             self.assertEqual(native.audio_sections([(name, name) for name, _t in objects], [m]),
                              [('probesynth/engine.o', '.text._ZN5probe6renderEv')])
@@ -382,9 +382,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(struct.unpack('<11I', stock.read(facts.jump_table, 44)), facts.jump_entries)
         for pc, target in facts.near_calls.items():
             self.assertEqual(hot_code.call_target(pc, stock.read(pc, 4)), target)
-        # The method slot's entry is the render drumline.cpp loads whole, the load the step points at its new place.
+        # The method slot's entry is the render Drumline.cpp loads whole, the load the step points at its new place.
         self.assertEqual(facts.method_entry, 0x11a06d28)
-        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drum/Drumline.cpp').read_text(encoding='utf-8'))
 
 
 class Pin(unittest.TestCase):
@@ -607,8 +607,8 @@ def move_plan(stock):
 class Build(unittest.TestCase):
     """sdk.py build of a fixture collection that links every SDK unit naming stock's L1 code a build of it can
     (a synth, an effect, a kit with a Drumline page extension, a master processor; profiling on): without the
-    capability the image is the one the tree this branch starts from builds (test_stock_l1_loads.base_tree), byte
-    for byte; with it, the step places the plan, points the Drumline page's whole
+    capability the image matches the current SDK with ordinary stock loads instead of optional whole loads
+    (test_stock_l1_loads.without_whole_loads), byte for byte; with it, the step places the plan, points the Drumline page's whole
     load of stock's render at its new place, sdk.py build's own verification rebuilds it, and the record says so;
     sdk.py verify rebuilds it from the package's copy of the plan, whatever became of the collection's."""
 
@@ -660,9 +660,7 @@ class Build(unittest.TestCase):
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        base = test_stock_l1_loads.base_tree(work / 'base')
-        if base is None:
-            self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
+        base = test_stock_l1_loads.without_whole_loads(work / 'base')
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(self.build, ['load_governor'], root=base), pool.submit(self.build, ['load_governor'])]
             before, without = (job.result() for job in jobs)
@@ -670,7 +668,7 @@ class Build(unittest.TestCase):
         self.assertTrue({'drumline', 'samples', 'master_filter'} <= set(report['services']), report['services'])
         self.assertTrue(report['profiling'])
         for name in ('candidate/os.ldr', 'analysis/module.bin'):
-            self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'base tree: ' + name)
+            self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'ordinary loads: ' + name)
         self.assertFalse((without / 'analysis/hot-code.json').exists())
         self.assertNotIn('code_placement', json.loads((without / 'analysis/compile-report.json').read_text()))
 

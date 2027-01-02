@@ -63,6 +63,14 @@ class CheckRunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fixture_environment(self.options(**values), {})
 
+    def test_only_the_mac_native_suite_has_the_longer_deadline(self):
+        for platform, native, hours in [('darwin', True, 6), ('darwin', False, 2), ('win32', True, 2)]:
+            with self.subTest(platform=platform, native=native), patch.object(checks.sys, 'platform', platform), \
+                    patch.object(checks, 'parallel_suite', return_value=(True, 5, 0)) as suite:
+                self.assertEqual(checks.suite_deadline(native), hours * 3600)
+                self.assertEqual(run_suite(require_all=native, jobs=2), 0)
+                self.assertEqual(suite.call_args.kwargs['timeout'], hours * 3600 - 60)
+
     def test_native_suite_rejects_skipped_test_even_when_unittest_succeeds(self):
         with patch('tooling.checks.unittest.TestLoader.discover'), patch('builtins.print'), \
              patch('tooling.checks.unittest.TextTestRunner') as runner:

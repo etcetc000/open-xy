@@ -3,8 +3,8 @@
 // page there and go back. Its menu holds a stock setting per row (key, default,
 // range), each row shows its values' text, an edit reaches the extension, and
 // the saved values are read once on the first update.
-#include <extension_runtime.cpp>
-#include <extension_settings.cpp>
+#include <ExtensionRuntime.cpp>
+#include <ExtensionSettings.cpp>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;
@@ -25,20 +25,23 @@ const extensions::Hooks configured = extensions::Hooks().with_setting(setting);
 const char* const keys_values[] = {"off", "1", "2"};
 const char* const loops_values[] = {"off", "on"};
 const char* const info_values[] = {"play"};
-const SettingRow rows[] = {{"loop keys", keys_values, 3, 2, "ext_tools_loop_keys"},
-                           {"shift+play", loops_values, 2, 1, "ext_tools_shift_play"},
+const SettingRow test_rows[] = {{"loop keys", keys_values, 3, 2, "ext3_bar_loop_keys"},
+                           {"shift+play", loops_values, 2, 1, "ext3_bar_shift_play"},
                            {"play", info_values, 1, 0, nullptr}};
-const ExtensionSettings page = {"tools", rows, 3};
-void more_setting(u32, u32) {}
+const ExtensionSettings page = {"tools", test_rows, 3};
+u32 other_value = 99;
+void more_setting(u32, u32 value) { other_value = value; }
 const extensions::Hooks more = extensions::Hooks().with_setting(more_setting);
-const SettingRow more_rows[] = {{"speed", loops_values, 2, 0, "ext_mores_speed"}};
+const SettingRow more_rows[] = {{"keys", loops_values, 2, 0, "ext8_bar_loop_keys"}};
 const ExtensionSettings more_page = {"more", more_rows, 1};
 const u32 claim_keys[] = {0}, action_claims[] = {0};
 const __UINT64_TYPE__ claim_chords[] = {0};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
-const ExtensionEntry collection[] = {{"plain", 0, 0, &plain, nullptr}, {"tools", 0, 0, &configured, &page},
-                                     {"mores", 0, 0, &more, &more_page}};
-
+const ClaimCondition any[] = {{}};
+const ExtensionSettings* pages[] = {nullptr, &page, &more_page};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords, any, nullptr, pages, sdkSettingsBackend};
+const ExtensionRecord collection[] = {{extension_kind, "plain", 0, 0, 0, &plain},
+                                      {extension_kind, "bar", 0, 0, 0, &configured},
+                                      {extension_kind, "bar_loop", 0, 0, 0, &more}};
 // Stock's doubles.
 struct Setting { const char* key; i32 value, min, max; bool loaded; };
 alignas(8) unsigned char heap[8][0xb8];
@@ -87,14 +90,14 @@ u32 shift;
 u32 shift_down() { return shift; }
 void knob(u32 key) {
     const u32 press[4] = {key, 127, 0, 0}, release[4] = {key, 0, 0, 0};
-    extension_settings_key(press);
-    extension_settings_key(release);
+    extensionSettingsKey(press);
+    extensionSettingsKey(release);
 }
 // M1's press and release; whether the press was taken.
 bool m1() {
     const u32 press[4] = {6, 127, 0, 0}, release[4] = {6, 0, 0, 0};
-    const bool taken = extension_settings_key(press);
-    return !extension_settings_key(release) && taken;
+    const bool taken = extensionSettingsKey(press);
+    return !extensionSettingsKey(release) && taken;
 }
 void* listed[8];
 u32 listed_count;
@@ -108,13 +111,14 @@ void make_string(void* text, const char* from) {
     for (; from[i] && i < 31; ++i) static_cast<char*>(text)[i] = from[i];
     static_cast<char*>(text)[i] = 0;
 }
-i32 saved[2] = {0, 0};  // stock's settings file, by row
+bool same(const char* a, const char* b);
+i32 saved[3] = {0, 0, 1};  // stock's settings file, by row
 u32 loads;
 void load(void* setting) {
     Setting& s = *static_cast<Setting*>(setting);
     ++loads;
     s.loaded = true;
-    s.value = saved[s.key == rows[1].key ? 1 : 0];
+    s.value = saved[same(s.key, "ext3_bar_loop_keys") ? 0 : same(s.key, "ext3_bar_shift_play") ? 1 : 2];
 }
 i32 value(void* setting) { return static_cast<Setting*>(setting)->value; }
 
@@ -126,7 +130,11 @@ bool same(const char* a, const char* b) {
 }
 
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 3; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) {
+    static const ExtensionRecord* const records[] = {&collection[0], &collection[1], &collection[2]};
+    count = 3;
+    return records;
+}
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {}; }
 RecordingContext extension_context(bool& p) { p = false; return {}; }
@@ -134,7 +142,9 @@ i32 extension_position(u32) { return 0; }
 u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
-void extension_notify(const char*) {}
+void extension_notify(const char*, u32) {}
+u32 extension_page() { return 0; }
+const LoopBackend& extension_loop_backend() { static const LoopBackend b = {}; return b; }
 extensions::Motion extension_motion() { return {}; }
 extensions::InputMonitor extension_input_monitor() { return {}; }
 bool extension_monitor_input(bool) { return false; }
@@ -166,13 +176,13 @@ int main() {
     // 8c098ccc's frame: its two pages at +8.
     int system_page = 0, midi_page = 0;
     alignas(8) char frame[8 + 2 * sizeof(void*)] = {};
-    void* stock_pages[2] = {&system_page, &midi_page};
-    for (u32 i = 0; i < sizeof(stock_pages); ++i) frame[8 + i] = reinterpret_cast<char*>(stock_pages)[i];
+    void* stockPages[2] = {&system_page, &midi_page};
+    for (u32 i = 0; i < sizeof(stockPages); ++i) frame[8 + i] = reinterpret_cast<char*>(stockPages)[i];
     int vector = 0;
 
     // Stock's pages, then open-xy's: a list with a row per extension with
     // settings, showing its title and how to open it.
-    sdk_extensions_settings_pages(&vector, frame);
+    sdkExtensionsSettingsPages(&vector, frame);
     CHECK(listed_count == 3 && listed[0] == &system_page && listed[1] == &midi_page);
     Page& open = *static_cast<Page*>(listed[2]);
     CHECK(same(open.title, "open-xy") && menus_made == 3 && open.menu->end - open.menu->begin == 2);
@@ -185,15 +195,15 @@ int main() {
     for (u32 i = 0; i < 9; ++i) CHECK((open.methods[i] == stock_methods[2 + i]) == (i != 4));
 
     // The extension's menu: each row its label and a stock setting keyed
-    // ext_<id>_<label>, starting at its default, ranging over its values.
+    // ext<length>_<id>_<label>, starting at its default, ranging over its values.
     const Menu& tools = settings_stock::menus[0];
     const MenuRow* menu_rows = tools.begin;
     CHECK(tools.end - tools.begin == 3);
     const Setting& keys = *static_cast<const Setting*>(menu_rows[0].setting);
     const Setting& loops = *static_cast<const Setting*>(menu_rows[1].setting);
-    CHECK(same(menu_rows[0].label, "loop keys") && same(keys.key, "ext_tools_loop_keys") &&
+    CHECK(same(menu_rows[0].label, "loop keys") && same(keys.key, "ext3_bar_loop_keys") &&
           keys.value == 2 && keys.min == 0 && keys.max == 2);
-    CHECK(same(menu_rows[1].label, "shift+play") && same(loops.key, "ext_tools_shift_play") &&
+    CHECK(same(menu_rows[1].label, "shift+play") && same(loops.key, "ext3_bar_shift_play") &&
           loops.value == 1 && loops.min == 0 && loops.max == 1);
     // Rows show their values' text; a value out of range (saved by an earlier
     // version of the row) shows the default.
@@ -236,7 +246,7 @@ int main() {
     top = 0x8400c000; knob(11); top = 0x8400c234; CHECK(open.menu == &list_menu());
     shown_index = 1; knob(11); shown_index = 7; knob(11); shown_index = 2; CHECK(open.menu == &list_menu());
     // A press alone isn't a click (stock clicks on the release).
-    { const u32 press[4] = {11, 127, 0, 0}; extension_settings_key(press); CHECK(open.menu == &list_menu()); }
+    { const u32 press[4] = {11, 127, 0, 0}; extensionSettingsKey(press); CHECK(open.menu == &list_menu()); }
     // Shown again by stock (activate) while inside an extension's page: the list.
     knob(11); CHECK(open.menu == &tools);
     reinterpret_cast<void (*)(Page*)>(open.methods[4])(&open);
@@ -248,6 +258,7 @@ int main() {
     saved[1] = 1;
     menu_rows[0].setter(1);  // stock's menu may apply a value before then
     extensions_sync();
+    CHECK(other_value == 1);
     CHECK(loads == 3 && keys.loaded && loops.loaded && delivered_count == 2);
     CHECK(delivered[0].row == 0 && delivered[0].value == 0 && delivered[1].row == 1 && delivered[1].value == 1);
     // An edit reaches the extension at the next update; a refused value doesn't.
@@ -258,12 +269,12 @@ int main() {
 
     // The screen built again: a new open-xy page on the same list, no new settings.
     const u32 before = allocated;
-    sdk_extensions_settings_pages(&vector, frame);
+    sdkExtensionsSettingsPages(&vector, frame);
     CHECK(listed_count == 3 && allocated == before + 1 && menus_made == 3 &&
           static_cast<const Page*>(listed[2])->menu == &list_menu());
     // Without memory for a page, stock's pages still go through.
     allocations_left = 0;
-    sdk_extensions_settings_pages(&vector, frame);
+    sdkExtensionsSettingsPages(&vector, frame);
     CHECK(listed_count == 2 && listed[0] == &system_page && listed[1] == &midi_page);
     return 0;
 }

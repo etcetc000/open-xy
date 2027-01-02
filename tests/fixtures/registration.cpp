@@ -1,5 +1,5 @@
 // Host contract checks for checked registration with stock-table doubles.
-#include <registration.cpp>
+#include <Registration.cpp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +38,9 @@ static void write_record(u32* record, const Record& r, u32 id, u32 page) {
     std::memcpy(record + 4, r.name, std::strlen(r.name));
     names[id] = r.name;
 }
+static char* mod_pages[2];
+char** sdk_mod_pages = mod_pages;
+u32 sdk_mod_page_count = 2;
 static void add_engine(const Record& r, u32 id, u32 page) { write_record(records + 12 * id, r, id, page); }
 static char* volatile* get_slots() { ++slot_reads; return slots; }
 
@@ -78,6 +81,15 @@ static StockString key(const char* name) {
 }
 
 int main() {
+    require(!opxy_companion_words(0, 0));
+    require(!opxy_companion_words(3, 1));
+    auto* payload = opxy_companion_words(0, 7);
+    require(payload && payload[15] == 0);
+    payload[15] = 123;
+    require(!opxy_companion_words(0, 8));
+    require(opxy_companion_words(0, 7)[15] == 123);
+    require(opxy_companion_words(1, 8)[15] == 0);
+    require(opxy_companion_words(2, 7)[15] == 0);
     const Record probe = record("probe");
     // Known names resolve; unknown ones don't; before the name map exists every
     // name counts as known, without asking stock.
@@ -184,6 +196,33 @@ int main() {
     reinterpret_cast<u32*>(state)[3] = 82;
     slots[82] = nullptr;
     require(ready(engines, pages, probe, &screen) == 0 && slot_reads == reads);
+
+    // A mod's page is built by the same constructors, in the last place of stock's table, and leaves that as it was:
+    // its own number finds it in the mods'.
+    reset();
+    char shown[4];
+    slots[127] = shown;
+    const Record paged = record("probe", 34, kFirstModPage + 1);
+    require(add_screen(pages, paged, screen) == 1 && add_screen(pages, paged, screen) == 1);
+    require(mod_pages[1] == state && !mod_pages[0] && slots[127] == shown);
+    require(reinterpret_cast<u32*>(state)[3] == kFirstModPage + 1);
+    require(screen_ready(pages, paged, screen) == 0);
+    reinterpret_cast<u32*>(state)[2] = 1;
+    require(screen_ready(pages, paged, screen) == 1);
+    mod_pages[1] = nullptr;
+    require(screen_ready(pages, paged, screen) == 0 && add_screen(pages, paged, screen) == 0);  // the object is in use
+    require(add_screen(pages, record("probe", 34, kFirstModPage + 2), screen) == 0);
+    std::memset(state, 0, sizeof state);
+    ctor_fills = false;
+    require(add_screen(pages, paged, screen) == 0 && !mod_pages[1] && slots[127] == shown);
+
+    // The audio processor has no pages, but its records name them.
+    reset();
+    sdk_mod_pages = nullptr;
+    require(add(engines, pages, paged) == 1 && ready(engines, pages, paged, nullptr) == 1);
+    require(add(engines, pages, record("other", 35, kFirstModPage + 2)) == -1);
+    require(add_screen(pages, paged, screen) == 0 && screen_ready(pages, paged, screen) == 0);
+    sdk_mod_pages = mod_pages;
 
     // Names match exactly, inline or on the heap, without reading past them.
     StockString inline_name = {0, "probe", 5, 15};

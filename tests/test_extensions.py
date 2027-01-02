@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from tooling import catalog, extensions, native
+from tooling import catalog, extensions, native, records
 from tooling.machines import read_collection
 from tooling.pipeline import ROOT, config, document
 
@@ -46,6 +46,22 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_extension_only_link_has_an_empty_machine_record_table(self):
+        _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
+        selected = native.subset(machines, [])
+        assembly = records.assembly(selected)
+        # A build's own object, with its assembler left out.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(native, 'execute', side_effect=InterruptedError), \
+                self.assertRaises(InterruptedError):
+            try:
+                native.records_object(folder, {'as': 'as'}, selected)
+            finally:
+                self.assertEqual((Path(folder) / records.OBJECT).with_suffix('.s').read_text(encoding='utf-8'), assembly)
+        self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
+        self.assertIn('sdk_machine_records:\n.section .bss', assembly)
+        self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
+        self.assertIn(f'sdk_machine_record_space:\n    .space {records.RECORD_TABLE_BYTES}\n', assembly)
+
     def test_an_extension_cannot_read_the_device_identity(self):
         with Folder() as folder:
             source = folder.root / 'extension.cpp'
@@ -73,8 +89,11 @@ class Extensions(unittest.TestCase):
             (folder.root / 'extension.cpp').write_text('#ifdef X\n#endif\n', encoding='utf-8')
             extensions.extension_at(folder.root)
 
+    settings_page = {'title': 'probe', 'rows': [{'label': 'mode', 'values': ['off', '1', '2'], 'default': '2'}, {'label': 'echo', 'values': ['off', 'on'], 'default': 'off'}]}
+
     def test_a_settings_page_is_a_short_title_and_rows_of_values(self):
-        probe = extensions.extension_at(PROBE)
+        with Folder() as folder:
+            probe = extensions.extension_at(folder.declare(settings_page=self.settings_page))
         self.assertEqual(probe.settings_page['title'], 'probe')
         self.assertEqual([r['label'] for r in probe.settings_page['rows']], ['mode', 'echo'])
         row = lambda **changes: dict(dict(label='mode', values=['off', 'on'], default='on'), **changes)
@@ -116,30 +135,43 @@ class Extensions(unittest.TestCase):
             extensions.check_collection(others)
 
     def test_a_settings_page_generates_its_rows_and_keys(self):
-        probe = extensions.extension_at(PROBE)
+        with Folder() as folder:
+            probe = extensions.extension_at(folder.declare(settings_page=self.settings_page))
         with tempfile.TemporaryDirectory() as folder:
             text = extensions.generate_collection(Path(folder), [probe]).read_text(encoding='utf-8')
         self.assertIn('const char* const probe_values_0[] = {"off", "1", "2"};', text)
-        self.assertIn('{"mode", probe_values_0, 3, 2, "ext_probe_mode"},', text)
-        self.assertIn('{"echo", probe_values_1, 2, 0, "ext_probe_echo"},', text)
+        self.assertIn('{"mode", probe_values_0, 3, 2, "ext5_probe_mode"},', text)
+        self.assertIn('{"echo", probe_values_1, 2, 0, "ext5_probe_echo"},', text)
         self.assertIn('const ExtensionSettings probe_settings = {"probe", probe_rows, 2};', text)
-        self.assertIn('hooks, &probe_settings};', text)
+        self.assertIn('collection_pages[count] = &probe_settings;', text)
 
 
     def test_a_settings_page_is_its_own_field_beside_capability_settings(self):
         with Folder() as folder:
-            both = extensions.extension_at(folder.declare(capabilities=['release_floor'], settings={'release_floor': -40}))
+            both = extensions.extension_at(folder.declare(settings_page=self.settings_page, capabilities=['release_floor'], settings={'release_floor': -40}))
             self.assertEqual(both.settings, {'release_floor': -40})
             self.assertEqual(both.settings_page['title'], 'probe')
         with Folder() as folder, self.assertRaises(ValueError):
             # The old place of the page is the capability map's: a page there is refused.
-            extensions.extension_at(folder.declare(settings_page=None, settings=extensions.extension_at(PROBE).settings_page))
+            extensions.extension_at(folder.declare(settings_page=None, settings=self.settings_page))
         with Folder() as folder:
             # A page's values reach extension.cpp: an extension without code can't declare one.
             (folder.root / 'extension.cpp').unlink()
             with self.assertRaisesRegex(ValueError, 'capabilities only'):
-                extensions.extension_at(folder.declare(claims=[], actions=[], capabilities=['release_floor']))
+                extensions.extension_at(folder.declare(settings_page=self.settings_page, claims=[], actions=[], capabilities=['release_floor']))
             self.assertFalse(extensions.extension_at(folder.declare(settings_page=None)).linked)
+
+    def test_settings_keys_distinguish_overlapping_names_and_survive_reordering(self):
+        def page(label):
+            return dict(title='test', rows=[dict(label=label, values=['off', 'on'], default='on')])
+        first = extensions.Extension('bar', PROBE, (), (), {}, settings_page=page('loop mode'))
+        other = extensions.Extension('bar_loop', PROBE, (), (), {}, settings_page=page('mode'))
+        with tempfile.TemporaryDirectory() as folder:
+            for items in ([first, other], [other, first]):
+                extensions.check_collection(items)
+                text = extensions.generate_collection(Path(folder), items).read_text(encoding='utf-8')
+                self.assertEqual(text.count('"ext3_bar_loop_mode"'), 1)
+                self.assertEqual(text.count('"ext8_bar_loop_mode"'), 1)
 
     def test_a_collection_holds_each_extension_and_claim_once(self):
         probe = extensions.extension_at(PROBE)
@@ -173,6 +205,82 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             extensions.check_collection([first, second])
 
+    def test_a_claim_may_name_its_pages_shift_and_record(self):
+        claims, _ = extensions.registry()
+        self.assertEqual(extensions.claim_condition(claims['record_double_tap']),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::any, false, ClaimHold::any}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, pages=[48, 12], shift='released')),
+                         '{{48u, 12u}, 2u, ClaimHold::released, ClaimHold::any, false, ClaimHold::any}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, record='released')),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::released, false, ClaimHold::any}')
+        for good in (dict(pages=[0, 255]), dict(shift='held'), dict(shift='released'), dict(pages=[1, 2, 3, 4]),
+                     dict(key=52, record='held'), dict(key=52, record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(good)
+            with self.subTest(**{k: str(v) for k, v in good.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data):
+                extensions.registry()
+        for bad in (dict(pages=[]), dict(pages=[1, 2, 3, 4, 5]), dict(pages=[48, 48]), dict(pages=[256]),
+                    dict(pages=48), dict(pages=[True]), dict(shift='any'), dict(shift=True), dict(opens='page'),
+                    dict(key=52, record='any'), dict(key=52, record=True),
+                    dict(record='held')):  # Record's own claim cannot ask whether Record is held
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(bad)
+            with self.subTest(**{k: str(v) for k, v in bad.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
+    def test_a_withholding_claim_keeps_a_press_and_its_release_from_stock(self):
+        claims, _ = extensions.registry()
+        for name, key in (('song_page_shift_m1', 6), ('song_page_shift_m4', 9)):
+            self.assertEqual((claims[name]['key'], claims[name]['pages'], claims[name]['shift'], claims[name]['withholds']),
+                             (key, [48], 'held', True))
+            self.assertEqual(extensions.claim_condition(claims[name]),
+                             '{{48u}, 1u, ClaimHold::held, ClaimHold::any, true, ClaimHold::any}')
+        # Rec + Stop, on every page: Stop with Record held and Shift released.
+        stop = claims['record_stop']
+        self.assertEqual((stop['key'], stop['record'], stop['shift'], stop['withholds'], 'pages' in stop),
+                         (52, 'held', 'released', True, False))
+        self.assertEqual(extensions.claim_condition(stop), '{{0}, 0u, ClaimHold::released, ClaimHold::held, true, ClaimHold::any}')
+        self.assertFalse(claims['record_double_tap'].get('withholds'))
+        # Bar tools: Play with BAR held (the bar menu open), withheld; Shift +
+        # Play without it.
+        self.assertEqual(extensions.claim_condition(claims['bar_menu']),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::any, true, ClaimHold::held}')
+        self.assertEqual(extensions.claim_condition(claims['shift_play']),
+                         '{{0}, 0u, ClaimHold::held, ClaimHold::any, false, ClaimHold::released}')
+
+        # A chord claim belongs to the router: no conditions and no withholding.
+        chord = claims['metronome_checkpoint']
+        for extra in (dict(withholds=True), dict(pages=[48]), dict(shift='held'), dict(record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['metronome_checkpoint'] = dict(chord, **extra)
+            with self.subTest(chord=str(extra)), mock.patch.object(extensions, 'document', return_value=data), \
+                    self.assertRaisesRegex(ValueError, 'chord claim takes no'):
+                extensions.registry()
+        for mutate in (lambda c: c.update(withholds=False),                  # only true declares it
+                       lambda c: c.update(withholds=1),
+                       lambda c: c.update(key=10),                           # an encoder
+                       lambda c: c.update(key=55)):                          # Shift
+            data = document(ROOT / extensions.PROFILE)
+            mutate(data['claims']['song_page_shift_m1'])
+            with mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
+    def test_a_claim_may_ask_whether_bar_is_held(self):
+        for good in (dict(bar='held'), dict(bar='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(good)
+            with self.subTest(**good), mock.patch.object(extensions, 'document', return_value=data):
+                extensions.registry()
+        for bad in (dict(bar='any'), dict(bar=True), dict(key=25, bar='held'),
+                    dict(chords=[51], bar='held')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(bad)
+            with self.subTest(**{k: str(v) for k, v in bad.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
     def test_actions_match_the_runtime_bits_and_claims_are_data(self):
         # An action is SDK code: one registry entry and one runtime constant, in
         # registry order. A claim is data: a registry entry naming its key.
@@ -190,15 +298,21 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('{"probe", 0x2u, 0x8u, hooks, &probe_settings}', source)
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys, 7, action_claims, 6, claim_chords, claim_conditions', source)
+            source = extensions.generate_extension(Path(output), configured).read_text()
+            self.assertIn('sdk_extension_probe_record = {opxy::platform::extension_kind, "probe", 0x2u, 0x8u, 0x0u, ', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
         extensions.check_profile(profile)
         self.assertEqual(extensions.events(), ['context', 'recordable_note_on', 'selected_note_off',
-                                               'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'setting', 'motion'])
+                                               'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'setting', 'sequencer_change', 'motion'])
         hook = lambda p: next(x for x in p['patches'] if x.get('events'))
+        # The loop hooks are linked only with the bar_loop service (an
+        # extension declaring loop_bars or play_from).
+        self.assertEqual({x['address'] for x in profile['patches'] if x.get('service') == 'bar_loop'},
+                         {'0x8d5ab84c', '0x8d5ab7d0', '0x8d5ac000', '0x8d5ac76e', '0x8d598038',
+                          '0x8d5474ee', '0x8d546fca', '0x8d597ffc', '0x11a0aa80'})
         for mutate in (
             lambda p: hook(p).pop('events'),
             lambda p: hook(p).update(events=['note_on']),
@@ -231,18 +345,37 @@ class Extensions(unittest.TestCase):
             adapter = extensions.generate_extension(output, probe).read_text()
             self.assertIn('opxy::extensions::probe::reset_input()', adapter)
             self.assertIn('opxy::extensions::probe::process_input(stereo)', adapter)
-            self.assertIn('sdk_live_input_controls() { return nullptr; }', adapter)
+            self.assertIn('live_input_processor = {nullptr, ', adapter)
+            self.assertIn(', &live_input_processor, nullptr, nullptr, nullptr, nullptr, nullptr};', adapter)
             configured = extensions.extension_at(folder.declare(live_input={'controls': True}))
             adapter = extensions.generate_extension(output, configured).read_text()
-            self.assertIn('opxy::extensions::probe::input_controls', adapter)
+            self.assertIn('live_input_processor = {&opxy::extensions::probe::input_controls, ', adapter)
             self.assertIn('opxy::extensions::probe::prepare_input(parameters)', adapter)
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
-            table = extensions.generate_collection(output, [configured]).read_text()
-            self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
         self.assertNotIn('live_input', native.object_services(ordinary).values())
+
+    def test_fit_link_uses_input_objects_for_the_selected_extensions(self):
+        plain = extensions.extension_at(PROBE)
+        monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
+        observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
+        collection = native.Collection([], [plain, monitor, observer])
+        runtime = 'sdk/extension_runtime.o'
+        plain_runtime = 'sdk/plain/extension_runtime.o'
+        stock_monitor = 'sdk/input_monitor_stock.o'
+        absent_monitor = 'sdk/input_monitor_absent.o'
+        for selected, expected in (
+            (plain, {plain_runtime}),
+            (observer, {runtime, absent_monitor}),
+            (monitor, {runtime, stock_monitor}),
+        ):
+            with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output') as link:
+                    native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
+                command = link.call_args.args[0]
+                self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
 
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -250,8 +383,11 @@ class Extensions(unittest.TestCase):
             listing.write_text(json.dumps({'schema': 1, 'machines': [], 'extensions': [{'path': str(PROBE)}]}))
             self.assertEqual(read_collection(listing), [{'extension': str(PROBE.resolve())}])
             self.assertEqual(read_collection(None, (), [PROBE]), [{'extension': str(PROBE.resolve())}])
+            profile, machines, _ = native.configuration(read_collection(listing))
         probe = extensions.extension_at(PROBE)
-        machines = native.Collection([], [probe])
+        self.assertEqual(list(machines), [])
+        self.assertEqual(machines.extensions, (probe,))
+        self.assertIn('extensions', native.selected_services(profile, machines))
         sources = native.provenance(machines)
         self.assertIn('profiles/extensions.json', sources)
         self.assertIn('extension:probe/extension.cpp', sources)
@@ -341,4 +477,4 @@ class ExtensionCatalog(unittest.TestCase):
     def test_official_extensions_are_listed_by_id(self):
         self.assertTrue(catalog.official(self.entry()))
         self.assertFalse(catalog.official(self.entry(id='echo')))
-        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain'])
+        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain', 'multi_lfo'])

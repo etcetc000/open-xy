@@ -1,0 +1,5 @@
+    input.audio_sequence = snapshot.sequence;
+    input.audio_requested_command = snapshot.requested;
+    input.audio_applied_command = snapshot.applied;
+    input.audio_reset_request = 0;
+    input.audio_reset_supported = @RESET@;

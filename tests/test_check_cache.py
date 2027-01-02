@@ -37,6 +37,14 @@ EDITS = ('import time, unittest\nfrom pathlib import Path\n'
          'class T(unittest.TestCase):\n'
          '    def test_a(self): (Path(__file__).parent / "data/other.txt").write_text(str(time.time_ns()))\n')
 
+# Adds a setting to the git configuration every test's git reads, as another worktree of the repository making a
+# branch does (SETTING names it).
+SETS = ('import os, unittest\n'
+        'class T(unittest.TestCase):\n'
+        '    def test_a(self):\n'
+        '        with open(os.environ["GIT_CONFIG_GLOBAL"], "a", encoding="utf-8") as config:\n'
+        '            config.write(os.environ["SETTING"])\n')
+
 
 class ReuseTests(unittest.TestCase):
     """Each test's folder stands for a checkout (outside the temporary folder, which a trace leaves out) and holds
@@ -63,9 +71,8 @@ class ReuseTests(unittest.TestCase):
 
     def suite(self, report=None, path=None):
         """Runs the folder's modules with reuse; returns (ok, the modules that ran, the modules reused)."""
-        with patch.object(check_cache, 'CCES', str(self.root / 'no-simulator')):
-            cache = check_cache.Cache('public', self.root, {'PATH': path or os.environ.get('PATH', '')},
-                                      folder=self.records.name, root=self.root)
+        cache = check_cache.Cache('public', self.root, {'PATH': path or os.environ.get('PATH', '')},
+                                  folder=self.records.name, root=self.root)
         report = report or Path(self.records.name) / 'report.json'
         with patch('builtins.print'):
             ok, _run, _skipped = parallel_suite(self.root, 2, cache=cache, report=report)
@@ -150,10 +157,42 @@ class ReuseTests(unittest.TestCase):
                 self.suite(path=folder)
                 self.assertEqual(self.suite(path=folder)[2], ['test_reads.py'])
 
+    def test_a_branch_made_during_the_run_records_all_the_same(self):
+        # Every worktree shares branch.<name>.* settings: another one making a branch says nothing of this checkout.
+        # Any other setting changed during the run records nothing.
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / 'gitconfig'
+            config.write_text('', encoding='utf-8')
+            self.write(test_reads=READS, test_sets=SETS)
+            report = Path(self.records.name) / 'report.json'
+            for setting, recorded in (('[branch "made-meanwhile"]\n\tremote = origin\n', True),
+                                      ('[core]\n\tautocrlf = input\n', False)):
+                with self.subTest(setting=setting), \
+                        patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config), SETTING=setting):
+                    for records in Path(self.records.name).iterdir():  # each setting starts with no records
+                        if records.is_dir():
+                            shutil.rmtree(records)
+                    self.assertEqual(self.suite(report), (True, ['test_reads.py', 'test_sets.py'], []))
+                    why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']
+                    changed = 'the checkout, environment or tools changed during the run'
+                    self.assertEqual(why, {} if recorded else {'test_reads.py': changed, 'test_sets.py': changed})
+
+    def test_settings_of_other_branches_are_left_out(self):
+        listed = '\0'.join(['core.autocrlf\ntrue', 'branch.autosetupmerge\nalways', 'branch.fix/a.b.remote\norigin',
+                            'branch.Other.remote\norigin', 'branch.fix/a.b.merge\nrefs/heads/staging',
+                            'branch.fix/a.remote\norigin', 'user.name\nx'])
+        self.assertEqual(check_cache.checkout_settings(listed, 'refs/heads/fix/a.b').split('\0'),
+                         ['core.autocrlf\ntrue', 'branch.autosetupmerge\nalways', 'branch.fix/a.b.remote\norigin',
+                          'branch.fix/a.b.merge\nrefs/heads/staging', 'user.name\nx'])
+        self.assertEqual(check_cache.checkout_settings(listed, '').split('\0'),  # a detached HEAD
+                         ['core.autocrlf\ntrue', 'branch.autosetupmerge\nalways', 'user.name\nx'])
+
     def test_a_failure_is_never_recorded(self):
         self.write(test_fails=FAILS, test_reads=READS)
-        self.assertEqual(self.suite(), (False, ['test_fails.py', 'test_reads.py'], []))
-        self.assertEqual(self.suite(), (False, ['test_fails.py'], ['test_reads.py']))
+        report = Path(self.records.name) / 'report.json'
+        self.assertEqual(self.suite(report), (False, ['test_fails.py', 'test_reads.py'], []))
+        why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']  # why a pass ran again, if it does
+        self.assertEqual(self.suite(), (False, ['test_fails.py'], ['test_reads.py']), f'not recorded: {why}')
 
     def test_a_module_reaching_the_network_is_never_recorded(self):
         self.write(test_network=NETWORK)
@@ -168,12 +207,11 @@ class ReuseTests(unittest.TestCase):
     def test_another_environment_or_kind_of_run_reuses_nothing(self):
         self.write(test_reads=READS)
         self.suite()
-        with patch.object(check_cache, 'CCES', str(self.root / 'no-simulator')):
-            for kind, env in (('native', {'PATH': os.environ.get('PATH', '')}),
-                              ('public', {'PATH': os.environ.get('PATH', ''), 'OPXY_TEST_HOST_CXX': 'other'})):
-                with self.subTest(kind=kind, env=env):
-                    cache = check_cache.Cache(kind, self.root, env, folder=self.records.name, root=self.root)
-                    self.assertIsNone(cache.lookup('test_reads.py'))
+        for kind, env in (('native', {'PATH': os.environ.get('PATH', '')}),
+                          ('public', {'PATH': os.environ.get('PATH', ''), 'OPXY_TEST_HOST_CXX': 'other'})):
+            with self.subTest(kind=kind, env=env):
+                cache = check_cache.Cache(kind, self.root, env, folder=self.records.name, root=self.root)
+                self.assertIsNone(cache.lookup('test_reads.py'))
 
     def test_a_fixture_counts_by_its_contents_not_its_path(self):
         first, second = self.root / 'data/input.txt', self.root / 'data/copy.txt'
@@ -253,6 +291,14 @@ class DriverTests(unittest.TestCase):
             check_cache.Cache('public', self.folder, {}, folder=self.folder / 'records', root=self.folder)
         self.assertEqual(check_cache.IDENTITIES, {})
         self.assertEqual(len(self.facts('node')), 2)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_an_unreadable_report_is_asked_once_per_run(self):
+        # A kit export's trace asks of every compile it sees: a driver that cannot report is not asked again each time.
+        self.answers = {'-print-prog-name=as': [0, 'no-such-assembler\n']}
+        for _ in range(3):
+            with self.assertRaises(check_cache.DriverUnreadable):
+                self.facts()
         self.assertEqual(len(self.calls), 1)
 
     def test_a_report_that_cannot_be_read_in_full_records_nothing(self):
@@ -362,8 +408,14 @@ class LeftOutTests(unittest.TestCase):
     no code but the tests names them as files to read, except where listed here, in-process only."""
     READERS = {
         'tooling/cpu.py': 'a link printed in advice',
+        'vite.config.mjs': 'emits fresh Doxygen output at docs/api, never reads the Markdown guides',
+        'tooling/role_tables.py': 'tests compare the generated guide in process and never start the generator',
+        'tooling/migration_map.py': 'guide generation runs separately, tests check the guide in process',
         'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
         'tooling/check_cache.py': 'names them to leave them out',
+        'tooling/knowledge.py': 'native builds check code only, tests check evidence and docs in process',
+        'sdk.py': 'the docs command, which runs Doxygen on sdk/include and never reads docs/',
+        'tools/catalog_audit.py': "skips machine repositories' own docs folders; tests import it, never start it",
     }
 
     def test_no_program_the_tests_start_reads_the_contents_left_out(self):
@@ -382,15 +434,13 @@ class LeftOutTests(unittest.TestCase):
                 found.add(name)
         found -= {n for n in found if n.startswith('sdk/templates/')}  # a new repository's own files
         found -= {'tooling/extensions.py'}  # an extension's README.md, in its own folder
+        from tooling import knowledge
+        # Profile evidence links are data. Native builds never follow them (test_knowledge).
+        found -= {f'profiles/{knowledge.TARGET}/knowledge/{domain}.json' for domain in knowledge.DOMAINS}
         self.assertEqual(found, set(self.READERS))
         started = [p.name for p in (ROOT / 'tests').glob('*.py')
                    if p.name != Path(__file__).name and 'os_port.py' in p.read_text(encoding='utf-8')]
         self.assertEqual(started, [], 'a test starts os_port.py: docs/ is then an input of a program')
-
-    def test_the_simulator_default_is_the_tests(self):
-        source = (ROOT / 'tests/test_floor_hooks.py').read_text(encoding='utf-8')
-        self.assertIn(f"r'{check_cache.CCES}'", source)
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,0 +1,101 @@
+name: Catalog canary
+# Every published machine and extension, checked against staging as it is now:
+# each one's records, preview and host tests, then one firmware
+# compile with all of them. Unlike catalog.yml it keeps going past a failure and
+# publishes the per-machine matrix, so a release can see what a staging change
+# breaks before it ships. Scheduled runs use the workflow file on the default
+# branch and check out staging; a manual run checks out the branch it is run on.
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  machines:
+    # Pinned as catalog.yml's is: the host tests use -Wall -Werror.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Preview and host test tools
+        timeout-minutes: 5
+        run: |
+          if ! command -v clang++ >/dev/null || ! command -v wasm-ld >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
+          fi
+          clang++ --version | head -1
+          python -m pip install numpy==2.3.5
+      - name: Restore fetched machines
+        uses: actions/cache/restore@v4
+        with:
+          path: local/catalog
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
+          restore-keys: catalog-${{ runner.os }}-
+      - name: Check every published machine and extension
+        run: >
+          python sdk.py catalog test --prune --cxx clang++ --host-cxx g++ --jobs 4 --no-cpu
+          --keep-going --report local/canary/report.json
+      - name: Matrix
+        if: always()
+        shell: bash
+        run: |
+          report=local/canary/report.json
+          if [ ! -f "$report" ]; then
+            echo "No matrix: the catalog was not fetched or no folder was checked." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            jq -r '"### SDK \(.sdk): \(.passed) passed, \(.failed) failed\n"' "$report"
+            echo '| Kind | ID | Result | Error |'
+            echo '| --- | --- | --- | --- |'
+            jq -r '.results | sort_by(.status, .id)[] |
+                   "| \(.kind) | \(.id) | \(.status) | \((.error // "") | gsub("\\|"; "\\|") | gsub("\n"; " ") | .[0:300]) |"' "$report"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the matrix
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-canary-report
+          path: local/canary/report.json
+          if-no-files-found: ignore
+  firmware:
+    # The pinned Blackfin tools run on Windows x86_64 and macOS arm64.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Restore the pinned Blackfin tools
+        uses: actions/cache@v4
+        with:
+          path: local/toolchain
+          key: toolchain-${{ runner.os }}-${{ hashFiles('profiles/toolchains.json') }}
+      - name: Pinned Blackfin tools
+        run: python sdk.py toolchain fetch
+      - name: Restore fetched machines
+        uses: actions/cache/restore@v4
+        with:
+          path: local/catalog
+          key: catalog-${{ runner.os }}-${{ hashFiles('catalog/**/*.json') }}
+          restore-keys: catalog-${{ runner.os }}-
+      - name: Fetch the pinned machines
+        run: python sdk.py catalog fetch --prune
+      - name: Firmware compile with every bundled and published machine
+        run: python sdk.py compile --collection local/catalog/collection.json --out ${{ runner.temp }}/module
