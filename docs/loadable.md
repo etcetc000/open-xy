@@ -127,7 +127,8 @@ folder that holds machine files (`candidate/content/open-xy/`).
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbers)).
-The base provides stock callbacks and a voice pool pointer for each of 256 slots
+Stock calls a machine's callbacks without saying whose they are, so the loader writes
+each slot a few instructions of its own for each ([`LoadEntryPoints.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadEntryPoints.hpp)). There are 256 slots
 (`xymod.SLOTS`), as many as can be enabled. The audio processor stores the
 slots of the start's plan, the GUI processor all 256, for [machines that aren't here](#numbers). Each processor allocates one block for its slot data and SDK
 tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
@@ -553,9 +554,8 @@ reclaimed as needed. The background monitor uses the index returned at registrat
 that the same blob still occupies that entry.
 
 The eight method tables in `sdk_loaded_vtables` cover every combination of release callback,
-stereo output and output gain. Each voice handle uses its last byte for the slot.
-The factory takes the pool from the active slot. Shared methods find it by slot. A slot
-publishes it when it first becomes active, and keeps it while it rests, as voices that still sound use it. Moving the adapter to L2 redirects eight render words regardless of slot count.
+stereo output and output gain. Each voice handle is in its machine's pool and its last byte says which one it is,
+so a method finds the machine from the handle. Moving the adapter to L2 redirects eight render words regardless of slot count.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
 (the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in

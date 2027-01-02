@@ -34,7 +34,6 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 namespace loader {
 namespace contract { using namespace opxy::platform::contract; }
 const u32 kSlots = 2, kControlBytes = 52;
-#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>}
 struct Extension { u32 sites; };
 struct Slot { u32 number, page, reason, l2; const char* id; void* machine; u32 taken, l2Entry; const opxy::platform::MachineRecord* made; const void* player; void* own; const void* tape; const Extension* extension; const char* need; bool active, running, placed, leaving, away, gone; u32 left, refused, counted, countedGui; };
 struct Gui { Address entries[8]; };
@@ -47,7 +46,6 @@ Slot slotOf(u32 number, const char* id) {
 }
 Slot slot_state[kSlots] = {slotOf(100, "first"), slotOf(101, "second")};
 Slot* slots = slot_state;
-namespace loaded { void* bySlot[256]; }
 const u32 slot_count = kSlots, runtime_rows = kSlots;
 ControlMachine runtime_control[kSlots];
 unsigned char records[kSlots][kControlBytes];
@@ -63,7 +61,15 @@ bool powerOfTwo(u32 v, u32 low, u32 high) { return v >= low && v <= high && !(v 
 unsigned char* atAddress(Address a) { return reinterpret_cast<unsigned char*>(a); }
 const unsigned char* descRecord(const unsigned char* d, u32, u32, u32) { return d; }
 int page_ready() { return 1; }  // the generic page stays registered
-int (*const kReady[kSlots])() = {&page_ready, &page_ready};
+#include "entry_points.hpp"
+struct EntryPoints {
+    struct { int (*at())() { return &page_ready; } } ready;
+    EntryPoint<void(u32)> controlReset;
+    EntryPoint<void(u32, const opxy::control::Input*, opxy::control::Overlay*)> control;
+    EntryPoint<u32(unsigned char*)> controlSave;
+    EntryPoint<void(const unsigned char*, u32)> controlLoad;
+};
+EntryPoints entries[kSlots];
 
 void giveLast(Slot& s) {
     --s.taken;
@@ -201,14 +207,18 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    for (u32 k = 0; k < kSlots; ++k) {
+        entries[k].controlReset.write(&controlResetFor, k), entries[k].control.write(&controlFor, k);
+        entries[k].controlSave.write(&controlSaveFor, k), entries[k].controlLoad.write(&controlLoadFor, k);
+    }
     LoadedControl controls[kSlots] = {};
     if (!std::strcmp(argv[1], "saving")) {
         loaded_controls = controls;
         add<0>();
         during_save = [] { during_save = nullptr; stopControl(0); };
         alignas(4) u8 data[4] = {};
-        const u32 bytes = controlSaveFor(0, data);  // the copy it began with is whole
-        std::printf("%u%c%u", bytes, data[0], controlSaveFor(0, data));
+        const u32 bytes = controlSaveFor(data, 0);  // the copy it began with is whole
+        std::printf("%u%c%u", bytes, data[0], controlSaveFor(data, 0));
         return 0;
     }
     loaded_controls = controls;

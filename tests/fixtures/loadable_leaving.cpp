@@ -32,6 +32,7 @@ typedef u32 StockAddress;
 }
 }
 #define OPXY_STOCK_AT(name, hex) const u32 name = 0x##hex##u
+OPXY_STOCK_AT(kCurrentEffects, 8404cb38);  // LoadStandIns.hpp
 
 struct Extension {};
 struct Made {};
@@ -114,7 +115,6 @@ void giveBack(Slot& s)
     CHECK(!s.l2Entry && !s.active);
     gone_blocks += s.taken, s.taken = 0, s.placed = false;
 }
-namespace loaded { int* bySlot[256]; }
 int pool;
 void place(Slot& s, u32 at)
 {

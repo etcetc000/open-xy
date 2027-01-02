@@ -990,7 +990,7 @@ class Glue(unittest.TestCase):
         self.assertIn('const char kForceDisagree[] = "";', text)
         self.assertIn('const char kForceDisagree[] = "sift";', forced)
         register = body('void registerSlot(u32 k) {')
-        self.assertNotIn('loaded::bySlot', register)  # prepared, not activated
+        self.assertNotIn('activate(', register)  # prepared, not activated
         self.assertIn('endStart(s);', register)  # a machine's part goes back; it is loaded again when it is asked for
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
@@ -1931,21 +1931,19 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'const ARTWORK_ROOM = {budgets.ARTWORK_ROOM >> 10} << 10;', builder)
         self.assertEqual(budgets.ARTWORK_ROOM + budgets.GUI_BUDGET, 5_767_168)
 
-    def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
+    def test_the_runtime_has_the_slots_and_the_budget(self):
         from tooling import contract, l2_hot
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder))
             tested = loadable_source.unit(loader_source.generate(folder, heap_budget=5 << 20))
         self.assertIn(f'const u32 kSlots = {xymod.SLOTS},', text)
-        self.assertIn(f'#define OPXY_LOAD_EACH(f) {{&f<0>, &f<1>, ', text)
-        self.assertIn(f'&f<{xymod.SLOTS - 1}>}}', text)
         self.assertIn(f'kHeapBudget = {budgets.HEAP_BUDGET}u, kGuiBudget = {budgets.GUI_BUDGET}u, kFullBudget = {budgets.FULL_BUDGET}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kGuiBudget = {5 << 20}u, kFullBudget = {5 << 20}u', tested)
         self.assertIn(f'kArtwork = {budgets.ARTWORK}, kArtworkElement = {budgets.ARTWORK_ELEMENT}, kArtworkAttribute = '
                       f'{budgets.ARTWORK_ATTRIBUTE}, kArtworkCommand = {budgets.ARTWORK_COMMAND};', text)
         self.assertIn(f'kArtworkRoom = {budgets.ARTWORK_ROOM}u;', text)
         self.assertEqual(l2_hot.POOL_VTABLES[1], tuple(range(8, 8 * 44, 44)))
-        # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
+        # Every slot's state is on the heap: no per-slot array in the base.
         self.assertNotIn('slots[kSlots]', text)
         self.assertNotIn('pages[kSlots]', text)
         self.assertEqual(xymod.SLOTS, contract.MAX_ENABLED)

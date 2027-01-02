@@ -17,6 +17,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadStock.hpp` declares what the loader calls, and the entry points it gives stock.
 - `LoadBytes.hpp` has the CRC-32, copying, and comparing names.
 - `LoadSlots.hpp` has the limits and the slots, a row for each mod.
+- `LoadEntryPoints.hpp` writes the functions stock calls for each slot.
 - `LoadStandIns.hpp` is what stock holds for a slot that isn't running.
 - `LoadLog.hpp` keeps the log and a load's times.
 - `LoadHeap.hpp` takes a slot's memory from stock's heap and gives it back.

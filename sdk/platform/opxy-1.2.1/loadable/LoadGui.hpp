@@ -320,9 +320,6 @@ const char* activateGui(u32 k)
     Slot& s = slots[k];
     const char* shown = nullptr;
     s.active = true;
-    if (kPreload && s.machine) {
-        loaded::bySlot[k] = s.machine;
-    }
     // Preloading, the benchmark's loads take its blob into L2 on this role too (L2Loader.cpp
     // sdkL2Add).
     if (kPreload && s.l2) {

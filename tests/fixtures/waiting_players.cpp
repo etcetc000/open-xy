@@ -311,10 +311,15 @@ void heapGiveKept(void* block) {
 }
 }
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
-#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>, &f<2>, &f<3>, &f<4>, &f<5>, &f<6>, &f<7>, \
-                           &f<8>, &f<9>, &f<10>, &f<11>, &f<12>, &f<13>, &f<14>, &f<15>}
+#include "entry_points.hpp"
 namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
+struct EntryPoints {
+    EntryPoint<const opxy::platform::Player*()> player;
+    EntryPoint<u32(const void*, u8*, u32)> waitingSave;
+    EntryPoint<bool(void*, const u8*, u32)> waitingLoad;
+};
+EntryPoints entries[kSlots];
 #include "loader_players.inc"
 }
 #include "loader_answers.inc"
@@ -325,7 +330,7 @@ u32 loader_first;
 int ready() { return 1; }
 void addPlayer(u32 k) {
     waitForPlayer(k, &ready);
-    player_rows[sdk_player_count++] = {kPlayerRows[k]};
+    player_rows[sdk_player_count++] = {entries[k].player.at()};
 }
 // What a slot added while a project loads takes from the loader's other files.
 struct Placed {};
@@ -356,7 +361,11 @@ void start_loader(const char* reason, u32 first) {
     for (u32 k = 0; k < first; ++k) {
         std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
     }
-    for (u32 k = 0; k < kSlots; ++k) slots[k].number = opxy::platform::kFirstModNumber + k;
+    for (u32 k = 0; k < kSlots; ++k) {
+        slots[k].number = opxy::platform::kFirstModNumber + k;
+        entries[k].player.write(&playerAt, k);
+        entries[k].waitingSave.write(&waitingSave, k), entries[k].waitingLoad.write(&waitingLoad, k);
+    }
     waiting_players = waiting_rows;
     slot_count = first;
     if (!std::strcmp(reason, "absent")) return;

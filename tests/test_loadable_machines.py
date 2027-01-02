@@ -15,6 +15,7 @@ import zlib
 
 from machine_fixtures import FOLDER, fixture
 from tooling import adapters, extensions, native, platform_files, rom_float
+from tooling.formats import elf_sections
 from tooling.language import PORTABLE_STD
 from tooling.loadable import budgets, container, eligible, packing, part_link, reference_loader, verifier, xymod
 from tooling.machines import machine_at
@@ -1253,6 +1254,26 @@ int main(int argc, char**) {
 }
 '''
 
+ENTRY_HARNESS = r'''#include <cstdio>
+#include <opxy/types.hpp>
+using opxy::u32;
+typedef __UINTPTR_TYPE__ Address;
+#include "section.cpp"
+template <class F, class Shared> void written() {
+    EntryPoint<F> e;
+    e.write(reinterpret_cast<Shared>(static_cast<Address>(0x12345678)), 0x10003);
+    for (const opxy::u16 half : e.code) std::printf("%02x%02x", half & 255, half >> 8);
+    std::printf("\n");
+}
+int main() {
+    written<int(), int (*)(u32)>();
+    written<int(u32), int (*)(u32, u32)>();
+    written<int(u32, u32), int (*)(u32, u32, u32)>();
+    written<int(u32, u32, u32), int (*)(u32, u32, u32, u32)>();
+}
+'''
+
+
 VOICES_HARNESS = r'''#include <cstdio>
 #include <opxy/types.hpp>
 typedef opxy::u32 u32;
@@ -1261,8 +1282,8 @@ typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 namespace opxy { const u32 block_frames = 64; }
 namespace opxy { namespace platform { struct { const void* pointer() const { return nullptr; } } kVoiceDefaultMethod; } }
 namespace loaded { struct Machine {}; void* factory(Machine& m, u32) { return &m; } }
-struct Slot { bool active, effect, kit; Factory ownFactory; loaded::Machine* machine{}; };
-Slot slots[2] = {{}, {false, false, true, nullptr}};
+struct Slot { bool active, effect, kit; Factory ownFactory; loaded::Machine* machine; };
+Slot slots[2] = {{}, {false, false, true, nullptr, nullptr}};
 void* waitingEffect(u32, u32 storage) { return reinterpret_cast<void*>(static_cast<__UINTPTR_TYPE__>(storage)); }
 const u32 slot_count = 2;
 #include "section.cpp"
@@ -1272,7 +1293,7 @@ void* own(u32 index, u32 track) { asked[0] = index; asked[1] = track; return ask
 int main() {
     typedef int (*DrumRender)(void*, opxy::i32*, const void*, const void*);
     for (u32 k = 0; k < 2; ++k) {
-        void* const voice = factoryOf(k, 5, 3);
+        void* const voice = factoryOf(5, 3, k);
         const void* const* const methods = *static_cast<const void* const* const*>(voice);
         opxy::i32 block[65];
         for (opxy::i32& sample : block) sample = 7;
@@ -1281,19 +1302,19 @@ int main() {
         std::printf("%d %d %d %d\n", block[0], block[63], block[64], methods[2] == methods[3]);
     }
     slots[0].effect = true;  // it is asked with a send's storage
-    std::printf("%d\n", factoryOf(0, 480, 0) == waitingEffect(0, 480));
+    std::printf("%d\n", factoryOf(480, 0, 0) == waitingEffect(0, 480));
     slots[1].active = true;
     slots[1].ownFactory = &own;
-    const bool given = factoryOf(1, 5, 3) == asked;
+    const bool given = factoryOf(5, 3, 1) == asked;
     std::printf("%d %u %u\n", given, asked[0], asked[1]);
     // A synth that rests: a new note gets the silent object, while those that sound still find their machine.
     static loaded::Machine pool;
     slots[0] = {}, slots[0].machine = &pool;
-    void* const quiet = factoryOf(0, 5, 3);
+    void* const quiet = factoryOf(5, 3, 0);
     slots[0].active = true;
-    void* const sounds = factoryOf(0, 5, 3);
+    void* const sounds = factoryOf(5, 3, 0);
     slots[0].active = false;
-    std::printf("%d %d\n", quiet != &pool && factoryOf(0, 5, 3) == quiet, sounds == &pool);
+    std::printf("%d %d\n", quiet != &pool && factoryOf(5, 3, 0) == quiet, sounds == &pool);
 }
 '''
 
@@ -1430,6 +1451,10 @@ template <class F> F function(const void* p) { return reinterpret_cast<F>(const_
 struct Slot { bool running; void* (*ownFactory)(Address, u32); };
 Slot slots[1];
 const u32 slot_count = 1;
+#define OPXY_STOCK_AT(name, address) const u32 name = 0x##address
+u32 current[16];  // stock's effect numbers
+const void* atAddress(u32 at) { return &current[(at - 0x8404cb38) / 4]; }
+#include "ModNumbers.hpp"
 #include "section.cpp"
 struct Echo { const void* const* vtable; u32 send; };
 void echo_init(void* self, u32 send) { static_cast<Echo*>(self)->send = send; }
@@ -1445,9 +1470,11 @@ void* echo(Address storage, u32) {
     return o;
 }
 alignas(8) unsigned char storage[480];
-int main() {
+int main(int argc, char**) {
     slots[0].ownFactory = &echo;
-    void* const o = waitingEffect(0, reinterpret_cast<Address>(storage));
+    // The GUI role can name an effect before this role knows its slots.
+    void* const o = waitingEffect(argc > 1 ? kUnknownSlot : 0, reinterpret_cast<Address>(storage));
+    current[15] = opxy::platform::kFirstModNumber;
     // As stock's mixer calls it: the vtable is read from the object each block.
     const auto entry = [&](int i) { return (*static_cast<const void* const* const*>(o))[i]; };
     opxy::i32 left[64] = {7}, right[64] = {8}, parameters[8] = {100};
@@ -1518,6 +1545,13 @@ void* player_kept_install(u32 track, u32 type) {
 // The project service's answers: these States are in no track's slot, and it spilled nothing.
 u32 sdk_player_state_track(const void*) { return 2; }
 const opxy::u8* sdk_player_project_spilled(u32, u32, u32, u32*) { return nullptr; }
+#include "entry_points.hpp"
+struct EntryPoints {
+    EntryPoint<const opxy::platform::Player*()> player;
+    EntryPoint<u32(const void*, u8*, u32)> waitingSave;
+    EntryPoint<bool(void*, const u8*, u32)> waitingLoad;
+};
+EntryPoints entries[kSlots];
 #include "section.cpp"
 u32 own_save(const void* state, opxy::u8* out, u32) { *out = *static_cast<const opxy::u8*>(state); return 1; }
 bool own_load(void* state, const opxy::u8* in, u32 size) { *static_cast<opxy::u8*>(state) = in[0]; return size == 3; }
@@ -1540,10 +1574,14 @@ int main() {
     WaitingPlayer all[kSlots] = {};
     WaitingPlayer* const rows = all + 1;  // the first slot is no player's
     waiting_players = all;
+    for (u32 k = 0; k < kSlots; ++k) {
+        entries[k].player.write(&playerAt, k);
+        entries[k].waitingSave.write(&waitingSave, k), entries[k].waitingLoad.write(&waitingLoad, k);
+    }
     waitForPlayer(1, &ready);
     waitForPlayer(2, &ready);
     for (u32 k = 1; k < kSlots; ++k) {
-        const opxy::platform::Player* const p = kPlayerRows[k]();
+        const opxy::platform::Player* const p = entries[k].player.at()();
         std::printf("%u %s %u %d ", p->type(), p->name, static_cast<u32>(reinterpret_cast<Address>(p->page)), p->page_ready());
     }
     std::printf("\n");
@@ -1560,7 +1598,7 @@ int main() {
     slots[1].made = &made;
     slots[1].player = made.player->player();  // as placeMachine copies it (placedPlayer)
     slots[1].running = true;
-    std::printf("%d\n", kPlayerRows[1]() == &own_player);
+    std::printf("%d\n", entries[1].player.at()() == &own_player);
     line(0), line(1);
     for (u32 i = 0; i < 16; ++i) std::printf("%x ", static_cast<u32>(reinterpret_cast<Address>(rows[1].table[i])));
     // What a project saved for each player: kept as it is for one that is not there, and given to the other's load.
@@ -1595,6 +1633,24 @@ int main() {
     const int over = saved->load(objects[1].state, big, 3001);
     std::printf("%d %u %d %d %d %u\n", fits, again, same, banked, over, saved->save(objects[1].state, back, 2999));
 }
+'''
+
+
+OWN_HARNESS = r'''#include <cstdio>
+typedef unsigned u32;
+typedef __UINTPTR_TYPE__ Address;
+struct Entry { u32 k; void write(const char*, u32 slot) { k = slot; } };
+struct EntryPoints { Entry player, waitingSave, waitingLoad, factory, ready, recordReady, name, format, controlReset, control, controlSave, controlLoad; };
+EntryPoints entries[6];
+const char playerAt = 0, waitingSave = 0, waitingLoad = 0, factoryOf = 0, readyOf = 0, recordReadyOf = 0, nameOf = 0, formatOf = 0,
+           controlResetFor = 0, controlFor = 0, controlSaveFor = 0, controlLoadFor = 0;
+const u32 kUnknownSlot = 99;
+u32 value(const char* at) { return static_cast<u32>(at - reinterpret_cast<const char*>(entries)); }
+void sdkLoaderSync(u32 first, u32 end) {
+    std::printf("flushed %u to %u with %u and %u written\n", first, end / static_cast<u32>(sizeof(EntryPoints)), entries[3].controlLoad.k, entries[4].controlLoad.k);
+}
+#include "section.cpp"
+int main() { entriesStart(4); }
 '''
 
 
@@ -1693,12 +1749,13 @@ class RuntimeMachines(unittest.TestCase):
 
     def program(self, name, harness):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        text = '#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>, &f<2>}\n' + ''.join(map(section, name.split(', ')))
+        text = ''.join(map(section, name.split(', ')))
         (folder / 'section.cpp').write_text(text, encoding='utf-8')
         (folder / 'h.cpp').write_text(harness, encoding='utf-8')
         platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
         done = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{xymod.ROOT / "sdk/include"}',
-                               *(f'-I{p}' for p in (platform, *platform.iterdir()) if p.is_dir()), '-o', str(folder / 'h'),
+                               *(f'-I{p}' for p in (platform, *platform.iterdir()) if p.is_dir()),
+                               f'-I{xymod.ROOT / "tests/fixtures"}', '-o', str(folder / 'h'),
                                str(folder / 'h.cpp')], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr[:2000])
         return lambda *args: subprocess.run([str(folder / 'h'), *args], check=True, capture_output=True, text=True).stdout
@@ -1712,6 +1769,24 @@ class RuntimeMachines(unittest.TestCase):
                 continue
             value += 0x10002
             self.assertEqual((reason, int(got, 16)), ('0', {'1': value, '2': value & 0xffff, '3': value >> 16}[kind]))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_a_slots_functions_are_the_instructions_that_add_the_slot(self):
+        written = [bytes.fromhex(line) for line in self.program('entry point', ENTRY_HARNESS)().split()]
+        assembler = blackfin_compiler().with_name('bfin-elf-as' + blackfin_compiler().suffix)
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for args, code in enumerate(written):
+            calls = 'JUMP (P2);' if args < 3 else 'LINK 16; [SP + 12] = R3; CALL (P2); UNLINK; RTS;'
+            (folder / 'code.s').write_text(f'R{args}.L = 0x0003; R{args}.H = 0x0001; P2.L = 0x5678; P2.H = 0x1234; {calls}\n', encoding='utf-8')
+            subprocess.run([assembler, '-mcpu=bf707', folder / 'code.s', '-o', folder / 'code.o'], check=True)
+            data = (folder / 'code.o').read_bytes()
+            at, size = next((h[4], h[5]) for _at, h in elf_sections(data) if h[2] & 4)  # the code
+            self.assertEqual(code, data[at:at + size][:len(code)])
+            self.assertFalse(any(data[at + len(code):at + size]))  # NOPs to the section's end
+
+    def test_the_slots_functions_leave_the_data_cache_before_they_run(self):
+        # All of them, the ones past the slots too, and once the last is written.
+        self.assertEqual(self.program('own functions', OWN_HARNESS)(), 'flushed 0 to 5 with 3 and 99 written\n')
 
     def test_a_record_is_read_as_far_as_its_minor_version_goes(self):
         # What follows an older, shorter record or table in its image is not taken for the new fields, which read as
@@ -1763,7 +1838,9 @@ class RuntimeMachines(unittest.TestCase):
 
     def test_an_effect_takes_its_send_over_once_activated(self):
         # Until then the send's sound and dry level are left alone; the effect is told its send.
-        self.assertEqual(self.program('waiting effect', WAITING_HARNESS)().splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
+        run = self.program('waiting effect', WAITING_HARNESS)
+        for named_early in ((), ('early',)):
+            self.assertEqual(run(*named_early).splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
 
     def test_a_loaded_sample_engines_own_screen_is_known_by_its_number(self):
         self.assertEqual(self.program('slot lookup, sample screen', SAMPLE_SCREEN_HARNESS)(), '180 0 0 0 0 0 0')

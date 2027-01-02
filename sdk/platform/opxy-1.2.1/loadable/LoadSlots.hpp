@@ -276,8 +276,7 @@ struct Slot {
     /// The CRC-32 the artwork must have when it is read again.
     u32 artAt, artBytes, artCrc;
 };
-// Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points are fixed at kSlots. Loaded synths publish by slot.
+// Once the plan is known, slotsTake allocates slot_count rows in one block.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;

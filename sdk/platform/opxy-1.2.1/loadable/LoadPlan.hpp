@@ -277,8 +277,6 @@ struct ModRecord;
 /// Fill in stock's record for each slot and for the numbers past them (LoadRows.hpp).
 /// @param rows Room for the slots' and one more.
 void startRecords(ModRecord* rows);
-/// The record of every number when there are no slots.
-extern ModRecord no_slot_record;
 /// Read the contract's files once, plan the start and fill in the slots. The audio role also writes
 /// state.json and the startup marker.
 /// @return False when there was no memory to read them.
@@ -288,7 +286,6 @@ bool readContract()
         return contract_ok;
     }
     contract_read = true;
-    startRecords(&no_slot_record);
     const Timer timer{plan_cycles};
     const u32 room = contract::kJsonBytes + 4;
     unsigned char* const scratch = static_cast<unsigned char*>(

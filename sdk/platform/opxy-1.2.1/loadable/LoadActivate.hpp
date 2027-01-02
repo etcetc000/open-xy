@@ -138,8 +138,8 @@ u32 prepareSlot(u32 k, Placed& o, u32& ticks)
     if (!reason) {
         __builtin_memcpy(s.name, o.name, sizeof s.name);
     }
-    s.record.factory = reinterpret_cast<const char*>(kFactories[k]);
-    s.record.parameter_name = reinterpret_cast<const char*>(kNames[k]);
+    s.record.factory = reinterpret_cast<const char*>(entries[k].factory.at());
+    s.record.parameter_name = reinterpret_cast<const char*>(entries[k].name.at());
     s.record.name = s.name;
     s.record.id = reinterpret_cast<const char*>(static_cast<Address>(s.number));
     s.record.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));

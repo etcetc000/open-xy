@@ -6,6 +6,8 @@
 
 #include "../player/Players.hpp"
 #include "../runtime/Barrier.hpp"
+#include "LoadBytes.hpp"
+#include "LoadEntryPoints.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
 
@@ -16,13 +18,19 @@ namespace {
 // process call builds the effect's in its place, between two blocks, as stock would have.
 
 // BEGIN waiting effect
+/// What the functions of a number without a slot are given as its slot: its slot may still come, as
+/// the GUI role can name an effect before this role knows its slots.
+const u32 kUnknownSlot = ~0u;
+/// For each track, of which the last two are the sends: the effect number its object is, a word
+/// each.
+OPXY_STOCK_AT(kCurrentEffects, 8404cb38);
 /// The object a send holds while its effect is not activated (audio role), built in stock's
 /// 480-byte slot.
 struct WaitingEffect {
     /// Its method table, waiting_vtable, where stock expects an effect's.
     const void* const* vtable;
     /// @var k
-    /// The effect's slot.
+    /// The effect's slot, or kUnknownSlot.
     /// @var send
     /// What stock's init call gave, handed on to the effect's own init.
     u32 k, send;
@@ -62,10 +70,16 @@ opxy::i32 waitingDry(void*, const opxy::i32*)
 void waitingProcess(void* self, opxy::i32* left, opxy::i32* right, const opxy::i32* parameters)
 {
     const WaitingEffect was = *static_cast<WaitingEffect*>(self);
-    if (was.k >= slot_count || !slots[was.k].running) {
+    u32 k = was.k;
+    if (k == kUnknownSlot) {
+        const u32 current = static_cast<u32>(static_cast<Address>(kCurrentEffects));
+        k = *reinterpret_cast<const u32*>(atAddress(current + 4 * was.send)) -
+            opxy::platform::kFirstModNumber;
+    }
+    if (k >= slot_count || !slots[k].running) {
         return;
     }
-    void* const own = slots[was.k].ownFactory(reinterpret_cast<Address>(self), 0);
+    void* const own = slots[k].ownFactory(reinterpret_cast<Address>(self), 0);
     const void* const* const vtable = *static_cast<const void* const* const*>(own);
     function<void (*)(void*, u32)>(vtable[5])(own, was.send);
     function<void (*)(void*, opxy::i32*, opxy::i32*, const opxy::i32*)>(vtable[4])(own, left, right,
@@ -142,15 +156,6 @@ const opxy::platform::Player* playerAt(u32 k)
 {
     return slots[k].running ? slots[k].player : &waiting_players[k].player;
 }
-/// A row's lookup, which stock's tables call without an argument.
-/// @tparam K The slot.
-/// @return As playerAt(K).
-template <u32 K> const opxy::platform::Player* playerRowAt()
-{
-    return playerAt(K);
-}
-/// The player table's entry for each slot, copied there by addPlayer.
-const opxy::platform::Player* (*const kPlayerRows[kSlots])() = OPXY_LOAD_EACH(playerRowAt);
 /// What a project saved for the player (projectState), held in the object's State as it is and
 /// saved again; the bytes past what it holds are in the bank of its State's track (tailOf).
 struct SavedBytes {
@@ -198,12 +203,12 @@ u8* tailOf(const WaitingPlayer& w, const void* state)
     return w.banks + sdk_player_state_track(state) * ((w.tail + 3) & ~3u);
 }
 /// The saved bytes given back to the project as they came.
-/// @param k The player's slot.
 /// @param state The object's State, a SavedBytes.
 /// @param out Receives the bytes.
 /// @param capacity The room in `out`.
+/// @param k The player's slot.
 /// @return The bytes written, 0 when they don't fit.
-u32 waitingSave(u32 k, const void* state, u8* out, u32 capacity)
+u32 waitingSave(const void* state, u8* out, u32 capacity, u32 k)
 {
     const WaitingPlayer& w = waiting_players[k];
     const SavedBytes* const s = static_cast<const SavedBytes*>(state);
@@ -219,12 +224,12 @@ u32 waitingSave(u32 k, const void* state, u8* out, u32 capacity)
     return s->count;
 }
 /// Keep what a project saved for the player.
-/// @param k The player's slot.
 /// @param state The object's State, a SavedBytes.
 /// @param in The saved bytes.
 /// @param size How many there are.
+/// @param k The player's slot.
 /// @return False when there are too many to hold.
-bool waitingLoad(u32 k, void* state, const u8* in, u32 size)
+bool waitingLoad(void* state, const u8* in, u32 size, u32 k)
 {
     const WaitingPlayer& w = waiting_players[k];
     SavedBytes* const s = static_cast<SavedBytes*>(state);
@@ -241,30 +246,6 @@ bool waitingLoad(u32 k, void* state, const u8* in, u32 size)
     s->count = size;
     return true;
 }
-/// A stand-in's save, which the project service calls with its State alone.
-/// @tparam K The slot.
-/// @param state As waitingSave.
-/// @param out As waitingSave.
-/// @param capacity As waitingSave.
-/// @return As waitingSave.
-template <u32 K> u32 waitingSaveAt(const void* state, u8* out, u32 capacity)
-{
-    return waitingSave(K, state, out, capacity);
-}
-/// A stand-in's load.
-/// @tparam K The slot.
-/// @param state As waitingLoad.
-/// @param in As waitingLoad.
-/// @param size As waitingLoad.
-/// @return As waitingLoad.
-template <u32 K> bool waitingLoadAt(void* state, const u8* in, u32 size)
-{
-    return waitingLoad(K, state, in, size);
-}
-/// Each slot's save.
-u32 (*const kWaitingSaves[kSlots])(const void*, u8*, u32) = OPXY_LOAD_EACH(waitingSaveAt);
-/// Each slot's load.
-bool (*const kWaitingLoads[kSlots])(void*, const u8*, u32) = OPXY_LOAD_EACH(waitingLoadAt);
 /// Method 2, the object's player type.
 /// @param self The waiting object.
 /// @return The slot's number.
@@ -343,7 +324,7 @@ void giveSavedStates(u32 k)
         if (spill) {
             count = spilled;
             bytes = const_cast<u8*>(spill);
-        } else if (!count || !bytes || waitingSave(k, state, bytes, count) != count) {
+        } else if (!count || !bytes || waitingSave(state, bytes, count, k) != count) {
             continue;
         }
         if (object) {
@@ -411,7 +392,7 @@ void waitForPlayer(u32 k, int (*ready)())
         p.steps[i] = 1; // an absent control
     }
     p.clicks = true;
-    w.saved = {s.id, kWaitingSaves[k], kWaitingLoads[k]};
+    w.saved = {s.id, entries[k].waitingSave.at(), entries[k].waitingLoad.at()};
     p.saved = &w.saved;
     w.room = {s.id, 0, false, nullptr};
     w.block = w.give = w.banks = nullptr;
@@ -487,11 +468,11 @@ void* silentObject(bool kit, u32 index)
 bool isKit(const Slot& s);
 /// The object stock gets for a slot (audio role): the machine's own when active, else a waiting
 /// effect or a silent voice.
-/// @param k The slot.
 /// @param index The voice index or, for an effect, the address of the send's storage.
 /// @param track The note's track, which only a whole machine's factory gets.
+/// @param k The slot, or kUnknownSlot for any other number of a mod's.
 /// @return The object.
-void* factoryOf(u32 k, u32 index, u32 track)
+void* factoryOf(u32 index, u32 track, u32 k)
 {
     const bool send = index > 255; // the address of a send's storage, not a voice
     if (k < slot_count && slots[k].active && slots[k].effect == send) {
@@ -507,16 +488,4 @@ void* factoryOf(u32 k, u32 index, u32 track)
 }
 
 // END silent voices
-/// A slot's factory as stock calls it, with the slot in its type.
-/// @tparam K The slot.
-/// @param index As factoryOf.
-/// @param track As factoryOf.
-/// @return As factoryOf.
-template <u32 K> void* slotFactory(u32 index, u32 track)
-{
-    return factoryOf(K, index, track);
-}
-/// Each slot's factory, for its engine or effect record (startRecords).
-const Factory kFactories[] = OPXY_LOAD_EACH(slotFactory);
-static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 } // namespace

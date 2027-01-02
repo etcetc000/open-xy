@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        (s.machine && loaded::bySlot[k]) || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && s.placed) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }
@@ -65,7 +65,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
     }
     if (factory) {
         *factory =
-            reinterpret_cast<void* (*)(u32)>(kFactories[k]); // a synth's takes the index alone
+            reinterpret_cast<void* (*)(u32)>(entries[k].factory.at()); // a synth's takes the index alone
     }
     return 1;
 }
@@ -81,6 +81,10 @@ void sdkLoaderEvent(u32 kind)
         audio_role = true;
     }
     record(kind);
+    if (!mod_records) { // the other role may name a mod while this one still reads its files
+        entriesStart(0);
+        startRecords(&no_slot_record);
+    }
     if (kind == EventScreens && !audio_role) {
         guiLoadAll();
         if (kPreload) {

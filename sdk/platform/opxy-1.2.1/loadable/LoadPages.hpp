@@ -10,6 +10,7 @@
 #include "../synth/SynthControls.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
+#include "LoadEntryPoints.hpp"
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadMessages.hpp"
@@ -157,7 +158,7 @@ struct GenericPage {
                         line[n++] = static_cast<char>(r[j]);
                     }
                     char value[16] = {};
-                    if (controls.valid && formatOf(k, i, controls.slots[i], value)) {
+                    if (controls.valid && formatOf(i, controls.slots[i], value, k)) {
                         line[n++] = ' ';
                         for (u32 j = 0; j < 15 && value[j] && n < 39; ++j) {
                             line[n++] = value[j];
@@ -246,6 +247,31 @@ template <class T> T* carve(u32& at, u32 count)
 }
 /// The slot block's bytes, for the status file.
 u32 slot_block_bytes;
+// BEGIN own functions
+/// Write every slot's own functions, and those for the numbers past them.
+/// @param count How many slots there are.
+void entriesStart(u32 count)
+{
+    for (u32 n = 0; n <= count; ++n) {
+        EntryPoints& e = entries[n];
+        const u32 k = n < count ? n : kUnknownSlot;
+        e.player.write(&playerAt, k);
+        e.waitingSave.write(&waitingSave, k);
+        e.waitingLoad.write(&waitingLoad, k);
+        e.factory.write(&factoryOf, k);
+        e.ready.write(&readyOf, k);
+        e.recordReady.write(&recordReadyOf, k);
+        e.name.write(&nameOf, k);
+        e.format.write(&formatOf, k);
+        e.controlReset.write(&controlResetFor, k);
+        e.control.write(&controlFor, k);
+        e.controlSave.write(&controlSaveFor, k);
+        e.controlLoad.write(&controlLoadFor, k);
+    }
+    const u32 first = value(reinterpret_cast<const char*>(entries));
+    sdkLoaderSync(first, first + sizeof(EntryPoints) * (count + 1));
+}
+// END own functions
 /// Take the slot block and point every table into it.
 /// @param count The slots it has room for.
 /// @param left Room for the enabled mods left out.
@@ -275,6 +301,7 @@ bool slotsTake(u32 count, u32 left, u32 saved)
         left_reason = carve<u32>(at, left);
         saved_numbers = carve<contract::Held>(at, saved);
         ModRecord* const records = carve<ModRecord>(at, count + 1);
+        entries = carve<EntryPoints>(at, count + 1);
         if (!audio_role) {
             loaded_controls = carve<LoadedControl>(at, count);
         }
@@ -308,6 +335,7 @@ bool slotsTake(u32 count, u32 left, u32 saved)
                 slots[k].number = opxy::platform::kFirstModNumber + k;
                 slots[k].page = opxy::platform::kFirstModPage + k;
             }
+            entriesStart(count);
             startRecords(records);
         }
     }

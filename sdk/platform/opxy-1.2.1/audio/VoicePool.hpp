@@ -67,8 +67,8 @@ struct Handle {
     u8 released : 1;
     /// The pending or most recent strike, 1..127, retained across waits.
     u8 velocity;
-    /// A loaded synth's slot, independent of the strike. Unused by built-in voices.
-    u8 machine;
+    /// Its place in Pool::handles, for a loaded synth's methods (LoadedVoices.hpp machineOf).
+    u8 index;
 };
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 

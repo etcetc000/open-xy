@@ -269,7 +269,6 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{code}, "{name}", contract::{KINDS[name].pool.capitalize()}s}}'
                                   for code, name in head_kinds().items()),
-                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '', DROP=DROPS[drop] if drop else 0,
                   REST=((leave or LEAVE_MS) * TICKS_PER_SECOND + 999) // 1000, FILL='true' if leave else 'false',
                   SITES=site_table(json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))),

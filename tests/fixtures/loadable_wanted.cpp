@@ -46,7 +46,6 @@ struct Slot {
     u32 quietAt;
 };
 Slot slots[kSlots];
-namespace loaded { int* bySlot[256]; }
 u32 blobs[kSlots], extensions_started, lines, refusal, loads;
 bool status_due;
 u32 loadSlot(u32 k)
@@ -370,14 +369,13 @@ void slots()
     loader::slots[3].reason = 23, loader::slots[3].machine = &pool;
     for (u32 turn = 0; turn < 1000; ++turn) {
         for (u32 twice = 0; twice < 2; ++twice) {
-            CHECK(workSlot(0, true) == kActive && loaded::bySlot[0] == &pool);
+            CHECK(workSlot(0, true) == kActive);
             CHECK(workSlot(1, true) == kActive && loader::slots[1].running);
             CHECK(workSlot(2, true) == kActive);
-            CHECK(workSlot(3, true) == 23 && !loaded::bySlot[3]);
+            CHECK(workSlot(3, true) == 23);
         }
         for (u32 twice = 0; twice < 2; ++twice) {
             CHECK(workSlot(0, false) == kResting && !loader::slots[0].active);
-            CHECK(loaded::bySlot[0] == &pool);  // its sounding voices still go through it
             CHECK(workSlot(1, false) == kResting && !loader::slots[1].running);
             CHECK(workSlot(2, false) == kActive);  // an extension stays
             CHECK(workSlot(3, false) == 23);
@@ -388,10 +386,10 @@ void slots()
     loader::slots[4].machine = &pool;
     refusal = 25;
     CHECK(workSlot(4, false) == kResting && loads == 3);
-    CHECK(workSlot(4, true) == 25 && workSlot(4, true) == 25 && loads == 5 && !loaded::bySlot[4]);
+    CHECK(workSlot(4, true) == 25 && workSlot(4, true) == 25 && loads == 5);
     CHECK(workSlot(4, false) == kResting);
     refusal = 0;
-    CHECK(workSlot(4, true) == kActive && loads == 6 && loaded::bySlot[4] == &pool);
+    CHECK(workSlot(4, true) == kActive && loads == 6);
     CHECK(extensions_started == 1 && blobs[0] == 1 && blobs[1] == 1 && !blobs[3]);
 }
 
