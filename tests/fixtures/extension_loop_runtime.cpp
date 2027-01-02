@@ -2,7 +2,7 @@
 // validated against the playing patterns, and ended without a claim by its holder;
 // a BAR-held claim fires only with BAR held, and its owner may withhold the key;
 // sequencer_change may move loops that hold, never start one.
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;
 using namespace opxy::platform;
@@ -69,7 +69,7 @@ void observer_change(const extensions::Context& context, const extensions::Actio
     moves_refused += !actions.loop_bars(context, loop);   // it doesn't declare loop_bars
 }
 const extensions::Hooks first =
-    extensions::Hooks().with_queued_control(looper).with_sequencer_change(mover);
+    extensions::Hooks().with_sequencer_change(mover).with_queued_control(looper);
 const extensions::Hooks second = extensions::Hooks()
     .with_queued_control(observer).with_sequencer_change(observer_change);
 // Claims: Record (50); M3 (8); Play (51) with BAR held, withholding.
@@ -82,11 +82,15 @@ const ClaimCondition claim_conditions[] = {
     {{0}, 0, ClaimHold::any, ClaimHold::any, true, ClaimHold::held}};
 u32 action_claims[] = {1u, 0, 0, 0, 0, 0};
 const ExtensionRegistry tables = {claim_keys, 3, action_claims, 6, claim_chords, claim_conditions};
-ExtensionEntry collection[] = {{"looper", 6u, action_loop_bars | action_notify | action_play_from, &first},
-                               {"observer", 0, 0, &second}};
+ExtensionRecord collection[] = {{extension_kind, "looper", 6u, action_loop_bars | action_notify | action_play_from, 0, &first, nullptr, 0, nullptr, nullptr, nullptr},
+                               {extension_kind, "observer", 0, 0, 0, &second, nullptr, 0, nullptr, nullptr, nullptr}};
 }
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 2; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) {
+    static const ExtensionRecord* const records[] = {&collection[0], &collection[1]};
+    count = 2;
+    return records;
+}
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {stock_context.pattern, stock_context.length, stock_context.scale, true}; }
 RecordingContext extension_context(bool& p) { p = playing; return stock_context; }

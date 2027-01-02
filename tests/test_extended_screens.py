@@ -2,6 +2,7 @@
 declaration, the generated renderer and player unit, a whole-screen kit's display file
 in the SDK and the builder, the kit renderer over host doubles, and the previews.
 The fixtures are tests/fixtures/machines/probekitcanvas and probeplayer."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import adapters, native, preview, screen
 from tooling.definitions import EXTENDED_SCREENS_SDK, extended_display
@@ -16,6 +18,7 @@ from tooling.machines import machine_at
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
 from test_stock_content import STOCK_MENU
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -109,7 +112,7 @@ class KitScreen(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             probe = Path(temp) / 'header.mjs'
             probe.write_text(script, encoding='utf-8', newline='\n')
-            result = subprocess.run(['node', str(probe), str(PLATFORM / 'screen.svg')], capture_output=True,
+            result = subprocess.run(['node', str(probe), str(PLATFORM / 'display/screen.svg')], capture_output=True,
                                     timeout=60, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, screen.kit_header(screen.template()))
@@ -123,14 +126,14 @@ class KitScreen(unittest.TestCase):
         for kit, canvas in ((1, 1), (1, 0), (0, 1)):
             with self.subTest(kit=kit, canvas=canvas), tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
-                for name in ('extended_drawing.hpp', 'kit_screen.hpp'):
-                    shutil.copy(PLATFORM / name, folder)
-                for name in ('screen', 'screen_header', 'note_activity', 'amp_envelope', 'drum_send', 'extended_retained'):
+                for name in ('ExtendedDrawing.hpp', 'KitScreen.hpp'):
+                    copy_unit(folder, name)
+                for name in ('Screen', 'ScreenHeader', 'NoteActivity', 'AmpEnvelope', 'DrumSend', 'ExtendedRetained'):
                     shutil.copy(ROOT / 'tests/fixtures/extended_kit_host.hpp', folder / (name + '.hpp'))
                 binary = folder / ('kit.exe' if os.name == 'nt' else 'kit')
-                built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
+                built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
                                         f'-DOPXY_TEST_CANVAS={canvas}', '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/extended_kit.cpp'), '-o', str(binary)],
+                                        *platform_files.FLAGS, str(ROOT / 'tests/fixtures/extended_kit.cpp'), '-o', str(binary)],
                                        capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                 ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **HIDDEN)
@@ -138,8 +141,8 @@ class KitScreen(unittest.TestCase):
 
     def test_the_renderer_frames_a_kit_as_the_plain_one(self):
         # The plain renderer's frame: kit_cells after refresh_controls, the strip after the page.
-        plain = (PLATFORM / 'screen_drawing.hpp').read_text(encoding='utf-8')
-        extended = (PLATFORM / 'extended_drawing.hpp').read_text(encoding='utf-8')
+        plain = (PLATFORM / 'display/ScreenDrawing.hpp').read_text(encoding='utf-8')
+        extended = (PLATFORM / 'display/ExtendedDrawing.hpp').read_text(encoding='utf-8')
         for text in (plain, extended):
             frame = text[text.index('static void frame('):]
             self.assertLess(frame.index('kit_cells(&o->base, controls);'), frame.index('animate(o, controls);'))
@@ -151,11 +154,12 @@ class PlayerPage(unittest.TestCase):
         m = fixture('probeplayer')
         display = m.definition['resources']['display']
         with tempfile.TemporaryDirectory() as temp:
-            text = adapters.generate_player_object(temp, m).read_text(encoding='utf-8')
+            source = adapters.generate_player_object(temp, m)
+            text = source.read_text(encoding='utf-8')
         self.assertIn(f'typedef {adapters.extended_frame(display)} Frame;', text)
         self.assertIn('typedef opxy::draw::EncoderInput Input;', text)
         self.assertIn('typedef opxy::screen::ExtendedRetained<Frame> Retained;', text)
-        self.assertIn('#include "extended_retained.hpp"\n#include "encoder_activity.hpp"\n#include "screen_player_drawing.hpp"', text)
+        self.assertIn('#include "ExtendedRetained.hpp"\n#include "EncoderActivity.hpp"\n#include "ScreenPlayerDrawing.hpp"', text)
         self.assertIn('input.encoders = opxy::platform::encoder_activity();', text)
         self.assertIn('static const bool full_canvas = false;', text)
         self.assertIn(f'"{m.native_name}.svg", {adapters.RELOCATED["PAGE_LIMIT"]}, {adapters.screen_bytes(m)})', text)
@@ -174,9 +178,9 @@ class PlayerPage(unittest.TestCase):
                 m = machine_at(root)
                 unit = adapters.generate_player_object(Path(temp), m)
                 self.assertIn(f'static const bool full_canvas = {"true" if canvas else "false"};', unit.read_text(encoding='utf-8'))
-                includes = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform', PLATFORM, root,
+                includes = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform', *platform_files.INCLUDES, root,
                             ROOT / 'sdk/platform/blackfin/freestanding']
-                result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', '-std=gnu++11',
+                result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', DEVICE_STD,
                                          '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics',
                                          '-nostdinc++', '-nostdinc', '-Wall', '-Werror', '-Wno-unused-variable',
                                          '-Wno-unused-template',
@@ -193,11 +197,12 @@ class PlayerPage(unittest.TestCase):
             definition['resources']['display'] = dict(stateBytes=8, stateAlignment=4, paths=0, points=0, nodes=2,
                                                       texts=1, palette=1)
             (root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8', newline='\n')
-            text = adapters.generate_player_object(Path(temp), machine_at(root)).read_text(encoding='utf-8')
+            source = adapters.generate_player_object(Path(temp), machine_at(root))
+            text = source.read_text(encoding='utf-8')
         self.assertIn('typedef opxy::draw::Frame<0, 0, 2, 1, 1> Frame;', text)
         self.assertIn('typedef opxy::draw::Input Input;', text)
         self.assertIn('typedef opxy::screen::RetainedDrawing<Frame> Retained;', text)
-        self.assertIn('#include "display.cpp"\n#include "screen_player_drawing.hpp"', text)
+        self.assertIn('#include "display.cpp"\n#include "ScreenPlayerDrawing.hpp"', text)
         self.assertIn('static void snapshot(Input& input) { (void)input; }', text)
         self.assertNotIn('extended_retained', text)
         self.assertNotIn('encoder_activity', text)
@@ -209,7 +214,7 @@ class Previews(unittest.TestCase):
         abi = re.compile(r'opxy_display_abi\(\) \{ return (\d+); \}')
         with tempfile.TemporaryDirectory() as temp:
             player = abi.findall(adapters.generate_player_preview(temp, fixture('probeplayer')).read_text(encoding='utf-8'))
-        self.assertEqual(player, abi.findall((ROOT / 'sdk/host/display_preview.cpp').read_text(encoding='utf-8')))
+        self.assertEqual(player, abi.findall((ROOT / 'sdk/host/DisplayPreview.cpp').read_text(encoding='utf-8')))
 
     @unittest.skipUnless(shutil.which('clang++'), 'WASM compiler required')
     def test_an_extended_kit_previews_with_its_extension(self):
@@ -221,6 +226,30 @@ class Previews(unittest.TestCase):
         self.assertIn(b'opxy_drum_defaults', wasm)
         self.assertTrue(preview.drawing_bindings(native.display_ids(m.prefix, m.definition['resources']['display']),
                                                  m.definition['resources']['display'])['fullCanvas'])
+
+    @unittest.skipUnless(shutil.which('clang++'), 'WASM compiler required')
+    def test_a_drawing_player_declaring_encoder_turns_previews(self):
+        # SDK 1.44 encoderTurns: the browser preview compiles the player with the device unit's
+        # Controls (Controls.turns and turned, native.controls_defines), its turns_only included.
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / 'probeplayer'
+            shutil.copytree(FOLDER / 'probeplayer', folder)
+            machine = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+            machine['sdk'] = '1.44'
+            (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
+            definition = json.loads((folder / 'definition.json').read_text(encoding='utf-8'))
+            definition['resources']['encoderTurns'] = 1
+            definition['resources']['trackInstrument'] = 1  # its page reads it, which 1.31 on declares
+            (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            with (folder / 'player.cpp').open('a', encoding='utf-8') as source:
+                source.write('namespace probeplayer {\n'
+                             'opxy::u32 turns_only(const State&, const opxy::player::Controls& c) {\n'
+                             '    return c.turns[0] != 0 || c.turned[0] != 0 ? 1u : 0u;\n}\n}\n')
+            m = machine_at(folder)
+            self.assertIn(native.PLAYER_TURNS_DEFINE, native.controls_defines(m))
+            out = Path(temp) / 'preview'
+            preview.build('clang++', m, out)
+            self.assertIn(b'opxy_player_press', (out / 'engine.wasm').read_bytes())
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM compiler and Node.js required')
     def test_a_drawing_players_page_previews_silently(self):

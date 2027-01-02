@@ -1,0 +1,30 @@
+{
+  "id": "onezeroone",
+  "kind": "synth",
+  "maintainer": "wSzki",
+  "status": "published",
+  "repository": "https://github.com/wSzki/op-xy-onezeroone",
+  "tag": "v1.1.0",
+  "commit": "36d42277f53d24c4f320f0c3a4cb667151b17930",
+  "path": ".",
+  "keywords": [
+    "analog",
+    "bass",
+    "emulation"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "36d42277f53d24c4f320f0c3a4cb667151b17930",
+    "firmware_sha256": "6aee5ec52d70add510962ea4295c70e1265c12c77a54668f85757a0ebd401a88",
+    "runs": 1,
+    "block_percent": 4.37171,
+    "peak_percent": 4.654002,
+    "midpoint_percent": 4.191653,
+    "combined_percent": 3.607233,
+    "worst_setting": {
+      "control": 5,
+      "label": "Pulse",
+      "value": 2147483647
+    }
+  }
+}

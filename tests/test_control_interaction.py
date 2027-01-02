@@ -1,12 +1,15 @@
 """Physical control events preserve callback order and post-edit snapshots."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from test_sample_services import HOST_CXX
 import test_display_extension as fixture
 from tooling import preview
+from tooling.language import PORTABLE_STD
 ROOT=Path(__file__).resolve().parents[1]
 
 HOST=r'''#include <opxy/control_interaction.hpp>
@@ -30,25 +33,25 @@ class ControlInteraction(unittest.TestCase):
         platform=ROOT/'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp)
-            stock=(platform/'stock.hpp').read_text(encoding='utf-8')
+            stock=(platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock=stock.replace('typedef __UINTPTR_TYPE__ Address;','typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*','const volatile u32*','const volatile unsigned char*'):
                 stock=stock.replace('reinterpret_cast<'+pointer+'>(address)','reinterpret_cast<'+pointer+'>(host_stock_address(address))')
-            (folder/'stock.hpp').write_text(stock,encoding='utf-8')
-            for name in ('synth_controls.cpp','drum_lock_store.hpp','control_interaction_native.inc'):
-                (folder/name).write_bytes((platform/name).read_bytes())
+            (folder/'Stock.hpp').write_text(stock,encoding='utf-8')
+            for name in ('SynthControls.cpp','DrumLockStore.hpp','control_interaction_native.inc'):
+                copy_unit(folder, name)
             exe=folder/('test.exe' if os.name=='nt' else 'test')
-            # -O0 too: every service synth_controls.cpp references must be in the fixture, whatever
+            # -O0 too: every service SynthControls.cpp references must be in the fixture, whatever
             # a host compiler's inlining happens to drop at -O2.
             for opt in ('-O0', '-O2'):
-                self.run_command([HOST_CXX,'-std=c++11',opt,'-Wall','-Werror','-I'+str(folder),'-I'+str(ROOT/'sdk/include'),
-                                  '-I'+str(platform),ROOT/'tests/fixtures/control_interaction.cpp','-o',exe])
+                self.run_command([HOST_CXX,PORTABLE_STD,opt,'-Wall','-Werror','-I'+str(folder),'-I'+str(ROOT/'sdk/include'),
+                                  *platform_files.FLAGS,ROOT/'tests/fixtures/control_interaction.cpp','-o',exe])
                 self.run_command([exe])
     def test_default_build_has_no_capture(self):
-        # Without a machine including the header, synth_controls.cpp compiles as before:
+        # Without a machine including the header, SynthControls.cpp compiles as before:
         # every capture is behind OPXY_CONTROL_INTERACTION, which only the generated wrapper defines.
         from tooling import native
-        source=(ROOT/'sdk/platform/opxy-1.2.1/synth_controls.cpp').read_text(encoding='utf-8')
+        source=(ROOT/'sdk/platform/opxy-1.2.1/synth/SynthControls.cpp').read_text(encoding='utf-8')
         import re
         plain=re.sub(r'#if OPXY_CONTROL_INTERACTION\n.*?(#else\n|#endif\n)','',source,flags=re.S)
         self.assertGreaterEqual(source.count('capture_interaction('),3)
@@ -56,21 +59,21 @@ class ControlInteraction(unittest.TestCase):
         self.assertNotIn('#define OPXY_CONTROL_INTERACTION',source)
         with tempfile.TemporaryDirectory() as temp:
             wrapper=native.control_interaction_unit(Path(temp)).read_text(encoding='utf-8')
-        self.assertIn('#define OPXY_CONTROL_INTERACTION 1\n#include "synth_controls.cpp"\n',wrapper)
+        self.assertIn('#define OPXY_CONTROL_INTERACTION 1\n#include "SynthControls.cpp"\n',wrapper)
     def test_capture_reads_the_value_as_the_pages_show_it(self):
         # The capture calls stock's displayed-value getter with the four arguments
-        # synth_controls.cpp shown_value passes; a shorter call leaves the last one undefined.
+        # SynthControls.cpp shown_value passes; a shorter call leaves the last one undefined.
         platform=ROOT/'sdk/platform/opxy-1.2.1'
-        shown='stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1)'
-        self.assertIn(shown,(platform/'synth_controls.cpp').read_text(encoding='utf-8'))
-        inc=(platform/'control_interaction_native.inc').read_text(encoding='utf-8')
-        self.assertEqual(inc.count('0x8d5ac9dc'),1)
-        self.assertIn('stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(0x8d5ac9dcu)(project,track,parameter,1)',inc)
+        shown='stock<opxy::i32(u32, u32, u32, u32)>(OPXY_STOCK(8d5ac9dc))(kProject, track, slot, 1)'
+        self.assertIn(shown,(platform / platform_files.relative('SynthControls.cpp')).read_text(encoding='utf-8'))
+        inc=(platform / platform_files.relative('control_interaction_native.inc')).read_text(encoding='utf-8')
+        self.assertEqual(inc.count('8d5ac9dc'),1)
+        self.assertIn('stock<opxy::i32(opxy::u32,opxy::u32,opxy::u32,opxy::u32)>(OPXY_STOCK(8d5ac9dc))(project,track,parameter,1)',inc)
     @unittest.skipUnless(HOST_CXX,'Host C++ compiler unavailable')
     def test_host_baselines_bounds_order_and_wrap(self):
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp);(folder/'test.cpp').write_text(HOST);exe=folder/('test.exe' if os.name=='nt' else 'test')
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-I'+str(ROOT/'sdk/include'),folder/'test.cpp','-o',exe]);self.run_command([exe])
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-I'+str(ROOT/'sdk/include'),folder/'test.cpp','-o',exe]);self.run_command([exe])
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')
     def test_actual_wasm_event_boundary(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -1,8 +1,8 @@
 // The 1.2.1 bar-loop hooks with stock doubles: a modelled track time setter
 // (8d5ac4d8) that records each call, and the pattern/scene state loops depend on.
-#include <bar_loop.hpp>
-#include <extension_runtime.hpp>
-#include <extension_loop.cpp>
+#include <BarLoop.hpp>
+#include <ExtensionRuntime.hpp>
+#include <ExtensionLoop.cpp>
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 using namespace opxy;
@@ -147,9 +147,9 @@ int main() {
     for (u32 t = 0; t < 16; ++t) { objects[t][0x194] = static_cast<unsigned char>(t); scale_of[t] = 3; }
     steps_of[2] = 64; steps_of[3] = 40; steps_of[8] = 16;
     // Without a loop every move is forwarded unchanged.
-    sdk_extensions_loop_advance(object(2), 100, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 100, 1, 1, 0);
     CHECK(call_count == 1 && call(0, 2, 100, 1, 1));
-    sdk_extensions_loop_position(object(2), 70 * st, 1, 0, 0);
+    sdkExtensionsLoopPosition(object(2), 70 * st, 1, 0, 0);
     CHECK(call_count == 2 && call(1, 2, 70 * st, 1, 0));
 
     // The sequencer view: bars, playing bar, shown bar and song-time bar length.
@@ -168,53 +168,53 @@ int main() {
     extension_sequencer(s); CHECK(s.track[2].loop == 2 && s.track[3].loop == extensions::no_bar);
     // Moves inside the bar are forwarded.
     call_count = 0;
-    sdk_extensions_loop_advance(object(2), 40 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 40 * st, 1, 1, 0);
     CHECK(call_count == 1 && call(0, 2, 40 * st, 1, 1));
     // Past its end: play the bar out, restart it as a pattern restarts, jump to
     // its start without events (keeping the last step as the one left), play on.
     call_count = 0;
-    sdk_extensions_loop_advance(object(2), 48 * st + 100, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 48 * st + 100, 1, 1, 0);
     CHECK(call_count == 3 && call(0, 2, 48 * st - 1, 1, 1) && call(1, 2, 32 * st, 0, 0) &&
           call(2, 2, 32 * st + 100, 1, 1));
     CHECK(restarts == 1 && restarted_track == 2 && special == 0);
     // Jumps land at the same place within the bar: play start on its first
     // step, step 5 of the first bar on step 5 of the looped one.
     call_count = 0;
-    sdk_extensions_loop_position(object(2), 0, 0, 0, 0);
+    sdkExtensionsLoopPosition(object(2), 0, 0, 0, 0);
     CHECK(call_count == 1 && call(0, 2, 32 * st, 0, 0));
     field_of(2, 0x19c) = 45 * st;
     call_count = 0;
-    sdk_extensions_loop_position(object(2), 5 * st, 1, 0, 0);  // backward, with events
+    sdkExtensionsLoopPosition(object(2), 5 * st, 1, 0, 0);  // backward, with events
     CHECK(call_count == 2 && call(0, 2, 37 * st, 0, 0) && call(1, 2, 37 * st, 1, 0));
     // Step-component go-to targets land in the bar.
     i32 step = 0; u32 extra = 0; step_target = 3;
-    CHECK(sdk_extensions_loop_step_target(77, 2, 40, &step, &extra) == 1 && step == 35);
+    CHECK(sdkExtensionsLoopStepTarget(77, 2, 40, &step, &extra) == 1 && step == 35);
     step_target = 40;
-    CHECK(sdk_extensions_loop_step_target(77, 2, 40, &step, &extra) == 1 && step == 40);
+    CHECK(sdkExtensionsLoopStepTarget(77, 2, 40, &step, &extra) == 1 && step == 40);
     step_target = -1;
-    CHECK(sdk_extensions_loop_step_target(77, 2, 40, &step, &extra) == 1 && step == 47);
+    CHECK(sdkExtensionsLoopStepTarget(77, 2, 40, &step, &extra) == 1 && step == 47);
     // A component on the bar's last step that jumps elsewhere keeps its jump.
     field_of(2, 0x198) = 47 * st; jump_on_last = 34 * st; call_count = 0;
-    sdk_extensions_loop_advance(object(2), 48 * st + 5, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 48 * st + 5, 1, 1, 0);
     CHECK(call_count == 1 && restarts == 1);
     jump_on_last = 0;
 
     // A short last bar (40 steps: bar 2 is steps 32-39), and track 8's extra restart.
     CHECK(extension_loop(loop_of(3, 2)));
     field_of(3, 0x198) = 39 * st; call_count = 0;
-    sdk_extensions_loop_advance(object(3), 40 * st + 7, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(3), 40 * st + 7, 1, 1, 0);
     CHECK(call_count == 3 && call(1, 3, 32 * st, 0, 0) && call(2, 3, 32 * st + 7, 1, 1));
     CHECK(extension_loop(loop_of(8, 0)));
     field_of(8, 0x198) = 15 * st; restarts = 0;
-    sdk_extensions_loop_advance(object(8), 16 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(8), 16 * st, 1, 1, 0);
     CHECK(restarts == 1 && special == 1);
     // Play start shows a looped track's bar where stock shows bar 1; other tracks keep stock's.
     CHECK(extension_loop(loop_of(2, 3)));
     shown_of[2] = shown_of[3] = 2;
-    sdk_extensions_loop_shown(2, 0); sdk_extensions_loop_shown(3, 0);
+    sdkExtensionsLoopShown(2, 0); sdkExtensionsLoopShown(3, 0);
     CHECK(shown_of[2] == 3 && shown_of[3] == 0);
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
-    sdk_extensions_loop_shown(2, 0); CHECK(shown_of[2] == 0);
+    sdkExtensionsLoopShown(2, 0); CHECK(shown_of[2] == 0);
     // Bars that don't exist are not taken.
     CHECK(extension_loop(loop_of(2, 4)));
     extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
@@ -241,7 +241,7 @@ int main() {
     scene_byte() = 0;
     project_bytes[0x98 + 2 * 33 + 2] = project_bytes[0x98 + 2] + 1;  // scene 2: track 2 on another pattern
     scene_byte() = 2; call_count = 0;
-    sdk_extensions_loop_position(object(2), 0, 0, 0, 0);
+    sdkExtensionsLoopPosition(object(2), 0, 0, 0, 0);
     CHECK(call_count == 1 && call(0, 2, 0, 0, 0));
     extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
     scene_byte() = 0;
@@ -269,12 +269,12 @@ int main() {
     // placed from it (track 3 in its bar 3, track 8 in its only bar), each
     // showing the bar it starts in.
     follow_on = 1; shown_of[2] = shown_of[3] = shown_of[8] = 0;
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(resets == 1 && transport_words[1] == 2 * 7680u && resyncs == 3);
     CHECK(field_of(2, 0x198) == 32 * st && field_of(3, 0x198) == 32 * st && field_of(8, 0x198) == 0);
     CHECK(shown_of[2] == 2 && shown_of[3] == 2 && shown_of[8] == 0);
     // Taken once: the next start is stock's.
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(resets == 2 && transport_words[1] == 0 && resyncs == 3);
     // With the count-in (recording armed): asked with it, as Play asks. The
     // tracks move to the place at play start, so a note played during the
@@ -283,21 +283,21 @@ int main() {
     controller_byte(0x305f) = 1;
     CHECK(extension_play_from(7680) && controller_byte(0x3061) == 1);
     field_of(2, 0x198) = 0; shown_of[2] = 0;
-    sdk_extensions_play_reset(0x86bd0064, 1);
+    sdkExtensionsPlayReset(0x86bd0064, 1);
     CHECK(resets == 3 && reset_count_in == 1 && transport_words[1] == 0 && resyncs == 6);
     CHECK(field_of(2, 0x198) == 16 * st && shown_of[2] == 1);
-    sdk_extensions_count_in_end(0x86bd0064, 0);
+    sdkExtensionsCountInEnd(0x86bd0064, 0);
     CHECK(resets == 4 && reset_count_in == 0 && transport_words[1] == 7680u && resyncs == 9);
     CHECK(field_of(2, 0x198) == 16 * st && shown_of[2] == 1);
-    sdk_extensions_count_in_end(0x86bd0064, 0);
+    sdkExtensionsCountInEnd(0x86bd0064, 0);
     CHECK(resets == 5 && transport_words[1] == 0 && resyncs == 9);
     // A count-in stopped before it ends: the next start, and its count-in, are stock's.
     CHECK(extension_play_from(7680));
-    sdk_extensions_play_reset(0x86bd0064, 1);
+    sdkExtensionsPlayReset(0x86bd0064, 1);
     CHECK(resyncs == 12);
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(transport_words[1] == 0 && resyncs == 12);
-    sdk_extensions_count_in_end(0x86bd0064, 0);
+    sdkExtensionsCountInEnd(0x86bd0064, 0);
     CHECK(transport_words[1] == 0 && resyncs == 12);
     // Playing with the count-in on, Play takes its other path: no start.
     controller_byte(0x305e) = 1; CHECK(!extension_play_from(7680) && requests == 3);
@@ -311,22 +311,22 @@ int main() {
     CHECK(extension_play_from(7680) && arms == 1 && controller_byte(0x305f) == 1 && requests == 3);
     CHECK(field_of(2, 0x198) == 16 * st && transport_words[1] == 0 && shown_of[2] == 1);
     controller_byte(0x3060) = 0;
-    sdk_extensions_loop_position(object(3), 0, 1, 0, 0);
+    sdkExtensionsLoopPosition(object(3), 0, 1, 0, 0);
     CHECK(field_of(3, 0x198) == 16 * st);
-    sdk_extensions_play_reset(0x86bd0064, 0);  // the first note started it
+    sdkExtensionsPlayReset(0x86bd0064, 0);  // the first note started it
     CHECK(transport_words[1] == 7680u && field_of(2, 0x198) == 16 * st);
     controller_byte(0x3060) = 1;
     CHECK(extension_play_from(2 * 7680) && arms == 2);
     controller_byte(0x3060) = 0;
-    sdk_extensions_play_reset(0x86bd0064, 1);  // Play, with its count-in
+    sdkExtensionsPlayReset(0x86bd0064, 1);  // Play, with its count-in
     CHECK(transport_words[1] == 0 && field_of(2, 0x198) == 32 * st);
-    sdk_extensions_count_in_end(0x86bd0064, 0);
+    sdkExtensionsCountInEnd(0x86bd0064, 0);
     CHECK(transport_words[1] == 2 * 7680u);
     // Disarmed before any start: the next start is stock's.
     controller_byte(0x3060) = 1;
     CHECK(extension_play_from(7680) && arms == 3);
     controller_byte(0x3060) = 0; controller_byte(0x305f) = 0;
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(transport_words[1] == 0);
     // Record held while playing: nothing.
     controller_byte(0x3060) = 1; controller_byte(0x305e) = 1;
@@ -335,12 +335,12 @@ int main() {
     // Without the step display following, tracks start in place and keep their shown bar.
     follow_on = 0; shown_of[2] = 1;
     CHECK(extension_play_from(3 * 7680));
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(transport_words[1] == 3 * 7680u && field_of(2, 0x198) == 48 * st && shown_of[2] == 1);
     // Playing: asked the same way, a restart from there, as Play restarts from the top.
     controller_byte(0x305e) = 1; follow_on = 1;
     CHECK(extension_play_from(7680) && requests == 5 && request_flag == 1);
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     CHECK(transport_words[1] == 7680u && field_of(2, 0x198) == 16 * st && shown_of[2] == 1);
     controller_byte(0x305e) = 0;
 
@@ -351,38 +351,38 @@ int main() {
     const unsigned char white[4] = {0xa0, 0xc0, 0xe0, 0xff}, black[4] = {0, 0, 0, 0xff};
     CHECK(extension_loop(loop_of(2, 1)));
     menu_track = 2;
-    sdk_extensions_bar_color(screen, 0x41, white);
+    sdkExtensionsBarColor(screen, 0x41, white);
     CHECK(colored == 1 && colored_node == 0x41 && painted[0] == 0x50 && painted[1] == 0x60 &&
           painted[2] == 0x70 && painted[3] == 0xff);
-    sdk_extensions_bar_color(screen, 0x41, black);
+    sdkExtensionsBarColor(screen, 0x41, black);
     CHECK(colored == 2 && painted[0] == 0x50 && painted[3] == 0xff);
-    sdk_extensions_bar_color(screen, 0x40, black);
+    sdkExtensionsBarColor(screen, 0x40, black);
     CHECK(colored == 3 && colored_node == 0x40 && painted[0] == 0 && painted[2] == 0);
-    sdk_extensions_bar_color(screen, 0x99, white);
+    sdkExtensionsBarColor(screen, 0x99, white);
     CHECK(colored == 4 && painted[0] == 0xa0);
     menu_track = 3;
-    sdk_extensions_bar_color(screen, 0x41, white);
+    sdkExtensionsBarColor(screen, 0x41, white);
     CHECK(colored == 5 && painted[0] == 0xa0);
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
     menu_track = 2;
-    sdk_extensions_bar_color(screen, 0x41, white);
+    sdkExtensionsBarColor(screen, 0x41, white);
     CHECK(colored == 6 && painted[0] == 0xa0);
     // Each bar's number gets a dot while the menu's track plays that bar, set
     // only when it changes; stopped, or after the menu is built again, stock's.
     for (u32 i = 0; i < 4; ++i) *reinterpret_cast<u32*>(bar_screen + 0x50 + 4 * i) = 0x500 + i;
     controller_byte(0x305e) = 1; field_of(2, 0x198) = 20 * st;  // track 2 in its bar 2
-    for (u32 i = 0; i < 4; ++i) sdk_extensions_bar_color(screen, 0x40 + i, white);
+    for (u32 i = 0; i < 4; ++i) sdkExtensionsBarColor(screen, 0x40 + i, white);
     CHECK(numberings == 4 && shows(0, "1") && shows(1, "2.") && shows(2, "3") && shows(3, "4"));
-    for (u32 i = 0; i < 4; ++i) sdk_extensions_bar_color(screen, 0x40 + i, white);
+    for (u32 i = 0; i < 4; ++i) sdkExtensionsBarColor(screen, 0x40 + i, white);
     CHECK(numberings == 4);
     field_of(2, 0x198) = 33 * st;  // bar 3
-    for (u32 i = 0; i < 4; ++i) sdk_extensions_bar_color(screen, 0x40 + i, white);
+    for (u32 i = 0; i < 4; ++i) sdkExtensionsBarColor(screen, 0x40 + i, white);
     CHECK(numberings == 6 && shows(1, "2") && shows(2, "3."));
     controller_byte(0x305e) = 0;
-    for (u32 i = 0; i < 4; ++i) sdk_extensions_bar_color(screen, 0x40 + i, white);
+    for (u32 i = 0; i < 4; ++i) sdkExtensionsBarColor(screen, 0x40 + i, white);
     CHECK(numberings == 7 && shows(2, "3"));
     extension_bar_menu_built();
-    sdk_extensions_bar_color(screen, 0x40, white);
+    sdkExtensionsBarColor(screen, 0x40, white);
     CHECK(numberings == 8 && shows(0, "1"));
     for (u32 i = 0; i < 4; ++i) *reinterpret_cast<u32*>(bar_screen + 0x50 + 4 * i) = 0;
 
@@ -392,35 +392,35 @@ int main() {
     extension_sequencer(s);
     CHECK(extension_loop(loop_of(2, 1)));
     transport_words[1] = 3;
-    sdk_extensions_loop_advance(object(3), 5 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(3), 5 * st, 0, 0, 0);
     CHECK(transport_words[1] == 3);
-    sdk_extensions_loop_advance(object(2), 20 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 20 * st, 0, 0, 0);
     CHECK(transport_words[1] == 20 * st / 1680);
     // In the scene's last bar it stays half a step short of the scene's end
     // (64 steps of 480 song ticks; half a step is 240), so the transport's next
     // tick can't reach it before the track wraps back.
     CHECK(extension_loop(loop_of(2, 3)));
-    sdk_extensions_loop_advance(object(2), 64 * st - 100, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 64 * st - 100, 0, 0, 0);
     CHECK(transport_words[1] == 64 * 480 - 240 - 1);
-    sdk_extensions_loop_advance(object(2), 60 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 60 * st, 0, 0, 0);
     CHECK(transport_words[1] == 60 * 480);
     CHECK(extension_loop(loop_of(2, 1)));
     // Ending the loop: once more, then the clock runs on as stock's.
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
-    sdk_extensions_loop_advance(object(2), 21 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 21 * st, 0, 0, 0);
     CHECK(transport_words[1] == 21 * st / 1680);
     transport_words[1] = 7;
-    sdk_extensions_loop_advance(object(2), 22 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 22 * st, 0, 0, 0);
     CHECK(transport_words[1] == 7);
     // The same when the loop ends because something changed (another song).
     CHECK(extension_loop(loop_of(2, 1)));
     u8& song = project_bytes[project_word - kFakeProject + 7];
     ++song;
     extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
-    sdk_extensions_loop_advance(object(2), 24 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 24 * st, 0, 0, 0);
     CHECK(transport_words[1] == 24 * st / 1680);
     transport_words[1] = 7;
-    sdk_extensions_loop_advance(object(2), 25 * st, 0, 0, 0);
+    sdkExtensionsLoopAdvance(object(2), 25 * st, 0, 0, 0);
     CHECK(transport_words[1] == 7);
     --song;
     // Stopped, arming a loop moves each held track to its bar's first step, and
@@ -448,55 +448,57 @@ int main() {
     field_of(2, 0x198) = 5 * st;
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     call_count = 0;
-    sdk_extensions_loop_advance(object(2), 10 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 10 * st, 1, 1, 0);
     CHECK(call_count == 1 && call(0, 2, 10 * st, 1, 1));
     extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
     const u32 placed = resyncs;
     call_count = 0;
-    sdk_extensions_loop_advance(object(2), 16 * st + 3, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 16 * st + 3, 1, 1, 0);
     extension_sequencer(s);
     CHECK(s.track[2].loop == 2 && resyncs > placed && field_of(2, 0x198) == 32 * st && call_count == 0);
     CHECK(transport_words[1] == 2 * 7680);
     // Done once: the next bar line is the loop's own.
-    sdk_extensions_loop_advance(object(2), 33 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 33 * st, 1, 1, 0);
     CHECK(field_of(2, 0x198) == 33 * st);
     // A loop wrapping its bar is a bar line too.
     CHECK(extension_loop_at_bar_end(loop_of(2, 0), 0, 2));
-    sdk_extensions_loop_advance(object(2), 48 * st + 2, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 48 * st + 2, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 0 && field_of(2, 0x198) == 0);
     // Another loop change, or a start, drops a waiting request.
     CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
     CHECK(extension_loop(loop_of(2, 1)));
     field_of(2, 0x198) = 20 * st;
-    sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 32 * st, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 1);
     CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
-    sdk_extensions_play_reset(0x86bd0064, 0);
+    sdkExtensionsPlayReset(0x86bd0064, 0);
     field_of(2, 0x198) = 20 * st;
-    sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 32 * st, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 1);
     // A request keeps what it was asked against: a track's pattern (any
-    // track's), its length, or the song changed by the bar line drops it there,
+    // track's), its length or scale, or the song changed by the bar line drops it there,
     // and the bar line is stock's.
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
     u8* const project = project_bytes + (project_word - kFakeProject);
     u8& song_byte = project[7];
     u8& track5_pattern = project[0x98 + project[6] * 33 + 5];
-    for (u32 change = 0; change < 3; ++change) {
+    for (u32 change = 0; change < 4; ++change) {
         CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
         if (change == 0) ++track5_pattern;
         if (change == 1) steps_of[5] += 16;
         if (change == 2) ++song_byte;
+        if (change == 3) ++scale_of[2];
         field_of(2, 0x198) = 20 * st;
         call_count = 0;
-        sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+        sdkExtensionsLoopAdvance(object(2), 32 * st, 1, 1, 0);
         extension_sequencer(s);
         CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
         if (change == 0) --track5_pattern;
         if (change == 1) steps_of[5] -= 16;
         if (change == 2) --song_byte;
+        if (change == 3) --scale_of[2];
         // Dropped, not waiting: the next bar line is stock's too.
-        sdk_extensions_loop_advance(object(2), 48 * st, 1, 1, 0);
+        sdkExtensionsLoopAdvance(object(2), 48 * st, 1, 1, 0);
         extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
     }
     // A change seen before the bar line drops it for good: changing back
@@ -505,11 +507,11 @@ int main() {
         CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
         if (change == 0) ++track5_pattern; else steps_of[5] += 16;
         field_of(2, 0x198) = 18 * st;
-        sdk_extensions_loop_advance(object(2), 19 * st, 1, 1, 0);
+        sdkExtensionsLoopAdvance(object(2), 19 * st, 1, 1, 0);
         if (change == 0) --track5_pattern; else steps_of[5] -= 16;
-        sdk_extensions_loop_advance(object(2), 20 * st, 1, 1, 0);
+        sdkExtensionsLoopAdvance(object(2), 20 * st, 1, 1, 0);
         call_count = 0;
-        sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+        sdkExtensionsLoopAdvance(object(2), 32 * st, 1, 1, 0);
         extension_sequencer(s);
         CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
     }
@@ -521,44 +523,44 @@ int main() {
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     field_of(2, 0x198) = 60 * st;
     transport_words[1] = 61 * 480;
-    sdk_extensions_loop_advance(object(2), 61 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 61 * st, 1, 1, 0);
     CHECK(transport_words[1] == 61 * 480);
     transport_words[1] = 64 * 480 - 100;
-    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 64 * st - 100, 1, 1, 0);
     CHECK(transport_words[1] == 64 * 480 - 240 - 1);
-    sdk_extensions_loop_advance(object(2), 3, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 3, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 2 && transport_words[1] == 2 * 7680);
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
-    sdk_extensions_loop_advance(object(2), 4, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 4, 1, 1, 0);
     // Dropped before the clock was held (a pattern changed and back): stock's
     // clock is left as it is, the tracks where stock put them.
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     field_of(2, 0x198) = 50 * st;
     transport_words[1] = 50 * 480 + 7;
     ++track5_pattern;
-    sdk_extensions_loop_advance(object(2), 51 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 51 * st, 1, 1, 0);
     --track5_pattern;
     CHECK(transport_words[1] == 50 * 480 + 7);
     transport_words[1] = 64 * 480 - 100;
-    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 64 * st - 100, 1, 1, 0);
     CHECK(transport_words[1] == 64 * 480 - 100);
     // Dropped once held: the clock goes back in step with the track.
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     field_of(2, 0x198) = 60 * st;
     transport_words[1] = 64 * 480 - 200;
-    sdk_extensions_loop_advance(object(2), 64 * st - 200, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 64 * st - 200, 1, 1, 0);
     CHECK(transport_words[1] == 64 * 480 - 240 - 1);
     ++track5_pattern;
-    sdk_extensions_loop_advance(object(2), 64 * st - 50, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 64 * st - 50, 1, 1, 0);
     CHECK(transport_words[1] == (64 * st - 50) / 1680);
     --track5_pattern;
     transport_words[1] = 7;
-    sdk_extensions_loop_advance(object(2), 3, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 3, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar && transport_words[1] == 7);
     // Unchanged, it still applies.
     CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
     field_of(2, 0x198) = 20 * st;
-    sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+    sdkExtensionsLoopAdvance(object(2), 32 * st, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 3);
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
     // Refused stopped, for a track without steps, or past the scene's end.

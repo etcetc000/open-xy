@@ -43,7 +43,8 @@ export function fakeDevice({files = {}, busy = false, refuse = null, split = fal
   const isFolder = handle => handle === ROOT || objects.get(handle)?.data === null;
   function command(code, id, args, data) {
     state.ops.push(code.toString(16));
-    if (refuse && code === refuse.code) return reply(3, refuse.response, id);
+    if (typeof refuse === 'function') { const resp = refuse(code, {args, pending, state}); if (resp) return reply(3, resp, id); }
+    else if (refuse && code === refuse.code) return reply(3, refuse.response, id);
     if (code === hang) return;  // Never answers; only cancelling ends the wait.
     if (code === 0x1002 || code === 0x1003) return reply(3, 0x2001, id);
     if (code === 0x1004) { reply(2, code, id, words([STORAGE])); return reply(3, 0x2001, id); }

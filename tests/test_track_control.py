@@ -1,10 +1,15 @@
 """Track control: the definition resource, the generated table and the reviewed GUI-tick hook."""
+from tooling import platform_files
 import copy
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native, records
 from tooling.adapters import control_callbacks, generate_control, generate_track_controls
@@ -13,6 +18,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def with_control(definition, control):
@@ -30,10 +36,15 @@ class TrackControl(unittest.TestCase):
         for shared in (True, False):
             validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                      'sharedLfo': shared}), 'synth')
+            validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                     'inputNotes': shared}), 'synth')
         for shared in (1, 'true', None, []):
             with self.subTest(shared=shared), self.assertRaises(ValueError):
                 validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                          'sharedLfo': shared}), 'synth')
+            with self.subTest(inputNotes=shared), self.assertRaises(ValueError):
+                validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                         'inputNotes': shared}), 'synth')
         validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                  'savedBytes': 8192}), 'synth')
         for control in ({'stateBytes': 6, 'stateAlignment': 4, **aux}, {'stateBytes': 0, 'stateAlignment': 4, **aux},
@@ -55,6 +66,21 @@ class TrackControl(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_definition(with_control(effect, {'stateBytes': 8, 'stateAlignment': 4}), 'effect')
 
+    def test_page_keys_are_declared(self):
+        """A machine that names the page keys declares pageKeys, and its file then asks for a base that has them; any
+        other compiles without them, against the layout the first bases have."""
+        from tooling.native import units
+        header = (ROOT / 'sdk/include/opxy/track_control/TrackControl.hpp').read_text(encoding='utf-8')
+        shown = re.sub(r'#ifndef OPXY_NO_PAGE_KEYS.*?#endif', '', header, flags=re.DOTALL)
+        for name in ('own_keys', 'own_track_keys', 'own_page_keys', 'step_lights', 'page_shown', 'keys[key_capacity]'):
+            self.assertRegex(header, rf'\b{re.escape(name)}')
+            self.assertNotRegex(re.sub(r'//.*', '', shown), rf'\b{re.escape(name)}')
+        for declared in (False, True):
+            m = SimpleNamespace(kind='synth', definition={'resources': {'trackControl': {'pageKeys': declared}}})
+            self.assertEqual(units.page_keys(m), declared)
+        minors = json.loads((ROOT / 'sdk/abi/minors.json').read_text(encoding='utf-8'))
+        self.assertEqual(minors[3]['shown']['track_control/TrackControl.hpp Overlay, longer'], ['sdk_control_page_keys'])
+
     def test_collection_without_track_control_links_none_of_it(self):
         machines = [fixture(name) for name in ('probesynth', 'probefx')]
         self.assertEqual([control_callbacks(m) for m in machines], [[], []])
@@ -65,6 +91,18 @@ class TrackControl(unittest.TestCase):
         self.assertIn('opxy::u32 sdk_control_machine_count = 0;', table)
         self.assertNotIn('probesynth', table)
         self.assertFalse(any('control_row' in records.render(m) for m in machines))
+
+    def test_live_input_is_opt_in_and_links_the_existing_extension_hooks(self):
+        synth = copy.deepcopy(fixture('probesynth'))
+        synth.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4,
+                                                         'unique': True, 'aux': [12]}
+        self.assertNotIn('extensions', native.active_services(config(), native.service_users([synth])))
+        synth.definition['resources']['trackControl']['inputNotes'] = True
+        self.assertIn('extensions', native.active_services(config(), native.service_users([synth])))
+        self.assertIn('extension_stock', {step for _name, _m, step in native.plan([synth])})
+        with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
+            self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
+        self.assertIn(', false, true}', records.render(synth))
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -238,13 +276,13 @@ class TrackControl(unittest.TestCase):
         steering.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4}
         aux = copy.deepcopy(steering)
         aux.definition['resources']['trackControl'].update(unique=True, aux=[12])
-        hooks = [p for p in config()['patches'] if p.get('service') == 'control' and p['kind'] == 'hook']
+        hooks = [p for p in config()['patches'] if p.get('service') in ('control', 'control_or_lfo') and p['kind'] == 'hook']
         self.assertEqual(sorted(p['symbol'] for p in hooks),
                          ['sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook'] + ['sdk_param_step_set'] * 3 +
                          ['sdk_project_clear',
-                          'sdk_project_clear_random'])
+                          'sdk_project_clear_random', 'sdk_step_lights'])
         # Aux tracks are a service of their own: its hooks and MTP allowlist edits.
-        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu')]
+        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu', 'aux_lfo_report')]
         self.assertEqual(sorted(p.get('symbol', p['address']) for p in aux_edits),
                          ['0x840ae308', '0x840ae32c', '0x840aedfc', '0x840aee6c', 'sdk_aux_key_hook',
                           'sdk_aux_lfo_label_hook', 'sdk_aux_page_hook', 'sdk_aux_shift_m1_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_turn_hook', 'sdk_cv_gate_on',
@@ -279,12 +317,24 @@ class TrackControl(unittest.TestCase):
                  if p.get('symbol') in ('sdk_gui_tick', 'sdk_param_edit_set', 'sdk_param_shown_hook')]
         self.assertEqual([(int(p['address'], 16), p['length'], p['call']) for p in hooks],
                          [(0x8c0baade, 8, True), (0x8d5ad5ae, 4, True), (0x8d5aca48, 4, False)])
-        self.assertTrue(all(p.get('service') == 'control' for p in hooks))
+        self.assertEqual([p['service'] for p in hooks], ['control', 'control', 'control_or_lfo'])
         # CC = R0 == 0; IF CC JUMP 8d5aca80: the getter's choice of live or base value.
         self.assertEqual(hooks[2]['before'], '000c1b18')
         for unit in ('track_control', 'track_control_hooks'):
             self.assertIn(unit, native.SDK_UNITS)
             self.assertEqual(native.UNIT_SERVICES[unit], 'control')
+
+    def test_nothing_waits_for_a_tick_by_number(self):
+        # Most of stock's ticks run no pass, so a tick picked by its number may never be one that does.
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/track/TrackControl.cpp').read_text(encoding='utf-8')
+        self.assertNotRegex(source, r'gui_ticks\s*[&%]|\^\s*gui_ticks')
+
+    def test_loaded_and_built_in_pages_pass_over_hidden_shapes_alike(self):
+        built_in = (ROOT / 'sdk/include/opxy/detail/ui/Validate.hpp').read_text(encoding='utf-8')
+        loaded = (ROOT / 'sdk/platform/opxy-1.2.1/loadable/LoadPages.hpp').read_text(encoding='utf-8')
+        for text, start in ((built_in, 'bool extended_valid('), (loaded, 'bool frameValid(')):
+            body = text[text.index(start):]
+            self.assertLess(re.search(r'node\.paint == (?:Paint::|draw::)hidden', body).start(), body.index('node_valid(node)'))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_platform_adapter_overlays_and_restores(self):
@@ -292,18 +342,18 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'track_control.cpp').write_bytes((platform / 'track_control.cpp').read_bytes())
+            (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -316,19 +366,19 @@ class TrackControl(unittest.TestCase):
         for unit in ('synth_pages', 'aux_tracks'):
             with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
-                stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+                stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                       'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
                 for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-                (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (unit + '.cpp')).write_bytes((platform / (unit + '.cpp')).read_bytes())
-                (folder / 'stock_browser.hpp').write_bytes((platform / 'stock_browser.hpp').read_bytes())
+                (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+                (folder / (platform_files.cpp_stem(unit) + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
+                copy_unit(folder, 'StockBrowser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                    '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                     str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -355,6 +405,13 @@ class TrackControl(unittest.TestCase):
         offset = mapped_offset(ldr(stock), int(patch['address'], 16), patch['length'])
         self.assertEqual(offset, int(patch['file_offset'], 16))
         self.assertEqual(absolute_target(stock[offset:offset + 8]), 0x8d580074)
+        patch = next(p for p in profile['patches'] if p.get('symbol') == 'sdk_step_lights')
+        self.assertEqual((patch['address'], patch['length'], patch['call']), ('0x8c0bab32', 8, True))
+        offset = mapped_offset(ldr(stock), int(patch['address'], 16), patch['length'])
+        self.assertEqual(offset, int(patch['file_offset'], 16))
+        self.assertEqual(absolute_target(stock[offset:offset + 8]), 0x8d58b0e4)
+        # The second argument must still be the composed 72-key frame.
+        self.assertEqual(stock[offset - 16:offset - 8].hex(), '01da03087c4d0000')
         patch = next(p for p in profile['patches'] if p.get('symbol') == 'sdk_param_edit_set')
         address = int(patch['address'], 16)
         offset = mapped_offset(ldr(stock), address, patch['length'])

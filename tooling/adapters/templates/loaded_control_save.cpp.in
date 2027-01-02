@@ -1,0 +1,8 @@
+extern "C" opxy::u32 @PREFIX@_control_save(void*, opxy::u8*, opxy::u32) __asm__("@PREFIX@_control_save");
+extern "C" void @PREFIX@_control_load(void*, const opxy::u8*, opxy::u32) __asm__("@PREFIX@_control_load");
+extern "C" opxy::u32 @PREFIX@_control_save(void* state, opxy::u8* data, opxy::u32 most) {
+    return @NAMESPACE@::control_save(*static_cast<State*>(state), data, most);
+}
+extern "C" void @PREFIX@_control_load(void* state, const opxy::u8* data, opxy::u32 bytes) {
+    @NAMESPACE@::control_load(*static_cast<State*>(state), data, bytes);
+}

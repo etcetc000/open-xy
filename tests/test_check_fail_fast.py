@@ -230,8 +230,8 @@ class FailFastTests(unittest.TestCase):
                         patch.object(release, 'run') as step, patch('builtins.print'):
                     self.assertEqual(release.main(['--stock-os', 'os.ldr', '--stock-content', 'content',
                                                    '--out', str(Path(temp) / f'out{len(extra)}'), *extra]), 0)
-                kit = [str(part) for part in step.call_args_list[1].args[0]]
-                self.assertEqual(kit[1:3], ['sdk.py', 'kit'])
+                steps = [[str(part) for part in call.args[0]] for call in step.call_args_list]
+                (kit,) = [command for command in steps if command[1:3] == ['sdk.py', 'kit']]
                 self.assertEqual('--fail-fast' in kit, bool(extra))
 
 

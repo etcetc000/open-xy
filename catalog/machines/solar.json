@@ -1,0 +1,31 @@
+{
+  "id": "solar",
+  "kind": "synth",
+  "maintainer": "Gokux",
+  "status": "published",
+  "repository": "https://github.com/Gokux/opxy-machines",
+  "tag": "v1.2.1",
+  "commit": "e6294dc56bbcff944b07e95d5637b7471bfd0363",
+  "path": "solar",
+  "keywords": [
+    "emulation",
+    "drone",
+    "fm",
+    "ambient"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "e6294dc56bbcff944b07e95d5637b7471bfd0363",
+    "firmware_sha256": "55195981c31c6f4715765a11cb44abb3eb896ce99d84e06dc25d7f7f1a1b7064",
+    "runs": 1,
+    "block_percent": 3.859007,
+    "peak_percent": 4.09247,
+    "midpoint_percent": 2.395666,
+    "combined_percent": 3.785763,
+    "worst_setting": {
+      "control": 1,
+      "label": "Volt",
+      "value": 1879048191
+    }
+  }
+}

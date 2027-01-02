@@ -1,0 +1,29 @@
+{
+  "id": "hurdygurdy",
+  "kind": "synth",
+  "maintainer": "SammiBabe666",
+  "status": "published",
+  "repository": "https://github.com/etcetc000/open-xy-hurdygurdy",
+  "tag": "v1.4.0",
+  "commit": "05d19472540db211804dcb59c3e82b4194885ce3",
+  "path": ".",
+  "keywords": [
+    "physical",
+    "drone"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "05d19472540db211804dcb59c3e82b4194885ce3",
+    "firmware_sha256": "ea21c91bfff3d087eac30474a4536c8bfdb67ea4f0902f59206c43b813b8d737",
+    "runs": 3,
+    "block_percent": 2.717632,
+    "peak_percent": 4.034485,
+    "midpoint_percent": 2.717632,
+    "combined_percent": 1.727321,
+    "worst_setting": {
+      "control": 6,
+      "label": "Drone",
+      "value": 268435455
+    }
+  }
+}

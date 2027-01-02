@@ -1,4 +1,4 @@
-// Per-key sends: drum_send.cpp's hooks inside a host model of stock 1.2.1's
+// Per-key sends: DrumSend.cpp's hooks inside a host model of stock 1.2.1's
 // mixer (8d510760), as drum_send_hooks.s places them. The model follows the
 // stock instructions: the voice loop's saturating add of each rendered voice
 // into the track's 128-word stereo sum (8d51c7b0..8d51c7d8), the track gain's
@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <opxy/q31.hpp>
-// The stock buffers drum_send.cpp names, as the test substitutes them.
+// The stock buffers DrumSend.cpp names, as the test substitutes them.
 extern opxy::i32 host_sum[], host_voice[], host_fx1[], host_fx2[], host_dry_words[];
 extern void* host_effects[];
 extern unsigned char host_records[];
@@ -28,7 +28,7 @@ extern unsigned char host_records[];
 // the test substitutes them for stock's addresses.
 extern const void* host_dbox_table[];
 opxy::u32 host_dbox_index(const void* object);
-#include "drum_send.cpp"
+#include "DrumSend.cpp"
 
 using opxy::i32;
 using opxy::u32;
@@ -196,6 +196,9 @@ void mix(Buses& buses, u32 track, StockVoice* voices, u32 count, const i32* star
         put(fp - 0x8, gain);
         put(fp - 0x34, &smoother);
         put(fp - 0xe4 + 0x58, static_cast<i32*>(buses.dry));
+        // The trimmed mixes ask first (track_hooks.s): stock's loops run exactly when a voice kept its own amount.
+        const DrumSendState& state = sdk_drum_send_state;
+        CHECK((sdk_drum_send_kept(track) != 0) == (state.own[0] == track + 1 || state.own[1] == track + 1));
         sdk_drum_send_own_mix(track, g.level, fp);              // 8d511116
     }
     std::memcpy(buses.fx1, host_fx1, sizeof host_fx1);

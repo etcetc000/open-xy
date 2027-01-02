@@ -1,0 +1,17 @@
+{
+  "id": "wander",
+  "kind": "synth",
+  "maintainer": "colorsinspace1",
+  "status": "published",
+  "repository": "https://github.com/colorsinspace1/wander",
+  "tag": "1.0",
+  "commit": "8e3b0e63479cdd40ea48a6af8cb478fc05a251fc",
+  "path": ".",
+  "cpu": {
+    "benchmark": "opxy-synth-c8-v1",
+    "commit": "8e3b0e63479cdd40ea48a6af8cb478fc05a251fc",
+    "firmware_sha256": "c4e9870e510b3382231e9d5319f105399e8aa3be3848ea6bce4808eb34647482",
+    "runs": 3,
+    "block_percent": 1.744106
+  }
+}

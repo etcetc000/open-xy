@@ -22,6 +22,12 @@ const custom = manifest.kind === 'cpp-browser-custom-preview';
 const controlId = (id, i) => custom ? `custom-control-${i}` : id;
 const first = controls.parameters[0];
 const firstId = controlId(first.id, 0);
+// A send effect, when the server was started with --effect (without, it answers 204): its
+// controls, from its served definition, and its Dry control, from its machine.json.
+const effectResponse = await fetch(preview + '/effect/manifest.json');
+const effectManifest = effectResponse.status === 200 ? await effectResponse.json() : null;
+const effectControls = effectManifest && createControls(structuredClone(effectManifest.definition), { kind: 'effect' });
+const dryControl = effectManifest && JSON.parse(readFileSync(resolve(effectManifest.root, 'machine.json'), 'utf8')).dryParameter;
 const shown = id => evaluate(`document.getElementById(${JSON.stringify('value-' + id)}).textContent`);
 const target = await (await fetch(`${endpoint}/json/new?about:blank`, { method: 'PUT' })).json();
 const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -35,6 +41,9 @@ socket.onmessage = ({ data }) => {
     pending.delete(message.id);
     clearTimeout(waiter.timer);
     if (message.error) waiter.reject(new Error(JSON.stringify(message.error))); else waiter.resolve(message.result);
+  } else if (message.method === 'Fetch.requestPaused') {
+    // A broken effect: its engine never arrives.
+    command('Fetch.failRequest', { requestId: message.params.requestId, errorReason: 'Failed' }).catch(() => {});
   } else if (message.method === 'Runtime.exceptionThrown' || message.method === 'Log.entryAdded' && message.params.entry.level === 'error') errors.push(message);
 };
 function command(method, params = {}) {
@@ -50,6 +59,15 @@ async function evaluate(expression) {
   return result.result.value;
 }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// The loudest level the workbench's analyser shows over a run of polls, 50 ms apart.
+async function loudestRms(polls) {
+  let loudest = 0;
+  for (let attempt = 0; attempt < polls; attempt++) {
+    await delay(50);
+    loudest = Math.max(loudest, await evaluate('machineLab.getStatus().rms'));
+  }
+  return loudest;
+}
 async function click(id) {
   const point = await evaluate(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()`);
   await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
@@ -79,6 +97,61 @@ try {
   for (const [i, p] of controls.parameters.entries()) {
     assert.equal(await shown(controlId(p.id, i)), controls.displayValue(p.id, controls.defaults()));
   }
+  assert.equal(await evaluate('document.getElementById("send-section").hidden'), !effectManifest);
+  if (effectManifest) {
+    // The Send section shows each of the effect's controls and its Shift row at their defaults.
+    for (const p of [...effectControls.parameters.filter(p => !p.absent), ...effectControls.shift]) {
+      assert.equal(await shown(`effect-${p.id}`), effectControls.displayValue(p.id, effectControls.defaults()));
+    }
+    assert.equal(await evaluate('document.getElementById("send-bus").value'), '-84');
+    assert.equal(await evaluate('document.getElementById("send-amount").value'), '1');
+    assert.equal(await evaluate('Boolean(document.getElementById("send-tempo"))'), Boolean(effectManifest.definition.resources?.transport));
+    console.log('PASS: send section shows the effect controls, bus level -84 dB and send 1');
+    // Synth / Send: Send draws the effect's own page, or a plain panel when it has none.
+    const screen = () => evaluate('document.getElementById("screen").innerHTML');
+    const ownPage = Boolean(effectManifest.definition.resources?.display);
+    assert.equal(await evaluate('document.getElementById("screen-pages").hidden'), false);
+    if (ownPage) {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        if (await evaluate('Boolean(machineLab.getStatus().effectDisplayBackend)')) break;
+        await delay(100);
+      }
+      assert.equal(await evaluate('machineLab.getStatus().effectDisplayBackend?.wasmSha256'), effectManifest.wasm_sha256);
+    }
+    const synthScreen = await screen();
+    await click('page-send'); await delay(100);
+    assert.equal(await evaluate('document.getElementById("page-send").getAttribute("aria-pressed")'), 'true');
+    const sendScreen = await screen();
+    assert.notEqual(sendScreen, synthScreen);
+    assert.ok(await evaluate(`document.querySelector("#screen svg").getAttribute("aria-label").startsWith(${JSON.stringify(effectManifest.definition.name)})`));
+    if (ownPage) {
+      assert.ok(!sendScreen.includes('Build and load'), 'The effect page must draw');
+      assert.equal(await evaluate('document.getElementById("graphics").disabled'), false);
+      await evaluate('(() => { const g = document.getElementById("graphics"); g.value = "grayscale"; g.dispatchEvent(new Event("change")); })()');
+      await delay(100);
+      assert.match(await evaluate('document.getElementById("status").textContent'), /^Grayscale/);
+      console.log('PASS: Send draws the effect page and Grayscale switches its artwork');
+    } else {
+      const text = await evaluate('document.querySelector("#screen svg").textContent');
+      for (const p of effectControls.parameters.filter(p => !p.absent)) assert.ok(text.includes(p.label), `Plain panel lacks ${p.label}`);
+      assert.ok(text.includes("Not the device's FX page"));
+      assert.equal(await evaluate('document.getElementById("graphics").disabled'), true);
+      console.log('PASS: Send lists the controls of an effect without a page');
+    }
+    // Export screen SVG exports the page in front.
+    await command('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: screenshots });
+    const effectSvg = `${screenshots}/${effectManifest.definition.id}.screen.svg`;
+    await click('svg');
+    for (let attempt = 0; attempt < 40 && !existsSync(effectSvg); attempt++) await delay(100);
+    const exported = readFileSync(effectSvg, 'utf8');
+    assert.match(exported, /width="480" height="220"/);
+    assert.ok(exported.includes(`aria-label="${effectManifest.definition.name}`), 'Export must be the Send page');
+    await click('page-synth'); await delay(100);
+    assert.equal(await evaluate('document.getElementById("graphics").value'), 'colorful', 'Graphics follows the page in front');
+    assert.notEqual(exported, await screen());
+    assert.ok(await evaluate(`document.querySelector("#screen svg").getAttribute("aria-label").startsWith(${JSON.stringify(manifest.definition.name)})`));
+    console.log('PASS: Export screen SVG of the Send page differs from the Synth page');
+  } else assert.equal(await evaluate('document.getElementById("screen-pages").hidden'), true);
   if (manifest.definition.resources?.display?.encoderActivity === 1) {
     await evaluate(`(async () => {
       const {PreviewDisplay} = await import('/sdk/browser/display.mjs');
@@ -132,6 +205,11 @@ try {
   assert.equal(sounding.heldNotes, 1); assert.ok(sounding.rms > 0.001);
   assert.equal(sounding.visualNotes, 1);
   assert.deepEqual(sounding.noteActivity, {held_notes:1,note_off_serial:0});
+  if (effectManifest) {
+    assert.equal(sounding.effectBackend?.backend, 'cpp-wasm');
+    assert.equal(sounding.effectBackend.blockFrames, 64);
+    assert.equal(sounding.effectBackend.wasmSha256, effectManifest.wasm_sha256);
+  }
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA' }); await delay(300);
   assert.equal(await evaluate('machineLab.getStatus().heldNotes'), 0);
   assert.ok(await evaluate('machineLab.getStatus().rms < 0.000001'));
@@ -172,6 +250,33 @@ try {
   await delay(150);
   assert.match(await evaluate('document.getElementById("status").textContent'), /Import rejected/);
   assert.deepEqual(await evaluate('machineLab.getPatch()'), savedPatch);
+  if (effectManifest) {
+    // A phrase played through the send effect reaches the analyser.
+    assert.ok(await evaluate('machineLab.getPatch().effect?.machine'), 'Patches must carry the effect member');
+    await click('reset'); await click('phrase');
+    const loudest = await loudestRms(30);
+    assert.ok(loudest > 0.001, `Phrase through the send is silent (rms ${loudest})`);
+    await click('panic'); await delay(300);
+    console.log(`PASS: phrase through the send effect is audible (rms ${loudest.toFixed(4)})`);
+    if (dryControl) {
+      // Dry 0 and Send 1 leave the dry path at zero gain: what is heard is the effect's output.
+      await evaluate(`(() => { const el = document.getElementById(${JSON.stringify('effect-' + dryControl)}); el.value = 0; el.dispatchEvent(new Event('input')); })()`);
+      assert.equal(await evaluate(`machineLab.getPatch().effect.parameters[${JSON.stringify(dryControl)}]`), 0);
+      assert.equal(await evaluate('machineLab.getPatch().effect.send'), 1);
+      await delay(100);
+      await click('phrase');
+      const wet = await loudestRms(30);
+      assert.ok(wet > 0.001, `The effect's output is silent with Dry 0 (rms ${wet})`);
+      await click('panic'); await delay(300);
+      console.log(`PASS: with Dry 0 the phrase is heard through the effect alone (rms ${wet.toFixed(4)})`);
+    } else console.log('SKIP: wet-path proof needs an effect with a Dry control (dryParameter)');
+    // A patch's member for another effect is ignored; the synth part still loads.
+    await evaluate('(() => { const p = machineLab.getPatch(); p.effect.machine = "another-effect"; machineLab.loadPatch(p); })()');
+    assert.match(await evaluate('document.getElementById("status").textContent'), /effect settings for another-effect were ignored/);
+    // A malformed member for the loaded effect rejects the import, naming the member.
+    assert.match(await evaluate('(() => { const p = machineLab.getPatch(); p.effect.send = 2; try { machineLab.loadPatch(p); return ""; } catch (e) { return e.message; } })()'), /^Effect member: /);
+    await click('reset');
+  }
   await click('reset'); await click('phrase'); await delay(100);
   assert.equal(await evaluate('document.getElementById("phrase").textContent'), 'Stop phrase');
   await click('panic'); await delay(300);
@@ -231,6 +336,32 @@ try {
   // Missing favicon is harmless; all script, worklet and runtime errors fail.
   const relevant = errors.filter(e => !JSON.stringify(e).includes('favicon.ico'));
   assert.deepEqual(relevant, []);
+  if (effectManifest) {
+    // An effect that cannot start (its engine fails to load) leaves the synth playing dry.
+    errors.length = 0;
+    await command('Fetch.enable', { patterns: [{ urlPattern: '*/effect/engine.wasm' }] });
+    await command('Page.navigate', { url: preview + '/' });
+    for (let attempt = 0; attempt < 50; attempt++) {
+      if (await evaluate('Boolean(window.machineLab?.getStatus().displayBackend)')) break;
+      await delay(100);
+    }
+    await click('phrase');
+    const dry = await loudestRms(50);
+    const failed = await evaluate('machineLab.getStatus()');
+    assert.equal(failed.audio, 'running');
+    assert.equal(failed.audioBackend?.backend, 'cpp-wasm');
+    assert.equal(failed.effectBackend, null);
+    assert.ok(dry > 0.001, `The synth is silent when the effect fails (rms ${dry})`);
+    assert.match(await evaluate('document.getElementById("status").textContent'), /^Send unavailable: .*; the synth plays dry$/);
+    assert.equal(await evaluate('document.querySelector("#send-section .send-unavailable").hidden'), false);
+    assert.equal(await evaluate('document.getElementById("send-amount").disabled'), true);
+    await click('panic');
+    await command('Fetch.disable');
+    // Only the refused engine request may be reported.
+    const unexpected = errors.filter(e => !JSON.stringify(e).includes('favicon.ico') && !JSON.stringify(e).includes('/effect/engine.wasm'));
+    assert.deepEqual(unexpected, []);
+    console.log(`PASS: an effect that cannot start leaves the synth playing dry (rms ${dry.toFixed(4)})`);
+  }
   console.log(JSON.stringify({ result: 'PASS', checks: ['AudioWorklet starts on gesture', 'keyboard makes audio and releases', 'control display', 'control mapping', 'patch/SVG download', 'patch import and rejection', 'phrase/panic', 'blur release', 'screen view', 'mobile overflow', 'mute', 'browser errors'], sounding, screenshots }, null, 2));
 } finally {
   socket.close();

@@ -1,6 +1,7 @@
 """The aux_brain build capability (docs/extensions.md#aux-brain, docs/abi-1.2.1.md#aux-brain): stock's Brain on the
 MIDI and CV aux tracks. Its registry entry and profile service, its three hook sites against the stock instruction
 each replaces and the stub that redoes it, off unless an extension names it, and its pure part on the host."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ from tooling.extensions import extension_at
 from tooling.firmware import active_services, patch_active
 from tooling.pipeline import ROOT, config, document
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the stub its CALL enters, the SP offset of the record's pitch byte stock loads into R1, the track register).
@@ -50,8 +52,10 @@ class Profile(unittest.TestCase):
         self.assertIn('aux_brain', extensions.build_capabilities())
         self.assertNotIn('aux_brain', extensions.adapter_capabilities())
         self.assertEqual(config()['services']['aux_brain'], ['aux_brain'])
-        self.assertEqual({u: s for u, s in native.UNIT_SERVICES.items() if s == 'aux_brain'},
-                         dict.fromkeys(UNITS, 'aux_brain'))
+        # Its units are also in every build with the loader, which switches the sites (tests/test_loadable_sites.py).
+        self.assertEqual(config()['services']['site_switch'], ['aux_brain', 'loadable'])
+        self.assertEqual({u: s for u, s in native.UNIT_SERVICES.items() if s == 'site_switch'},
+                         dict.fromkeys(UNITS, 'site_switch'))
         self.assertTrue(set(UNITS) <= set(native.SDK_UNITS))
         # Not a CPU capability: the CPU extension does not select it.
         self.assertNotIn('aux_brain', extension_at(ROOT / 'extensions/cpu').capabilities)
@@ -60,7 +64,7 @@ class Profile(unittest.TestCase):
         profile = config()
         found = {p['address']: p for p in edits(profile)}
         self.assertEqual(sorted(found), sorted(SITES))
-        hooks = (PLATFORM / 'aux_brain_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / 'track/aux_brain_hooks.s').read_text(encoding='utf-8')
         # The neighbouring note start's transpose call (samples service) gives the segment's file offset.
         transpose = next(p for p in profile['patches'] if p['address'] == '0x8d595a40')
         delta = int(transpose['address'], 16) - int(transpose['file_offset'], 16)
@@ -85,12 +89,15 @@ class Profile(unittest.TestCase):
         self.assertEqual(int(transpose['address'], 16), 0x8d595a3c + 4)
 
     def test_the_brain_map_and_its_flags(self):
-        source = (PLATFORM / 'aux_brain.cpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kBrainMap = 0x8d58c250;', source)
+        source = (PLATFORM / 'track/AuxBrain.cpp').read_text(encoding='utf-8')
+        self.assertIn('OPXY_STOCK_AT(kBrainMap, 8d58c250);', source)
         self.assertIn('unsigned char flags[2] = {0, 0};', source)
-        header = (PLATFORM / 'aux_brain.hpp').read_text(encoding='utf-8')
-        self.assertIn('const u32 kMidiTrack = 10;', header)
-        self.assertIn('const u32 kCvTrack = 11;', header)
+        header = (PLATFORM / 'track/AuxBrain.hpp').read_text(encoding='utf-8')
+        self.assertIn('kMidiTrack = static_cast<u32>(hardware::AuxId::ExternalMidi)', header)
+        self.assertIn('kCvTrack = static_cast<u32>(hardware::AuxId::ExternalCv)', header)
+        facts = (ROOT / 'sdk/include/opxy/hardware/Facts.hpp').read_text()
+        self.assertIn('ExternalMidi = 10,', facts)
+        self.assertIn('ExternalCv = 11,', facts)
 
 
 class OffUnlessAsked(unittest.TestCase):
@@ -107,7 +114,7 @@ class OffUnlessAsked(unittest.TestCase):
         profile = config()
         selection = Machines(settings_extension(self, ['aux_brain']))
         services = active_services(profile, native.service_users(selection))
-        self.assertEqual(services, {'aux_brain'})
+        self.assertEqual(services, {'aux_brain', 'site_switch'})
         for profiling in (False, True):
             self.assertEqual(sorted(p['address'] for p in edits(profile) if patch_active(p, services, profiling)),
                              sorted(SITES))
@@ -123,8 +130,8 @@ class Latch(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='aux-brain-') as folder:
             binary = Path(folder) / ('aux_brain.exe' if os.name == 'nt' else 'aux_brain')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/aux_brain.cpp'), '-o', str(binary)]
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                       *platform_files.FLAGS, str(ROOT / 'tests/fixtures/aux_brain.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)

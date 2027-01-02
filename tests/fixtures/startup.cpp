@@ -1,6 +1,6 @@
 // Host contract checks for generated startup glue: two own-page synths
 // (first, second), two stock-page sample engines, one of them (drawn) with its
-// own screen, an own-page effect and a player, as their records (machine_record.hpp)
+// own screen, an own-page effect and a player, as their records (MachineRecord.hpp)
 // and the selection's list of them describe them. Both screen registries must
 // coexist after SDK integration.
 #include <startup.cpp>
@@ -62,6 +62,11 @@ void sdk_player_project_end(u32) { kit_absent(); }
 void sdk_player_project_loaded(void*, u32) { kit_absent(); }
 void sdk_player_project_publish(u32) { kit_absent(); }
 void sdk_player_project_restore(u32, u32, void*) { kit_absent(); }
+u32 sdk_player_project_room(u32) { kit_absent(); return 0; }
+void sdk_player_project_part(u32) { kit_absent(); }
+void sdk_player_project_kept(u32, const char*, u32) { kit_absent(); }
+void sdk_player_project_words() { kit_absent(); }
+void sdk_player_project_install() { kit_absent(); }
 void sdk_control_kept_load(const char* path) { calls += path; }
 u32 stock_catalog_insert(void*, const void*, u32 id) { inserted = id; return 7; }
 int sdk_stock_engine_known(const void*) { return named && std::string(named) == "prism"; }

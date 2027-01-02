@@ -12,15 +12,15 @@ class UsbHost(unittest.TestCase):
     def test_event_registration_probe_and_log(self):
         with tempfile.TemporaryDirectory(prefix='usb-host-test-') as name:
             folder = Path(name)
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            (folder / 'usb_host.cpp').write_text((PLATFORM / 'usb_host.cpp').read_text().replace(
-                '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
+            (folder / 'Stock.hpp').write_text(stock)
+            (folder / 'UsbHost.cpp').write_text((PLATFORM / 'extension/UsbHost.cpp').read_text().replace(
+                '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
             build_and_run(self, ROOT / 'tests/fixtures/usb_host.cpp', folder)
 
     def test_hook_site_is_two_whole_stock_calls_and_the_event_is_listed(self):

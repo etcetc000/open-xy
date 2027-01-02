@@ -1,5 +1,5 @@
 // Execute the platform adapter with stock ABI boundary doubles, no device I/O.
-#include "stock_browser.hpp"
+#include "StockBrowser.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

@@ -2,6 +2,7 @@
 
 Its behavior runs on the host in test_sample_services.py (fixtures/startup.cpp).
 """
+from tooling import platform_files
 import re
 import subprocess
 import tempfile
@@ -15,12 +16,13 @@ from tooling.native import DEFINITIONS
 from tooling.startup import generate, render
 from tooling.stock_tables import EFFECT_COUNT, ENGINE_COUNT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 
 class Startup(unittest.TestCase):
     def test_stock_is_reached_only_through_link_time_definitions(self):
         # Browser kits relink this object, so it names stock as symbols, and no machine at all:
-        # it registers the selected machines from their records (machine_record.hpp).
+        # it registers the selected machines from their records (MachineRecord.hpp).
         for flags in ((), (True, True, True, True)):
             text = render(*flags)
             self.assertIsNone(re.search(r'0x[0-9a-fA-F]+', text))
@@ -53,15 +55,15 @@ class Startup(unittest.TestCase):
     def test_startup_compiles_without_warnings(self):
         with tempfile.TemporaryDirectory(prefix='startup-') as folder:
             generate(folder)
-            stock = (ROOT / 'sdk/platform/opxy-1.2.1/stock.hpp').read_text()
+            stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (Path(folder) / 'stock.hpp').write_text(stock)
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-Wall', '-Werror', '-fsyntax-only', '-I' + folder,
-                                     '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+            (Path(folder) / 'Stock.hpp').write_text(stock)
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-fsyntax-only', '-I' + folder,
+                                     '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                      str(Path(folder) / 'startup.cpp')], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

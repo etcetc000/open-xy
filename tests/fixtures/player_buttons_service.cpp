@@ -1,5 +1,5 @@
-// The player_buttons service (player_buttons.cpp, SDK 1.39) against doubles of
-// players.cpp and stock: which queued key events it takes for the selected track's
+// The player_buttons service (PlayerButtons.cpp, SDK 1.39) against doubles of
+// Players.cpp and stock: which queued key events it takes for the selected track's
 // player, and where the rest go: the extensions' router when the build links it
 // (FIXTURE_EXTENSIONS), else stock's dispatcher.
 #include <cstdio>
@@ -31,8 +31,8 @@ extern "C" int kit_absent() { return 0; }
 extern "C" void sdk_extensions_key(const u32* event) { ++routed; last_key=event[0]; last_pressed=event[1]; }
 #else
 // No extensions: the link resolves their router to kit_absent (tooling.native.service_fallbacks).
-#pragma GCC diagnostic ignored "-Wattribute-alias"
-extern "C" void sdk_extensions_key(const u32*) __attribute__((alias("kit_absent")));
+// Bind the two assembler labels to the same address, including on Mach-O.
+__asm__(".globl sdk_extensions_key\n.set sdk_extensions_key, kit_absent");
 #endif
 const void* stock_address(u32 address) {
     if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);

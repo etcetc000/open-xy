@@ -1,5 +1,8 @@
 """Generate diagnostic workloads from the same collection as the firmware."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+import re
 import struct
 
 from . import track_stage
@@ -18,7 +21,7 @@ SWEEP = 'opxy-synth-c8-sweep-v1'
 # A synth's track stage, after its synth runs: the stage callback alone on a state of its
 # own (track_stage_voice.cpp.in), reported at the callback metric effects use.
 STAGE, STAGE_METRIC = 'opxy-synth-stage-v1', 7
-# A profiling build's mixed workload (benchmark_mix.hpp), after every machine's runs: each
+# A profiling build's mixed workload (BenchmarkMix.hpp), after every machine's runs: each
 # of the build's first MIX_SYNTHS synths alone, then groups of each of MIX_SIZES, MIX_NOTES
 # held notes per synth, their renders timed together per block. A report's whole goes to
 # record MIX_METRIC, each member's share to MIX_FIRST_METRIC + its place in the group.
@@ -26,8 +29,8 @@ MIX = 'opxy-synth-mix-v1'
 MIX_NOTES, MIX_PARTS, MIX_SYNTHS, MIX_METRIC, MIX_FIRST_METRIC = 2, 5, 24, 3, 10
 MIX_SIZES = (3, 5)
 # In a build with the on-chip loader (l2_loader) every group runs twice, its members loaded into L2 for each pass: with
-# the loader's first-fit placement, then its cache-aware placement (l2_loader.hpp spread_place). Each such report also
-# carries counts (benchmark_mix.hpp count_at): the pass at MIX_PASS_METRIC (1, 2), the bytes the placement left free at
+# the loader's first-fit placement, then its cache-aware placement (L2Loader.hpp spread_place). Each such report also
+# carries counts (BenchmarkMix.hpp count_at): the pass at MIX_PASS_METRIC (1, 2), the bytes the placement left free at
 # MIX_PADDING_METRIC, its fallbacks to first fit at MIX_FALLBACK_METRIC, and per member its code location at
 # MIX_WHERE_METRIC + place (MIX_WHERE) and its entry's place modulo 4 KiB plus one at MIX_PHASE_METRIC + place.
 MIX_PLACEMENTS = ('first-fit', 'cache-aware')
@@ -38,12 +41,56 @@ STOCK = [('prism', 18), ('simple', 32), ('hardsync', 19), ('dissolve', 20),
          ('axis', 22), ('organ', 6), ('epiano', 7), ('wavetable', 31), ('chord', 13)]
 
 
-def benchmarked(machines):
-    return [m for m in machines if m.kind in METHODS]
+def loaded(m):
+    return getattr(m, 'loadable', False)
+
+
+def benchmarked(machines, preload=False):
+    """The machines with benchmark runs, in run order: every built-in one in the order of
+    its records (by kind, then ID: machines.record_order), then, in a build that preloads
+    them (--loadable-preload), each loaded synth in bytewise ID order, which the
+    runtime gives the benchmark (benchmark.hpp sdk_benchmark_loaded)."""
+    built = [m for m in record_order([m for m in machines if not loaded(m)]) if m.kind in METHODS]
+    filed = sorted((m for m in machines if loaded(m) and m.kind == 'synth'), key=lambda m: m.loadable)
+    return built + (filed if preload else [])
 
 
 # A drum run's levels, in the order the workload plays them: every control of the voice.
 DRUM_LEVELS = (64, 0, 127)
+
+
+_PROBES = ContextVar('drum_probes', default=())
+
+
+@contextmanager
+def drum_probes(specs, machines, profiling):
+    """Additional *fixed* stress cases for comparisons. The normal adaptive runs stay intact."""
+    require(isinstance(specs, list) and len(specs) <= 16 and (not specs or profiling),
+            'Use up to 16 drum probes with profiling on')
+    probes = []
+    for text in specs:
+        require(isinstance(text, str) and re.fullmatch(r'[a-z][a-z0-9_]*:[0-9]{1,3}:(0|64|127)', text),
+                'Expected --drum-probe kit:model:level (0, 64 or 127)')
+        name, model, level = text.split(':')
+        key = (name, int(model), int(level))
+        require(key not in probes and any(m.id == name and m.kind == 'drum' and
+                key[1] < m.definition['resources']['modelCount'] for m in machines),
+                'Duplicate or unavailable drum probe: ' + text)
+        probes.append(key)
+    token = _PROBES.set(tuple(probes))
+    try:
+        yield
+    finally:
+        _PROBES.reset(token)
+
+
+def probe_manifest():
+    probes = [f'{kit}:{model}:{level}' for kit, model, level in _PROBES.get()]
+    return {'drum_probes': probes} if probes else {}
+
+
+def fixed_runs(m):
+    return [(model, level) for kit, model, level in _PROBES.get() if kit == m.id]
 
 
 def drum_cases(m):
@@ -58,7 +105,11 @@ def drum_cases(m):
     for model in range(count):
         for level in DRUM_LEVELS:
             runs.append(dict(run='voice', voices=1, model=model, level=level))
-    return runs + [dict(run='choke', voices=2), dict(run='ceiling', voices=voices), dict(run='filter', voices=voices)]
+    runs += [dict(run='choke', voices=2), dict(run='ceiling', voices=voices), dict(run='filter', voices=voices)]
+    for model, level in fixed_runs(m):
+        for filtered in (False, True):
+            runs.append(dict(run='fixed', voices=voices, model=model, level=level, filtered=filtered))
+    return runs
 
 
 def sweep_settings(m):
@@ -75,14 +126,14 @@ def sweep_settings(m):
 
 
 def mix_sizes(count):
-    """The mixed workload's group sizes for `count` synths (benchmark_mix.hpp sizes): each
+    """The mixed workload's group sizes for `count` synths (BenchmarkMix.hpp sizes): each
     of MIX_SIZES, or `count` when it is fewer, ascending and distinct."""
     return list(dict.fromkeys(min(size, count) for size in MIX_SIZES))
 
 
 def mix_groups(count):
     """The mixed workload's groups for `count` synths, in report order, each a tuple of
-    places in record order (benchmark_mix.hpp group): every synth alone, then for each size
+    places in record order (BenchmarkMix.hpp group): every synth alone, then for each size
     the next synths in record order, wrapping round to the first, until every synth has
     been in a group of that size. None below two synths."""
     if count < 2:
@@ -93,16 +144,17 @@ def mix_groups(count):
     return groups
 
 
-def mix_synths(machines):
-    """The synths the mixed workload plays, in record order: the first MIX_SYNTHS."""
-    return [m for m in record_order(machines) if m.kind == 'synth'][:MIX_SYNTHS]
+def mix_synths(machines, preload=False):
+    """The synths the mixed workload plays, in run order (benchmarked: built in by record, then
+    loaded ones with `preload`): the first MIX_SYNTHS."""
+    return [m for m in benchmarked(machines, preload) if m.kind == 'synth'][:MIX_SYNTHS]
 
 
-def mix_cases(machines, loader=False):
+def mix_cases(machines, loader=False, preload=False):
     """The mixed workload's reports in order (mix_groups), each naming its members and
     the record each one's share is at; with the on-chip loader (`loader`), every group
-    once per placement (MIX_PLACEMENTS), each pass in turn."""
-    synths = mix_synths(machines)
+    once per placement (MIX_PLACEMENTS), each pass in turn. A loaded member is marked."""
+    synths = mix_synths(machines, preload)
     result = []
     for placement in (MIX_PLACEMENTS if loader else (None,)):
         for group in mix_groups(len(synths)):
@@ -110,37 +162,42 @@ def mix_cases(machines, loader=False):
             name = ('mixed: ' if placement is None else f'mixed ({placement}): ') + '+'.join(m.id for m in members)
             result.append(dict(name=name, source='mix', kind='mix', benchmark=MIX, metric=MIX_METRIC, notes=MIX_NOTES,
                                **({'placement': placement} if placement else {}),
-                               mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i) for i, m in enumerate(members)]))
+                               mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i, **({'loaded': True} if loaded(m) else {}))
+                                    for i, m in enumerate(members)]))
     return result
 
 
-def mix_unit(folder, loader=False):
-    """A profiling build's benchmark unit: benchmark.cpp with its mixed workload
-    (benchmark_mix.hpp), which finds each synth's factory in stock's engine records; with
+def mix_unit(folder, loader=False, engine_records=None):
+    """A profiling build's benchmark unit: Benchmark.cpp with its mixed workload
+    (BenchmarkMix.hpp), which finds each synth's factory in stock's engine records; with
     the on-chip loader (`loader`), it loads each group into L2 (OPXY_BENCHMARK_L2)."""
     from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
+    records = ENGINE_RECORDS if engine_records is None else engine_records
     path = Path(folder) / 'benchmark_mix.cpp'
     path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
-                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
+                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {records:#x}\n'
                     f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n' +
-                    ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "benchmark.cpp"\n',
+                    ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "Benchmark.cpp"\n',
                     encoding='utf-8', newline='\n')
     return path
 
 
-def cases(machines, sweep=False, mix=False, loader=False):
-    """The reports a run sends, in order: stock's nine, then each machine's, in the order
-    of its records (by kind, then ID: machines.record_order); in a sweep
-    build a synth's swept settings follow its standard run, then one run with every
+def cases(machines, sweep=False, mix=False, loader=False, preload=False):
+    """The reports a run sends, in order: stock's nine, then each machine's (benchmarked); in
+    a sweep build a synth's swept settings follow its standard run, then one run with every
     control at the position that ran heaviest (combined_positions); a synth with a track
-    stage then runs its stage. A build with the mixed workload (`mix`) ends with its
-    reports (mix_cases; `loader`: the build has the on-chip loader)."""
+    stage then runs its stage. A loaded synth (with `preload`) has its standard run only,
+    marked loaded: its file has no sweep. A build with the mixed workload (`mix`) ends with
+    its reports (mix_cases; `loader`: the build has the on-chip loader)."""
     result = [dict(name=name, engine=engine, source='stock') for name, engine in STOCK]
-    for m in benchmarked(record_order(machines)):
+    for m in benchmarked(machines, preload):
         case = dict(name=m.id, engine=m.identity.get('engine', m.identity.get('effect')), source='sdk',
                     kind=m.kind, benchmark=METHODS[m.kind][0], metric=METHODS[m.kind][1])
         if m.kind == 'drum':
             result += [dict(case, drum=run) for run in drum_cases(m)]
+            continue
+        if loaded(m):
+            result.append(dict(case, loaded=True))
             continue
         result.append(case)
         swept = sweep_settings(m) if sweep and m.kind == 'synth' else []
@@ -151,7 +208,7 @@ def cases(machines, sweep=False, mix=False, loader=False):
             result.append(dict(case, benchmark=SWEEP, combined=True))
         if track_stage.track_stage(m) is not None:
             result.append(dict(case, benchmark=STAGE, metric=STAGE_METRIC, stage=True))
-    return result + (mix_cases(machines, loader) if mix else [])
+    return result + (mix_cases(machines, loader, preload) if mix else [])
 
 
 def position(setting):
@@ -169,6 +226,9 @@ def combined_label(positions):
 
 def drum_label(run):
     """A drum run as people read it."""
+    if run['run'] == 'fixed':
+        return (f"model {run['model']} at {run['level']}, {run['voices']} voices" +
+                (', M3 on (ladder)' if run['filtered'] else ''))
     if run['run'] == 'voice':
         return f"model {run['model']} at {run['level']}"
     return {'kit': f"the kit's keys, {run['voices']} voices", 'choke': 'same-key retriggers, the heaviest model',
@@ -229,7 +289,7 @@ def mix_results(decoded):
             group['total'] = figures(metrics[case['metric']])
             group['shares'] = {p['name']: figures(metrics[p['metric']]) for p in case['mix']}
             if 'placement' in case:
-                # The loader's counts (benchmark_mix.hpp count_at): each its record's encoded maximum.
+                # The loader's counts (BenchmarkMix.hpp count_at): each its record's encoded maximum.
                 def count(metric):
                     return metrics[metric]['encoded_maximum']
                 require(count(MIX_PASS_METRIC) == MIX_PLACEMENTS.index(case['placement']) + 1,
@@ -310,6 +370,39 @@ def case_key(case):
     return f"{case['name']}{control} {case_label(case)}"
 
 
+# A role's log line for a placed part (LoadGui.hpp load): its slot, ID and address.
+LOAD_LINE = re.compile(r'^gui slot \d+ ([a-z][a-z0-9_]*) engine=.* audio-at=([0-9a-f]{8}) ', re.M)
+
+
+def loaded_addresses(log):
+    """{machine ID: [address, ...]} from the GUI role's log (open-xy/logs/gui.log), where the
+    benchmark runs and a preloading build places every loaded audio part (its `gui slot` line's
+    audio-at=), each distinct address in the order its parts were placed."""
+    found = {}
+    for id, at in LOAD_LINE.findall(log):
+        if '0x' + at not in found.setdefault(id, []):
+            found[id].append('0x' + at)
+    return found
+
+
+def placement_lines(report, log=None):
+    """How each benchmarked machine was placed, as people read it: from the compile
+    report's benchmark_placement and, given the GUI role's log, a loaded part's address."""
+    addresses = loaded_addresses(log) if log else {}
+    lines = []
+    for id, placed in report.get('benchmark_placement', {}).items():
+        if placed['placement'] == 'loaded':
+            at = addresses.get(id)
+            slot = placed['slot'] if 'slot' in placed else placed['line'] - 1  # Older compile reports used one-based lines.
+            lines.append(f"{id}: loaded, slot {slot}, {placed['used_bytes']} bytes placed, "
+                         + (f"at {', '.join(at)}" if at else "at the address in its GUI loader log"))
+        else:
+            entries = [f"{e} at {placed[e]['address']} ({placed[e]['bytes']} bytes)" for e in ('factory', 'render')
+                       if e in placed]
+            lines.append(f"{id}: built in" + (', ' + ', '.join(entries) if entries else ''))
+    return lines
+
+
 def combined_positions(results):
     """The positions a machine's combined run used, from that capture's swept results
     ((setting, encoded average) in run order): each control's heaviest, the first of
@@ -325,7 +418,7 @@ def combined_positions(results):
 
 def runs(m, sweep=False):
     """A machine's diagnostic runs, as its record (tooling/records.py) lists them for
-    benchmark.cpp: the declarations they need, a row per run (benchmark.hpp Run), and in a
+    Benchmark.cpp: the declarations they need, a row per run (Benchmark.hpp Run), and in a
     sweep build a synth's swept settings (Setting) and its controls' defaults beside them
     (else no settings and None). None for a machine without runs (a player)."""
     if m.kind not in METHODS:
@@ -383,14 +476,44 @@ def decode(capture, expected):
     return result
 
 
+# Where an effect run's buffer was (Benchmark.cpp data_status): each its record's encoded maximum.
+DATA_STATUS_METRIC, DATA_KB_METRIC, DATA_PHASE_METRIC = 19, 18, 17
+DATA_WHERE = {1: 'on-chip L2', 3: 'DDR (did not fit)', 6: 'DDR (spare L2 refused on this board)', 7: 'DDR (no free region)'}
+
+
+def data_status(item):
+    """A decoded effect report's l2_data figures, or None (a build without it, or an effect without a buffer):
+    where its buffer was, its address and its data-cache line phase (modulo 8 KB)."""
+    case, metrics = item['machine'], item['metrics']
+    if case.get('kind') != 'effect':
+        return None
+    status = metrics[DATA_STATUS_METRIC]['encoded_maximum']
+    if not status:
+        return None
+    kb, phase = metrics[DATA_KB_METRIC]['encoded_maximum'], metrics[DATA_PHASE_METRIC]['encoded_maximum']
+    out = dict(where=DATA_WHERE.get(status, f'unknown ({status})'))
+    if kb:
+        out['address_kb'] = 0x08040000 // 1024 + kb - 1
+        out['address'] = f'{0x08040000 + (kb - 1) * 1024:#010x} (to the KB)'
+    if phase:
+        out['line_phase'] = (phase - 1) * 32
+    return out
+
+
 def append_callback(path, m):
     """Compile the diagnostic beside the real callback, without duplicating author code."""
     resources = m.definition['resources']
     if m.kind == 'drum':
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/benchmark_drum.cpp.in').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/benchmark/benchmark_drum.cpp.in').read_text(encoding='utf-8')
         source = (source.replace('@PREFIX@', m.prefix).replace('@NAMESPACE@', m.definition['id'])
                   .replace('@CAPACITY@', str(resources['voiceCapacity']))
                   .replace('@MODEL_COUNT@', str(resources['modelCount'])))
+        extra = []
+        for index, (model, level) in enumerate(fixed_runs(m)):
+            first = 4 + index * 2
+            extra.append(f'    if (run == single + {first} || run == single + {first + 1}) {{ '
+                         f'model = {model}; level = {DRUM_LEVELS.index(level)}; filtered = run == single + {first + 1}; }}')
+        source = source.replace('@FIXED_RUNS@', '\n'.join(extra))
         with Path(path).open('a', encoding='utf-8', newline='\n') as output:
             output.write(source)
         return path
@@ -431,16 +554,16 @@ def append_callback(path, m):
     static {m.id}::Preparation preparation;
     preparation = {m.id}::Preparation();
     if (!{m.id}::prepare_begin(preparation, sample, static_cast<u32*>(analysis_memory.data), words)) return stats;
-    PrepareStatus status = prepare_running;
+    PrepareStatus status = PrepareStatus::prepare_running;
     u32 cursor = 0;
-    for (u32 pass = 0; pass < 4096 && status == prepare_running; ++pass)
+    for (u32 pass = 0; pass < 4096 && status == PrepareStatus::prepare_running; ++pass)
         status = {m.id}::prepare_step(preparation, 1024, cursor);
     SampleAnalysis completed{{}};
-    if (status != prepare_done || !{m.id}::prepared(preparation, completed)) return stats;
+    if (status != PrepareStatus::prepare_done || !{m.id}::prepared(preparation, completed)) return stats;
     if (completed.words != analysis_memory.data || completed.word_count > words ||
         completed.sample.data != data || completed.sample.frames != sample_frames) return stats;
     analysis = &completed;"""
-    source = (ROOT / f'sdk/platform/opxy-1.2.1/benchmark_{m.kind}.cpp.in').read_text()
+    source = (ROOT / f'sdk/platform/opxy-1.2.1/benchmark/benchmark_{m.kind}.cpp.in').read_text()
     for key, value in values.items():
         source = source.replace('@' + key + '@', str(value))
     require('@' not in source, 'Unexpanded diagnostic callback')

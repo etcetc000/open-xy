@@ -257,8 +257,11 @@ def readout(decoded):
         metrics = item['metrics']
         suffix = ' (insufficient activity)' if item['insufficient_voice_activity'] else ''
         case = item['machine']
-        scope = ('track stage callback' if case.get('stage') else
-                 'whole voice' if case.get('kind', 'synth') == 'synth' else case['kind'] + ' callback')
+        kind = case.get('kind', 'synth')
+        scope = ('track stage callback' if case.get('stage') else 'whole voice' if kind == 'synth' else
+                 kind + ' callback')
+        if case.get('loaded'):
+            scope += ', loaded'
         metric = metrics[case.get('metric', 5)]
         value = metric['average_budget_percent']
         setting = case.get('setting')
@@ -286,6 +289,14 @@ def readout(decoded):
             heaviest[case['name']] = (value, label + (' (saturated: at or above the whole budget)'
                                                       if metric['encoded_average'] >= 65535 else ''))
     lines.append('')
+    # l2_data builds: where each effect run's buffer was (tooling.benchmark.data_status); none in other builds.
+    from tooling.benchmark import data_status
+    for item in decoded:
+        where = data_status(item)
+        if where:
+            lines.append(f"- {item['machine']['name']}: effect buffer in {where['where']}" +
+                         (f" at {where['address']}" if 'address' in where else '') +
+                         (f", line phase {where['line_phase']} modulo 8 KB" if 'line_phase' in where else '') + '.')
     for name, stage in stages.items():
         if stage is None:
             lines.append(f'- {name}: its track stage run failed or was silent; the figures below leave it out.')
@@ -309,13 +320,20 @@ def readout(decoded):
     return lines
 
 
-def results_of(decoded, package_identity):
+def results_of(decoded, package_identity, report=None):
     """results.json and the lines of results.md for decoded reports (tooling.benchmark.decode).
     The mixed workload's reports (tooling.benchmark.mix_results) are a section of their own,
     'mixes', present only when the build ran them; 'engines' keeps every other report as
-    before, so readers of earlier results read a build with them unchanged."""
-    from tooling.benchmark import mix_lines, mix_results
+    before, so readers of earlier results read a build with them unchanged. Given the
+    package's compile `report`, results.md says how each benchmarked machine was placed
+    (tooling.benchmark.placement_lines)."""
+    from tooling.benchmark import mix_lines, mix_results, placement_lines
+    from tooling.benchmark import data_status
     engines = [item for item in decoded if item['machine'].get('kind') != 'mix']
+    for item in engines:
+        where = data_status(item)
+        if where:
+            item['l2_data'] = where
     mixes = mix_results(decoded)
     results = {'package': package_identity, 'engines': engines, 'normalization': '100 * encoded average or maximum / 65535; stock 580352-cycle block budget', 'workload': 'Versioned workloads in docs/profiling.md; synth: stock note 60/midpoint, then in a sweep build each control through its positions; effect/sample: isolated default-setting callback fixtures; a synth track stage: its stage callback alone, on a state of its own', 'limitations': ['Synthetic test, not live project utilization or maximum polyphony.', 'Results assigned by build order and exact packet count; device firmware hash is not attested.', 'Machine settings affect cost; a sweep moves one control at a time, then combines each control at its heaviest position; other combinations and presets are not run.', 'Graphics are excluded. Effect/sample callback tests exclude stock mixing, preparation and allocation.', 'Whole voice includes oscillator; do not add the two.', 'A maximum of 65535 is clipped; insufficient voice activity is flagged.']}
     if mixes:
@@ -324,6 +342,9 @@ def results_of(decoded, package_identity):
                                       'notes each at midpoint controls: no stock envelope, filter or mixing, so they '
                                       'compare a group with its members alone, not with whole-voice runs.')
     lines = readout(engines) + mix_lines(mixes)
+    placed = placement_lines(report or {})
+    if placed:
+        lines += ['', 'Placement:', *('- ' + line for line in placed)]
     lines += ['', 'Workload: ' + results['workload'] + '.', '', 'Normalization: ' + results['normalization'] + '.',
               '', *('- ' + item for item in results['limitations']), '',
               'Firmware SHA-256: `' + package_identity['firmware_sha256'] + '`']
@@ -509,7 +530,7 @@ def main(argv=None):
         (a.out / 'capture.json').write_text(json.dumps(record, indent=2), encoding='utf-8')
         (a.out / 'messages.txt').write_text('\n'.join((f['text'] for f in record['frames'])), encoding='utf-8')
     if expected is not None:
-        results, lines = results_of(decode(record, expected), package_identity)
+        results, lines = results_of(decode(record, expected), package_identity, report)
         (a.out / 'results.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
         (a.out / 'results.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         print('\n'.join(lines))

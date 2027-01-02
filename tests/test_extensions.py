@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from tooling import catalog, extensions, native
+from tooling import catalog, extensions, native, records
 from tooling.machines import read_collection
 from tooling.pipeline import ROOT, config, document
 
@@ -46,6 +46,22 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_extension_only_link_has_an_empty_machine_record_table(self):
+        _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
+        selected = native.subset(machines, [])
+        assembly = records.assembly(selected)
+        # A build's own object, with its assembler left out.
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(native, 'execute', side_effect=InterruptedError), \
+                self.assertRaises(InterruptedError):
+            try:
+                native.records_object(folder, {'as': 'as'}, selected)
+            finally:
+                self.assertEqual((Path(folder) / records.OBJECT).with_suffix('.s').read_text(encoding='utf-8'), assembly)
+        self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
+        self.assertIn('sdk_machine_records:\n.section .bss', assembly)
+        self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
+        self.assertIn(f'sdk_machine_record_space:\n    .space {records.RECORD_TABLE_BYTES}\n', assembly)
+
     def test_an_extension_cannot_read_the_device_identity(self):
         with Folder() as folder:
             source = folder.root / 'extension.cpp'
@@ -198,8 +214,9 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
                 self.assertIn('claim_keys, 7, action_claims, 6, claim_chords, claim_conditions', source)
+            source = extensions.generate_extension(Path(output), configured).read_text()
+            self.assertIn('sdk_extension_probe_record = {opxy::platform::extension_kind, "probe", 0x2u, 0x8u, 0x0u, ', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
@@ -244,18 +261,37 @@ class Extensions(unittest.TestCase):
             adapter = extensions.generate_extension(output, probe).read_text()
             self.assertIn('opxy::extensions::probe::reset_input()', adapter)
             self.assertIn('opxy::extensions::probe::process_input(stereo)', adapter)
-            self.assertIn('sdk_live_input_controls() { return nullptr; }', adapter)
+            self.assertIn('live_input_processor = {nullptr, ', adapter)
+            self.assertIn(', &live_input_processor, nullptr, nullptr, nullptr, nullptr, nullptr};', adapter)
             configured = extensions.extension_at(folder.declare(live_input={'controls': True}))
             adapter = extensions.generate_extension(output, configured).read_text()
-            self.assertIn('opxy::extensions::probe::input_controls', adapter)
+            self.assertIn('live_input_processor = {&opxy::extensions::probe::input_controls, ', adapter)
             self.assertIn('opxy::extensions::probe::prepare_input(parameters)', adapter)
             self.assertIn('static_assert(opxy::live_input::valid_controls', adapter)
-            table = extensions.generate_collection(output, [configured]).read_text()
-            self.assertIn('sdk_live_input_gui_tick() { sdk_live_input_publish(); }', table)
             with self.assertRaisesRegex(ValueError, 'Only one live input processor'):
                 extensions.check_collection([probe, replace(probe, id='other', claims=(), actions=())])
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
         self.assertNotIn('live_input', native.object_services(ordinary).values())
+
+    def test_fit_link_uses_input_objects_for_the_selected_extensions(self):
+        plain = extensions.extension_at(PROBE)
+        monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
+        observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
+        collection = native.Collection([], [plain, monitor, observer])
+        runtime = 'sdk/extension_runtime.o'
+        plain_runtime = 'sdk/plain/extension_runtime.o'
+        stock_monitor = 'sdk/input_monitor_stock.o'
+        absent_monitor = 'sdk/input_monitor_absent.o'
+        for selected, expected in (
+            (plain, {plain_runtime}),
+            (observer, {runtime, absent_monitor}),
+            (monitor, {runtime, stock_monitor}),
+        ):
+            with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output') as link:
+                    native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
+                command = link.call_args.args[0]
+                self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
 
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -263,8 +299,11 @@ class Extensions(unittest.TestCase):
             listing.write_text(json.dumps({'schema': 1, 'machines': [], 'extensions': [{'path': str(PROBE)}]}))
             self.assertEqual(read_collection(listing), [{'extension': str(PROBE.resolve())}])
             self.assertEqual(read_collection(None, (), [PROBE]), [{'extension': str(PROBE.resolve())}])
+            profile, machines, _ = native.configuration(read_collection(listing))
         probe = extensions.extension_at(PROBE)
-        machines = native.Collection([], [probe])
+        self.assertEqual(list(machines), [])
+        self.assertEqual(machines.extensions, (probe,))
+        self.assertIn('extensions', native.selected_services(profile, machines))
         sources = native.provenance(machines)
         self.assertIn('profiles/extensions.json', sources)
         self.assertIn('extension:probe/extension.cpp', sources)
@@ -354,4 +393,4 @@ class ExtensionCatalog(unittest.TestCase):
     def test_official_extensions_are_listed_by_id(self):
         self.assertTrue(catalog.official(self.entry()))
         self.assertFalse(catalog.official(self.entry(id='echo')))
-        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain'])
+        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain', 'multi_lfo'])

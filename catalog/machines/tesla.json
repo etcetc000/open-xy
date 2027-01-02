@@ -1,0 +1,32 @@
+{
+  "id": "tesla",
+  "kind": "synth",
+  "maintainer": "lowlevelgamedev",
+  "status": "published",
+  "repository": "https://github.com/meemknight/OPXY-Tesla",
+  "tag": "v1.1.0",
+  "commit": "a742ab1f927086dc28135d8f6a5070d337284fc8",
+  "path": ".",
+  "keywords": [
+    "emulation",
+    "analog",
+    "lofi",
+    "modulation",
+    "noise"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "a742ab1f927086dc28135d8f6a5070d337284fc8",
+    "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
+    "runs": 3,
+    "block_percent": 3.068589,
+    "peak_percent": 3.24712,
+    "midpoint_percent": 2.246128,
+    "combined_percent": 2.348363,
+    "worst_setting": {
+      "control": 4,
+      "label": "Crush",
+      "value": 536870911
+    }
+  }
+}

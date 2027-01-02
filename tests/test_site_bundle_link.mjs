@@ -44,7 +44,7 @@ async function site() {
   return {format:'opxy-browser-kit/1', version:'0.0.2', profile:JSON.parse(profileBytes),
     profileSource:profileBytes.toString('base64'), definitions:{}, fixed:{a:{engine:34, page:82}, w:{engine:35, page:83}},
     machines:[machine('a', 34, 82)], notices:'SDK', stockCatalog:'',
-    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8'),
+    screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8'),
     objects:[await capsule('a/voice.o', 'a', 'entry'), await capsule('sdk/memory.o', null, 'share'),
       await capsule('sdk/startup.o', null, 'start')]};
 }

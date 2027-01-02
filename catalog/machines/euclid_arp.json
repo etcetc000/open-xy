@@ -1,0 +1,13 @@
+{
+  "id": "euclid_arp",
+  "kind": "player",
+  "maintainer": "yfukami",
+  "status": "published",
+  "repository": "https://github.com/yfukami/op-xy-euclidean-arp",
+  "tag": "v1.1.2",
+  "commit": "b93dfa8ad047705143fdeba83c145d31b524d8f0",
+  "path": "machines/euclidean_arp",
+  "keywords": [
+    "experimental"
+  ]
+}

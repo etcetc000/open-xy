@@ -1,4 +1,5 @@
 """Opt-in synth stereo contract: real adapters and asymmetric L/R audio."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -12,10 +13,11 @@ import unittest
 from tooling.adapters import generate_voice, generate_voice_preview
 from tooling.definitions import validate_definition
 from tooling.machines import machine_at
-from tooling.preview import VOICE_EXPORTS, FLAGS, MEMORY
+from tooling.preview import SYNTH_EXPORTS, FLAGS, MEMORY
 from tooling import cpu
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -60,8 +62,8 @@ int main() {
     // Fill the spare, then take a sounding voice. Both channels fade together.
     void* other = probe_factory(1); probe_start(other); render(other);
     void* next = probe_factory(2); probe_start(next);
-    Slot* taken = pending(static_cast<Handle*>(next)); if (!taken) return 6;
-    void* previous = &handles[taken->owner - 1];
+    Slot* taken = sdk_pool.pending(static_cast<Handle*>(next)); if (!taken) return 6;
+    void* previous = &sdk_pool.handles[taken->owner - 1];
     if (!render(previous) || guarded[1] <= 0 || guarded[2] >= 0 || guarded[127] || guarded[128]) return 7;
     if (!render(previous)) return 8;
     for (unsigned i = 1; i <= 128; ++i) if (guarded[i]) return 9;
@@ -120,7 +122,7 @@ class StereoSynth(unittest.TestCase):
         m = SimpleNamespace(definition=value, prefix='probe', native_name='probe', kind='synth')
         with tempfile.TemporaryDirectory() as folder:
             source = generate_voice(folder, m).read_text()
-            self.assertIn('i < opxy::block_frames;', source)
+            self.assertIn('opxy::u32 outputs() const { return opxy::block_frames; }', source)
             self.assertNotIn('static int stereo()', source)
             value['resources']['stereoOutput'] = 0
             self.assertEqual(source, generate_voice(folder, m).read_text())
@@ -135,8 +137,8 @@ class StereoSynth(unittest.TestCase):
             (folder / 'engine.cpp').write_text(ENGINE)
             (folder / 'test.cpp').write_text(NATIVE)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                               folder / 'test.cpp', '-o', binary])
             self.run_command([binary])
             m.id, m.kind, m.root, m.sources, m.includes = 'probe', 'synth', folder, (), ()
@@ -154,7 +156,7 @@ class StereoSynth(unittest.TestCase):
             self.run_command([WASM_CXX, *FLAGS, '-I' + str(ROOT / 'sdk/include'), source,
                               ROOT / 'sdk/platform/blackfin/memory.cpp', '-o', binary, '-Wl,--no-entry',
                               '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}',
-                              f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + x for x in VOICE_EXPORTS)])
+                              f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + x for x in SYNTH_EXPORTS)])
             self.run_command(['node', ROOT / 'tools/check_synth_stereo.mjs', binary])
 
 

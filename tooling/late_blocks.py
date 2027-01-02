@@ -1,4 +1,4 @@
-"""The late-block counter's report on the host (sdk/platform/opxy-1.2.1/late_blocks.hpp,
+"""The late-block counter's report on the host (sdk/platform/opxy-1.2.1/runtime/LateBlocks.hpp,
 docs/profiling.md#late-blocks-while-you-play): a hardware-profiling build sends it after each of
 the DSP board's live stage reports while the host subscribes there (command 0x93, route 0x25), every 200 ms
 or so.
@@ -10,10 +10,10 @@ import struct
 
 from .formats import require
 
-COMMAND = 0x9b            # the report's frame command (late_blocks.hpp kCommand)
+COMMAND = 0x9b            # the report's frame command (LateBlocks.hpp kCommand)
 MAGIC = 0x314b424c        # "LBK1"
 SUBSCRIBE = 0x93          # stock's stage report subscription: payload [enable, page]
-RESET_PAGE = 0x80         # page bit 7: the counts start over (late_blocks.cpp sdk_late_subscribe)
+RESET_PAGE = 0x80         # page bit 7: the counts start over (LateBlocks.cpp sdk_late_subscribe)
 # Frame routes are (source << 4) | destination. Stock's nodes: 2 the host, 1 the GUI board (the one with USB),
 # 5 the DSP board. The GUI board's router passes frames for 5 over the bridge between the boards and the DSP
 # board's replies for 2 back to USB, and each board's dispatcher keeps the subscriber's source as the reply route.
@@ -22,13 +22,14 @@ HOST, GUI, DSP = 2, 1, 5
 BOARDS = {GUI: 'GUI board', DSP: 'DSP board'}
 SUBSCRIBE_ROUTE = HOST << 4 | DSP
 BLOCK_SECONDS = 64 / 44100
-# late_blocks.hpp Counters, in order.
+# LateBlocks.hpp Counters, in order.
 NAMES = ('flags', 'period', 'blocks', 'late', 'absorbed', 'overruns', 'repeats', 'skips', 'behind', 'worst',
           'worst_at', 'last_late', 'last_overrun', 'cut_blocks', 'cut_kills', 'tail_events', 'tail_kills',
-          'budget_min', 'slack_blocks', 'unflagged', 'resets', 'budget', 'extra', 'active')
+          'budget_min', 'slack_blocks', 'unflagged', 'resets', 'budget', 'extra', 'active',
+          'relief_cuts', 'relief_kills', 'relief_passed')
 # Counts a baseline subtracts; the rest are readings or block indexes.
 COUNTS = ('blocks', 'late', 'absorbed', 'overruns', 'repeats', 'skips', 'behind', 'cut_blocks', 'cut_kills',
-          'tail_events', 'tail_kills', 'slack_blocks', 'unflagged')
+          'tail_events', 'tail_kills', 'slack_blocks', 'unflagged', 'relief_cuts', 'relief_kills', 'relief_passed')
 
 
 def decode(payload):
@@ -104,5 +105,8 @@ def line(value):
                 f"tail kills {value['tail_kills']} in {value['tail_events']} blocks, budget {value['budget']}"
                 f"+{value['extra']}, {value['active']} voices"
                 + (f", lowest cut to {value['budget_min']}" if value['budget_min'] else ''))
+    if value['relief_cuts'] or value['relief_passed']:
+        governor += (f" | overload relief {value['relief_cuts']} (killed {value['relief_kills']}), "
+                     f"let {value['relief_passed']} blocks pass")
     return (f"{value.get('board', 'board ?')} {seconds:6.1f} s | late {late} ({absorbed}) | {glitches} | behind {value['behind']} | {worst} | "
             f"{last_text} | {governor}")

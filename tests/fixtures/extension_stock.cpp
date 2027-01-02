@@ -1,12 +1,21 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
-#include <extension_stock.cpp>
-#include <input_monitor_stock.cpp>
+#include <ExtensionStock.cpp>
+#include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
-#include <extension_loop.cpp>
+#include <ExtensionLoop.cpp>
+void sdk_live_input_publish() {}
+// Default to stock input. A page can redirect a live preview to a track and pitch.
+static opxy::u32 preview_route;
+static const void* offered_event;
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void* event) { offered_event = event; return preview_route; }
+opxy::u32 sdk_control_track_key(const opxy::u32*) { return 0; }
+opxy::u32 sdk_control_record_key(const opxy::u32*) { return 0; }
+
+void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
 opxy::u32 stock_gui_role() { return 1; }
@@ -25,6 +34,11 @@ extensions::Time clock_time;
 alignas(4) unsigned char pattern_notes[0x788];
 u32 on_calls, off_calls, tick_calls, loop_calls, stop_calls, event_calls, writes, publishes, popups, resets, undos;
 u32 popup_bits = 0x3f000000u;  // the display time the next popup must carry
+u32 machine_activity_calls, machine_track, machine_pitch, machine_velocity;
+bool machine_pressed;
+void machine_activity(u32 track, u32 pitch, u32 velocity, bool pressed) {
+    ++machine_activity_calls; machine_track=track; machine_pitch=pitch; machine_velocity=velocity; machine_pressed=pressed;
+}
 u32 args[11]; const void* last_event;
 RecordedNote inserted[120];
 i32 last_radius;
@@ -90,6 +104,10 @@ void forward_on(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,u32 a5,u32 a6,u32 a7,u32 a8,u
     if (!reject_note) sdk_extensions_note_accepted(a1,a2);
 }
 void accepted_note(u32, u32) {}
+// Whether track 4 has a player on, and one that routes its notes itself.
+u32 player_on, player_routes;
+u32 has_player(u32 track) { failed |= track != 3; return player_on; }
+u32 routes_player(u32 track) { failed |= track != 3; return player_routes; }
 u32 steps_held() { return step_entry; }
 void forward_off(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,const void* e) {
     args[0]=a0; args[1]=a1; args[2]=a2; args[3]=a3; args[4]=a4;
@@ -187,6 +205,8 @@ Address host_stock_address(Address address) {
         case 0x8c0b5b10: return reinterpret_cast<Address>(&replay);
         case 0x0801ec09: return reinterpret_cast<Address>(&bar_lock);
         case 0x8d595738: return reinterpret_cast<Address>(&forward_on);
+        case 0x8d57f29c: return reinterpret_cast<Address>(&has_player);
+        case 0x8d57f260: return reinterpret_cast<Address>(&routes_player);
         case 0x8d5b7d54: return reinterpret_cast<Address>(&accepted_note);
         case 0x8d5b7e34: return reinterpret_cast<Address>(&steps_held);
         case 0x8d595420: return reinterpret_cast<Address>(&forward_off);
@@ -227,6 +247,7 @@ using extensions::probe::confirming;
 int main() {
     input_monitor::automatic = 1;
     fill_pattern(0);
+    sdk_control_activity = machine_activity;
     // The controller update forwards and refreshes the context.
     sdk_extensions_controller_update(0x860c6adc,17); CHECK(loop_calls==1 && seen.contexts>=1);
     const extensions::RecordingContext& c = seen.context.recording;
@@ -240,7 +261,26 @@ int main() {
     const u32 expected[]={0x860c6adc,0,64,0xffffffffu,0xffffffffu,91,0,1,123,456,33};
     for (u32 i=0;i<11;++i) CHECK(args[i]==expected[i]);
     CHECK(on_calls==1 && seen.activity==1 && seen.notes_on==0);
+    CHECK(seen.activity_details==1 && seen.input.track==0 && seen.input.pitch==64 && seen.input.velocity==91 && seen.input.pressed);
+    CHECK(machine_activity_calls==1 && machine_track==0 && machine_pitch==64 && machine_velocity==91 && machine_pressed);
     release(64); CHECK(off_calls==1 && seen.notes_off==1 && seen.off.pitch==64);
+    CHECK(seen.activity_details==2 && seen.input.track==0 && seen.input.pitch==64 && seen.input.velocity==0 && !seen.input.pressed);
+    CHECK(machine_activity_calls==2 && machine_pitch==64 && machine_velocity==0 && !machine_pressed);
+
+    preview_route=0x103u | (77u << 16);
+    note(64,98);
+    CHECK(args[1]==3 && args[2]==76 && args[5]==98 && args[10]==0 && !last_event);
+    release(64);
+    CHECK(args[1]==3 && args[2]==76 && args[4]==0 && !last_event);
+    CHECK(seen.notes_on==0 && seen.notes_off==1);
+    // With a player on, the redirected key goes through it, still not recordable.
+    player_on=1; note(64,98); CHECK(args[1]==3 && args[10]==2); release(64); CHECK(args[4]==2);
+    player_routes=1; note(64,98); CHECK(args[10]==10); release(64); CHECK(args[4]==2);
+    player_on=player_routes=0; CHECK(seen.notes_on==0);
+    preview_route=0x103u | (1u << 16);
+    note(12,90); CHECK(args[2]==0);
+    release(12); CHECK(args[2]==0);
+    preview_route=0;
 
     // Playing: an accepted live onset on the selected track is recordable, with
     // stock's position and its scale's collision radius.
@@ -252,8 +292,12 @@ int main() {
     reject_note=true; note(); reject_note=false;
     step_entry=true; note(); step_entry=false;
     sdk_extensions_note_accepted(selected,60);
-    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr);
+    const unsigned char midi[8]={0x97,72,80};
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_off(0x860c6adc,7,72,1,2,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr); CHECK(!offered_event);
     CHECK(seen.notes_on==1);
+    CHECK(seen.input.track==7 && seen.input.pitch==72 && seen.input.velocity==80 && seen.input.pressed);
     // A step or sample recorder workflow leaves the pattern editable, not recordable.
     recorder_mode=1; sdk_extensions_controller_update(0x860c6adc,17);
     CHECK(c.editable && !c.recordable); note(); CHECK(seen.notes_on==1);
