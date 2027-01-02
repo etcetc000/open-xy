@@ -86,8 +86,7 @@ template <class T> T* extend(u8*& at, const T*& table, u32& count, u32 capacity)
     at += capacity * sizeof(T);
     return rows;
 }
-/// A table whose rows come and go. After its rows, a byte for each place: 1 + the slot whose row it
-/// holds, or 0.
+/// A table whose rows come and go. An owner for each place follows the rows.
 struct RowTable {
     /// The SDK's pointer to the table.
     const void** rows;
@@ -146,12 +145,14 @@ u8* rowAt(const RowTable& t, u32 i)
 {
     return static_cast<u8*>(const_cast<void*>(*t.rows)) + static_cast<Address>(t.bytes * i);
 }
-/// The owner bytes after a table's rows, one a place.
+/// Slot plus one. Zero marks a place with no loader owner.
+using RowOwner = opxy::u16;
+/// The owners after a table's rows, one per place.
 /// @param t A table in the slot block.
 /// @return The first of them.
-u8* rowOwners(const RowTable& t)
+RowOwner* rowOwners(const RowTable& t)
 {
-    return rowAt(t, t.room);
+    return reinterpret_cast<RowOwner*>(rowAt(t, t.room));
 }
 /// A row's first word, by which a search finds it.
 /// @param t The table.
@@ -161,13 +162,13 @@ Address& rowKey(const RowTable& t, u32 i)
 {
     return *reinterpret_cast<Address*>(rowAt(t, i));
 }
-/// What a table takes in the slot block: rows, owner bytes and what aligns the end.
+/// What a table takes in the slot block: rows, owners and what aligns the end.
 /// @param t The table.
 /// @param room How many places it is to have.
 /// @return Bytes, a multiple of 8.
 u32 tableBytes(const RowTable& t, u32 room)
 {
-    return alignUp((t.bytes + 1) * room, 8);
+    return alignUp((t.bytes + sizeof(RowOwner)) * room, 8);
 }
 // The room for `more` whole machines' rows, players' included; the tables, moved there.
 /// What the tables only whole machines and players need take in the slot block, the players'
@@ -185,7 +186,7 @@ u32 machineTableBytes(u32 more)
     }
     return bytes;
 }
-/// Moves a table that takes owner bytes into zeroed slot storage and publishes it there.
+/// Moves a table that tracks owners into zeroed slot storage and publishes it there.
 /// @param at Where it goes; moved past it.
 /// @param t The table.
 /// @param room How many places it is to have; at least its rows.
@@ -230,7 +231,7 @@ void addRow(const RowTable& t, u32 k, const void* row)
     }
     __builtin_memcpy(rowAt(t, i) + sizeof(Address), static_cast<const u8*>(row) + sizeof(Address),
                      t.bytes - sizeof(Address));
-    rowOwners(t)[i] = static_cast<u8>(k + 1);
+    rowOwners(t)[i] = static_cast<RowOwner>(k + 1);
     opxy::platform::barrier();
     rowKey(t, i) = *static_cast<const Address*>(row);
     opxy::platform::barrier();
@@ -374,7 +375,7 @@ const ControlMachine* wholeControl(u32 k)
 {
     return slots[k].made ? slots[k].made->control : nullptr;
 }
-// Only the slot index varies. Keep the state lookup and callback call out of the 144 thunks.
+// Only the slot index varies. Keep the state lookup and callback call out of the per-slot thunks.
 /// Resets one copy of a slot's controller.
 /// @param k The slot.
 /// @param copy The copy: the track, or 0 for a unique machine.

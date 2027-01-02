@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '7fbddc602fd57a84c794a3eaff973fa1b28d810219338b7a82d684e69296a297';
+export const PROFILE_SHA256 = 'b954c0806180f3841e1735b5922a698e199814d24bfdb027305649afca88dcf8';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -1221,7 +1221,7 @@ export async function openKit(kit) {
     'Invalid grayscale design');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
   const extensions = kit.extensions ?? [];
-  check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
+  check(Array.isArray(extensions) && extensions.length <= CONTRACT_MAX_EXTENSIONS, 'Invalid extension collection');
   check(!kit.objects.some(o => o.name === 'sdk/extension_collection.o') || Array.isArray(kit.extensions),
     'This kit predates extension selection. Export a new kit to choose extensions.');
   check(extensions.filter(e => e?.live_input === true).length <= 1, 'Only one live input processor can be included');
@@ -1442,7 +1442,7 @@ export async function openKit(kit) {
       loader.abi.join('.') === loader.interface &&
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
-      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
+      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= CONTRACT_MAX_HELD + CONTRACT_MAX_EXTENSIONS &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -3685,6 +3685,7 @@ function parseStrictJson(bytes, {maxDepth = Infinity, maxTokens = Infinity, fiel
 const CONTRACT_SETTINGS_SCHEMA = 'open-xy.settings';
 const CONTRACT_STATE_SCHEMA = 'open-xy.state';
 const CONTRACT_MAX_HELD = 256;
+const CONTRACT_MAX_EXTENSIONS = 16;
 const CONTRACT_MAX_SKIPPED = 32;
 const CONTRACT_VERSION = 1;
 const CONTRACT_JSON_BYTES = 32768;

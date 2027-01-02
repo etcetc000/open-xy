@@ -113,7 +113,7 @@ void giveBack(Slot& s)
     CHECK(!s.l2Entry && !s.active);
     gone_blocks += s.taken, s.taken = 0, s.placed = false;
 }
-namespace loaded { int* bySlot[kSlots]; }
+namespace loaded { int* byEngine[256]; }
 int pool;
 void place(Slot& s, u32 at)
 {

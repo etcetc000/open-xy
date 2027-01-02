@@ -271,7 +271,7 @@ struct Slot {
     u32 artAt, artBytes, artCrc;
 };
 // Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points and the published voice pool pointers (bySlot) are fixed at kSlots.
+// stock entry points are fixed at kSlots. Loaded synths publish by engine number.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;

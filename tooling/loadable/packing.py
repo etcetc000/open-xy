@@ -182,14 +182,18 @@ def pack_machine(m, part, gui=None, l2=None, voice=None, memory=None, metadata=N
     """A machine's package from its linked audio part and, when given, its GUI part and its
     on-chip-loader blob (L2PL, encode_l2pl) (CONT added by the package). `voice`: the voice
     record, else the linked part's (voice_record)."""
-    sections = [(b'DESC', encode_desc(m.definition, artwork=artwork(m) if gui else None,
+    strike = 'synthVelocity' in getattr(m, 'experimental', ())
+    required = needs(part)
+    if strike:
+        required.append('synth.velocity')
+    sections = [(b'DESC', encode_desc(m.definition, strike=strike, artwork=artwork(m) if gui else None,
                                       voice=voice or voice_record(m, part))),
                 # The GUI part's own blocks first (a display drawing on the voice unit links its voice
                 # array and shared state), in its link's order, which its fix-ups index; then the display state.
                 (b'REQS', encode_reqs(part['requests'], gui=[*gui['requests'], *gui_requests(m)] if gui else ())),
                 *([(b'GUIP', encode_part(gui))] if gui else []),
                 (b'AUDP', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
-    head = manifest(m.id, m.native_name, needs=needs(part), own_page=bool(gui), memory=memory,
+    head = manifest(m.id, m.native_name, needs=required, own_page=bool(gui), memory=memory,
                     **package_metadata(m, metadata), **start_facts(m))
     return pack(stated(head, sections), sections, flags=HAS_GUI_PART if gui else 0)
 
@@ -210,7 +214,11 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         room, uses = player_room(m), unseen_services(m)
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
                 **({'player': room} if room else {}), **({'uses': uses} if uses else {})}
-    head = manifest(m.id, m.native_name, m.kind, needs=needs(part), own_page=own_page, memory=memory,
+    required = needs(part)
+    if m.kind == 'player' and m.definition['resources'].get('heldRootUpdates'):
+        # Older bases do not clear these keys when rebuilding a track.
+        required.append('player.heldRoots')
+    head = manifest(m.id, m.native_name, m.kind, needs=required, own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]
     return pack(stated(head, sections), sections)

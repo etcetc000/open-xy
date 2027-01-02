@@ -4,8 +4,8 @@
   "maintainer": "johnnywagner",
   "status": "published",
   "repository": "https://github.com/johnnywagner/open-xy-resonator",
-  "tag": "v1.0.0",
-  "commit": "6c65e0362d3dc70515c46500573c72e67dfd2786",
+  "tag": "v1.1.3",
+  "commit": "05783ab4a619d3ad9243554b55446d7192fe197a",
   "path": ".",
   "keywords": [
     "physical",
@@ -14,17 +14,17 @@
   ],
   "cpu": {
     "benchmark": "opxy-synth-c8-sweep-v1",
-    "commit": "6c65e0362d3dc70515c46500573c72e67dfd2786",
-    "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+    "commit": "05783ab4a619d3ad9243554b55446d7192fe197a",
+    "firmware_sha256": "83d5e7037eef21cd563bd920a44f8ded3c97333621dadb18a4acd5268b9aeab7",
     "runs": 1,
-    "block_percent": 2.378882,
-    "peak_percent": 2.8748,
-    "midpoint_percent": 2.359045,
-    "combined_percent": 2.180514,
+    "block_percent": 2.040131,
+    "peak_percent": 2.581827,
+    "midpoint_percent": 1.943999,
+    "combined_percent": 1.879911,
     "worst_setting": {
       "control": 2,
       "label": "texture",
-      "value": 1879048191
+      "value": 536870911
     }
   }
 }

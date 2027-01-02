@@ -16,7 +16,6 @@ typedef __UINTPTR_TYPE__ Address;
 namespace contract = opxy::platform::contract;
 extern "C" {
 opxy::u8 sdk_drum_possible[256];
-opxy::u32 sdk_drum_mark_count;
 }
 namespace opxy {
 namespace platform {

@@ -1532,6 +1532,72 @@
     },
     {
       "kind": "hook",
+      "name": "Machine loader: an outline emptied",
+      "address": "0x8d5ecdfc",
+      "file_offset": "0x224054",
+      "length": 6,
+      "before": "083200e80000",
+      "symbol": "sdk_shape_reset",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: a line of an outline, its corner kept while the outline may be rectangles",
+      "address": "0x8d5ed8a4",
+      "file_offset": "0x224afc",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_line",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the start of an outline's polygon",
+      "address": "0x8d5ed96c",
+      "file_offset": "0x224bc4",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_move",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the sort of an outline's cells, by rows",
+      "address": "0x8d5eda84",
+      "file_offset": "0x224cdc",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_sort",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: an outline's cells for a painter",
+      "address": "0x8d5edb28",
+      "file_offset": "0x224d80",
+      "length": 4,
+      "before": "00e80000",
+      "symbol": "sdk_shape_sorted",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the solid fill of an outline, rectangles from their corners",
+      "address": "0x8d5ede3c",
+      "file_offset": "0x225094",
+      "length": 4,
+      "before": "00e80500",
+      "symbol": "sdk_shape_fill",
+      "service": "loadable",
+      "call": false
+    },
+    {
+      "kind": "hook",
       "address": "0x8c08fade",
       "file_offset": "0xc6d1a",
       "length": 8,

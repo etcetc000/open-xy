@@ -57,8 +57,12 @@ name it by, the same each time the copy is opened until it is saved. It is 0 for
 calls it needs interface 1.8.
 
 [TrackControl.hpp](../../sdk/include/opxy/track_control/TrackControl.hpp) defines the types.
-`control` runs on the GUI side once per stock GUI tick while its machine holds
-an aux track ([aux tracks](#aux-tracks)). Currently only track 12 is supported,
+`control` runs on the GUI side while its machine holds
+an aux track ([aux tracks](#aux-tracks)): on a stock GUI tick 2.9 ms after
+the last run (once an audio block, on average), or on the next
+tick when a key, a turn or a note waits, another track is selected, the sequencer
+starts or stops, or stock sets a value a machine overlays. `input.elapsed_us` is
+the time since the last run. Currently only track 12 is supported,
 so one controller runs in each pattern. `unique: true` is required: it has one
 `ControlState`. `opxy::control::copies(track)` reports the number of tracks
 holding that machine (browser previews answer 1). `control_reset` runs before
@@ -67,7 +71,7 @@ its first call and whenever it arrives on a track.
 | `Input` field | Contract |
 | --- | --- |
 | `track()` | The typed auxiliary track the machine holds |
-| `value(track, word)` | Every track's 58 live parameter words (`all_tracks`, 16; aux tracks are 8..15), as stock sets them (edits, parameter locks, sequencing), without any machine's overlay. Indices 0..7 are the engine's controls; the rest are stock's own track parameters, in stock's units. The machine's own engine controls are the values its page shows, including its LFO |
+| `value(track, word)` | Every track's 58 live parameter words (`all_tracks`, 16; aux tracks are 8..15), as stock sets them (edits, parameter locks, sequencing), without any machine's overlay. Indices 0..7 are the engine's controls; the rest are stock's own track parameters, in stock's units. The machine's own engine controls are the values its page shows, including its LFO. A track that is neither selected nor held by a machine with track control is read every fourth run |
 | `elapsedMicroseconds()` | Microseconds since the previous tick, from the core clock: 0 on the first tick after a reset, at most one second |
 | `transport()` | The project's tempo in tenths of BPM (0 when unknown), the song position in 96ths of a quarter note, which advances only while playing, and whether the sequencer plays |
 | `pageKey()` | Last directly handled page key since the last tick: 1..4 for M1..M4, or 0. M1 returns to the machine page; M2/M3 leave the current page alone. With `sharedLfo: true`, M4 belongs to the shared LFO and is not delivered |

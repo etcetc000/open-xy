@@ -8,6 +8,32 @@
 #include "../runtime/StockSymbol.hpp"
 
 namespace opxy { namespace platform {
+/// Accepted MIDI notes, including keys temporarily silent during a rest.
+struct PlayerRoots {
+    u32 bits[4]; ///< One bit per MIDI pitch.
+    /// @param root MIDI pitch to query.
+    /// @return Whether this root is owned by the player.
+    bool owns(u32 root) const { return root < 128 && (bits[root / 32] & (1u << (root % 32))); }
+    /// @brief Accept a root on press.
+    /// @param root MIDI pitch to update. Values above 127 are ignored.
+    void take(u32 root) { if (root < 128) bits[root / 32] |= 1u << (root % 32); }
+    /// @brief Revoke a released root.
+    /// @param root MIDI pitch to update. Values above 127 are ignored.
+    void forget(u32 root) { if (root < 128) bits[root / 32] &= ~(1u << (root % 32)); }
+    /// @brief Forget all roots.
+    void clear() { for (u32 i = 0; i < 4; ++i) bits[i] = 0; }
+};
+// The stock object ends below 0x480, and State starts at 0x800 (Players.cpp).
+// The transient ledger is outside both and outside all lifecycle kept copies.
+/// Start of the transient notes in the player slot.
+const u32 kPlayerRootsOffset = 0x7f0;
+static_assert(kPlayerRootsOffset >= 0x480 && kPlayerRootsOffset + sizeof(PlayerRoots) <= 0x800,
+              "Root ownership overlaps the stock object or State");
+/// @param object Current player slot.
+/// @return Temporary root ownership for this track slot.
+inline PlayerRoots& player_roots(void* object) {
+    return *reinterpret_cast<PlayerRoots*>(static_cast<char*>(object) + kPlayerRootsOffset);
+}
 // A player's shift row: its enums' choice counts and default words.
 // Entry i sits under page i / 4, encoder i % 4, as in a synth's Shift row.
 /// A player's shift row: its enums' choice counts and default words.

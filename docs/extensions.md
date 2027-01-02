@@ -694,7 +694,7 @@ a local machine or extension and put this in `platform/demo/platform-extension.j
   "schema": 1,
   "id": "demo",
   "status": "prototype",
-  "sdk": {"version": "2.0.0"},
+  "sdk": {"version": "2.1.0"},
   "profile": "opxy-1.2.1",
   "headers": "include",
   "units": [{"source": "service.cpp", "role": "gui"}],

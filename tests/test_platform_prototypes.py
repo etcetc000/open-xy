@@ -10,6 +10,7 @@ from test_service_links import TOOLS, run
 from tooling import extensions, hook_points, local_platform as local, native, startup_label
 from tooling.formats import header, sha
 from tooling.machines import machine_at
+from tooling.machines.versions import V2_VERSION
 from tooling.pipeline import ROOT
 from v2_fixtures import port
 
@@ -38,7 +39,8 @@ class Prototypes(unittest.TestCase):
             '#include <opxy/extension.hpp>\n'
             'void on_note(const opxy::extensions::Context&, const opxy::extensions::LiveNote&) {}\n')
         (self.demo / 'service.cpp').write_text('#include <opxy/experimental/demo/api.hpp>\nstatic_assert(demo == 3);\n')
-        self.record = dict(schema=1, status='prototype', id='demo', profile='opxy-1.2.1', sdk=dict(version='2.0.0'),
+        self.record = dict(schema=1, status='prototype', id='demo', profile='opxy-1.2.1',
+                           sdk=dict(version='.'.join(map(str, V2_VERSION))),
                            headers='include', units=[dict(source='service.cpp', role='audio'),
                                                     dict(source='events.cpp', role='hook')],
                            hooks=[dict(site='player.note_on', to='on_note')])
@@ -60,7 +62,7 @@ class Prototypes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, local.FLAG):
             native.configuration(self.entries)
         with local.session(self.entries, True) as stage:
-            self.assertEqual(machine_at(self.root).sdk, (2, 0))
+            self.assertEqual(machine_at(self.root).sdk, V2_VERSION[:2])
             self.assertEqual(startup_label.label('1.2.3'), b'DEV 1.2.3-1.2.1\0')
             self.assertEqual(local.headers(self.folder), [])
             self.assertEqual(local.headers(self.root), [self.demo / 'include'])
