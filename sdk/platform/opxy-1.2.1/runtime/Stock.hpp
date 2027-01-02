@@ -142,6 +142,21 @@ inline u32 project_bpm_x10() {
 /// @brief Nonzero on the GUI processor, zero on the audio one.
 /// @return True when `byte(0x86c05ca4u) != 0`.
 inline bool gui_role() { return byte(OPXY_STOCK(86c05ca4)) != 0; }
+
+/// @brief Read stock's FX meter pair for the given send, GUI processor only.
+/// @param track Firmware track, 14 for FX I or 15 for FX II.
+/// @param input Destination for the signed Q31 input.
+/// @param output Destination for the signed Q31 return.
+/// @return True when the track provides both readings.
+inline bool send_levels(u32 track, i32* input, i32* output) {
+    if (track < 14 || track > 15 || !gui_role()) return false;
+    const volatile i32* table = at<const volatile i32>(OPXY_STOCK(080376e4));
+    const u32 send = track - 14;
+    *input = table[26 + send];
+    *output = table[28 + send];
+    return true;
+}
+
 /// @brief Resolve audio frame index for stock.
 /// @return Current audio frame counter, wrapping at 16 bits.
 inline u32 audio_frame_index() {

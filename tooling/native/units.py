@@ -281,6 +281,10 @@ def controls_defines(m):
         features = (int(player_instrument(m)) | (bool(player_buttons(m)) << 1) |
                     (bool(player_turns(m)) << 2) | (bool(player_note_source(m)) << 3))
         contract = ('-DOPXY_SDK_V2=1', f'-DOPXY_PLAYER_FEATURES={features}')
+        if m.kind == 'synth' and 'synthVelocity' in getattr(m, 'experimental', ()):
+            contract += ('-DOPXY_SYNTH_VELOCITY=1',)
+        if m.kind == 'synth' and 'synthNoteKey' in getattr(m, 'experimental', ()):
+            contract += ('-DOPXY_SYNTH_NOTE_KEY=1',)
         if roles.grants(m, 'deviceSeed'):
             contract += ('-DOPXY_DEVICE_SEED=1',)
         if kit_tone_pitch(m):

@@ -9,6 +9,7 @@ from machine_fixtures import FOLDER
 from tooling import boundary, extensions, native
 from tooling.machines import machine_at, sdk_version
 from tooling.machines.features import machine_features
+from tooling.machines.versions import V2_VERSION
 
 
 class Contracts(unittest.TestCase):
@@ -24,9 +25,13 @@ class Contracts(unittest.TestCase):
 
     def test_range_selects_only_the_supported_major(self):
         self.assertEqual(sdk_version('1.47'), (1, 47))
-        for text in ('^2.0', '^2.0.0', '>=2.0 <3', '>=2.0.0 <3'):
-            self.assertEqual(sdk_version(text), (2, 0))
-        for text in ('^2.1', '2.0', '^2.0.1', '^2.00', '>=2.0 <4', '^1.47', '1.48', [], None):
+        for text in ('^2.0', '^2.0.0', '^2.0.1', '>=2.0 <3', '>=2.0.0 <3',
+                     '^2.1', '^2.1.0', '>=2.1 <3', '>=2.1.0 <3'):
+            with self.subTest(text=text):
+                self.assertEqual(sdk_version(text), V2_VERSION[:2])
+        _, minor, patch = V2_VERSION
+        for text in (f'^2.{minor + 1}', f'^2.{minor}.{patch + 1}', f'>=2.{minor}.{patch + 1} <3',
+                     '2.0', '^2.00', '>=2.0 <4', '^1.47', '1.48', [], None):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 sdk_version(text)
 
