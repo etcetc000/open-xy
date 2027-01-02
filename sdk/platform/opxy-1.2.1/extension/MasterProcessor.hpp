@@ -25,9 +25,30 @@ const Registration* registration(u32 type);
 u32 first_processor();
 const Parameter* parameters(u32& count, u32 type);
 const Parameter* parameters(u32& count);
+/// The committed parameter words, including all four optional Shift slots.
+const u32 master_slots = master::prepared_slots;
+/// Bits reserved for the sequence in a Shift commit. The index takes the remaining 21 bits.
+const u32 sequence_bits = 10, sequence_mask = (1u << sequence_bits) - 1;
+/// @return The type's optional row and its length in count.
+const Shift* shifts(u32& count, u32 type);
+/// @return The row of the visible processor.
+const Shift* shifts(u32& count);
+// A shift-row choice as the word an effect's DSP sees for it: the middle of its
+// bucket (shift_row.hpp midpoint), and back. A word outside 0..0x7fffffff reads 0.
+/// @return The Q31 midpoint of a valid choice.
+inline i32 shift_word(u32 choice, u32 count) {
+    const u32 bucket = 0x7fffffffu / (count ? count : 1);
+    return static_cast<i32>(choice * bucket + bucket / 2);
+}
+/// @return A bounded choice from a saved Q31 word.
+inline u32 shift_choice(i32 word, u32 count) {
+    if (count < 2 || word <= 0) return 0;
+    const u32 choice = static_cast<u32>(word) / (0x7fffffffu / count);
+    return choice < count ? choice : count - 1;
+}
 /// Persistent bookkeeping for this instance.
 struct State {
-    i32 values[parameter_slots]; /**< Live values in declared slot order. */
+    i32 values[master_slots]; /**< Live values in declared slot order. */
     u32 type; /**< Number of the current processor. Zero selects stock EQ. */
 };
 State current();
@@ -46,7 +67,7 @@ struct Saved {
     /// Its value.
     /// @struct Value
     /// One parameter's value.
-    struct Value { char id[name_bytes]; i32 value; } values[parameter_slots];
+    struct Value { char id[name_bytes]; i32 value; } values[master_slots];
 };
 void loaded_state(u32 project, const Saved& saved);
 State restore_state(u32 project);
@@ -54,8 +75,8 @@ bool adopt(State& state);
 bool save_state(Saved& saved);
 /// Controller bindings for the current stock chooser.
 struct Menu {
-    i32 values[parameter_slots], /**< Live values in declared slot order. */
-        bank[max_processors + 1][parameter_slots]; /**< Values retained while previewing other registrations. */
+    i32 values[master_slots], /**< Live values in declared slot order. */
+        bank[max_processors + 1][master_slots]; /**< Values retained while previewing other registrations. */
     /// Mapping between visible controls and stored positions.
     u8 shown[page_controls];
     u32 type, /**< Number of the current processor. Zero selects stock EQ. */
@@ -74,6 +95,8 @@ struct Menu {
     void click(u32);
     /// @return Change key used to decide whether to repaint the menu.
     u32 signature() const;
+    /// @return The current Shift choice, or zero outside the row.
+    u32 choice(u32 control) const;
 };
 extern Menu menu;
 void clear_pending();
