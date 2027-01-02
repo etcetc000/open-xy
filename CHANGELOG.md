@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Master effects](docs/extensions/master-filter.md#shift-row) can follow the audio clock and save up to four Shift choices per project.
+
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 
 - SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.

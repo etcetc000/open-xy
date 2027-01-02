@@ -222,5 +222,20 @@
         "uses extensionControls"
       ]
     }
+  },
+  {
+    "exports": 290,
+    "detectable": true,
+    "package": [
+      "uses masterControls"
+    ],
+    "shown": {
+      "common/extension/ExtensionRecord.hpp Registration, longer": [
+        "uses masterControls"
+      ],
+      "sdk/platform/common/extension/ExtensionRecord.hpp Shift": [
+        "uses masterControls"
+      ]
+    }
   }
 ]

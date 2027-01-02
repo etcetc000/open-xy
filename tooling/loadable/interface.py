@@ -46,6 +46,7 @@ def tables_minor(kind):
     text = tables_source()
     return max(int(minor) for name in table_lists(kind)
                if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
+               name != 'kRegistrationSizes' and  # only a master processor has one, marked by uses masterControls
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
                for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1]))
 

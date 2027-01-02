@@ -2,7 +2,7 @@
 #pragma once
 #include <MasterFilterState.cpp>
 namespace opxy { namespace platform { namespace master_processor {
-bool test_master, test_second, test_reverse;
+bool test_master, test_second, test_reverse, test_shift;
 u32 test_parameter_count=1;
 u32 test_row; // the rows before the first processor's, which have none
 void no_reset() {
@@ -24,6 +24,11 @@ const opxy::platform::master_processor::Registration* sdkExtensionsMaster(opxy::
     static const Parameter other[]={{"depth","depth",1234,0,0},{"rate","rate",4321,1,0}};
     static Registration first={"probe",&test_processor,p,1,nullptr};
     static const Registration second={"second",&test_processor,other,2,nullptr};
+    // A shift row of 6 and 8 choices, defaults 2 and 1 (master_processor.hpp Shift).
+    static const char* const labels[]={"a","b","c","d","e","f","g","h"};
+    static const Shift shift[]={{"tone","tone",labels,6,shift_word(2,6)},{"wave","wave",labels,8,shift_word(1,8)}};
+    first.shift = test_shift ? shift : nullptr;
+    first.shift_count = test_shift ? 2 : 0;
     first.parameterCount=test_parameter_count;
     row-=test_row;
     if(!test_master || row>(test_second ? 1u : 0u))return nullptr;

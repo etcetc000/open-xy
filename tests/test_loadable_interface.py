@@ -96,6 +96,11 @@ extern constexpr Hooks hooks = Hooks().with_context(changed);
             self.assertEqual(minor_of(data), 11)
             self.assertEqual((refusal(data, 10), refusal(data, 11)), (7, 0))
             self.assertEqual(refusal(whole('extension'), 11), 0)
+            master = replace(extension, master_processor={'artwork': 'test.svg'})
+            self.assertIn('masterControls', eligible.unseen_services(master))
+            data = packing.pack_mach(master, synthetic_part())
+            self.assertEqual(minor_of(data), 12)
+            self.assertEqual((refusal(data, 11), refusal(data, 12)), (7, 0))
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')

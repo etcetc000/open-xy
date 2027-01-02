@@ -113,6 +113,8 @@ def unseen_services(m):
         # All newly compiled extension code receives the expanded callback contract.
         if m.linked:
             uses.append('extensionControls')
+            if m.master_processor is not None:
+                uses.append('masterControls')
         return uses
     from ..adapters import player_buttons, player_pattern_loop
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]
