@@ -51,6 +51,7 @@ export const HARDWARE = freeze({
     "ClickWhite": 13,
     "Sample": 23,
     "Record": 50,
+    "Stop": 52,
     "Minus": 53,
     "Plus": 54,
     "None": 256
