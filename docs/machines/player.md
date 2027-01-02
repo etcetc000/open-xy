@@ -265,6 +265,26 @@ a drum.
 Check `hasTrackInstrument()` before interpreting `instrument`. The SDK links
 the [instrument service](../abi-1.2.1.md#players-track-instrument) on demand.
 
+### Frame clock and focus
+
+An SDK 2.1 player with its own page can request `"playerUiClock": 1` and
+`"controlUpdates": 1` in `resources`. Accept `const opxy::player::UiControls&`
+in the callbacks that need the clock. Other callbacks can keep taking
+`const opxy::player::Controls&`. A separately installed player that uses
+the clock needs loader 1.13 or later.
+
+- `ui_frame` counts GUI frames even while playback is stopped. It wraps.
+  Use unsigned differences between visible frames for animations.
+- `ui_focused` is 1 when this track's player owns the visible Maestro page.
+- `ui_focus_epoch` changes on a focus switch or a rebuild of the same player.
+  Cancel pending gestures when focus is lost or the epoch changes. Compare
+  the values for equality because the counter can wrap.
+
+A new visible frame or loss of focus lets the sequencer call `update`
+while idle. Hidden players still receive normal control and musical events.
+Several frames can pass between updates. The clock never advances musical
+steps. The browser preview stops advancing its clock while hidden.
+
 ### A player's lifecycle
 
 For the v2 contract see [Player lifecycle](../player-lifecycle.md).

@@ -14,6 +14,7 @@ import sys
 import base64
 import hashlib
 from .contract import MAX_EXTENSIONS
+import json
 from .contributors import validate_source_boundary
 from .formats import require
 from .how_to import read_how_to
@@ -357,10 +358,11 @@ def extension_at(folder):
     require(not ('master_filter' in data and 'master_processor' in data), 'Declare master_processor only once')
     master_filter = data.get('master_processor', data.get('master_filter'))
     if master_filter is not None:
-        require(isinstance(master_filter, dict) and {'artwork'} <= set(master_filter) <= {'artwork', 'state_id', 'page'} and
+        require(isinstance(master_filter, dict) and {'artwork'} <= set(master_filter) <= {'artwork', 'state_id', 'page', 'transport'} and
                 isinstance(master_filter['artwork'], str), f'{name}: master_processor declares artwork')
         require(master_filter.get('page', 'm2') in ('m2', 'm3'),
                 f'{name}: master_processor page must be m2 or m3')
+        require(isinstance(master_filter.get('transport', False), bool), 'master_processor transport must be boolean')
         state_id = master_filter.get('state_id', name)
         require(isinstance(state_id, str) and NAME.fullmatch(state_id) and state_id != 'eq',
                 f'{name}: master_processor state_id is an extension ID other than eq')
@@ -775,6 +777,15 @@ def validate_master_artwork(path, definition=None):
     return data
 
 
+def master_shift_word(parameter):
+    """A master shift-row control's initial stepped word: the declared default's choice
+    (read as MasterProcessor.hpp shift_choice reads a word) at the middle of its bucket."""
+    count = len(parameter['mapping']['labels'])
+    bucket = 0x7fffffff // count
+    choice = min(round(parameter['default'] * 0x7fffffff) // bucket, count - 1)
+    return choice * bucket + bucket // 2
+
+
 def generate_processor_panel(folder, extension):
     """A master processor's page and its registration, for its extension's object: one bounded GUI instance per
     processor, using the shared display binding."""
@@ -794,9 +805,24 @@ def generate_processor_panel(folder, extension):
             for p, position in zip(definition['parameters'], control_positions(definition))]
     processor = 'filter' if 'master_filter' in data else 'processor'
     host = 'opxy::platform::master_processor'
+    shifts = definition.get('shift', [])
+    tables = []
+    controls = []
+    for i, item in enumerate(shifts):
+        labels = item['mapping']['labels']
+        captions = ','.join(json.dumps(label) for label in labels)
+        tables.append(f'static const char* const shift_labels_{i}[] = {{{captions}}};')
+        controls.append('{"%s","%s",shift_labels_%d,%d,%d}' %
+                        (item['id'], item['label'], i, len(labels), master_shift_word(item)))
+    if controls:
+        tables.append(f'static const {host}::Shift master_shift[] = {{{",".join(controls)}}};')
+    row = 'master_shift' if controls else 'nullptr'
+    clock = f'&opxy::extensions::{e.id}::transport' if e.master_processor.get('transport') else 'nullptr'
     target = folder / 'panel.cpp'
     target.write_text(f'''#include "display_binding.cpp"
 #include "{(ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix()}"
+#define OPXY_MASTER_SHIFT_COUNT {len(shifts)}
+{chr(10).join(tables)}
 #define OPXY_MASTER_PANEL_ID {e.id}
 #define OPXY_MASTER_BINDING master_binding_{e.id}
 #define OPXY_MASTER_ASSET "{Path(e.master_processor['artwork']).name}"
@@ -808,6 +834,7 @@ const opxy::u32 master_parameter_count = {len(rows)};
 static const {host}::Display master_display = {{
     {host}::panels::{e.id}::frame, {host}::panels::{e.id}::reset_project, {host}::panels::{e.id}::parameter_reset}};
 static const {host}::Registration master_registration = {{
-    "{e.master_processor.get('state_id', e.id)}", &opxy::extensions::{e.id}::{processor}, master_parameters, master_parameter_count, &master_display}};
+    "{e.master_processor.get('state_id', e.id)}", &opxy::extensions::{e.id}::{processor}, master_parameters, master_parameter_count, &master_display,
+    {row}, {len(shifts)}, {clock}}};
 ''', encoding='utf-8')
     return target

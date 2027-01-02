@@ -49,6 +49,24 @@ void blank() {
     const u32 black = 0xff000000;
     stock<void(i32 *, i32 *, i32, const u32 *)>(OPXY_STOCK(8d5fe884))(a, b, 224 * 1024, &black);
 }
+#if OPXY_MASTER_SHIFT_COUNT
+// While Shift shows the row, the header names its controls and their choices,
+// as a send effect's page does; Frame.header overrides still apply afterwards.
+void shift_header(const Shift* row, u32 count, const draw::Input& input) {
+    for (u32 i = 0; i < page_controls; ++i) {
+        const bool active = i < count;
+        if (Leaf* title = text_node(object.base.titles[i]))
+            set_text(title, active ? row[i].title : "");
+        if (Leaf* value = text_node(object.base.values[i])) {
+            char caption[draw::header_capacity] = {};
+            const char* label = active && input.choices[i] < row[i].choices ? row[i].labels[input.choices[i]] : "";
+            for (u32 n = 0; n + 1 < sizeof(caption) && label[n]; ++n)
+                caption[n] = label[n];
+            set_text(value, caption);
+        }
+    }
+}
+#endif
 } // namespace
 /// @brief Retained output for the current repaint.
 /// @param elapsed Time since the previous update.
@@ -88,7 +106,15 @@ void frame(i32 elapsed, const i32* values, const u8* shown) {
         input.shown[i] = shown[i];
         input.parameters[i] = values[shown[i]];
     }
-    refresh_authored_header(&object.base, master_parameters, master_parameter_count, input);
+#if OPXY_MASTER_SHIFT_COUNT
+    for (u32 i = 0; i < OPXY_MASTER_SHIFT_COUNT; ++i)
+        input.choices[i] = static_cast<u8>(shift_choice(values[parameter_slots + i], master_shift[i].choices));
+    input.shift = shift_held();
+    if (input.shift)
+        shift_header(master_shift, OPXY_MASTER_SHIFT_COUNT, input);
+    else
+#endif
+        refresh_authored_header(&object.base, master_parameters, master_parameter_count, input);
     binding::display_render(&state, &input, &output);
     Renderer::apply(&object, output);
     apply_header(&object.base, output);

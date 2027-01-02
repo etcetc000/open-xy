@@ -732,6 +732,12 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
                 w.put(i ? ", " : "");w.put("\"");w.put(params[i].id);w.put("\": ");
                 w.number(static_cast<u32>(insert.values[i]));
             }
+            u32 length = 0;
+            const auto* row = master_processor::shifts(length, insert.type);
+            for (u32 i = 0; i < length; ++i) {
+                w.put(count || i ? ", " : ""); w.put("\""); w.put(row[i].id); w.put("\": ");
+                w.number(static_cast<u32>(insert.values[opxy::parameter_slots + i]));
+            }
             w.put("}");
         }
 #endif
@@ -1638,6 +1644,18 @@ bool master_section(Parser& p, bool& valid) {
                     if(ok && value<=0x7fffffffu)insert_state.values[i]=static_cast<i32>(value);
                     return true;
                 }
+                const auto* row = master_processor::shifts(count, insert_state.type);
+                for (u32 i = 0; i < count; ++i) if (id.is(row[i].id)) {
+                    u32 value = 0;
+                    bool ok = false;
+                    if (!p.natural(value, ok)) return false;
+                    if (ok && value <= 0x7fffffffu) {
+                        const u32 n = row[i].choices;
+                        insert_state.values[opxy::parameter_slots + i] =
+                            master_processor::shift_word(master_processor::shift_choice(static_cast<i32>(value), n), n);
+                    }
+                    return true;
+                }
                 return p.skip();
             });
         }
@@ -1647,7 +1665,7 @@ bool master_section(Parser& p, bool& valid) {
             values_ok = p.peek() == '{';
             if (!values_ok) return p.skip();
             return p.object([&](const Text& id) {
-                if (master_saved.count == opxy::parameter_slots) return p.skip();
+                if (master_saved.count == master_processor::master_slots) return p.skip();
                 auto& to = master_saved.values[master_saved.count];
                 if (!saved_name(to.id, id)) return p.skip();
                 u32 value = 0;

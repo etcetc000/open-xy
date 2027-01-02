@@ -232,6 +232,12 @@ struct Controls {
 static_assert(sizeof(Controls) == 188 && __builtin_offsetof(Controls, instrument) == 112 &&
                   __builtin_offsetof(Controls, note_source) == 184,
               "Fixed v2 control snapshot");
+/// The opt-in snapshot for playerUiClock. A callback accepting Controls still reads the same prefix.
+struct UiControls : Controls {
+    u32 ui_frame;       ///< Wrapping GUI frame count. Compare unsigned differences, not wall time.
+    u32 ui_focus_epoch; ///< Changes when the visible player instance changes.
+    u32 ui_focused;     ///< One while this track and player own the visible page, zero otherwise.
+};
 } // namespace v2
 
 #ifndef OPXY_PLAYER_FEATURES

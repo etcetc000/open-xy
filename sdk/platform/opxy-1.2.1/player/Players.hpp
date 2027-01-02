@@ -383,6 +383,20 @@ static_assert(kPlayerTurnsOffset + sizeof(PlayerTurns) <= kPlayerLifeOffset,
 inline volatile PlayerLife* player_life(void* object) {
     return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
 }
+/// The last spare word before the kept copies, outside the stable PlayerLife record.
+const u32 kPlayerUiStampOffset = 0x10fc;
+static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kPlayerUiStampOffset, "UI stamp overlaps lifecycle");
+/// @param object Borrowed player instance in its track slot.
+/// @return The frame stamp last consumed by this instance.
+inline volatile u32& player_ui_stamp_seen(void* object) {
+    return *reinterpret_cast<volatile u32*>(static_cast<char*>(object) + kPlayerUiStampOffset);
+}
+/// @brief Read the last complete compositor publication without waiting for the GUI.
+/// @param object Borrowed player object.
+/// @param type Player type assigned at load time.
+/// @param frame,epoch,focused Outputs for the GUI frame, focus generation and visible flag.
+void player_ui_controls(void* object, u32 type, u32* frame, u32* epoch, u32* focused)
+    __asm__("sdk_player_ui_controls");
 /// @brief A build on a track's slot (the slot an SDK player last had there, or null): makes the count odd
 ///     and answers the even value it continues from.
 /// @param slot Slot within the owning table.

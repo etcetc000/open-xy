@@ -35,10 +35,26 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if defined(OPXY_SDK_V2) || OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
+#if OPXY_PLAYER_UI_CLOCK
+#include "PlayerUiClock.hpp"
+// Only the player adapter adds UI data to the fixed control snapshot.
+static inline opxy::player::UiControls ui_controls(void* object) {
+    opxy::player::UiControls c{opxy::platform::controls_with_presses(object), 0, 0, 0};
+    opxy::platform::player_ui_controls(object,
+        static_cast<opxy::u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_player_id)),
+        &c.ui_frame, &c.ui_focus_epoch, &c.ui_focused);
+    return c;
+}
+#define OPXY_PLAYER_BASE_CONTROLS(object) ui_controls(object)
+#elif defined(OPXY_SDK_V2) || OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
+#endif
+#if OPXY_PLAYER_UI_CLOCK
+using PlayerSnapshot = opxy::player::UiControls;
+#else
+using PlayerSnapshot = opxy::player::Controls;
 #endif
 using State = @NAMESPACE@::State;
 #if OPXY_PLAYER_PROJECT_ROOM
@@ -82,8 +98,8 @@ State& state(void* object) { return *static_cast<State*>(opxy::platform::player_
 #if OPXY_PLAYER_SAVE_SHIFT
 // saveShift: the shift row (OPXY_PLAYER_SAVE_SHIFT entries) is parameter words 4..7,
 // which stock saves with the pattern and the service's turn entry edits.
-opxy::player::Controls saved_shift_controls(void* object) {
-    opxy::player::Controls controls = OPXY_PLAYER_BASE_CONTROLS(object);
+PlayerSnapshot saved_shift_controls(void* object) {
+    PlayerSnapshot controls = OPXY_PLAYER_BASE_CONTROLS(object);
     for (u32 k = 0; k < OPXY_PLAYER_SAVE_SHIFT; ++k) controls.shift_value[k] = controls.value[4 + k];
     return controls;
 }
@@ -91,11 +107,11 @@ opxy::player::Controls saved_shift_controls(void* object) {
 #else
 #define OPXY_PLAYER_CONTROLS(object) OPXY_PLAYER_BASE_CONTROLS(object)
 #endif
-template<class S> auto next_update(S& s, const opxy::player::Controls& c,
+template<class S> auto next_update(S& s, const PlayerSnapshot& c,
                                   opxy::player::Update& u, int) -> decltype(update(s, c, u)) {
     return update(s, c, u);
 }
-template<class S> bool next_update(S&, const opxy::player::Controls&, opxy::player::Update&, long) { return false; }
+template<class S> bool next_update(S&, const PlayerSnapshot&, opxy::player::Update&, long) { return false; }
 template<class S> auto clear_state(S& s, int) -> decltype(reset(s), void()) { reset(s); }
 template<class S> void clear_state(S& s, long) { __builtin_memset(&s, 0, sizeof s); }
 #if OPXY_PLAYER_TURNS
@@ -103,10 +119,10 @@ template<class S> void clear_state(S& s, long) { __builtin_memset(&s, 0, sizeof 
 // Controls.turned counts from them next time. Never in display, nor for a player without
 // update(), whose drains hand it nothing.
 template<class S> auto takes_updates(S* s, int)
-    -> decltype(update(*s, *static_cast<const opxy::player::Controls*>(nullptr),
+    -> decltype(update(*s, *static_cast<const PlayerSnapshot*>(nullptr),
                        *static_cast<opxy::player::Update*>(nullptr)), true) { return true; }
 template<class S> bool takes_updates(S*, long) { return false; }
-void turns_taken(void* object, const opxy::player::Controls& c) {
+void turns_taken(void* object, const PlayerSnapshot& c) {
     volatile opxy::platform::PlayerTurns* turns = opxy::platform::player_turns(object);
     for (u32 i = 0; i < 8; ++i) turns->read[i] = static_cast<opxy::u16>(c.turns[i]);
 }
@@ -119,9 +135,13 @@ template<class S> bool keeps_running(const S&, long) { return false; }
 #if OPXY_PLAYER_CONTROL_UPDATES
 // controlUpdates: whether the controls differ from those the last drain read, or
 // no drain has read them since the player was built.
-bool unread(void* object, const opxy::player::Controls& c) {
+bool unread(void* object, const PlayerSnapshot& c) {
     volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
     if (!life->seen) return true;
+#if OPXY_PLAYER_UI_CLOCK
+    if (opxy::platform::playerUiDue(opxy::platform::player_ui_stamp_seen(object),
+            opxy::platform::playerUiStamp(c.ui_frame, c.ui_focused))) return true;
+#endif
     for (u32 i = 0; i < 8; ++i)
         if (life->value[i] != c.value[i] || life->shift_value[i] != c.shift_value[i] ||
             life->shift_turns[i] != c.shift_turns[i]) return true;
@@ -136,7 +156,7 @@ bool unread(void* object, const opxy::player::Controls& c) {
 #endif
     return false;
 }
-void note_read(void* object, const opxy::player::Controls& c) {
+void note_read(void* object, const PlayerSnapshot& c) {
     volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
     for (u32 i = 0; i < 8; ++i) {
         life->value[i] = c.value[i];
@@ -146,6 +166,9 @@ void note_read(void* object, const opxy::player::Controls& c) {
     for (u32 i = 0; i < 4; ++i) life->clicks[i] = c.clicks[i];
 #if OPXY_PLAYER_BUTTONS
     for (u32 i = 0; i < 4; ++i) life->shift_presses[i] = c.shift_presses[i];
+#endif
+#if OPXY_PLAYER_UI_CLOCK
+    opxy::platform::player_ui_stamp_seen(object) = opxy::platform::playerUiStamp(c.ui_frame, c.ui_focused);
 #endif
     life->seen = 1;
 }
