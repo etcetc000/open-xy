@@ -9,6 +9,7 @@
 #include "LoadLog.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
+#include "LoadWanted.hpp"
 
 namespace {
 // ---- The start's plan from the contract's files: both roles read them the same way ----
@@ -277,6 +278,8 @@ struct ModRecord;
 /// Fill in stock's record for each slot and for the numbers past them (LoadRows.hpp).
 /// @param rows Room for the slots' and one more.
 void startRecords(ModRecord* rows);
+/// The other processor's newest message (LoadMessages.hpp), taken once the plan is known.
+extern contract::Newest newest;
 /// Read the contract's files once, plan the start and fill in the slots. The audio role also writes
 /// state.json and the startup marker.
 /// @return False when there was no memory to read them.
@@ -293,6 +296,7 @@ bool readContract()
                  contract::kTokens * sizeof(contract::Token) + kSlots * sizeof(contract::Planned)));
     if (!scratch) {
         emit(put(0, "contract no-room"));
+        newest.open = true;
         return false;
     }
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
@@ -351,6 +355,7 @@ bool readContract()
     }
     slot_count = taken ? count : 0;
     static_assert(kSlots <= contract::kMaxIds, "Every enabled mod has a slot");
+    newest.open = true;
     u32 row = sdkExtensionsBuiltIn();
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
@@ -372,7 +377,7 @@ bool readContract()
         if (s.pool == contract::Players) {
             addPlayer(k);
         }
-        if (crash_blamed_slot == kPendingCrash && !contract::compare(s.id, crash_blamed_id)) {
+        if (crash_blamed_id[0] && !contract::compare(s.id, crash_blamed_id)) {
             crash_blamed_slot = k;
         }
     }

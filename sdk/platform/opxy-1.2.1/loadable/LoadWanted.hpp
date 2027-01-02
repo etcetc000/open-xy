@@ -10,123 +10,166 @@ namespace opxy::platform::contract {
 /// @var kActive
 /// It runs.
 /// @var kResting
-/// It isn't loaded, or no longer runs.
+/// It isn't loaded, or no longer runs. An answer leaves out the slots in this state.
 /// @var kLeaving
 /// It is on its way out of memory, so there will be another answer.
 inline constexpr u32 kActive = 0, kResting = 64, kLeaving = 65;
+/// What a set says of a slot, a bit each. It leaves out the slots it says nothing of.
+/// @var kWanted
+/// It should run.
+/// @var kBlamed
+/// It isn't wanted: the GUI processor's last crash is blamed on it, and its file had this CRC.
+inline constexpr u32 kWanted = 1, kBlamed = 2;
 /// A set not settled this long after it was sent is sent again (voice ticks, about 1 s).
 inline constexpr u32 kRepeatTicks = 3049;
 
-// Keep sets and answers atomic. The header is type, count (little endian), payload bytes.
-// Only large plans need packing: every allowed state fits in seven bits.
-/// @var kSetHead
-/// Bytes for the message type, slot count and payload length.
-/// @var kSetTail
-/// Bytes for the set number after the payload.
-/// @var kSetRoom
-/// Payload bytes available in one board message.
-inline constexpr u32 kSetHead = 4, kSetTail = 2, kSetRoom = kBoardBytes - kSetHead - kSetTail;
-/// @param count Slots in a set or answer.
-/// @return Payload bytes, without the header and set number.
-constexpr u32 setBytes(u32 count)
+// A set or an answer names the slots it is about, a row each. It goes in as many parts as it needs,
+// each [type, the set's number (2 bytes), how many rows in all (2), the first row here (2)] and
+// rows of [slot (2), what it says of it, CRC-32 (4)], low bytes first.
+/// @var kBoardBytes
+/// The most bytes one part has.
+/// @var kPartHead
+/// The bytes before a part's rows.
+/// @var kWantRowBytes
+/// The bytes of a row.
+/// @var kPartRows
+/// The most rows one part has.
+inline constexpr u32 kBoardBytes = 249, kPartHead = 7, kWantRowBytes = 7,
+                     kPartRows = (kBoardBytes - kPartHead) / kWantRowBytes;
+/// Two bytes of a message.
+/// @param m Where they are.
+/// @return The number.
+static u32 half(const unsigned char* m)
 {
-    return count <= kSetRoom ? count : (count * 7 + 7) / 8;
+    return m[0] | m[1] << 8;
+}
+/// Write a part's next number.
+/// @param to Where it goes, moved past it.
+/// @param value The number.
+/// @param bytes How many of its bytes, the low ones first.
+static void putBytes(unsigned char*& to, u32 value, u32 bytes)
+{
+    for (u32 i = 0; i < bytes; ++i) {
+        *to++ = static_cast<unsigned char>(value >> (8 * i));
+    }
+}
+/// Send a set or an answer.
+/// @param type The message's type (kWant or kAnswer).
+/// @param says What it says of each slot, a byte a slot.
+/// @param slots How many slots there are.
+/// @param silence What a slot is left out for.
+/// @param number The set's number; the low 16 bits are sent.
+/// @param crcOf Called with each slot in it, for the CRC of its row.
+/// @param send Called with each part and its bytes, in order; at least one.
+template <class Crc, class Send>
+static void sendRows(u32 type, const unsigned char* says, u32 slots, u32 silence, u32 number,
+                     const Crc& crcOf, const Send& send)
+{
+    u32 total = 0;
+    for (u32 k = 0; k < slots; ++k) {
+        total += says[k] != silence;
+    }
+    unsigned char part[kBoardBytes];
+    u32 k = 0;
+    for (u32 first = 0; first < total || !first; first += kPartRows) {
+        unsigned char* to = part;
+        putBytes(to, type, 1);
+        putBytes(to, number, 2);
+        putBytes(to, total, 2);
+        putBytes(to, first, 2);
+        for (u32 n = 0; n < kPartRows && first + n < total; ++k) {
+            if (says[k] != silence) {
+                putBytes(to, k, 2);
+                putBytes(to, says[k], 1);
+                putBytes(to, crcOf(k), 4);
+                ++n;
+            }
+        }
+        send(part, static_cast<u32>(to - part));
+    }
 }
 
-/// The newest set or answer the other processor sent: its number and a byte a slot. The board
-/// receiver alone writes it. It has a higher priority than the reader, so the reader finds a
-/// message whole.
-template <u32 Slots> struct Newest {
-    static_assert(setBytes(Slots) <= kSetRoom && kLeaving < 128, "One chunk a message");
+/// The newest set or answer the other processor sent. The board receiver alone writes it. It has a
+/// higher priority than the reader, so the reader finds a message whole.
+struct Newest {
     volatile u32 heard; ///< Messages taken, repeats too.
     /// The set's number, 16 bits: a later one is ahead by less than 0x8000.
     volatile u32 number;
-    /// How many of the rows the message had.
-    volatile u32 total;
-    /// A byte a slot: in a set 1 for wanted, in an answer the slot's state.
-    volatile unsigned char rows[Slots];
+    volatile unsigned char* says; ///< What it says of each slot, a byte a slot.
+    volatile u32* crcs;           ///< The CRC it gave for each slot.
+    /// The rows of the message that is coming, with room for one a slot.
+    unsigned char* coming;
+    /// Whether the plan is known; before that nothing is taken, and it comes again.
+    volatile bool open;
+    /// How many slots those have room for.
+    u32 slots;
+    /// What it says of a slot it leaves out.
+    u32 silence;
+    /// @var Newest::sent
+    /// The number of the message that is coming.
+    /// @var Newest::total
+    /// How many rows it has.
+    /// @var Newest::got
+    /// How many of them are here, without a gap.
+    u32 sent, total, got;
 
-    /// Take a message of `size` bytes, unless it is damaged or older than the one here.
-    /// @param m The message: its head, the states, then its number in two bytes, low first.
+    /// Take a part, unless it is damaged, out of order or of an older message than the one here.
+    /// @param m The part.
     /// @param size Its bytes.
-    /// @return Whether it was taken.
+    /// @return Whether it made a message whole.
     bool take(const unsigned char* m, u32 size)
     {
-        if (size < kSetHead + kSetTail || size > kBoardBytes) {
+        if (!open || size < kPartHead || size > kBoardBytes || (size - kPartHead) % kWantRowBytes) {
             return false;
         }
-        const u32 count = m[1] | m[2] << 8;
-        if (count > Slots || m[3] != setBytes(count) || size != kSetHead + m[3] + kSetTail) {
+        const u32 n = (size - kPartHead) / kWantRowBytes;
+        const u32 from = half(m + 1);
+        const u32 rows = half(m + 3);
+        const u32 first = half(m + 5);
+        if (first + n > rows || (n < kPartRows && first + n != rows) ||
+            (heard && ((from - number) & 0x8000))) {
             return false;
         }
-        const u32 sent = m[size - 2] | m[size - 1] << 8;
-        if (heard && ((sent - number) & 0x8000)) {
-            return false;
+        if (!first) {
+            sent = from, total = rows, got = 0;
+        } else if (from != sent || rows != total || first != got) {
+            return false; // a part was lost: the message comes again
         }
-        total = count;
-        const unsigned char* payload = m + kSetHead;
-        if (count <= kSetRoom) {
-            for (u32 k = 0; k < count; ++k) {
-                rows[k] = payload[k];
-            }
-        } else {
-            for (u32 k = 0; k < count; ++k) {
-                const u32 bit = 7 * k;
-                const unsigned char* p = payload + bit / 8;
-                // The number follows the payload, so even the last pair is in bounds.
-                rows[k] = static_cast<unsigned char>(((p[0] | p[1] << 8) >> (bit % 8)) & 127);
+        // The rows are in the slots' order, so one that finds no room is about no slot here.
+        for (u32 i = 0; i < n && first + i < slots; ++i) {
+            for (u32 b = 0; b < kWantRowBytes; ++b) {
+                coming[(first + i) * kWantRowBytes + b] = m[kPartHead + i * kWantRowBytes + b];
             }
         }
-        number = sent;
+        got += n;
+        if (got != total) {
+            return false;
+        }
+        for (u32 k = 0; k < slots; ++k) {
+            says[k] = static_cast<unsigned char>(silence);
+        }
+        for (u32 i = 0; i < total && i < slots; ++i) {
+            const unsigned char* const row =
+                coming + static_cast<__UINTPTR_TYPE__>(i * kWantRowBytes);
+            if (const u32 k = half(row); k < slots) {
+                says[k] = row[2];
+                crcs[k] = half(row + 3) | half(row + 5) << 16;
+            }
+        }
+        number = from;
         heard = heard + 1;
         return true;
     }
 };
-/// Such a message's bytes in `out` (kBoardBytes).
-/// @param out Where it goes.
-/// @param type The message's type (kWant or kAnswer).
-/// @param rows A byte a slot.
-/// @param total How many slots.
-/// @param number The set's number; the low 16 bits are sent.
-/// @return The message's bytes, 0 when it can't be one chunk.
-static u32 numbered(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 number)
-{
-    if (total > kSetRoom * 8 / 7) {
-        return 0;
-    }
-    out[0] = static_cast<unsigned char>(type);
-    out[1] = static_cast<unsigned char>(total);
-    out[2] = static_cast<unsigned char>(total >> 8);
-    out[3] = static_cast<unsigned char>(setBytes(total));
-    u32 at = kSetHead;
-    if (total <= kSetRoom) {
-        for (u32 k = 0; k < total; ++k) {
-            out[at++] = rows[k];
-        }
-    } else {
-        u32 bits = 0, used = 0;
-        for (u32 k = 0; k < total; ++k) {
-            bits |= (rows[k] & 127u) << used;
-            used += 7;
-            if (used >= 8) {
-                out[at++] = static_cast<unsigned char>(bits);
-                bits >>= 8;
-                used -= 8;
-            }
-        }
-        if (used) {
-            out[at++] = static_cast<unsigned char>(bits);
-        }
-    }
-    out[at++] = static_cast<unsigned char>(number);
-    out[at++] = static_cast<unsigned char>(number >> 8);
-    return at;
-}
 
 /// GUI processor: what it wants, and the set it sent last. Any task may call want; one task sends.
-template <u32 Slots> struct Wanted {
+struct Wanted {
     /// Whether each slot is wanted now, 0 or 1.
-    volatile unsigned char wanted[Slots];
+    volatile unsigned char* wanted;
+    /// The newest set as it was sent, kWanted a slot.
+    unsigned char* sent;
+    /// How many slots those have room for.
+    u32 slots;
     /// `wanted` changed since `sent` was copied from it.
     volatile bool changed;
     /// The newest set has its answer, and no slot in that is leaving.
@@ -136,8 +179,6 @@ template <u32 Slots> struct Wanted {
     /// @var Wanted::sentAt
     /// When it was last sent, in voice ticks.
     u32 number, sentAt;
-    /// The newest set as it was sent.
-    unsigned char sent[Slots];
 
     /// Say whether a slot is wanted; only a change makes a new set.
     /// @param k The slot.
@@ -157,8 +198,8 @@ template <u32 Slots> struct Wanted {
     {
         if (changed || !number) {
             changed = false; // before the copy: a change during it makes another set
-            for (u32 k = 0; k < Slots; ++k) {
-                sent[k] = wanted[k];
+            for (u32 k = 0; k < slots; ++k) {
+                sent[k] = wanted[k] ? kWanted : 0;
             }
             number = number == 0xffff ? 1 : number + 1;
             settled = false;
@@ -171,14 +212,14 @@ template <u32 Slots> struct Wanted {
     /// Whether an answer is to the newest set. One that says a slot is leaving doesn't settle it.
     /// @param a The answer.
     /// @return True when it is.
-    bool answered(const Newest<Slots>& a)
+    bool answered(const Newest& a)
     {
         if (a.number != number) {
             return false;
         }
         settled = true;
-        for (u32 k = 0; k < a.total; ++k) {
-            settled = settled && a.rows[k] != kLeaving;
+        for (u32 k = 0; k < a.slots; ++k) {
+            settled = settled && a.says[k] != kLeaving;
         }
         return true;
     }
@@ -189,19 +230,17 @@ template <u32 Slots> struct Wanted {
 /// to rest before others start. Returns the number of the set `states` are for.
 /// @param set The newest set, which the board receiver may change meanwhile.
 /// @param states Receives each slot's state, a byte a slot.
-/// @param slots How many slots.
 /// @param step Called as above, on the worker.
 /// @return That set's number.
-template <u32 Slots, class Step>
-static u32 work(const Newest<Slots>& set, unsigned char* states, u32 slots, const Step& step)
+template <class Step> static u32 work(const Newest& set, unsigned char* states, const Step& step)
 {
     for (;;) {
         const u32 number = set.number;
         bool same = true;
-        for (u32 at = 0; same && at < 2 * slots; ++at) {
-            const u32 k = at % slots;
-            const bool wanted = k < set.total && set.rows[k];
-            if (wanted == (at >= slots)) {
+        for (u32 at = 0; same && at < 2 * set.slots; ++at) {
+            const u32 k = at < set.slots ? at : at - set.slots;
+            const bool wanted = (set.says[k] & kWanted) != 0;
+            if (wanted == (at >= set.slots)) {
                 states[k] = static_cast<unsigned char>(step(k, wanted));
             }
             same = set.number == number;

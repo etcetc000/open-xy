@@ -443,7 +443,7 @@ void sdkLoaderFrame()
 
 /// Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage); every
 /// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI role's
-/// results, the first whole ones, and its sets; the GUI role, the audio role's answers.
+/// sets; the GUI role, the audio role's answers.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderBoard(void* board, const unsigned char* message)
 {
@@ -459,12 +459,7 @@ u32 sdkLoaderBoard(void* board, const unsigned char* message)
     }
     const u32 size = message[3];
     const unsigned char* m = message + 4;
-    if (size && m[0] == kResults) {
-        if (!results_heard && contract::take(assembly, m, size, received, kResultBytes, kSlots)) {
-            opxy::platform::barrier();
-            results_heard = true;
-        }
-    } else if (size && m[0] == (audio_role ? kWant : kAnswer)) {
+    if (size && m[0] == (audio_role ? kWant : kAnswer)) {
         newest.take(m, size);
     }
     return 0;
@@ -501,8 +496,8 @@ static void startupCompleteJob(void*)
     job_posted = false;
 }
 
-/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared and the
-/// GUI role's results came, a job (wantJob) for every set. Between those, the startup marker can be
+/// The audio role's background tick (sdk_loader_tick_hook): once its machines are prepared, a
+/// job (wantJob) for every set. Between those, the startup marker can be
 /// cleared, and the log and status that changed are written (Writes). Disk I/O stays in worker
 /// jobs.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
@@ -524,7 +519,7 @@ void sdkLoaderTick()
         return;
     }
     void (*job)(void*) = nullptr;
-    if (results_heard && (!compared || newest.heard != handled || leave_due)) {
+    if (newest.heard && (newest.heard != handled || leave_due)) {
         job = &wantJob;
     } else if (startupSettles()) {
         job = &startupCompleteJob;

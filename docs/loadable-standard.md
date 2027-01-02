@@ -12,7 +12,7 @@ before activating it, and a machine that the open project no longer uses [leaves
 | --- | --- |
 | `modules/<id>.xymod` | A manager or the user installs a package. |
 | `settings.json` | A manager or the user selects modules and stores options. |
-| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once the processors have compared their results. |
+| `next-start.json` | A manager or the user requests one start with modules off. The loader consumes it once both processors have read it. |
 | `state.json` | The audio processor holds each mod's number and page and crash skips. A manager can seed numbers while the OS is stopped. |
 | `state.previous.json`, `settings.previous.json` | A manager that can't replace a file in one step keeps the old one here until the new one is verified, then deletes it. |
 | `settings.newer.json` | A manager that installs an older Open-XY keeps the newer settings here. |
@@ -128,7 +128,7 @@ reset only. Device qualification of the crash capture and restart path is pendin
 
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
-off for this start, whether the processors compared their results, and each module's state and reason. The states are
+off for this start, whether the processors have heard each other, and each module's state and reason. The states are
 `loaded`, `accelerated` (loaded, and its code can run from L2), `resting` (ready to load but not
 in use now, which is no error), `off`, `skipped` and `refused`.
 It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI

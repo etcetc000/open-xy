@@ -183,7 +183,7 @@ u32 checkWhole(Slot& s, unsigned char* f, u32 size)
     }
     stageEnd(StageCheck);
     if (s.registered && crc != s.crc) {
-        return kChanged; // both processors run the file they compared
+        return kChanged; // both processors run the same file
     }
     s.crc = crc;
     return 0;

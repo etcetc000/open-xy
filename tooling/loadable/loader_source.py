@@ -234,7 +234,7 @@ def check_hot_code(plan, profile):
 
 
 # The processors' messages a build can lose one of (--loadable-drop), by their type in LoadMessages.hpp.
-DROPS = {'results': 1, 'answer': 2, 'want': 3}
+DROPS = {'answer': 2, 'want': 3}
 # How long nothing may use a machine before the GUI role wants it no more, and then play it before the audio role lets it
 # go. Generous on purpose.
 LEAVE_MS = 3000

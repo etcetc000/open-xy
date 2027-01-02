@@ -148,15 +148,13 @@ void crashRegister()
     emit(put(put(put(0, "crash handler registered first=", static_cast<u32>(first)), " refused="),
              refused));
 }
-/// A GUI crash identified by ID until readContract finds its slot.
-const u32 kPendingCrash = ~1u;
-/// The GUI role's crash blamed on a mod, for the audio role to keep in state.json (sendResults).
+/// The GUI role's crash blamed on a mod, for the audio role to keep in state.json (sendWants).
 /// @var crash_blamed_slot
-/// Its slot, ~0u without one, or kPendingCrash.
+/// Its slot, once the plan has given it one (readContract); past the last one without.
 /// @var crash_blamed_crc
 /// Its package's CRC-32.
 u32 crash_blamed_slot = ~0u, crash_blamed_crc;
-/// The ID of the mod a GUI crash is blamed on.
+/// The ID of the mod a GUI crash is blamed on, or empty.
 char crash_blamed_id[contract::kIdBytes];
 /// On the audio processor: a crash was blamed on a mod at this start, so its skip is to be written
 /// to state.json.
@@ -233,7 +231,6 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
             if (!audio_role) {
                 contract::copyId(crash_blamed_id, r.id);
                 crash_blamed_crc = r.crc;
-                crash_blamed_slot = kPendingCrash; // its slot once planned (readContract)
             }
         } else if (r.mods) {
             o.noModules = true;
@@ -283,7 +280,7 @@ bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
     contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
     return false;
 }
-/// The audio role keeps a skip the GUI role reports (compare): state.json read again and rewritten.
+/// The audio role keeps a skip the GUI role reports (firstSet): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
 void persistSkip(const char* id, u32 crc)

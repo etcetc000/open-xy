@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 #include "LoadManifest.hpp"
+#include "LoadWanted.hpp"
 #include "ModNumbers.hpp"
 #include "ModPages.hpp"
 #include "ProjectCompanion.hpp"
@@ -50,8 +51,8 @@ contract::Held held[contract::kMaxIds];
 contract::Held* saved_numbers = held;
 u32 saved_count;
 bool audio_role, noModules, contract_read, contract_ok, crash_skip_added, status_due;
+contract::Newest newest;
 contract::How settings_how, next_start_how, state_how;
-const u32 kPendingCrash = 0xfffffffe;
 u32 crash_blamed_slot = ~0u;
 char crash_blamed_id[contract::kIdBytes];
 enum { StartupHeld, StartupDamaged };

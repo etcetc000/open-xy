@@ -179,7 +179,7 @@ void writeStatus(bool (*stop)())
       << ", \"startup\": \"" << kStartupStates[startup_state]
       << "\", \"startup_attempts\": " << startup_attempts
       << (audio_role ? ", \"agreed\": " : ", \"answered\": ")
-      << ((audio_role ? compared : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
+      << ((audio_role ? agreed : answered) ? "true" : "false") << ", \"heap\": " << heapUsed()
       << ", \"heap_budget\": " << heapBudget() << ", \"budget_used\": " << countedNow(false)
       << ", \"gui_budget\": " << guiBudget() << ", \"gui_used\": " << countedNow(true)
       << ", \"slot_block\": " << slot_block_bytes << ",\n\"modules\": {\n";

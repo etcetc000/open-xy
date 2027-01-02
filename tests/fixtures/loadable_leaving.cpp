@@ -292,9 +292,10 @@ void player_leaves()
 }
 
 // The GUI role: what it wants, and when a slot goes off.
-contract::Wanted<kSlots> wants;
-contract::Newest<kSlots> newest;
+contract::Wanted wants;
+contract::Newest newest;
 unsigned char audio_has[kSlots];  // what the audio role answers to every set
+unsigned char wanted_now[kSlots], wanted_sent[kSlots];
 #include "unused.inc"
 const u32 kMaskWords = (kSlots + 31) / 32;
 #include "named.inc"
@@ -312,14 +313,14 @@ void run(u32 ms)
 {
     for (u32 t = 0; t < ms; t += 16, now += 49) {
         followUse(), sendWants(), wants.due(now);
-        newest.number = wants.number, newest.total = kSlots, newest.heard = newest.heard + 1;
-        for (u32 k = 0; k < kSlots; ++k) newest.rows[k] = audio_has[k];
+        newest.number = wants.number, newest.heard = newest.heard + 1;
     }
 }
 void gui()
 {
     std::memset(static_cast<void*>(slots), 0, sizeof slots), std::memset(can_leave, 1, sizeof can_leave);
     for (u32 t = 0; t < 16; ++t) word(0xd7c + t * 0x53f44 + 0x53f40) = 1;
+    wants.wanted = wanted_now, wants.sent = wanted_sent, wants.slots = newest.slots = kSlots, newest.says = audio_has;
     open_project = 0x81000000, now = 100000, stops = 0;
     for (u32 k = 0; k < kSlots; ++k) slots[k].number = 0x10000 + k, slots[k].id = "", slots[k].placed = slots[k].active = true, slots[k].usedAt = now, audio_has[k] = contract::kActive;
     Slot& s = slots[0];

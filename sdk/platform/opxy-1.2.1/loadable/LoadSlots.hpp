@@ -381,9 +381,9 @@ template <class F> F function(const void* entry)
 
 /// @var prepared
 /// Audio: the start has read and registered every slot (loadAll).
-/// @var compared
-/// Audio: the GUI processor's results were compared with this one's (compare).
-bool prepared, compared;
+/// @var agreed
+/// Audio: the GUI processor's first set is here (firstSet).
+bool prepared, agreed;
 /// A job of the loader waits for stock's worker or runs on it: set when posted, cleared by the job.
 volatile bool job_posted;
 /// A slot changed after this processor last wrote its status file.

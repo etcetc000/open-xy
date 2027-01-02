@@ -163,8 +163,11 @@ class File(unittest.TestCase):
         loader = loadable_source.unit()
         finish = 'multi_lfo::filesReady();'
         self.assertEqual(loader.count(finish), 1)
-        compare = loader.split('void compare() {', 1)[1].split('\n}', 1)[0]
-        self.assertLess(compare.index('giveBack(s);'), compare.index(finish))
+        first = loader.split('void firstSet() {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(first.index('disagree(k);'), first.index(finish))
+        # The memory is only there while no effect has any (L2Data.hpp reserve_lfo).
+        job = loader.split('void wantJob(void*) {', 1)[1].split('\n}', 1)[0]
+        self.assertLess(job.index('firstSet();'), job.index('contract::work('))
 
     def test_reference_loader_binds_each_base(self):
         placed = reference_loader.place(synthetic_file(), 0x8d10fff1, 0x8d200000, EXPORTS, 'sift')
@@ -982,8 +985,8 @@ class Glue(unittest.TestCase):
         self.assertIn('const u32 kRest = 153;', leaving)
         self.assertIn('const bool kFill = true;', leaving)
         self.assertIn('const u32 kDrop = 0;', text)
-        types = dict(re.findall(r'(kResults|kAnswer|kWant) = (\d)', text))
-        self.assertEqual({'results': types['kResults'], 'answer': types['kAnswer'], 'want': types['kWant']},
+        types = dict(re.findall(r'\b(kAnswer|kWant) = (\d)', text))
+        self.assertEqual({'answer': types['kAnswer'], 'want': types['kWant']},
                          {name: str(number) for name, number in loader_source.DROPS.items()})
         self.assertIn(f"const u32 kDrop = {types['kAnswer']};", lost)
         body = lambda head: text[text.index(head):][:text[text.index(head):].index('\n}\n')]
@@ -995,18 +998,16 @@ class Glue(unittest.TestCase):
         self.assertIn('s.pool != contract::Extensions && (audio_role || !kPreload)) giveBack(s);', body('void endStart(Slot& s) {'))
         self.assertIn('prepared = true;', body('void loadAll() {'))
         gui_load = body('void guiLoadAll() {')
-        self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('sendResults();'))
-        # The same: both prepared it (reason 0) with the same engine, page and file CRC.
-        verdict = body('u32 verdict(u32 k, u32 count) {')
-        self.assertIn('!g[0] && g[1] == s.pool && g[2] == (s.page & 255) && get32(g + 3) == s.crc', verdict)
-        compare = body('void compare() {')
-        self.assertNotIn('activate', compare)
-        self.assertIn('giveBack(s);\n            s.reason = v;', compare)
+        self.assertLess(gui_load.index('guiSlot(k);'), gui_load.index('gui_ready = true;'))
+        # The same: the GUI role wants the file this role has.
+        same = body('u32 workWanted(u32 k, bool wanted) {')
+        self.assertIn('if (wanted && !slots[k].reason && newest.crcs[k] != slots[k].crc) disagree(k);', same)
+        self.assertIn('giveBack(s);\n    s.reason = kDisagree;', body('void disagree(u32 k) {'))
         # The audio role works in bg_worker, never in the receiver or the audio task.
         tick = body('void sdkLoaderTick() {')
         # A page's updates are sent for a tape machine alone too: it has no row of its own to count.
         self.assertIn('if (sdk_audio_owner_count || sdkTapeNumber()) sdkTelemetryAudioService();', tick)
-        self.assertIn('if (results_heard && (!compared || newest.heard != handled || leave_due)) job = &wantJob;', tick)
+        self.assertIn('if (newest.heard && (newest.heard != handled || leave_due)) job = &wantJob;', tick)
         self.assertIn('(OPXY_STOCK(8d4dd728))(nullptr, 0, job, 0);', tick)
         receiver = body('u32 sdkLoaderBoard(void* board, const unsigned char* message) {')
         self.assertIn('stock<u32(void*, const unsigned char*)>(OPXY_STOCK(8d5aeb58))(board, message)', receiver)
@@ -1358,48 +1359,8 @@ int startup_policy() {
     return 0;
 }
 
-// The board messages (contract::chunk, take) for `total` rows of `per` bytes: per message
-// "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
-// every chunk but the second, the message then sent again whole.
-int chunks() {
-    static unsigned char rows[@SLOTS@ * 7], got[@SLOTS@ * 7], m[kBoardBytes];
-    const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
-    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, @SLOTS@};
-    const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
-    for (u32 per : pers)
-        for (u32 total : totals) {
-            for (u32 i = 0; i < total * per; ++i) rows[i] = static_cast<unsigned char>(i * 31 + 7);
-            for (u32 drop : drops) {
-                Assembly a = {};
-                std::memset(got, 0, sizeof got);
-                u32 count = 0, largest = 0, whole = 0;
-                for (u32 index = 0;; ++index) {
-                    const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0);
-                    if (!bytes) break;
-                    ++count;
-                    largest = bytes > largest ? bytes : largest;
-                    if (index != drop) whole += take(a, m, bytes, got, per, @SLOTS@);
-                }
-                if (drop != ~0u && count > 1) {
-                    if (whole) return 3;
-                    for (u32 index = 0; const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0); ++index)
-                        whole += take(a, m, bytes, got, per, @SLOTS@);
-                }
-                const bool same = !std::memcmp(rows, got, a.got * per);
-                const bool tailed = a.tailBytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
-                std::printf("%u %u %u %u %s whole=%u got=%u same=%d tail=%d\n", total, per, count, largest,
-                            drop == ~0u ? "all" : "lost", whole, a.got, same, tailed);
-            }
-        }
-    unsigned char bad[kBoardBytes] = {1, 3, 0, 2, 0, 2};  // two rows from row 2 of 3: past the end
-    Assembly a = {};
-    std::printf("bad %d %d\n", take(a, bad, kChunkHead + 14, got, 7, @SLOTS@), take(a, bad, 3, got, 7, @SLOTS@));
-    return 0;
-}
-
 int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "startup")) return startup_policy();
-    if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
     static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
@@ -1614,27 +1575,6 @@ process.stdout.write(seedState(null, packagedNumbers(machines, ids, kit.profile.
         self.assertLess(rendered.index('kind::kPlayer) record(i).register_screen();'),
                         rendered.index('sdk_loader_event(3);'))
         self.assertLess(rendered.index('sdk_loader_event(3);'), rendered.index('sdk_aux_startup();'))
-
-    def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
-        # Each chunk fits the board link and a whole message comes back row for row with its tail.
-        # With a chunk lost it isn't whole, and the same message sent again is.
-        with tempfile.TemporaryDirectory() as temp:
-            program = self.build_contract(Path(temp))
-            lines = subprocess.run([str(program), 'chunks'], check=True, capture_output=True, text=True,
-                                   timeout=10).stdout.splitlines()
-        expected = []
-        for per in (7, 1):
-            rows = (249 - 6 - 6) // per
-            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 164, 254, 255, xymod.SLOTS):
-                count = max(1, -(-total // rows))
-                largest = 6 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
-                if per == 7 and count > 1:
-                    largest = max(largest, 6 + (total - (count - 1) * rows) * per + 6)
-                expected += [f'{total} {per} {count} {largest} {case} whole=1 got={total} same=1 tail=1'
-                             for case in ('all', 'lost')]
-        expected.append('bad 0 0')
-        self.assertEqual(lines, expected)
-        self.assertTrue(all(int(line.split()[3]) <= 249 for line in lines[:-1]))
 
     def test_two_unfinished_starts_fall_back_and_only_a_completed_started_run_clears(self):
         with tempfile.TemporaryDirectory() as temp:

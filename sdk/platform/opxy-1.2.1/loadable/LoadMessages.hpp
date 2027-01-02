@@ -1,6 +1,5 @@
 /// @file
-/// @brief The messages between the two processors: the start's results, the wanted sets and their
-/// answers.
+/// @brief The messages between the two processors: the wanted sets and their answers.
 #pragma once
 
 #include "../runtime/Barrier.hpp"
@@ -24,18 +23,15 @@ namespace {
 // (ask), wants it, and the audio role loads it too (loadSlot). They exchange board messages
 // (stock's sender 11a00ec0 on the board link 841460b4, type kBoardMessage, which no stock handler
 // takes; received in stock's board receiver, at the default case, 8d5b18c4, sdkLoaderBoard):
-// - kResults, once a start: each slot's reason, number, page and file CRC on the GUI role. The
-//   audio role compares them with its own (compare), in a job its background tick
-//   (sdkLoaderTick) posts to stock's bg_worker (8d4dd728). A slot the two prepared
-//   differently is `processors disagree` (23) until the next start.
-// - kWant: which slots the GUI role wants, all of them each time, with a number. The same job
-//   brings each slot there (workSlot), always towards the newest set.
+// - kWant: the slots the GUI role wants, all of them each time, with a number, and the CRC of each
+//   one's file there. A job the audio role's background tick (sdkLoaderTick) posts to stock's
+//   bg_worker (8d4dd728) brings each slot there (workSlot), always towards the newest set. One whose
+//   file isn't the same here is `processors disagree` (23) until the next start.
 // - kAnswer: each slot's state on the audio role, with the number of the set it is for. At the
 //   start of its next frame the GUI role activates the slots that are active, wants those refused
 //   no more and gives back their blocks, and ignores an answer to an older set.
-// The GUI role sends its set again each second until it has the answer, and the results with it
-// until the first one, so a lost message is only a delay. An answer to the same set again changes
-// nothing on either role.
+// The GUI role sends its set again each second until it has the answer, so a lost message is only a
+// delay. An answer to the same set again changes nothing on either role.
 // There is no timeout: until the other role is heard, a page says `loading` and the slot is silent.
 // A machine nothing uses leaves the audio role first, and the GUI role once the answer says so
 // (LoadLeaving.hpp).
@@ -43,20 +39,11 @@ namespace {
 const u32 kBoardMessage = 0xe0;
 /// Stock's link to the other processor, which its sender is given.
 OPXY_STOCK_AT(kBoardLink, 841460b4);
-// Results in chunks (contract::chunk): one row per slot (reason, engine, page,
-// CRC (4)). Sets and answers each fit one message (LoadWanted.hpp).
-/// @var kResults
-/// The message with each slot's result on the GUI role.
 /// @var kAnswer
-/// The message with each slot's state on the audio role.
+/// The message with the slots' states on the audio role (LoadWanted.hpp).
 /// @var kWant
 /// The message with the slots the GUI role wants.
-/// @var kResultBytes
-/// The bytes of one slot's row in the results.
-const u32 kResults = 1, kAnswer = 2, kWant = 3, kResultBytes = 7;
-/// The results' tail: the GUI role's crash blamed on a mod (crashPolicy): slot plus one (2), CRC (4).
-const u32 kCrashBytes = 6;
-static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 65535, "Board message rows and tail");
+const u32 kAnswer = 2, kWant = 3;
 /// Write this role's status file (LoadStatus.hpp).
 /// @param stop Asked before each piece of the write; true gives it up. Null never does.
 void writeStatus(bool (*stop)() = nullptr);
@@ -79,86 +66,63 @@ void boardSend(const unsigned char* payload, u32 bytes)
     opxy::platform::stock_whole<Send, 0x11a00ec0>()(kBoardLink, kBoardMessage, payload, bytes, 0,
                                                     255, 255);
 }
-// The results as they come, on the audio role, whole once results_heard; and the newest set (audio
-// role) or answer (GUI role).
-/// The GUI role's results, kResultBytes a slot, as their chunks come (audio role).
-unsigned char received[kSlots * kResultBytes];
-/// How much of them has come, and their tail.
-contract::Assembly assembly;
-/// Set by the board receiver once they are whole; later ones are ignored.
-volatile bool results_heard;
 /// The newest wanted set on the audio role, the newest answer on the GUI role. The board receiver
 /// writes it.
-contract::Newest<kSlots> newest;
+contract::Newest newest;
 /// The value of newest.heard whose set the audio role last worked on.
 u32 handled; // of newest.heard
 
-/// Audio role: the slot's verdict on the GUI role's results (0 the same).
+/// Give back a file the GUI role doesn't have as it is here.
 /// @param k The slot.
-/// @param count How many slots the results have.
-/// @return 0, or the reason the slot can't run on both processors.
-u32 verdict(u32 k, u32 count)
+void disagree(u32 k)
 {
-    const Slot& s = slots[k];
-    if (s.reason) {
-        return s.reason;
-    }
-    if (k >= count) {
-        return kDisagree;
-    }
-    const unsigned char* g = received + static_cast<Address>(k * kResultBytes);
-    const bool same =
-        !g[0] && g[1] == s.pool && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
-    if (g[0] == 24 || g[0] == 25) {
-        return g[0]; // the GUI role skipped it, or has no modules (its crash)
-    }
-    return same ? 0 : kDisagree;
+    Slot& s = slots[k];
+    giveBack(s);
+    s.reason = kDisagree;
+    status_due = true;
+    emit(hex(hex(put(put(put(put(0, "slot ", k), " "), s.id), " processors disagree"), " crc=",
+                 s.crc),
+             " gui crc=", newest.crcs[k]));
 }
-
-/// Compare the GUI role's results with this role's, turn off every slot that differs, and keep a
-/// crash the GUI role blamed on a mod (audio role, on the worker). It runs once a start, before any
-/// slot is active.
-// Once a start, before any slot is active.
-void compare()
+/// The audio role's part of what the first set brings: the GUI role read the files before it sent
+/// it, so a one-shot request is consumed, and a crash it blamed on a mod is kept.
+void firstSet()
 {
-    compared = true;
-    const u32 count = assembly.got;
-    emit(put(put(0, "compare t=", sdk_voice_ticks()), " gui slots=", count));
+    agreed = true;
     for (u32 k = 0; k < slot_count; ++k) {
-        Slot& s = slots[k];
-        const u32 v = verdict(k, count);
-        if (!v) {
-            continue;
+        if (newest.says[k] & contract::kBlamed) {
+            persistSkip(slots[k].id, newest.crcs[k]);
         }
-        if (!s.reason) {
-            giveBack(s);
-            s.reason = v;
-        }
-        u32 line = put(put(put(put(0, "slot ", k), " "), s.id), " off reason=", v);
-        if (k < count) {
-            const unsigned char* g = received + static_cast<Address>(k * kResultBytes);
-            line = hex(put(line, " gui reason=", g[0]), " gui crc=", get32(g + 3));
-        }
-        emit(line);
     }
 #ifdef OPXY_MULTI_LFO
+    // Four LFOs' fast memory can only be set aside while no effect has any, so whether both roles
+    // have its file is settled before the set is worked on.
+    for (u32 k = 0; k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        if (!s.reason && s.extension && s.extension->lfos &&
+            !((newest.says[k] & contract::kWanted) && newest.crcs[k] == s.crc)) {
+            disagree(k);
+        }
+    }
     opxy::platform::multi_lfo::filesReady();
 #endif
-    const unsigned char* c = assembly.tail;
-    const u32 blamed = assembly.tailBytes == kCrashBytes ? get16(c) : 0;
-    // Results sent again may have more slots, behind the start's: machines a project names that aren't here
-    // (LoadMissing.hpp).
-    if (blamed && blamed <= slot_count && assembly.total >= slot_count) {
-        persistSkip(slots[blamed - 1].id, get32(c + 2));
-    }
-    // The GUI role read the files before it sent its results: a one-shot request is consumed.
     if (next_start_how == contract::Ok || next_start_how == contract::Invalid) {
         emit(put(0, fileUnlink(kNextStart) ? "next-start.json consumed"
                                            : "next-start.json not deleted"));
     }
 }
+/// One slot of the newest set, as workSlot, once its file is known to be the GUI role's.
+/// @param k The slot.
+/// @param wanted Whether the set has it.
+/// @return As workSlot.
+u32 workWanted(u32 k, bool wanted)
+{
+    if (wanted && !slots[k].reason && newest.crcs[k] != slots[k].crc) {
+        disagree(k);
+    }
+    return workSlot(k, wanted);
+}
 
-// A message's chunks, sent in order.
 /// Whether to lose this message, for a test (kDrop).
 /// @param type The message's type.
 /// @return True once, for the first message of that type.
@@ -171,54 +135,39 @@ bool dropped(u32 type)
     emit(put(put(0, "message dropped type=", type), " t=", sdk_voice_ticks()));
     return done = true;
 }
-/// Send a message in as many chunks as it needs, in order.
-/// @param type The message's type.
-/// @param rows The rows.
-/// @param total How many rows there are.
-/// @param per A row's bytes.
-/// @param tail What follows the last row.
-/// @param tailBytes The tail's bytes, at most contract::kTailBytes.
-void sendChunks(u32 type, const unsigned char* rows, u32 total, u32 per, const unsigned char* tail,
-                u32 tailBytes)
-{
-    if (dropped(type)) {
-        return;
-    }
-    unsigned char m[contract::kBoardBytes];
-    for (u32 index = 0;; ++index) {
-        const u32 bytes = contract::chunk(m, type, rows, total, per, index, tail, tailBytes);
-        if (!bytes) {
-            return;
-        }
-        boardSend(m, bytes);
-    }
-}
-/// Send a whole set or answer with its number.
+/// Send a set or an answer.
 /// @param type kWant or kAnswer.
-/// @param rows The slots' bytes.
+/// @param says What it says of each slot.
+/// @param silence What a slot is left out for.
 /// @param number The set's number.
-void sendNumbered(u32 type, const unsigned char* rows, u32 number)
+void sendSet(u32 type, const unsigned char* says, u32 silence, u32 number)
 {
     if (dropped(type)) {
         return;
     }
-    unsigned char m[contract::kBoardBytes];
-    boardSend(m, contract::numbered(m, type, rows, slot_count, number));
+    const auto crcOf = [type, says](u32 k) {
+        const Slot& s = slots[k];
+        if (type == kWant && says[k] == contract::kBlamed) {
+            return crash_blamed_crc;
+        }
+        return s.crc ^ (kForceDisagree[0] && !contract::compare(s.id, kForceDisagree) ? 1 : 0);
+    };
+    contract::sendRows(type, says, slot_count, silence, number, crcOf, boardSend);
 }
-/// The rows being sent: the results on the GUI role, the slots' states on the audio role.
-unsigned char outgoing[kSlots * kResultBytes];
-/// bg_worker: compare once, then work towards the newest set and answer it.
+/// Each slot's state on the audio role, for the answer.
+unsigned char* states;
+/// bg_worker: work towards the newest set and answer it.
 void wantJob(void*)
 {
-    if (!compared) {
-        compare();
-    }
     const u32 nowHeard = newest.heard;
     const bool first = nowHeard && !handled;
+    if (first) {
+        firstSet();
+    }
     if (nowHeard) {
-        const u32 number = contract::work(newest, outgoing, slot_count, workSlot);
+        const u32 number = contract::work(newest, states, workWanted);
         setMixerBypass();
-        sendNumbered(kAnswer, outgoing, number);
+        sendSet(kAnswer, states, contract::kResting, number);
         if (first) {
             emit(put(put(put(0, "wanted set ", number), " done t=", sdk_voice_ticks()),
                      " heap used=", heapUsed()));
@@ -237,57 +186,14 @@ void wantJob(void*)
     job_posted = false;
 }
 
-// GUI role: each slot's result, at the end of its screen initializer.
-/// When the GUI role first sent its results, in sdk_voice_ticks.
-u32 sent_at;
-/// @var sent
-/// Whether the GUI role has sent its results.
+/// @var gui_ready
+/// Whether the GUI role has made its slots, so its sets can go.
 /// @var answered
-/// Whether it has had an answer, after which the results aren't sent again.
-bool sent, answered;
-/// Send each slot's result, and the crash blamed on a mod if there was one, to the audio role (GUI
-/// role).
-void sendResults()
-{
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        unsigned char* g = outgoing + static_cast<Address>(k * kResultBytes);
-        bool forced = kForceDisagree[0] != 0;
-        for (u32 i = 0; forced && i < contract::kIdBytes; ++i) {
-            forced = s.id[i] == kForceDisagree[i];
-            if (!s.id[i]) {
-                break;
-            }
-        }
-        const u32 crc = s.crc ^ (forced ? 1 : 0);
-        g[0] = static_cast<unsigned char>(s.reason);
-        g[1] = static_cast<unsigned char>(s.pool);
-        g[2] = static_cast<unsigned char>(s.page);
-        for (u32 i = 0; i < 4; ++i) {
-            g[3 + i] = static_cast<unsigned char>(crc >> (8 * i));
-        }
-        if (forced && !sent) {
-            emit(put(put(put(put(0, "slot ", k), " "), s.id), " results forced to disagree"));
-        }
-    }
-    unsigned char c[kCrashBytes];
-    const u32 blamed = crash_blamed_slot < slot_count ? crash_blamed_slot + 1 : 0;
-    c[0] = static_cast<unsigned char>(blamed);
-    c[1] = static_cast<unsigned char>(blamed >> 8);
-    for (u32 i = 0; i < 4; ++i) {
-        c[2 + i] = static_cast<unsigned char>(crash_blamed_crc >> (8 * i));
-    }
-    sendChunks(kResults, outgoing, slot_count, kResultBytes, c, kCrashBytes);
-    if (sent) {
-        return;
-    }
-    sent = true;
-    sent_at = sdk_voice_ticks();
-    emit(put(put(0, "results sent t=", sent_at), " slots=", slot_count));
-}
+/// Whether it has had an answer.
+bool gui_ready, answered;
 
 /// GUI role: what it wants: every mod that is loaded here, but a machine nothing used for kRest.
-contract::Wanted<kSlots> wants;
+contract::Wanted wants;
 
 // BEGIN unused
 /// Whether a machine may leave: nothing has used it for kRest (GUI role).
@@ -298,8 +204,8 @@ bool unused(const Slot& s, u32 now)
 {
     return leaves(s) && static_cast<opxy::i32>(now - s.usedAt) >= static_cast<opxy::i32>(kRest);
 }
-/// Work out which slots are wanted and send the set when it changed or has no answer yet, with the
-/// results until the first answer (GUI role).
+/// Work out which slots are wanted and send the set when it changed or has no answer yet
+/// (GUI role).
 void sendWants()
 {
     const u32 now = sdk_voice_ticks();
@@ -312,12 +218,13 @@ void sendWants()
         wants.want(k, on);
     }
     // END unused
-    if (!sent || !wants.due(sdk_voice_ticks())) {
+    if (!gui_ready || !wants.due(sdk_voice_ticks())) {
         return;
     }
-    if (!answered) {
-        sendResults();
+    // Until the first answer it also names the mod the last crash is blamed on.
+    if (!answered && crash_blamed_slot < slot_count && !wants.sent[crash_blamed_slot]) {
+        wants.sent[crash_blamed_slot] = contract::kBlamed;
     }
-    sendNumbered(kWant, wants.sent, wants.number);
+    sendSet(kWant, wants.sent, 0, wants.number);
 }
 } // namespace

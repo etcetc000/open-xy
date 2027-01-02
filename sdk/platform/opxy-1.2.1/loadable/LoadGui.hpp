@@ -250,7 +250,8 @@ void guiLoadAll()
         sdk_screen_show = showPage;
         emit(putStart(put(0, "gui heap prepared=", heapUsed())));
     }
-    sendResults(); // with no plan too: then the audio role keeps nothing
+    gui_ready = true; // with no plan too: then the audio role keeps nothing
+    emit(put(put(0, "gui ready t=", sdk_voice_ticks()), " slots=", slot_count));
 }
 
 /// The page object as displays[k] says, the part page or the generic one. The

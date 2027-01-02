@@ -98,8 +98,17 @@ const u32 kDisagree = 23;
 bool audio_role, status_due;
 void forgetPage(u32) {}
 const char* const kMessages[32] = {};
-contract::Newest<kSlots> newest;
-contract::Wanted<kSlots> wants;
+contract::Newest newest;
+contract::Wanted wants;
+// The answer: slot 0 as `state` says, slot 1 active.
+bool answer(u32 state)
+{
+    const unsigned char states[kSlots] = {static_cast<unsigned char>(state), contract::kActive};
+    bool whole = false;
+    contract::sendRows(2, states, kSlots, contract::kResting, wants.number, [](u32) { return 0u; },
+                       [&](const unsigned char* m, u32 bytes) { whole = newest.take(m, bytes); });
+    return whole;
+}
 u32 handled;
 bool answered;
 u32 sdk_voice_ticks() { return 0; }
@@ -226,19 +235,22 @@ int main(int argc, char** argv) {
     add<1>();
     forget_kept();  // the project open meanwhile
     if (!std::strcmp(argv[1], "again")) return again();
+    static unsigned char now[kSlots], sent[kSlots], says[kSlots], rows[kSlots * contract::kWantRowBytes];
+    static u32 crcs[kSlots];
+    wants.wanted = now, wants.sent = sent, wants.slots = newest.slots = kSlots;
+    newest.says = says, newest.crcs = crcs, newest.coming = rows, newest.silence = contract::kResting, newest.open = true;
     for (u32 k = 0; k < kSlots; ++k) wants.want(k, true);
     wants.due(0);
     const bool damaged = !std::strcmp(argv[1], "damaged");  // which stands until the restart, where no room doesn't
     if (damaged || !std::strcmp(argv[1], "refused")) {
-        unsigned char m[contract::kBoardBytes];
-        const unsigned char states[kSlots] = {static_cast<unsigned char>(damaged ? 4 : 17), contract::kActive};
-        if (!newest.take(m, contract::numbered(m, 2, states, kSlots, wants.number))) return 9;
+        const u32 state = damaged ? 4 : 17;
+        if (!answer(state)) return 9;
         // A running one the audio role refuses goes on while a track has it.
         slots[0].active = slots[0].away = held = true;
         followAudio();
         if (!slots[0].active || slots[0].away || slots[0].leaving || slots[0].refused) return 11;
         slots[0].away = true, held = false;
-        if (!newest.take(m, contract::numbered(m, 3, states, kSlots, wants.number))) return 9;
+        if (!answer(state)) return 9;
     }
     const bool silent = !newest.heard;
     followAudio();

@@ -22,12 +22,39 @@ void check(bool ok, int line, const char* what)
 }
 #define CHECK(x) check(x, __LINE__, #x)
 
-const u32 kSlots = 8, kWant = 3, kAnswer = 2;
+const u32 kSlots = 8, kMany = 3000, kWant = 3, kAnswer = 2;
 struct Message {
     unsigned char bytes[contract::kBoardBytes];
     u32 size;
 };
 typedef std::vector<Message> Link;
+
+// The rooms the slot block has for a set or an answer.
+struct Heard : contract::Newest {
+    unsigned char say[kMany] = {}, rows[kMany * contract::kWantRowBytes] = {};
+    u32 crc[kMany] = {};
+    explicit Heard(u32 silence_, u32 slots_ = kSlots) : Newest{}
+    {
+        says = say, coming = rows, crcs = crc, slots = slots_, silence = silence_, open = true;
+        std::memset(say, static_cast<int>(silence_), sizeof say);
+    }
+    Heard(const Heard&) = delete;
+};
+struct Wants : contract::Wanted {
+    unsigned char now[kMany] = {}, last[kMany] = {};
+    explicit Wants(u32 slots_ = kSlots) : Wanted{} { wanted = now, sent = last, slots = slots_; }
+    Wants(const Wants&) = delete;
+};
+u32 crc_of(u32 k) { return 0x89abcd00 + k; }
+void send(Link& to, u32 type, const unsigned char* says, u32 slots, u32 silence, u32 number)
+{
+    contract::sendRows(type, says, slots, silence, number, crc_of, [&](const unsigned char* m, u32 bytes) {
+        Message part;
+        CHECK(bytes <= sizeof part.bytes);
+        std::memcpy(part.bytes, m, bytes), part.size = bytes;
+        to.push_back(part);
+    });
+}
 
 namespace opxy::platform { void barrier() {} }
 // The loader's own code for a slot on the audio role, with what it calls counted.
@@ -72,7 +99,7 @@ bool leave(Slot&) { return true; }
 }
 
 struct Audio {
-    contract::Newest<kSlots> set = {};
+    Heard set{0};
     unsigned char states[kSlots] = {}, refuses[kSlots] = {};
     bool active[kSlots] = {};
     u32 stays[kSlots] = {};       // how many more times it is asked before it has left
@@ -83,7 +110,7 @@ struct Audio {
     {
         if (set.heard == handled) return;
         const u32 heard = set.heard;
-        const u32 number = contract::work(set, states, kSlots, [this](u32 k, bool wanted) -> u32 {
+        const u32 number = contract::work(set, states, [this](u32 k, bool wanted) -> u32 {
             u32 state = kResting;
             if (wanted) {
                 if (refuses[k]) state = refuses[k];
@@ -98,15 +125,13 @@ struct Audio {
             if (between) between(*this, k);
             return state;
         });
-        Message m;
-        m.size = contract::numbered(m.bytes, kAnswer, states, kSlots, number);
-        to_gui.push_back(m);
+        send(to_gui, kAnswer, states, kSlots, kResting, number);
         handled = heard;
     }
 };
 struct Gui {
-    contract::Wanted<kSlots> wants = {};
-    contract::Newest<kSlots> answer = {};
+    Wants wants;
+    Heard answer{kResting};
     u32 handled = 0, sent = 0;
     unsigned char seen[kSlots] = {};
 
@@ -115,12 +140,10 @@ struct Gui {
         if (answer.heard != handled) {
             handled = answer.heard;
             if (wants.answered(answer))
-                for (u32 k = 0; k < kSlots; ++k) seen[k] = answer.rows[k];
+                for (u32 k = 0; k < kSlots; ++k) seen[k] = answer.says[k];
         }
         if (!wants.due(now)) return;
-        Message m;
-        m.size = contract::numbered(m.bytes, kWant, wants.sent, kSlots, wants.number);
-        to_audio.push_back(m);
+        send(to_audio, kWant, wants.sent, kSlots, 0, wants.number);
         ++sent;
     }
     void set(u32 mask) { for (u32 k = 0; k < kSlots; ++k) wants.want(k, mask >> k & 1); }
@@ -270,31 +293,81 @@ void cases()
         }
         CHECK(a.starts[0] == 35000 && a.starts[7] == 35000);
     }
-    {   // Including packed sets, every tail length and slots on either side of the byte boundary.
-        constexpr u32 slots = contract::kMaxIds;
-        unsigned char rows[slots], m[contract::kBoardBytes];
-        for (u32 n = 0; n <= slots; ++n) {
-            contract::Newest<slots> to = {};
-            for (u32 k = 0; k < n; ++k) rows[k] = (k + n) % (kLeaving + 1);
-            const u32 size = contract::numbered(m, kAnswer, rows, n, 65535);
-            CHECK(size && size <= sizeof m && !to.take(m, size - 1));
-            CHECK(to.take(m, size) && to.total == n && to.number == 65535);
-            for (u32 k = 0; k < n; ++k) CHECK(to.rows[k] == rows[k]);
-            CHECK(to.take(m, contract::numbered(m, kWant, rows, n, 1)));
-            CHECK(!to.take(m, contract::numbered(m, kAnswer, rows, n, 65535)));
-        }
-        CHECK(!contract::numbered(m, kAnswer, rows, 65536, 1));
-    }
-    {   // Damaged messages are left out.
-        contract::Newest<kSlots> to = {};
-        unsigned char rows[kSlots] = {1, 1}, m[contract::kBoardBytes];
-        const u32 size = contract::numbered(m, kWant, rows, kSlots, 5);
-        for (u32 n = 0; n < sizeof m; ++n) CHECK(n == size || !to.take(m, n));
-        for (u32 at = 1; at < 4; ++at) m[at] ^= 1, CHECK(!to.take(m, size)), m[at] ^= 1;
+    {   // Damaged messages are left out, and so is one that comes before the plan is known.
+        Heard to{0};
+        Link link;
+        const unsigned char says[kSlots] = {1, 1};
+        send(link, kWant, says, kSlots, 0, 5);
+        unsigned char* const m = link[0].bytes;
+        const u32 size = link[0].size;
+        for (u32 n = 0; n < sizeof link[0].bytes; ++n) CHECK(n == size || !to.take(m, n));
+        for (u32 at : {3u, 4u, 5u, 6u}) m[at] ^= 1, CHECK(!to.take(m, size)), m[at] ^= 1;
+        to.open = false, CHECK(!to.take(m, size)), to.open = true;
         CHECK(!to.heard && to.take(m, size) && to.number == 5);
-        m[1] = m[3] = kSlots + 1;
-        CHECK(!to.take(m, size + 1));
     }
+}
+
+// Messages of many parts about any of 3,000 slots.
+void parts()
+{
+    static unsigned char says[kMany];
+    for (u32 rows : {0u, 1u, 34u, 35u, 304u, kMany}) {
+        std::memset(says, 0, sizeof says);
+        for (u32 n = 0; n < rows; ++n) says[kMany - 1 - n * (kMany / (rows ? rows : 1))] = static_cast<unsigned char>(1 + n % 255);
+        Link link;
+        send(link, kWant, says, kMany, 0, 7);
+        CHECK(link.size() == (rows ? (rows + contract::kPartRows - 1) / contract::kPartRows : 1));
+        const auto is_whole = [&](const Heard& to) {
+            for (u32 k = 0; k < kMany; ++k) CHECK(to.says[k] == says[k] && (!says[k] || to.crcs[k] == crc_of(k)));
+        };
+        // One part lost, or two in the wrong order: nothing is taken until the message comes again whole.
+        for (u32 lost = 0; lost < link.size(); ++lost) {
+            Heard to{0, kMany};
+            for (u32 n = 0; n < link.size(); ++n) CHECK(n == lost || !to.take(link[n].bytes, link[n].size));
+            CHECK(!to.heard);
+            for (u32 n = 0; n < link.size(); ++n) CHECK(to.take(link[n].bytes, link[n].size) == (n + 1 == link.size()));
+            is_whole(to);
+        }
+        // A newer set begins between two parts: the older one is given up, and what it named is left out.
+        if (link.size() > 1) {
+            Heard to{0, kMany};
+            const unsigned char one[kMany] = {1};
+            Link newer;
+            send(newer, kWant, one, kMany, 0, 8);
+            to.take(link[0].bytes, link[0].size);
+            CHECK(to.take(newer[0].bytes, newer[0].size) && to.number == 8);
+            for (u32 n = 0; n < link.size(); ++n) CHECK(!to.take(link[n].bytes, link[n].size));
+            CHECK(to.heard == 1 && to.says[0] == 1 && !to.says[kMany - 1]);
+        }
+        if (link.size() > 2) {
+            // The rest of another set with as many rows doesn't complete this one, nor does a part that comes again in
+            // place of the one after it.
+            Heard mixed{0, kMany}, twice{0, kMany};
+            Link later;
+            send(later, kWant, says, kMany, 0, 8);
+            for (u32 n = 0; n < link.size(); ++n) {
+                const Message& m = n ? later[n] : link[0];
+                CHECK(!mixed.take(m.bytes, m.size));
+                const Message& again = link[n == 2 && link.size() > 3 ? 1 : n];
+                CHECK(!twice.take(again.bytes, again.size) || link.size() == 3);
+            }
+        }
+        // A processor with fewer slots takes the rows about its own.
+        Heard few{0, 10};
+        for (const Message& m : link) few.take(m.bytes, m.size);
+        CHECK(few.heard == 1);
+        for (u32 k = 0; k < 10; ++k) CHECK(few.says[k] == says[k]);
+        for (u32 k = 10; k < kMany; ++k) CHECK(!few.say[k]);
+    }
+    // The GUI processor has more slots, for machines that aren't here: a crash blamed on the last of the others' counts.
+    std::memset(says, 0, sizeof says);
+    says[9] = contract::kBlamed;
+    for (u32 k = 10; k < kMany; ++k) says[k] = contract::kWanted;
+    Link link;
+    send(link, kWant, says, kMany, 0, 9);
+    Heard few{0, 10};
+    for (const Message& m : link) few.take(m.bytes, m.size);
+    CHECK(few.heard == 1 && few.says[9] == contract::kBlamed && few.crcs[9] == crc_of(9));
 }
 
 // Sets that change at random over a link that loses, repeats, reorders and delays. Then the link works.
@@ -397,6 +470,7 @@ int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
     if (!std::strcmp(argv[1], "cases")) cases();
+    else if (!std::strcmp(argv[1], "parts")) parts();
     else if (!std::strcmp(argv[1], "many")) many();
     else slots();
     std::puts("ok");

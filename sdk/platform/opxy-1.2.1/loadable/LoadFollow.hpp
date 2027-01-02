@@ -175,10 +175,10 @@ void went(Slot& s)
 /// @return True when its part here may go too.
 bool gone(u32 k)
 {
-    if (newest.number != wants.number || k >= newest.total || wants.sent[k]) {
+    if (newest.number != wants.number || wants.sent[k] == contract::kWanted) {
         return false;
     }
-    const u32 audio = newest.rows[k];
+    const u32 audio = newest.says[k];
     return audio && audio != contract::kActive && audio != contract::kLeaving;
 }
 /// Once a frame: scan the project when it is due, and turn off each slot that is unused here and
@@ -363,11 +363,13 @@ void followAudio()
         const bool first = !answered;
         answered = true;
         if (first) {
-            emit(put(put(0, "answer t=", sdk_voice_ticks()), " slots=", newest.total));
+            emit(put(0, "answer t=", sdk_voice_ticks()));
         }
         for (u32 k = 0; k < slot_count; ++k) {
             Slot& s = slots[k];
-            const u32 audio = k < newest.total ? newest.rows[k] : kDisagree;
+            const u32 said = newest.says[k];
+            // It has no such slot when it doesn't answer for one that is wanted.
+            const u32 audio = said == contract::kResting && wants.sent[k] == contract::kWanted ? kDisagree : said;
             const bool starts = audio == contract::kActive && s.placed;
             if ((s.active && !s.away) || s.reason || s.leaving ||
                 (!starts && (!audio || audio >= contract::kResting))) {

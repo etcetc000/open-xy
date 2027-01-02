@@ -302,6 +302,15 @@ bool slotsTake(u32 count, u32 left, u32 saved)
         saved_numbers = carve<contract::Held>(at, saved);
         ModRecord* const records = carve<ModRecord>(at, count + 1);
         entries = carve<EntryPoints>(at, count + 1);
+        newest.says = carve<u8>(at, count);
+        newest.crcs = carve<u32>(at, count);
+        newest.coming = carve<u8>(at, count * contract::kWantRowBytes);
+        if (audio_role) {
+            states = carve<u8>(at, count);
+        } else {
+            wants.wanted = carve<u8>(at, count);
+            wants.sent = carve<u8>(at, count);
+        }
         if (!audio_role) {
             loaded_controls = carve<LoadedControl>(at, count);
         }
@@ -335,6 +344,8 @@ bool slotsTake(u32 count, u32 left, u32 saved)
                 slots[k].number = opxy::platform::kFirstModNumber + k;
                 slots[k].page = opxy::platform::kFirstModPage + k;
             }
+            newest.silence = audio_role ? 0 : contract::kResting;
+            newest.slots = wants.slots = count;
             entriesStart(count);
             startRecords(records);
         }
