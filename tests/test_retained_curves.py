@@ -1,4 +1,5 @@
 """Bounded cubic/open/closed/segment paths: host tests are not hardware rendering."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -12,6 +13,7 @@ from tooling import definitions, native, preview, adapters
 from tooling.machines import machine_at
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -89,7 +91,7 @@ class RetainedCurves(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'Host C++ compiler required')
     def test_native_command_writes_preserve_topology_and_canaries(self):
         source = r'''
-#include "path_geometry.hpp"
+#include "PathGeometry.hpp"
 #include <cstring>
 using namespace opxy;
 using namespace opxy::screen;
@@ -130,8 +132,8 @@ int main() {
 '''
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp); path=folder/'test.cpp'; path.write_text(source); binary=folder/'test.exe'
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
-                              '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),path,'-o',binary])
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
+                              *platform_files.FLAGS,path,'-o',binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM and Node required')

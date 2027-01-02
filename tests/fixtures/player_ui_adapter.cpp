@@ -2,6 +2,7 @@
 #include <cassert>
 #include "player_object_probeuiclock.cpp"
 using opxy::u32;
+bool fake_gui = false;
 namespace {
 alignas(8) char slot[0x1100];
 u32 frame_number, focus_epoch, focused, stock_holds, stock_steps;
@@ -24,7 +25,7 @@ volatile PlayerInput* player_input(void* object) {
     return reinterpret_cast<volatile PlayerInput*>(static_cast<char*>(object) + 0x800 + player::state_bytes);
 }
 void play_plan(void*, u32, const player::Plan&) {}
-void update_plan(void*, const player::Update&) { assert(false); }
+void update_plan(void*, const player::v1::Update&) { assert(false); }
 void player_mute_gate(void*) {}
 void player_base_controls(void*, void* into) { __builtin_memset(into, 0, 112); }
 void player_ui_controls(void*, u32, u32* f, u32* e, u32* a) {

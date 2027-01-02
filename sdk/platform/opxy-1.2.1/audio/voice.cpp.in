@@ -1,0 +1,144 @@
+// SDK native voice adapter for every built-in synth: the voice pool every synth
+// adapter shares (VoicePool.hpp), with this machine's initialize/start/destroy/render
+// callbacks inlined. Only the SDK knows the stock pitch buffer, method offsets and
+// symbol names.
+#include "core.h"
+#include "engine.cpp"
+#include "Stock.hpp"
+#include "SynthControls.hpp"
+#include "VoiceZero.hpp"
+#include <opxy/q31.hpp>
+#include <opxy/synth/VoiceNote.hpp>
+#include "VoicePool.hpp"
+@AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
+extern "C" {
+void* @PREFIX@_factory(opxy::u32) __asm__("@PREFIX@_factory");
+const char* @PREFIX@_parameter_name(opxy::u32) __asm__("@PREFIX@_parameter_name");
+extern const char @PREFIX@_name[] __asm__("@PREFIX@_name");
+// The engine ID: an absolute symbol the linker supplies.
+extern const char @PREFIX@_engine_id[] __asm__("@PREFIX@_engine_id");
+// The adapter's clock (voice_clock.s).
+opxy::u32 sdk_voice_ticks() __asm__("sdk_voice_ticks");
+@IDLE_DECLARATIONS@@SWEEP_DECLARATIONS@}
+using Voice = @NAMESPACE@::Voice;
+using Shared = @NAMESPACE@::Shared;
+using Handle = opxy::platform::pool::Handle;
+const opxy::u32 kVoices = opxy::platform::pool::voicesFor(@CAPACITY@);
+// Unnamed: every synth's pool is its own (Pool<SdkVoices> in another adapter is another type).
+namespace {
+struct Slot : opxy::platform::pool::SlotBase { @SLOT_VOICE@@IDLE_SLOT@ };
+// This machine's side of the pool: its storage and its engine's callbacks, inlined.
+struct SdkVoices {
+    typedef ::Slot Slot;
+    static const opxy::u32 kMaxVoices = kVoices;
+    static const bool kRelease = @RELEASE_FLAG@;
+    opxy::u32 count() const { return kVoices; }
+    opxy::u32 outputs() const { return @OUTPUT_FRAMES@; }
+    bool stereo() const { return @CHANNELS@ == 2; }
+    bool startable() const;
+    void begin(Slot& slot, opxy::u32 id, opxy::u32 velocity);
+    void restart(Slot& held, opxy::u32 id, opxy::u32 velocity);
+    void destroy(Slot& slot, opxy::u32 owner);
+    void release(Slot& slot, opxy::u32 owner);
+    void render(Slot& held, opxy::u32 owner, opxy::i32* output, const opxy::i32* parameters, opxy::u32 voice);
+};
+}
+@IDLE_DEFINITIONS@static opxy::platform::pool::Pool<SdkVoices> sdk_pool;
+// The pool's arrays under the names a heap arena and a track stage use.
+static Slot (&voices)[kVoices] = sdk_pool.voices;
+@VOICE_ARENA@static Shared shared;
+#if defined(OPXY_SYNTH_NOTE_KEY)
+// One byte per stock handle, allocated only by a key-aware machine. A waiting
+// note may start from another voice's render. Owner IDs are one-based.
+static opxy::u8 sdk_note_keys[opxy::platform::pool::kVoiceIndices];
+#endif
+@AUDIO_STORAGE@static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
+static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
+static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
+static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
+              "Declared shared size differs from the compiled type");
+static const opxy::u32* const increments = reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer());
+extern "C" {
+extern const void* const @PREFIX@_vtable[];
+@IDLE_SETTLED@}
+inline bool SdkVoices::startable() const { return @VOICE_STARTABLE@; }
+// A pending note can start during another handle's render. Read the new owner's
+// velocity here, not the fading voice's or the most recent start on the track.
+static inline void sdk_onset(Voice& voice, opxy::u32 id, opxy::u32 velocity) {
+    sdk_voice_note::call(voice, shared, velocity);
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    using Start = void (*)(Voice&, Shared&, opxy::u32, opxy::u32);
+    static_cast<Start>(&@NAMESPACE@::start)(voice, shared, id, sdk_note_keys[id - 1]);
+#else
+    @NAMESPACE@::start(voice, shared, id);
+#endif
+}
+// Gives a voice to a note: zeroed (its declared zeroed prefix), initialized and started.
+inline void SdkVoices::begin(Slot& slot, opxy::u32 id, opxy::u32 velocity) {
+    opxy::platform::zero_voice(@VOICE_OF_SLOT@);
+@IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
+    sdk_onset(@VOICE_OF_SLOT@, id, velocity);
+}
+inline void SdkVoices::restart(Slot& held, opxy::u32 id, opxy::u32 velocity) {
+    Slot* slot = &held;
+@IDLE_START@    sdk_onset(@VOICE_OF_HELD@, id, velocity);
+}
+inline void SdkVoices::destroy(Slot& slot, opxy::u32 owner) { @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, owner); }
+inline void SdkVoices::release(Slot& slot, opxy::u32 owner) { @RELEASE_CALL@ }
+inline void SdkVoices::render(Slot& held, opxy::u32 owner, opxy::i32* output, const opxy::i32* parameters, opxy::u32) {
+    Slot* slot = &held;
+    {
+@SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, owner, output, controls, increments@AUDIO_ARGUMENT@);
+@AUDIO_END@@IDLE_FOLLOW@    }
+}
+extern "C" {
+// On OS 1.2.1, stock slot 4 supplies the MIDI strike in its third word (R2).
+int @PREFIX@_start(void* self, opxy::u32 key = 128, opxy::u32 velocity = sdk_voice_note::kFullVelocity) {
+    Handle* handle = static_cast<Handle*>(self);
+#if defined(OPXY_SYNTH_VELOCITY)
+    // A second start while waiting replaces the pending onset.
+    handle->velocity = static_cast<opxy::u8>(sdk_voice_note::clampVelocity(velocity));
+#else
+    (void)velocity;
+#endif
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    sdk_note_keys[sdk_pool.owner(handle) - 1] = static_cast<opxy::u8>(key < 128 ? key : 128);
+#else
+    (void)key;
+#endif
+    sdk_pool.start(handle);
+    return 0;
+}
+int @PREFIX@_destroy(void* self) {
+    sdk_pool.end(static_cast<Handle*>(self));
+    return 0;
+}
+void* @PREFIX@_factory(opxy::u32 index) {
+    Handle* handle = sdk_pool.factory(index, @PREFIX@_vtable);
+#if defined(OPXY_SYNTH_NOTE_KEY)
+    if (handle) sdk_note_keys[index] = 128;
+#endif
+    return handle;
+}
+int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
+    sdk_pool.render(static_cast<Handle*>(self), output, parameters);
+    return 0;
+}
+@RELEASE_FUNCTION@@STEREO_FUNCTION@@LEVEL_FUNCTION@static int zero() { return 0; }
+static void noop() {}
+const char @PREFIX@_name[] = "@NAME@";
+// Stable parameter-slot names for LFO destinations and other stock callers.
+// The engine screen maps its four positions in sdk_synth_title instead.
+const char* @PREFIX@_parameter_name(opxy::u32 index) {
+    static const char* const labels[] = {@LABELS@};
+    return index < sizeof(labels) / sizeof(labels[0]) ? labels[index] : "";
+}
+const void* const @PREFIX@_vtable[11] = {
+    reinterpret_cast<const void*>(&@PREFIX@_destroy), reinterpret_cast<const void*>(&@PREFIX@_destroy),
+    reinterpret_cast<const void*>(&@PREFIX@_render), reinterpret_cast<const void*>(&noop),
+    reinterpret_cast<const void*>(&@PREFIX@_start), reinterpret_cast<const void*>(&noop),
+    reinterpret_cast<const void*>(&zero), reinterpret_cast<const void*>(&@RELEASE_METHOD@),
+    reinterpret_cast<const void*>(&@STEREO_METHOD@), reinterpret_cast<const void*>(&zero),
+    @LEVEL_METHOD@
+};
+}@TRACK_STAGE@

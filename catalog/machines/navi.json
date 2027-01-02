@@ -1,0 +1,29 @@
+{
+  "id": "navi",
+  "kind": "synth",
+  "maintainer": "frankoooooooo",
+  "status": "published",
+  "repository": "https://github.com/frankoooooooo/cassiopeia",
+  "tag": "v1.0.0",
+  "commit": "248e781336fdbff8e7a0e0165d0e23a5b7e12ce4",
+  "path": "navi",
+  "keywords": [
+    "vocal",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "248e781336fdbff8e7a0e0165d0e23a5b7e12ce4",
+    "firmware_sha256": "6de10ad671beef497bbb8dc28abf32e3c7313ff22c5c0f463cebafa5ab2c57b2",
+    "runs": 3,
+    "block_percent": 1.605249,
+    "peak_percent": 2.931258,
+    "midpoint_percent": 1.571679,
+    "combined_percent": 1.591516,
+    "worst_setting": {
+      "control": 1,
+      "label": "Inflect",
+      "value": 0
+    }
+  }
+}

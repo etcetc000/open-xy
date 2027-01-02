@@ -12,6 +12,7 @@ from tooling.adapters import generate_effect_preview
 from tooling.machines import machine_at
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -146,7 +147,7 @@ class HostWrapper(unittest.TestCase):
         generate_effect_preview(source, fixture('probefxpage'))
         (source / 'main.cpp').write_text(MAIN)
         cls.binary = cls.folder / ('test.exe' if os.name == 'nt' else 'test')
-        built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+        built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                 str(source / 'main.cpp'), '-o', str(cls.binary)], capture_output=True, text=True, **HIDDEN)
         if built.returncode:
             shutil.rmtree(cls.folder, ignore_errors=True)
@@ -283,6 +284,22 @@ class BuiltEffects(unittest.TestCase):
                                 capture_output=True, text=True, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'ok')
+
+    def test_effect_screen_reads_project_tempo_and_its_own_send(self):
+        from tooling import preview
+        with tempfile.TemporaryDirectory() as folder:
+            m = copy_machine('probefxpage', folder)
+            source = m.root / 'display.cpp'
+            source.write_text(source.read_text().replace(
+                'path.key = state.serial;',
+                'const auto levels = sendLevels(input.track); '
+                'path.key = projectTempoX10() + (levels.available ? levels.input - levels.output : -1);'))
+            out = Path(folder) / 'out'
+            preview.build(WASM_CXX, machine_at(m.root), out)
+            result = subprocess.run(['node', str(ROOT / 'tests/fixtures/effect_engine_probe.mjs'),
+                                     str(out / 'engine.wasm'), 'readings'], capture_output=True, text=True, timeout=30, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), 'ok')
 
     def test_wide_effect_snapshot_sequence_reaches_the_display_path(self):
         from tooling import preview

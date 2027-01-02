@@ -13,7 +13,7 @@ DRAW = 0x8c0b7078
 BEFORE = bytes.fromhex('32e412000207ffe34bf5')
 OBJECT = 'sdk/startup_label.o'
 SYMBOL = 'kit_startup_label'
-TEMPLATE = 'sdk/platform/opxy-1.2.1/startup_label.s.in'
+TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup_label.s.in'
 # Packages built before releases were versioned showed this label's version.
 UNVERSIONED = '0.0.1'
 
@@ -34,7 +34,9 @@ def checked(version):
 
 def label(version):
     """The boot label's terminated text: the release and the stock OS it extends."""
-    return f'OPEN {checked(version)}-1.2.1'.encode('ascii') + b'\0'
+    from .local_platform import ACTIVE
+    prefix = 'DEV' if ACTIVE.get() else 'OPEN'
+    return f'{prefix} {checked(version)}-1.2.1'.encode('ascii') + b'\0'
 
 
 def generate(directory, version):
@@ -59,15 +61,20 @@ def destination(instruction):
 
 
 def allowed(profile, patch):
-    return (profile['id'] == PROFILE and int(patch['address'], 16) == SITE and
+    from .full_memory import place_for
+    place = place_for(profile)
+    fm = profile.get('full_memory')
+    expected_offset = 0xef818 + (16 if fm and 0xef818 > fm['split_offset'] else 0)
+    return (profile['id'] == PROFILE and int(patch['address'], 16) == place(SITE) and
             bytes.fromhex(patch['before']) == BEFORE and patch['length'] == len(BEFORE) and
-            int(patch['file_offset'], 16) == 0xef818 and patch.get('symbol') == SYMBOL)
+            int(patch['file_offset'], 16) == expected_offset and patch.get('symbol') == SYMBOL)
 
 
-def thunk_ok(module, offset, size, text):
+def thunk_ok(module, offset, size, text, place=lambda address: address):
     """The linked thunk replays the stock R2 load, loads R0 = text, calls the stock draw and resumes."""
+    draw, cont = place(DRAW), place(CONTINUATION)
     code = module[offset:offset + size]
     return (size == 28 and code[:4] == bytes.fromhex('32e41200') and
             code[4:12] == struct.pack('<4H', 0xe140, text >> 16, 0xe100, text & 0xffff) and
-            code[12:20] == struct.pack('<4H', 0xde00, DRAW >> 16, DRAW & 0xffff, 0) and
-            code[20:28] == struct.pack('<4H', 0xdc00, CONTINUATION >> 16, CONTINUATION & 0xffff, 0))
+            code[12:20] == struct.pack('<4H', 0xde00, draw >> 16, draw & 0xffff, 0) and
+            code[20:28] == struct.pack('<4H', 0xdc00, cont >> 16, cont & 0xffff, 0))

@@ -1,8 +1,8 @@
 // The USB host glue of the 1.2.1 adapter with stock doubles at their mapped addresses: the
 // usb_host_ready event, driver registration, the probe and remove trampolines, the log, and
 // the control, SET_INTERFACE and bulk transfer services. Compiled by tests/test_usb_host.py.
-#include <extension_runtime.cpp>
-#include <usb_host.cpp>
+#include <ExtensionRuntime.cpp>
+#include <UsbHost.cpp>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -134,12 +134,14 @@ const extensions::Hooks hooks_reverse = extensions::Hooks().with_input_activity(
     .with_input_activity(on_activity).with_usb_host_ready(on_ready);
 u32 claim_keys[] = {0}, action_claims[] = {0};
 const __UINT64_TYPE__ claim_chords[] = {{}};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
-ExtensionEntry collection[] = {{"usbtest", 0, 0, &hooks}};
+const ClaimCondition claim_conditions[] = {{{0}, 0, ClaimHold::any, ClaimHold::any, false}};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords, claim_conditions};
+ExtensionRecord collection[] = {{extension_kind, "usbtest", 0, 0, 0, &hooks, nullptr, 0, nullptr, nullptr, nullptr}};
+const ExtensionRecord* const listed[] = {&collection[0]};
 }
 
 namespace opxy { namespace platform {
-const ExtensionEntry* extension_collection(u32& count) { count = 1; return collection; }
+const ExtensionRecord* const* extension_collection(u32& count) { count = 1; return listed; }
 const ExtensionRegistry& extension_registry() { return tables; }
 TrackPattern extension_pattern(u32) { return {0, 0, 0, false}; }
 RecordingContext extension_context(bool& playing) { playing = false; return {}; }
@@ -148,7 +150,8 @@ u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }
 bool extension_record_held() { return false; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
-void extension_notify(const char*) {}
+void extension_notify(const char*, u32) {}
+u32 extension_page() { return 0; }
 extensions::Motion extension_motion() { return {}; }
 extensions::InputMonitor extension_input_monitor() { return {}; }
 bool extension_monitor_input(bool) { return false; }

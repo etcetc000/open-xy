@@ -283,6 +283,11 @@ def sealed_to_both(version=VERSION):
                                             iv=IV, generated=(BOTH, KEY, files), version=version)
 
 
+# What the builder adds when a folder's build is not accepted: the listing's label, and to update the device.
+NEED = ('These machines accept your device folder. If the device runs another version, update it, copy the folder '
+        'over again and choose it here; if not, please report it.')
+
+
 class BuildTests(unittest.TestCase):
     """Generated content sealed to two builds of the unlock file, each in its own folder."""
 
@@ -306,21 +311,20 @@ class BuildTests(unittest.TestCase):
         result = unlock_folder(site, data, third)
         self.assertEqual(result['error'], 'This file does not unlock these machines.')
         self.assertEqual(result['unsupported'],
-                         'The Key.bin in this folder is not one these machines support yet (version 1.2.3+4@abc). '
-                         'Please report it.')
+                         'The Key.bin in this folder is not one these machines support yet (version 1.2.3+4@abc). ' + NEED)
         # Without the version file, or with one the builder will not show, it says so without a version.
         for extra in ([], [(VERSION, bytes(5000))], [(VERSION, b'\x00\x01\n')]):
             with self.subTest(extra=len(extra)):
                 result = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=extra))
                 self.assertEqual(result['unsupported'],
-                                 'The Key.bin in this folder is not one these machines support yet. Please report it.')
+                                 'The Key.bin in this folder is not one these machines support yet. ' + NEED)
         long = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=[(VERSION, b'v' * 200)]))
         self.assertIn('(version ' + 'v' * 79 + '\u2026)', long['unsupported'])
         # A listing without a version file says the same without one.
         site, _combined, data = sealed_to_both(version=None)
         result = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=[(VERSION, b'1.2.3')]))
         self.assertEqual(result['unsupported'],
-                         'The Key.bin in this folder is not one these machines support yet. Please report it.')
+                         'The Key.bin in this folder is not one these machines support yet. ' + NEED)
 
     def test_a_version_file_is_only_a_folder_path(self):
         with self.assertRaisesRegex(ValueError, 'path in the unlock folder'):

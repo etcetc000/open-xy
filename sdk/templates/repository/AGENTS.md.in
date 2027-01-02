@@ -13,24 +13,35 @@ Adjust that path if the user already has the SDK elsewhere.
    for sample engines. They are the worked examples; this repository holds the
    user's implementation. Use the actual parameter count: four controls keep
    the stock header. For five to eight controls, keep the generated shared
-   `opxy/page_header.hpp` header and its SVG bindings: fixed rows, lowercase
+   `opxy/ui/ParameterHeader.hpp` header and its SVG bindings: fixed rows, lowercase
    titles, active-row emphasis, any encoder press switches pages. Repeat the
    same saved parameter in columns without alternates; never invent filler
-   parameters. Format captions in real units and keep artwork below y=38.
+   parameters. Declare units and captions in `definition.json`. Use the generated
+   `parameters.hpp` and override a caption only if no declared style fits.
+   Keep artwork below y=38.
    Preserve licences and attribution when reusing code.
    When the user wants colorful artwork, consider the optional
    [color design guidance](https://github.com/etcetc000/open-xy/blob/staging/docs/ux.md#color-design-guidance).
    Adapt it to the user's visual intent; palette size, metaphors and contrast
    targets are suggestions rather than additional validation or catalog rules.
 2. Implement through public `<opxy/...>` headers. Keep code, metadata, artwork
-   and sound tests here. Do not edit the SDK to make the machine work; explain
-   missing interfaces and propose a separate SDK PR against `staging`.
+   and sound tests here. Search the [SDK reference](https://open-xy.com/docs/api/),
+   glossary and `sdk/include/opxy` first. Keep machine-specific code here or
+   in a family module. Avoid private, platform and extension headers in machines.
+
+   For a missing shared helper, propose an [SDK request](https://github.com/etcetc000/open-xy/issues/new?template=sdk-request.yml).
+   Keep a temporary implementation in `sdk_pending/<topic>.hpp` with a link
+   to the request. If it needs platform changes, follow the
+   [local prototype workflow](https://github.com/etcetc000/open-xy/blob/staging/docs/extensions.md#local-platform-extensions).
+   Test locally with `--allow-local-platform-extensions`. Propose the reusable
+   part in a separate SDK PR against `staging`. Adopt the reviewed API and
+   remove temporary copies and prototypes before catalog submission.
    Contributor code has no assembly, raw firmware addresses, OS headers or
    platform conditionals. Audio callbacks must not allocate, block, log, do I/O
    or call graphics.
    For a colorful synth, offer a developer-authored grayscale variant following
    [grayscale artwork](https://github.com/etcetc000/open-xy/blob/staging/docs/display.md#grayscale-artwork).
-   Declare SDK 1.5 and `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
+   Declare `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
    in machine.json. Start from a copy of the original artwork; preserve bound
    node/text/palette IDs, types, origins, fill/none behavior and mutable-path
    topology. Author the grayscale fills, strokes, text and every animation
@@ -77,7 +88,7 @@ Adjust that path if the user already has the SDK elsewhere.
    the exact pinned commit, with both average and peak CPU. Run `sdk.py profile report`
    and copy the complete `cpu` member from `catalog-cpu.json` into the entry;
    do not leave this as a suggested follow-up. A new machine revision needs a new measurement.
-   The catalog PR targets `staging` and changes only `catalog/machines.json`.
+   Target `main` for catalog-only changes, or `staging` for unreleased SDK requirements.
 
 Keep generated outputs outside this repository. Firmware, stock content and
 firmware-containing packages must stay outside every checkout, even ignored

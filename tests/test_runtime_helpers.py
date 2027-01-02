@@ -1,5 +1,5 @@
 """The fast_helpers capability's hand-written runtime helpers (docs/cpu-capabilities.md):
-divide_fast.s's ___udivsi3, ___umodsi3, ___divsi3 and ___modsi3, and memory_fast.cpp's
+divide_fast.s's ___udivsi3, ___umodsi3, ___divsi3 and ___modsi3, and MemoryFast.cpp's
 memset and memcpy; and divide.s, the plain helpers every other build links.
 
 Nothing on the host executes Blackfin code (the pinned toolchain ships no
@@ -30,7 +30,7 @@ from tooling.native import CXX_FLAGS
 
 DIVIDE = (ROOT / 'sdk/platform/blackfin/divide_fast.s').read_text(encoding='utf-8')
 PLAIN_DIVIDE = (ROOT / 'sdk/platform/blackfin/divide.s').read_text(encoding='utf-8')
-MEMORY_SOURCE = (ROOT / 'sdk/platform/blackfin/memory_fast.cpp').read_text(encoding='utf-8')
+MEMORY_SOURCE = (ROOT / 'sdk/platform/blackfin/MemoryFast.cpp').read_text(encoding='utf-8')
 MEMORY = MEMORY_SOURCE[MEMORY_SOURCE.index('asm(R"(') + 7:MEMORY_SOURCE.index(')");')]
 
 
@@ -113,7 +113,7 @@ class OneCopy(unittest.TestCase):
         self.assertEqual(head(DIVIDE), head(PLAIN_DIVIDE))
 
     def test_memory_fast_holds_only_the_device_assembly(self):
-        """memory_fast.cpp is the assembly alone: no C (memory.cpp's stays the host's and every other
+        """MemoryFast.cpp is the assembly alone: no C (memory.cpp's stays the host's and every other
         build's), no conditional compilation."""
         code = [line for line in MEMORY_SOURCE.splitlines() if line.strip() and not line.startswith('//')]
         self.assertEqual(code[0], 'asm(R"(')
@@ -212,7 +212,7 @@ class Assembly(unittest.TestCase):
         objdump = compiler.with_name(compiler.name.replace('g++', 'objdump'))
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            run([compiler, *CXX_FLAGS, '-S', ROOT / 'sdk/platform/blackfin/memory_fast.cpp', '-o', folder / 'memory.s'])
+            run([compiler, *CXX_FLAGS, '-S', ROOT / 'sdk/platform/blackfin/MemoryFast.cpp', '-o', folder / 'memory.s'])
             for name, source in (('memory', folder / 'memory.s'), ('divide', ROOT / 'sdk/platform/blackfin/divide_fast.s')):
                 run([assembler, '-mcpu=bf707', source, '-o', folder / (name + '.o')])
             symbols = set()

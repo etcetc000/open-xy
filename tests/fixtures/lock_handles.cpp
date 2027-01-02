@@ -1,19 +1,20 @@
-// Step-lock handles (lock_handles.cpp, lock_pool.hpp) inside a host model of stock
+// Step-lock handles (LockHandles.cpp, LockPool.hpp) inside a host model of stock
 // 1.2.1's lock data: two project buffers of stock's pattern layout, the step and
 // pattern clipboards, the recorder's snapshot and the GUI's live words, with stock's
 // lock writer (8d586f40), union (8d5843ec), current pattern (8d586014), held step and
 // lock pass (8d5936c0) as traced. Stock's step operations are replayed as the traced
 // code moves a step's row: its 42 values (0x54 bytes) and its 64-bit mask together.
-// The real project companion (project_companion.cpp) writes and reads open-xy.locks
+// The real project companion (ProjectCompanion.cpp) writes and reads open-xy.locks
 // through stock's save and deserialize, modelled as a disk image of the project.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
-#include <project_companion.cpp>
+#include <ProjectCompanion.cpp>
+#include "player_machines.hpp"
 #include "project_master.hpp"
-#include "lock_handles.hpp"
+#include "LockHandles.hpp"
 
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
@@ -110,7 +111,7 @@ void redraw(Address object) { CHECK(object == redraw_owner()); ++redraws; }
 // 8d593980 restores the base into live, then the pass writes the step's locks
 // when the gate lets it; sliding, a word with locks anywhere gets a blend.
 u32 lock_pass(u32 gui, u32 track, u32 position) {
-    CHECK(gui == 0x86bd027c);
+    CHECK(gui == 0x860c6adc);
     const Address p = current_pattern(track);
     live[track * 58 + kWord] = reinterpret_cast<i32*>(p + kBase)[kWord];
     const u32 step = (position + 240) / 480;
@@ -221,7 +222,8 @@ const u32 kStockMachine = 77;
 bool opxy::platform::step_locks::handle_client(u32 track) { return track < 8; }
 bool opxy::platform::step_locks::pattern_client(u32 engine) { return engine != kStockMachine; }
 // A kit client takes its locks at note start; nothing plays from live words here.
-void opxy::platform::step_locks::step_applied(u32, u32, u32) {}
+u32 applied_project;
+void opxy::platform::step_locks::step_applied(u32 project, u32, u32) { applied_project = project; }
 
 namespace {
 const u32 kKick = 53, kSnare = 54;
@@ -295,7 +297,11 @@ i32 value(u32 key, u32 field) {
 void make_active(u32 index) { active = reinterpret_cast<Address>(buffers[index]); }
 // A sequencer step of track 0: the pass, then what its note start takes.
 u32 play(u32 step) {
-    sdk_lock_step(0x86bd027c, 0, step * 480);
+    // As stock calls it (8d593980): the note controller, not the project. The client
+    // writes live words, so it must still get the GUI's project.
+    applied_project = 0;
+    sdk_lock_step(0x860c6adc, 0, step * 480);
+    CHECK(applied_project == 0x86bd027c);
     return sl::take_step(0);
 }
 
@@ -424,7 +430,7 @@ int main(int argc, char** argv) {
     // A note start that returned before its payload (8d59576a, 8d59582e, 8d595a02)
     // took nothing: a GUI frame later the handle has expired, so a note played by
     // hand on the track does not take the step's locks.
-    sdk_lock_step(0x86bd027c, 0, 3 * 480);
+    sdk_lock_step(0x860c6adc, 0, 3 * 480);
     sdk_step_locks_frame();
     CHECK(sl::take_step(0) == 0);
     CHECK(play(3) == h);   // the next step's note takes its own again
@@ -433,7 +439,7 @@ int main(int argc, char** argv) {
     CHECK(play(3) == h && play(4) == 0);
     *reinterpret_cast<u8*>(p + kSlide) = 0;
     // A track that is not a client takes nothing.
-    sdk_lock_step(0x86bd027c, 9, 3 * 480);
+    sdk_lock_step(0x860c6adc, 9, 3 * 480);
     CHECK(sl::take_step(9) == 0);
 
     // Copy and paste a step: both hold one handle.
@@ -512,6 +518,36 @@ int main(int argc, char** argv) {
         CHECK(!kept.has(6) && kept.has(2) && kept.has(h9) && kept.has(h) && kept.has(h3) && kept.has(5));
         CHECK(kept.handles() == 5);
         CHECK(kept.get(h, kSnare, 0, v) && v == -15 && kept.get(h3, kKick, 0, v) && v == 22);
+    }
+
+    // Stock saves from a copy of the active project: the copy's section is the
+    // project's own. A buffer that holds other handles saves none.
+    {
+        unsigned char* copy = buffers[1];
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text() == text);
+        const Address c = pattern_at(reinterpret_cast<Address>(copy), 0, 0);
+        const u32 h12 = handle(c, 12);
+        u32 cleared = 0;
+        for (u32 s = 0; s < 128; ++s)   // the copy lacks h, on every step that held it
+            if (handle(c, s) == h12) { mask(c, s)[1] &= ~kBit; ++cleared; }
+        CHECK(cleared > 0);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        CHECK(!handle(c, 30));
+        row(c, 30)[kWord] = 0x3ff;  // the copy holds a handle the project does not
+        mask(c, 30)[1] |= kBit;
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memset(copy, 0, kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
+        CHECK(companion_text() == text);
     }
 
     // Loading it back into the other buffer: staged, nothing swept, then active.
@@ -658,6 +694,6 @@ full:
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 
-// lock_handles.cpp's step entry tells players' pattern loops after its pass (player_loops.cpp);
+// LockHandles.cpp's step entry tells players' pattern loops after its pass (PlayerLoops.cpp);
 // none here.
 extern "C" void sdk_player_loop_note(opxy::u32, opxy::u32) {}

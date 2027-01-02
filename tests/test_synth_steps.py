@@ -1,4 +1,5 @@
 """Enum controls step one choice per detent and show their label."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from types import SimpleNamespace
 
 from tooling.adapters import generate_synth_controls
@@ -14,6 +16,7 @@ from tooling.formats import ldr, mapped_offset
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 STOCK_OS = os.environ.get('OPXY_TEST_STOCK_OS')
 
@@ -41,10 +44,22 @@ class SynthSteps(unittest.TestCase):
         # Stock steps at most 255 buckets, so the 256-choice enum stays with stock.
         self.assertEqual(row.group(2), '3, 0, 17, 0, 0, 0, 0, 0')
         # Every enum's value text is its selected label, including the one stock steps.
-        self.assertIn('static const char* const labels[] = {"c0", "c1", "c2"};', text)
-        self.assertIn('control_label(text, value, labels, 3);', text)
-        self.assertIn('control_label(text, value, labels, 17);', text)
-        self.assertIn('control_label(text, value, labels, 256);', text)
+        self.assertIn('static const char* const steps_labels0[] = {"c0", "c1", "c2"};', text)
+        for i, n in ((0, 3), (2, 17), (3, 256)):
+            self.assertIn(f'LegacyStyle::Choice, {n}, steps_labels{i}', text)
+
+    def test_descriptor_formatter_shared_only_by_v2_control_tables(self):
+        from tooling.native import sdk_unit_source
+        from tooling.adapters.controls import captions
+        v1 = SimpleNamespace(kind='synth', definition={'schema': 1})
+        v2 = SimpleNamespace(kind='effect', prefix='test', definition={'schema': 2, 'id': 'test'})
+        player = SimpleNamespace(kind='player', definition={'schema': 2})
+        self.assertIn('opxy::platform::formatParameters<test::params::kTable>', '\n'.join(captions(v2)))
+        with tempfile.TemporaryDirectory() as folder:
+            for headers in ((), ('control_interaction',)):
+                for machines, expected in (([v1, player], False), ([v1, v2], True)):
+                    unit = sdk_unit_source(machines, (), headers, set(), '0.0.0')(folder, 'synth_controls')
+                    self.assertEqual('-DOPXY_DESCRIPTOR_CAPTIONS' in unit[3], expected)
 
     def test_hook_replaces_the_step_count_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_param_steps']
@@ -69,20 +84,20 @@ class SynthSteps(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='synth-steps-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'synth_controls.cpp').write_bytes((platform / 'synth_controls.cpp').read_bytes())
+            (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
+            (folder / 'SynthControls.cpp').write_bytes((platform / platform_files.relative('SynthControls.cpp')).read_bytes())
             # The lock store's inline stock calls belong beside the substituted header too.
-            (folder / 'drum_lock_store.hpp').write_bytes((platform / 'drum_lock_store.hpp').read_bytes())
+            copy_unit(folder, 'DrumLockStore.hpp')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/synth_steps.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -1,11 +1,18 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
-#include <extension_runtime.cpp>
+#include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
-#include <extension_stock.cpp>
-#include <input_monitor_stock.cpp>
+#include <ExtensionStock.cpp>
+#include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
+void sdk_live_input_publish() {}
+// Default to stock input. A page can redirect a live preview to a track and pitch.
+static opxy::u32 preview_route;
+static const void* offered_event;
+opxy::u32 sdk_control_key_offer(opxy::u32, opxy::u32, opxy::u32, const void* event) { offered_event = event; return preview_route; }
+opxy::u32 sdk_control_track_key(const opxy::u32*) { return 0; }
+opxy::u32 sdk_control_record_key(const opxy::u32*) { return 0; }
 
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 
@@ -21,10 +28,11 @@ i16 motion_axes[3] = {100, -200, 300};
 u32 pattern_id = 2, track_length = 16, scale = 3, quantization = 0;
 i32 position = 0;
 u32 playing = 0, counting = 0, held_record = 0, recorder_mode = 0, recorder_alt = 0;
-u32 other_held = 0, shift = 0;
+u32 other_held = 0, shift = 0, selected_page = 0;
 extensions::Time clock_time;
 alignas(4) unsigned char pattern_notes[0x788];
 u32 on_calls, off_calls, tick_calls, loop_calls, stop_calls, event_calls, writes, publishes, popups, resets, undos;
+u32 popup_bits = 0x3f000000u;  // the display time the next popup must carry
 u32 machine_activity_calls, machine_track, machine_pitch, machine_velocity;
 bool machine_pressed;
 void machine_activity(u32 track, u32 pitch, u32 velocity, bool pressed) {
@@ -80,6 +88,10 @@ void forward_on(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,u32 a5,u32 a6,u32 a7,u32 a8,u
     if (!reject_note) sdk_extensions_note_accepted(a1,a2);
 }
 void accepted_note(u32, u32) {}
+// Whether track 4 has a player on, and one that routes its notes itself.
+u32 player_on, player_routes;
+u32 has_player(u32 track) { failed |= track != 3; return player_on; }
+u32 routes_player(u32 track) { failed |= track != 3; return player_routes; }
 u32 steps_held() { return step_entry; }
 void forward_off(u32 a0,u32 a1,u32 a2,u32 a3,u32 a4,const void* e) {
     args[0]=a0; args[1]=a1; args[2]=a2; args[3]=a3; args[4]=a4;
@@ -123,7 +135,7 @@ void publish(u32 t) { failed |= t != last_track; ++publishes; }
 void popup(const char* text,u32 a,u32 b,u32 duration) {
     const char expected[]="probed";
     for (u32 i=0;i<sizeof(expected);++i) failed |= text[i]!=expected[i];
-    failed |= a!=1 || b || duration!=0x3f000000u; ++popups;
+    failed |= a!=1 || b || duration!=popup_bits; ++popups;
 }
 void key(u32 key, bool pressed, u32 elapsed=50000) {
     clock_time += elapsed;
@@ -154,6 +166,7 @@ Address host_stock_address(Address address) {
         case 0x840a0534: return reinterpret_cast<Address>(&selected);
         case 0x08023c48: return reinterpret_cast<Address>(&input_enabled);
         case 0x8400b9d0: return reinterpret_cast<Address>(&screen);
+        case 0x84039230: return reinterpret_cast<Address>(&selected_page);
         case 0x860c9b39: return reinterpret_cast<Address>(&playing);
         case 0x860c9b3a: return reinterpret_cast<Address>(&counting);
         case 0x860c9b3c: return reinterpret_cast<Address>(&held_record);
@@ -173,6 +186,8 @@ Address host_stock_address(Address address) {
         case 0x8d591964: return reinterpret_cast<Address>(&forward_stop);
         case 0x8c0b5d58: return reinterpret_cast<Address>(&forward_event);
         case 0x8d595738: return reinterpret_cast<Address>(&forward_on);
+        case 0x8d57f29c: return reinterpret_cast<Address>(&has_player);
+        case 0x8d57f260: return reinterpret_cast<Address>(&routes_player);
         case 0x8d5b7d54: return reinterpret_cast<Address>(&accepted_note);
         case 0x8d5b7e34: return reinterpret_cast<Address>(&steps_held);
         case 0x8d595420: return reinterpret_cast<Address>(&forward_off);
@@ -196,6 +211,8 @@ bool open(Session&, Row*, u32, const char*, const char* const*, u32, Callbacks, 
 using extensions::probe::seen;
 using extensions::probe::command;
 using extensions::probe::written;
+using extensions::probe::guard;
+using extensions::probe::confirming;
 
 int main() {
     input_monitor::automatic = 1;
@@ -220,6 +237,21 @@ int main() {
     CHECK(seen.activity_details==2 && seen.input.track==0 && seen.input.pitch==64 && seen.input.velocity==0 && !seen.input.pressed);
     CHECK(machine_activity_calls==2 && machine_pitch==64 && machine_velocity==0 && !machine_pressed);
 
+    preview_route=0x103u | (77u << 16);
+    note(64,98);
+    CHECK(args[1]==3 && args[2]==76 && args[5]==98 && args[10]==0 && !last_event);
+    release(64);
+    CHECK(args[1]==3 && args[2]==76 && args[4]==0 && !last_event);
+    CHECK(seen.notes_on==0 && seen.notes_off==1);
+    // With a player on, the redirected key goes through it, still not recordable.
+    player_on=1; note(64,98); CHECK(args[1]==3 && args[10]==2); release(64); CHECK(args[4]==2);
+    player_routes=1; note(64,98); CHECK(args[10]==10); release(64); CHECK(args[4]==2);
+    player_on=player_routes=0; CHECK(seen.notes_on==0);
+    preview_route=0x103u | (1u << 16);
+    note(12,90); CHECK(args[2]==0);
+    release(12); CHECK(args[2]==0);
+    preview_route=0;
+
     // Playing: an accepted live onset on the selected track is recordable, with
     // stock's position and its scale's collision radius.
     play(); CHECK(seen.context.playing);
@@ -230,7 +262,10 @@ int main() {
     reject_note=true; note(); reject_note=false;
     step_entry=true; note(); step_entry=false;
     sdk_extensions_note_accepted(selected,60);
-    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr);
+    const unsigned char midi[8]={0x97,72,80};
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_off(0x860c6adc,7,72,1,2,midi+4); CHECK(offered_event==midi+4);
+    sdk_extensions_live_note_on(0x860c6adc,7,72,1,2,80,3,4,5,6,7,nullptr); CHECK(!offered_event);
     CHECK(seen.notes_on==1);
     CHECK(seen.input.track==7 && seen.input.pitch==72 && seen.input.velocity==80 && seen.input.pressed);
     // A step or sample recorder workflow leaves the pattern editable, not recordable.
@@ -306,6 +341,69 @@ int main() {
     CHECK(!extension_monitor_input(true) && !monitor_active);
     recorder_mode = 0;
     CHECK(extension_monitor_input(false));
+
+    // The context carries the page stock selected.
+    selected_page=48; sdk_extensions_controller_update(0x860c6adc,17); CHECK(seen.context.page==48);
+    // Shift + M1 on the song page: the probe holds the withholding claim. Declining,
+    // stock gets the press and the release; the claim fires after stock too.
+    const u32 dispatched=event_calls, reported=seen.controls;
+    shift=1; key(6,true); CHECK(seen.asked==1 && event_calls==dispatched+1 && seen.control.key==6);
+    CHECK(seen.control.accepted && !seen.control.before_stock && seen.controls==reported+1);
+    key(6,false); CHECK(seen.asked==1 && event_calls==dispatched+2);
+    // Withholding: neither the press nor its release reaches stock's dispatch, even
+    // with Shift let go first; both are still reported, not accepted. Its popup
+    // carries two seconds.
+    guard=true; popup_bits=0x40000188u; const u32 shown=popups;
+    key(6,true); CHECK(seen.asked==2 && event_calls==dispatched+2 && popups==shown+1);
+    CHECK(seen.control.key==6 && seen.control.pressed && !seen.control.accepted && !seen.control.before_stock);
+    shift=0; key(55,false); CHECK(event_calls==dispatched+3);
+    key(6,false); CHECK(seen.asked==2 && event_calls==dispatched+3 && !seen.control.accepted);
+    // Off the song page or without Shift the probe is not asked and stock acts.
+    key(6,true); key(6,false); CHECK(seen.asked==2 && event_calls==dispatched+5);
+    shift=1; selected_page=12; key(6,true); key(6,false); CHECK(seen.asked==2 && event_calls==dispatched+7);
+    // Input disabled: stock's turn as ever, nobody asked.
+    selected_page=48; input_enabled=0; key(6,true); key(6,false);
+    CHECK(seen.asked==2 && event_calls==dispatched+9);
+    input_enabled=1; shift=0; guard=false; popup_bits=0x3f000000u;
+
+    // Rec + Stop, on any page: with Record held (and not Shift) the probe is asked.
+    // Withholding, neither Stop's press nor its release reaches stock's dispatch,
+    // and Record's own events still do.
+    command=0; selected_page=12; playing=1;
+    const u32 asked_before=seen.asked, stop_dispatched=event_calls;
+    key(50,true); CHECK(held_record && seen.asked==asked_before && event_calls==stop_dispatched+1);
+    guard=true; popup_bits=0x40000188u;
+    key(52,true); CHECK(seen.asked==asked_before+1 && event_calls==stop_dispatched+1 && playing);
+    CHECK(seen.control.key==52 && seen.control.pressed && !seen.control.accepted);
+    key(52,false); CHECK(event_calls==stop_dispatched+1 && !seen.control.accepted);
+    key(50,false); CHECK(!held_record && event_calls==stop_dispatched+2);
+    // A plain Stop (Record not held) is stock's: nobody asked, and it stops.
+    key(52,true); CHECK(seen.asked==asked_before+1 && event_calls==stop_dispatched+3 && !playing);
+    CHECK(seen.control.key==52 && seen.control.accepted);
+    key(52,false); CHECK(event_calls==stop_dispatched+4);
+    // Shift + Rec + Stop is another stock path: not asked either.
+    key(50,true); shift=1; key(52,true); key(52,false); shift=0; key(50,false);
+    CHECK(seen.asked==asked_before+1 && event_calls==stop_dispatched+8);
+
+    // Confirm with a key repeat: a withheld press stays owned until its release.
+    // A second key-down without a release is withheld without asking again, so it
+    // cannot count as the confirming press; only the press after the release does.
+    selected_page=48; shift=1; confirming=true;
+    const u32 asked_first=seen.asked, repeat_dispatched=event_calls;
+    key(6,true); CHECK(seen.asked==asked_first+1 && event_calls==repeat_dispatched);
+    key(6,true); CHECK(seen.asked==asked_first+1 && event_calls==repeat_dispatched);
+    CHECK(seen.control.key==6 && seen.control.pressed && !seen.control.accepted);
+    key(6,true); CHECK(seen.asked==asked_first+1 && event_calls==repeat_dispatched);
+    key(6,false); CHECK(event_calls==repeat_dispatched && !seen.control.accepted);
+    // The release ended ownership: the next press is asked, confirms and reaches stock.
+    key(6,true); CHECK(seen.asked==asked_first+2 && event_calls==repeat_dispatched+1 && seen.control.accepted);
+    key(6,false); CHECK(event_calls==repeat_dispatched+2);
+    // A release while input is disabled still ends ownership (stock takes it as ever).
+    key(6,true); CHECK(seen.asked==asked_first+3 && event_calls==repeat_dispatched+2);
+    input_enabled=0; key(6,false); CHECK(event_calls==repeat_dispatched+3);
+    input_enabled=1; key(6,true); CHECK(seen.asked==asked_first+4 && event_calls==repeat_dispatched+4);
+    key(6,false); confirming=false; shift=0;
+    guard=false; popup_bits=0x3f000000u; selected_page=0;
 
     CHECK(!failed);
     return 0;

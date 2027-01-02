@@ -114,10 +114,10 @@ export class PreviewDisplay {
     this.hasMix = abi >= 6;
     this.hasTrigger = abi >= 7;
     this.stateBytes = integer(e.opxy_display_state_bytes(), 4, e.memory.buffer.byteLength, 'display state size');
-    // Largest declared frame: 4 paths of 64 points, 512 nodes, 32 texts and the header;
-    // an extended one: 2816 bytes of paths, 512 affine nodes, 32 texts, the header and 64 glyphs.
+    // A large-text player may declare 256 text slots; the frame layout is unchanged.
+    // All storage ranges are checked below, and SvgDisplay checks the exact binding layout.
     const frameBytes = integer(e.opxy_display_frame_bytes(), 32,
-      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 32 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 32 * 36 + 32,
+      extension || e.opxy_display_extension ? 2816 + 512 * 32 + 256 * 36 + 32 + 64 * 4 : 4 * 516 + 512 * 28 + 256 * 36 + 32,
       'drawing frame size');
     this.memory = e.memory.buffer;
     const ranges = [
@@ -152,6 +152,7 @@ export class PreviewDisplay {
   }
   // Leaving a preview cancels its UI gestures without advancing its frame clock.
   setPlayerUiFocus(focused) {
+    if (this.playerUiFocused === Boolean(focused)) return;
     this.playerUiFocused = Boolean(focused);
     if (!this.playerUiFocused) this.api.opxy_player_ui_frame?.(0);
   }
@@ -187,9 +188,17 @@ export class PreviewDisplay {
   // and for the wide input sequence, requested, applied, resetSupported}; null when none was taken.
   // levels: stock's levels for a display with outputLevels, {outputLeft, outputRight, input},
   // each a signed Q31 word; null reads silence with available 0.
+  // readings.send is an optional signed Q31 {in, out} pair for track 14 or 15.
+  // readings.bpmX10 is the project tempo in tenths of BPM, zero when unavailable.
   tick(input, elapsed, serial, track = 0, reducedMotion = false, activity = null, model = 0, shift = 0, choices = [0, 0, 0, 0],
        amp = null, mix = {pan: 0, level: 0}, line = 0, shiftRow = null, encoders = null, trigger = null, selectedKey = 0,
-       audio = null, levels = null) {
+       audio = null, levels = null, readings = {}) {
+    const {bpmX10 = 0, send = null} = readings;
+    if (send !== null && (typeof send !== 'object' || (track !== 14 && track !== 15)))
+      throw new Error('Invalid send levels');
+    const sendIn = send === null ? 0 : integer(send.in, -0x80000000, 0x7fffffff, 'send input');
+    const sendOut = send === null ? 0 : integer(send.out, -0x80000000, 0x7fffffff, 'send return');
+    if (bpmX10 !== 0) integer(bpmX10, 200, 3000, 'tempo');
     if (typeof reducedMotion !== 'boolean') throw new Error('Invalid display input');
     // Validate the complete snapshot before mutating input/state.
     const [p0, p1, p2, p3, shown, ...slots] = inputWords(input);
@@ -257,6 +266,8 @@ export class PreviewDisplay {
     if (snapshot) this.input.set(snapshot, this.audioAt);
     if (encoder) this.input.set(encoder, this.encodersAt);
     if (meters) this.input.set(meters, this.levelsAt);
+    this.api.opxy_display_set_tempo?.(bpmX10);
+    this.api.opxy_display_set_send?.(send === null ? 0 : track, sendIn, sendOut);
     // The opted-in player reads this frame's controls before its UI update.
     if (this.playerUiFocused) this.api.opxy_player_ui_frame?.(1);
     this.api.opxy_display_render();
@@ -285,9 +296,12 @@ const attributes = new Set(['id', 'd', 'x', 'y', 'width', 'height', 'cx', 'cy', 
   'points', 'fill', 'stroke', 'fill-opacity', 'stroke-opacity', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'stroke-miterlimit', 'transform',
   'font-family', 'font-size', 'text-anchor']);
 
+// The device's own font isn't in the browser, which would draw its text in serif.
+const fallbackFonts = ', Helvetica Neue, Helvetica, Arial, sans-serif';
+
 const escape = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // The device page's four-control header, as the SDK screen template draws it
-// (sdk/platform/opxy-1.2.1/screen.svg): a stepped grey bar 20 px tall with each
+// (sdk/platform/opxy-1.2.1/display/screen.svg): a stepped grey bar 20 px tall with each
 // position's title above its value, light text on the dark half and dark text
 // on the light half. Browser fonts stand in for the device's.
 export function headerSvg(titles, values) {
@@ -301,7 +315,7 @@ export function headerSvg(titles, values) {
   return `<g data-opxy-header="" font-family="sans-serif">${bar}${text}</g>`;
 }
 
-// A glyph outline (docs/glyph-atlas.md): absolute M, L, C and Z only, at
+// A glyph outline (docs/machines/glyph-atlas.md): absolute M, L, C and Z only, at
 // most 16 commands, as tooling.native.glyph_commands accepts.
 function glyphCommands(data) {
   const token = /[MLCZ]|[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)/g;
@@ -358,7 +372,9 @@ export class SvgDisplay {
     if (!Array.isArray(nodes) || !Array.isArray(texts) || !Array.isArray(palette) ||
         !Number.isInteger(paths) || paths < 0 || paths > (this.extended ? 32 : 4) || paths > nodes.length ||
         !Number.isInteger(points) || (this.extended ? false : paths ? points < 2 || points > 64 : points !== 0) ||
-        nodes.length < 1 || nodes.length > 512 || texts.length > 32 || palette.length < (this.extended ? 0 : 1) ||
+        ('largeTexts' in bindings && bindings.largeTexts !== 1) ||
+        nodes.length < 1 || nodes.length > 512 || texts.length > (bindings.largeTexts === 1 ? 256 : 32) ||
+        palette.length < (this.extended ? 0 : 1) ||
         palette.length > 16) {
       throw new Error('Unsupported retained asset bindings');
     }
@@ -400,7 +416,7 @@ export class SvgDisplay {
           // artwork load an external paint server, including entity-encoded URLs
           // and CSS escapes (a backslash), which presentation attributes decode.
           if (attributes.has(attribute.name) && !/url\s*\(|\\/i.test(attribute.value))
-            node.setAttribute(attribute.name, attribute.value);
+            node.setAttribute(attribute.name, attribute.name === 'font-family' ? attribute.value + fallbackFonts : attribute.value);
         }
         if (child.localName === 'text') node.textContent = child.textContent;
         else copy(child, node);
@@ -522,7 +538,7 @@ export class SvgDisplay {
     }
     this.header = [0, 1, 2, 3].map(i => this.text(frame, this.headerAt + 2 * i, 8));
   }
-  // An extended frame, as extended_drawing.hpp applies it on the device.
+  // An extended frame, as ExtendedDrawing.hpp applies it on the device.
   applyExtended(frame) {
     const q10 = word => String(word / 1024);
     if (this.counted) {

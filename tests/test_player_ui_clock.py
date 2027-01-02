@@ -5,6 +5,8 @@ import tempfile
 import unittest
 
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
+from tooling import platform_files
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,9 +17,9 @@ class PlayerUiClock(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder) / 'player_ui_clock.exe'
             result = subprocess.run([
-                HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(ROOT / 'sdk/include'),
-                '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/player_ui_clock.cpp'), '-o', str(binary),
             ], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -32,12 +34,14 @@ class PlayerUiClock(unittest.TestCase):
             binary = Path(folder) / 'ui_controls.exe'
             for flags in product((0, 1), repeat=4):
                 with self.subTest(flags=flags):
-                    names = ('INSTRUMENT', 'BUTTONS', 'TURNS', 'UI_CLOCK')
+                    names = ('INSTRUMENT', 'BUTTONS', 'TURNS', 'NOTE_SOURCE')
                     result = subprocess.run([
-                        HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                        HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                        '-DOPXY_SDK_V2=1', '-DOPXY_PLAYER_UI_CLOCK=1',
+                        '-DOPXY_PLAYER_FEATURES=%d' % sum(bit << i for i, bit in enumerate(flags)),
                         *['-DOPXY_PLAYER_%s=%d' % pair for pair in zip(names, flags)],
                         '-I' + str(ROOT / 'sdk/include'),
-                        '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                        *platform_files.FLAGS,
                         str(ROOT / 'tests/fixtures/player_ui_controls.cpp'),
                         '-o', str(binary),
                     ], capture_output=True, text=True, timeout=120)
@@ -46,30 +50,37 @@ class PlayerUiClock(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_resource_declaration_and_native_update_gate(self):
-        from test_players import PlayerEncoderTurns
+        from test_player_drawing import PlayerDrawnPage, DISPLAY
         from tooling import adapters, native
         from dataclasses import replace
-        factory = PlayerEncoderTurns()
+        import json
+        factory = PlayerDrawnPage()
         factory.setUp()
         self.addCleanup(factory.doCleanups)
-        player = factory.player(name='probeuiclock', sdk='1.45',
-                                extra=dict(controlUpdates=1, playerUiClock=1))
+        def make(sdk='^2.1', **resources):
+            factory.write_machine(sdk)
+            factory.write_definition(display=DISPLAY)
+            p = factory.root / 'definition.json'
+            d = json.loads(p.read_text())
+            d['resources'].update(resources)
+            p.write_text(json.dumps(d))
+            return factory.machine()
+        player = make(controlUpdates=1, playerUiClock=1)
         self.assertIn('-DOPXY_PLAYER_UI_CLOCK=1', native.controls_defines(player))
         self.assertIn('-DOPXY_PLAYER_CONTROL_UPDATES=1', native.own_unit_defines(player))
-        off = factory.player(name='probeuioff', sdk='1.45', extra=dict(playerUiClock=0))
+        off = make(playerUiClock=0)
         self.assertNotIn('-DOPXY_PLAYER_UI_CLOCK=1', native.controls_defines(off))
-        with self.assertRaisesRegex(Exception, 'playerUiClock needs controlUpdates'):
-            factory.player(name='probeuinoctl', sdk='1.45', extra=dict(playerUiClock=1))
-        with self.assertRaisesRegex(Exception, 'experimental UI clock'):
-            factory.player(name='probeuiold', sdk='1.44',
-                           extra=dict(playerUiClock=1, controlUpdates=1))
-        with self.assertRaisesRegex(Exception, 'playerUiClock must be 0 or 1|Numeric resource'):
-            factory.player(name='probeuibad', sdk='1.45', extra=dict(playerUiClock=2))
+        with self.assertRaisesRegex(ValueError, 'playerUiClock needs controlUpdates'):
+            make(playerUiClock=1)
+        with self.assertRaisesRegex(ValueError, 'UI clock'):
+            make(sdk='1.47', playerUiClock=1, controlUpdates=1)
+        with self.assertRaisesRegex(ValueError, 'playerUiClock must be 0 or 1|Numeric resource'):
+            make(playerUiClock=2)
         folder = factory.root / 'uiadapter'
         folder.mkdir()
         source = adapters.generate_player_object(folder, replace(player, display='stock')).read_text()
-        self.assertIn('player_ui_due(opxy::platform::player_ui_stamp_seen(object)', source)
-        self.assertIn('player_ui_stamp_seen(object) = opxy::platform::player_ui_stamp', source)
+        self.assertIn('playerUiDue(opxy::platform::player_ui_stamp_seen(object)', source)
+        self.assertIn('player_ui_stamp_seen(object) = opxy::platform::playerUiStamp', source)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_generated_adapter_delivers_clock_and_focus(self):
@@ -79,26 +90,27 @@ class PlayerUiClock(unittest.TestCase):
         factory = PlayerEncoderTurns()
         factory.setUp()
         self.addCleanup(factory.doCleanups)
-        m = factory.player(name='probeuiclock', sdk='1.45', turns=None,
-                           extra=dict(controlUpdates=1, playerUiClock=1))
+        m = factory.player(name='probeuiclock', turns=None, extra=dict(controlUpdates=1))
+        m.definition['resources']['playerUiClock'] = 1
+        m = replace(m, sdk=(2, 1))
         folder = factory.root / 'adapter'
         folder.mkdir()
         adapters.generate_player_object(folder, replace(m, display='stock'))
-        (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        (folder / 'Stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
         (folder / 'player.cpp').write_text('''#include <opxy/player.hpp>
 namespace probeuiclock {
 struct State { opxy::u32 updates, frame, epoch, focused; };
 bool press(State&, const opxy::player::Controls&, opxy::u32, opxy::u32, opxy::player::Plan&) { return false; }
 bool release(State&, opxy::u32) { return false; }
-bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) {
+bool update(State& s, const opxy::player::UiControls& c, opxy::player::Update&) {
     ++s.updates; s.frame = c.ui_frame; s.epoch = c.ui_focus_epoch; s.focused = c.ui_focused; return false;
 }
 }
 ''', encoding='utf-8')
         binary = folder / 'ui_adapter.exe'
-        result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                                  *native.own_unit_defines(m), '-I' + str(folder),
-                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                                 '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                  str(ROOT / 'tests/fixtures/player_ui_adapter.cpp'), '-o', str(binary)],
                                 capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -116,7 +128,7 @@ bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) {
         factory = PlayerDrawnPage()
         factory.setUp()
         self.addCleanup(factory.doCleanups)
-        factory.write_machine('1.45')
+        factory.write_machine('^2.1')
         factory.write_definition(display=dict(DISPLAY, stateBytes=16))
         p = factory.root / 'definition.json'
         d = json.loads(p.read_text())
@@ -127,7 +139,7 @@ namespace probedraw {
 struct State { opxy::u32 updates, frame, epoch, focused; };
 bool press(State&, const opxy::player::Controls&, opxy::u32, opxy::u32, opxy::player::Plan&) { return false; }
 bool release(State&, opxy::u32) { return false; }
-bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) {
+bool update(State& s, const opxy::player::UiControls& c, opxy::player::Update&) {
     ++s.updates; s.frame = c.ui_frame; s.epoch = c.ui_focus_epoch; s.focused = c.ui_focused; return false;
 }
 }
@@ -142,9 +154,9 @@ struct DisplayState { opxy::u32 updates, frame, epoch, focused; };
         (factory.root / 'display.cpp').write_text('''#include "display.h"
 namespace probedraw {
 void display_reset(DisplayState& d) { d = {}; }
-void display(DisplayState& d, const State& s, const opxy::player::Controls&, const opxy::draw::Input&, Frame& f) {
+void display(DisplayState& d, const State& s, const opxy::player::UiControls&, const opxy::PlayerScreenInput&, Frame& f) {
     d = {s.updates, s.frame, s.epoch, s.focused};
-    opxy::draw::place(f, 0, 240 << 10, 120 << 10, 1024, 0, opxy::draw::fill_and_stroke);
+    opxy::draw::place(f, 0, 240 << 10, 120 << 10, 1024, 0, opxy::draw::Paint::fill_and_stroke);
 }
 }
 ''')

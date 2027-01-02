@@ -15,6 +15,20 @@ addresses live beside the code that uses them: the adapter templates in
 [`stock_tables.py`](../tooling/stock_tables.py) and
 [`firmware.py`](../tooling/firmware.py). This page says what they mean.
 
+Only platform units and SDK-generated adapters can import stock symbols.
+Both linkers check each object's imports before they combine references. A
+machine or extension cannot obtain access through another unit in the build.
+
+Compiled code names a stock address in SDRAM (`84000000` and up) by the link-time symbol
+`stock_<eight hex digits>` (`OPXY_STOCK(8d4d2910)` in C++, `stock_8d4d2910` in assembly,
+[`StockSymbol.hpp`](../sdk/platform/opxy-1.2.1/runtime/StockSymbol.hpp)), never by a number
+(`tests/test_stock_symbols.py`). Both linkers define each symbol a link imports at its
+address (`tooling/native/services.py` `stock_symbols`, `builder/core.mjs` `stockSymbols`);
+either takes a function that places an address elsewhere. Code calls a stock function through
+a register, as before. A `.xymod` file names an address in the chip's L1 and L2 memory the same way, and reaches the boot
+ROM's float routines through the base's exports; the packer refuses one that holds either address as a number
+([imports](loadable.md#the-file)). Elsewhere L1 and L2 addresses, the boot ROM and registers stay numbers.
+
 ## What a build changes
 
 The input is decrypted stock `os.ldr` 1.2.1
@@ -23,8 +37,11 @@ version is rejected. The output differs from stock in exactly these places:
 
 | Change | Edits | Purpose |
 | --- | --- | --- |
-| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.8 MiB option writes 16592 KiB instead (profile `experimental_memory`: reservation 3888 KiB from `0x8d104380`; [builder](builder.md#capacity-and-machine-numbers)) |
+| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.84 MiB option writes 16544 KiB instead (profile `experimental_memory`: reservation 3936 KiB from `0x8d0f8380`; [builder](builder.md#capacity-and-machine-numbers)) |
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
+| Voice limiter | 3 | Stock's voice limiter passes over voices that already died, so it cuts a sounding one instead ([Voice limiter](#voice-limiter)) |
+| Voice recount | 2 | The note-on's and the budget cut's recount of the voice pool run with interrupts masked, so the audio task can't make the count too high ([Voice recount](#voice-recount)) |
+| Overload relief | 1 | The audio task's wait for the next block boundary; when it left the rest of the processor under 1/32 of the time for 64 blocks, it takes voices off stock's budget until there is, and with none left to take lets a late boundary pass ([Overload relief](#overload-relief)) |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -32,16 +49,17 @@ version is rejected. The output differs from stock in exactly these places:
 | Sample analysis | 10 | Schedules bounded background work, snapshots committed assignments, releases cached analysis and reports progress |
 | Drum-page services | 29 | Routes controls, source audition, assignment, waveform projection and held-pad slice/copy/paste and multi-edit actions |
 | Synthesis drum transport | 19 | Classifies owned drum kits for per-key editing, lookup, note start, project load, preset persistence and the track menu's scramble while retaining their registered engine IDs |
+| Send slot | 1 | Clears a send's 480 bytes before stock builds an effect there ([send effects](#send-effects)); linked with a send effect and in every loader base |
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
-| Track stages | the track call | Runs a synth's [track stage](api.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked only with a synth declaring `trackStage` |
+| Track stages | the track call | Runs a synth's [track stage](machines/synth.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked with a synth declaring `trackStage` and in every loader base |
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
 | A kit's amp envelope | 1 | Wraps the drum renderer's filter-envelope step for each voice to publish the voice's note-off to its adapter; linked only with a kit declaring [`ampEnvelope`](#the-drum-kit-controls) or `trackEnvelope` |
 | A kit's track envelope page | 2 | Answers stock's drum test as a synth's at M2's page choice and the envelope page's tabs, so a `trackEnvelope` kit's M2 is the synth ADSR page; linked only with such a kit |
-| Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
+| Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](extensions/drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player project state | none | Writes and reads the companion's `open-xy.players` through the project companion's save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only with a player declaring [`projectState`](#players-project-state) |
-| Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
+| Player project state | none | Writes and reads the companion's `open-xy.players` through the project companion's save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only in a [loader base](loadable.md#note-players) or with a player declaring [`projectState`](#players-project-state) |
+| Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only in a [loader base](loadable.md#note-players) or with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
@@ -50,8 +68,9 @@ version is rejected. The output differs from stock in exactly these places:
 | LFO destinations | 15 | Selects and modulates all declared engine parameters on owned instrument machines with five to eight parameters, using their assigned encoder icons |
 | Display note releases | 2 | Observes both stock note-off map updates while preserving their original calls |
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
-| DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`dsp_block.cpp`), which arms the output slack (`output_slack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
+| DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`DspBlock.cpp`), which arms the output slack (`OutputSlack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
 | Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
+| Developer tools | 1 | Answers a computer's requests of types `0xd0` to `0xd3` over USB MIDI and passes every other one to stock ([Developer tools](#developer-tools)); [`dev_tools` capability](dev-tools.md) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -59,13 +78,15 @@ version is rejected. The output differs from stock in exactly these places:
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
-| Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
+| Preset scan | 2 | Hides factory presets whose engine the build does not install; finds packs and their presets without listing every sample ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
-| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
+| Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` or `"deviceSeed": 1`, and in every [loader base](loadable.md#a-machines-part) |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
+
+With [full memory](#full-memory) the stock image is moved first, and these edits then apply at the moved addresses.
 
 The sample rows (sample dispatch, analysis, drum-page services and recorder)
 form the profile's `samples` service (apart from octave publication,
@@ -84,7 +105,7 @@ site: its record is the `track_call` service, used by per-key sends and [track
 stages](#track-stage) alike; a build with a track stage enters the shared
 handler, which runs both, and one with per-key sends alone their own, as before.
 Three more of the mixer sites the sends hook (each voice, the track gain and
-the end of the send loops) are the `mixer` service (`mixer_hooks.s`, `mixer.cpp`),
+the end of the send loops) are the `mixer` service (`mixer_hooks.s`, `Mixer.cpp`),
 which per-key sends share with a `sample_studio` extension; the track call's
 record lists `mixer` too, entering the mixer's own handler when no track stage
 takes it. A build with one user resolves the others' entry points to
@@ -96,7 +117,7 @@ the device identity enters its receiver, which hands every number it does not ow
 to the master processor's or Sample Studio's receiver, or to stock's setter in a
 build without either. A collection with both the master processor and Sample
 Studio shares that receiver and the master EQ call (`8d511b80`) through one
-handler, `master_bus.cpp`: Sample Studio's numbers, then the master processor's
+handler, `MasterBus.cpp`: Sample Studio's numbers, then the master processor's
 receiver; the master processor's stage, then Sample Studio's player. Each service owns its own numbers, which
 `tests/test_sample_studio.py` checks never overlap:
 
@@ -108,7 +129,7 @@ receiver; the master processor's stage, then Sample Studio's player. Each servic
 The step locks of a kit's Shift fields are the `drum_locks` service, used by a
 `padMix` kit, by a synth with a Shift row and by a `drumline_page` extension.
 The `played_pad` service has no edit: it links the [drum trigger](#screens)
-snapshot (`drum_trigger.cpp`) only with a kit declaring SDK 1.21 or later,
+snapshot (`DrumTrigger.cpp`) only with a kit declaring SDK 1.21 or later,
 whose screen reads it. The [drum-kit controls](#the-drum-kit-controls) are the
 `kit_controls` service, which has no edit and links their GUI unit only with a
 kit declaring `padVolume`, `padRandom`, `ampEnvelope` or `trackEnvelope`; the
@@ -116,14 +137,14 @@ kit declaring `padVolume`, `padRandom`, `ampEnvelope` or `trackEnvelope`; the
 declaring `ampEnvelope` or `trackEnvelope`; and the `track_envelope` service,
 M2's two page hooks, only with a kit declaring `trackEnvelope`. The [track filter](#the-track-filter-on-kit-voices) on
 kit voices needs no hook: it is in every kit's adapter.
-A [`drumline_page` extension](drumline-page.md) uses the `drumline` service and
+A [`drumline_page` extension](extensions/drumline-page.md) uses the `drumline` service and
 also those of samples, octaves, drum transport, sends and the note-start hooks,
 whose hooks it extends ([Drumline's second page](#drumlines-second-page)).
 Otherwise their sites stay stock. The track control rows (and the project read of the
 project companion rows) form the `control` service in the same way: a build
-uses them only when it includes a machine with [track control](api.md#track-control)
-or [hidden pages](api.md#alternate-controls). The aux track rows form the `aux`
-service, used only by a machine that [takes over aux tracks](api.md#aux-tracks).
+uses them only when it includes a machine with [track control](machines/track-control.md#track-control)
+or [hidden pages](parameters.md#alternate-controls). The aux track rows form the `aux`
+service, used only by a machine that [takes over aux tracks](machines/track-control.md#aux-tracks).
 The audio transport rows form the `telemetry` service, used only by a synth or
 effect declaring `audioTransport`. Its registry of which machines publish, and
 each one's declared shape, is another shared table startup builds from the
@@ -145,7 +166,7 @@ levels](display.md#output-levels) read entries 0..2 of stock's GUI level table
 (`080376e4`, read only: output left, output right, the selected input); its encoder
 activity reads stock's per-frame encoder flags (`8d51f1be`, read only), and the
 last control touched is recorded in the existing encoder press and turn hooks,
-compiled in only when a machine includes `opxy/control_interaction.hpp`, reading
+compiled in only when a machine includes `opxy/ui/ControlInteraction.hpp` or the build is a loader base, reading
 the edited value through stock's displayed-value getter (`8d5ac9dc`).
 Everything else must reconstruct byte for byte. Protected ranges in
 [`pipeline.py`](../tooling/pipeline.py) admit only hooks into the module and
@@ -157,7 +178,7 @@ per-voice profiling. SDK builds default to on; the website selects off
 ([build flag](build.md#4-build)). Six hooks cover the normal renderer's
 oscillator, filter and whole-voice measurements, and four cover the alternate
 renderer's oscillator and whole-voice measurements. The shims in
-[`profiling.s`](../sdk/platform/opxy-1.2.1/profiling.s) replay useful loads mixed
+[`profiling.s`](../sdk/platform/opxy-1.2.1/runtime/profiling.s) replay useful loads mixed
 into stock bookkeeping and jump to stock continuations in the existing frame.
 They preserve audio processing and voice-lifetime return paths. Counter
 initialization, resets, exporters, coarse timing and deadline clocks remain
@@ -174,10 +195,10 @@ profiling it jumps straight to `sdk_track_mix` ([track mixing](#track-mixing)),
 which recomputes the first aux term and `P3` the timer code also set up and
 reads none of the registers it writes. Only stock's diagnostic exporter and
 its resets read slot 17; it simply stays at its reset values. On the BF707
-Functional-Sim (`tests/test_track_hooks.py`, 160 random cases, the hook
+Functional-Sim (160 random cases, the hook
 entered with junk in every register the timer code writes): memory and `P3`
 identical to stock's timer then mixes, 1,800 cycles against 1,039 a sounding
-track (`python tests/sim_cycles.py` prints them).
+track.
 
 The diagnostic runner calls stock's nine synth tests, then the selected SDK
 machines in build order. Synths reuse stock's benchmark-one routine,
@@ -200,10 +221,37 @@ exporter. The heap calls match the bounded allocation path used by sample analys
 allocation, preparation and cleanup are outside the timed callback. No callback
 wrapper is inserted into normal audio processing. See [workloads](profiling.md#what-is-measured).
 
+## Full memory
+
+`sdk.py build --memory full` moves the stock SDRAM code and data to
+`0x80000000`..`0x82400000`, with the relocated stock tables and the on-chip loader's log
+ring. Each processor shares the rest:
+
+| Range | Holds |
+| --- | --- |
+| from `0x82400000` | The module, then the home of [`hot_code`](cpu-capabilities.md) when it is on |
+| to `0x8ffff000` | One heap for samples, the main heap and the C library (`SharedPool.cpp`) |
+
+The heap starts at the first 64 KiB boundary after the module, so module and heap are about
+220 MiB together and no size is set aside for the module. The build writes that address and
+size into the stock heap setup. A build stops if the module would reach the stock bootloader
+at `0x88000000`. Samples always leave 21 MiB for the OS: its 20 MiB main heap and 1 MiB for
+the C library. The two buffers stock keeps for converting old projects (11 MiB) come from the
+heap when a project needs them. What the [loader](loadable.md#heap-budgets)'s synths hold is kept besides the
+21 MiB. Below the moved stock image, `800c0000` holds the addresses of the two conversion buffers and `800c1000` the
+loader's crash record.
+
+The relocation map, `profiles/opxy-1.2.1-full-memory.json`, lists the moved ranges, every
+stock instruction, word and fill that holds a moved address, and the edits for the shared
+heap. `tooling/full_memory.py` and `builder/core.mjs` each pin its SHA-256 and apply it alike.
+Both check the stock image's hash before the move and the moved image's hash after it, and
+move the profile's own edits the same way. SDK code reaches stock through link-time symbols,
+so the same objects link for every layout. `tests/test_full_memory.py` compares the two sides.
+
 ## Live input
 
 The `live_input` service is enabled for a collection with a selected
-[live input processor](extensions.md#live-input-processor). The stock Aux 5
+[live input processor](extensions.md#live-input-processor), and for one with the startup loader. The stock Aux 5
 mixer at `8d50fdc0` checks monitoring and the microphone feedback guard
 before producing interleaved Q31 scratch at `11903600`. The input gain has
 nine bits of headroom (`8d50fe12`), so the processor receives much smaller
@@ -241,7 +289,7 @@ publishes zero for a missing project, a load in progress or an invalid scale.
 ## Stock browser
 
 The internal GUI adapter in
-[`stock_browser.hpp`](../sdk/platform/opxy-1.2.1/stock_browser.hpp) reuses the
+[`StockBrowser.hpp`](../sdk/platform/opxy-1.2.1/sample/StockBrowser.hpp) reuses the
 stock engine/preset browser for flat selectors. It is specific to authenticated
 OS 1.2.1 and is not part of the public machine or WASM drawing API. Linking the
 adapter adds no stock patch, shortcut, startup action or audio callback.
@@ -251,7 +299,7 @@ static aggregate. It owns N rows, copied strings, the catalog and its delegate.
 Call `open(title, labels, initial, callbacks)` from the native GUI role:
 
 ```cpp
-#include "stock_browser.hpp"
+#include "StockBrowser.hpp"
 namespace browser = opxy::platform::stock_browser;
 static browser::StockSelector<3> shape_selector = {};
 static opxy::u32 selected_shape = 1;
@@ -285,7 +333,7 @@ later GUI event. The adapter only delivers a GUI choice; its client owns
 persistence and any parameter transport to audio. Never call this API from
 an audio callback or publish audio state by sharing the GUI selector storage.
 
-The stock call contract is in `stock_browser.cpp`: browser getter `8c09dc28`,
+The stock call contract is in `StockBrowser.cpp`: browser getter `8c09dc28`,
 setup `8c0a0b90(browser, catalog, initial, delegate, mode=0)`, screen getter
 `8d550e70`, plain heading `8d551c48(screen, -1, title)` and preset-bank visibility
 `8d5501ec(screen, 0)`. The catalog uses 28-byte inline strings, 36-byte items,
@@ -377,7 +425,7 @@ interrupt service builds a request the same way, with that completion. A bulk IN
 32-byte aligned (the stack's allocator aligns its own) and its length a multiple of the
 endpoint's packet size.
 
-The glue (`usb_host.cpp`) copies a device's fields into an `opxy::usb::Device` before each
+The glue (`UsbHost.cpp`) copies a device's fields into an `opxy::usb::Device` before each
 callback, offers the control, `SET_INTERFACE` and transfer services above, and sends
 `Services::log` to the device's own log through the stock logger `0x8c042efc(level, file,
 line, format, ...)` (level 3, as most of the stock's own calls), where it appears tagged
@@ -387,7 +435,7 @@ line, format, ...)` (level 3, as most of the stock's own calls), where it appear
 
 The [extension runtime](extensions.md) shares these hooks among the statically
 selected extensions; each hook's `events` field in the profile names the public
-events it feeds. `extension_stock.cpp` supplies version-specific recording
+events it feeds. `ExtensionStock.cpp` supplies version-specific recording
 context, note editing and stock forwarding. Its `sdk_extensions_*` symbols are
 named for the stock calls they replace; they are adapter entry points, not
 extension APIs. Capture ([open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture)) is the first
@@ -446,10 +494,10 @@ The stock frame reads routing values into this private presenter; no routing
 setter is called. Releasing Shift hides it, and reopening restarts the native
 animation. No additional artwork is installed.
 Shift + M1 also opens the stock Off/Auto selector through the shared menu hook.
-GUI startup reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
+GUI startup, or the loader once it activates the owner, reads bounded, versioned `user/<extension-id>.cfg`; an actual mode change
 writes it, and failed saves retain the previous mode. Motion callbacks perform
 no file I/O; the GUI presenter uses the stock SVG loader. These controls and the audio hook are selected
-only for a collection with a `monitor_input` action owner.
+only for a collection with a `monitor_input` action owner or the startup loader.
 
 The eight hooks replace the controller-update call at `0x8c0baaf0`, queued key
 dispatch at `0x8c0b6184` (a site shared with [players' Shift buttons](#players-shift-buttons)), normalized live onset/release at `0x8d594376` and
@@ -481,7 +529,7 @@ the mask at +0xc and sixteen source indices at +0xe. Project identity includes
 the generation at `840a0538`, which stock's pending-project swap (`8d585cdc`)
 increments, so a reused project buffer cannot revive a checkpoint.
 
-`checkpoint.cpp` captures up to 32 active/source records; recovery includes their
+`Checkpoint.cpp` captures up to 32 active/source records; recovery includes their
 union with the current scene's records, at most 64. The checkpoint lives at the
 start of a bounded heap pool allocated on first store. Staging uses the space
 after both committed snapshots. A successful project deserialize clears the
@@ -508,6 +556,77 @@ null to clear that pattern's kept controls without discarding another pattern's.
 Browser service fallbacks
 omit checkpoint storage and optional support when their owners are unselected.
 
+**Claim conditions.** `Context::page` and a claim's `pages` read the word
+`0x84039230`, which each controller update sets from the top of stock's
+controller stack (`8c093f50` reads the top controller's page method, `+0x2c`).
+The song page is controller 0x29, page 48. A claim's `shift` reads stock's
+Shift query `8d51f184` (nonzero while Shift is held), as `Control::unmodified`
+does. A claim's `record` reads the byte `C+0x3060` (`C` = `0x860c6adc`, the
+sequencer controller; `0x860c9b3c`, Record held):
+Record's press handler sets it (`8c092964` → `8d597a50(C, 1)`) and its release
+clears it (`8c092f22`); it is a hold, not the armed byte `+0x305f`, and it is
+the byte stock's own Stop press tests. The key hook reads all three before
+stock's key dispatch, so a claim's conditions are those the key arrived under:
+the dispatch itself may change the page or Record's byte. The key queue hands
+events over one at a time, so a Record press queued before Stop has already
+been handled when Stop arrives (inferred from the pump, `8c0b60ec`).
+
+**Withheld keys.** A withholding claim needs no new site. At the key hook
+(`0x8c0b6184`) an event goes first to the players' Shift buttons where a build
+links them ([Players: Shift buttons](#players-shift-buttons)), then to the
+extensions' router; the router's path to stock skips stock's key dispatch
+(`8c0b5d58`) for a withheld press and its release, and still reports both to
+`queued_control`. M keys are always
+queued (only keyboard keys can dispatch at once), so that dispatch is the single
+way stock reaches the song page's Shift + M1-M4: the Shift press dispatcher
+`8c0b5b80` asks the top controller's Shift press method (`+0x10`, the song
+page's `8c0afe3c`), which hands keys 6-9 to `8c0afcd4`. It returns 1 for them on
+every path, so the global Shift table never sees them. Its jump table runs clear
+all for M1 (`8c0afdb6`: `8d5859f8` deletes each entry, then the cursor goes to
+the end) and delete for M4 (`8c0afe00`: the entry before the cursor), only while
+song playback is on and no white key is held. The same dispatch keeps stock's
+held-key list (`0x86bda0d4`): `8d5b8100` adds the key after its press handler,
+`8d5b8030` removes it first on release. Skipping both events together leaves the
+list consistent; a key absent from it reads as not held. The M key release does
+nothing on the song page (its release method `8c0af79c` returns 0; the global
+release for keys 6-9 is read up to a table whose entries for them were not
+extracted, inferred to return at once), and nothing set by the press needs it.
+Checked on hardware in development builds: Shift + M1 and Shift + M4 withheld on
+the song page leave the song as it was.
+
+**Rec + Stop.** Stop (key 52) with Record held reaches the global press table
+only (`0x8400b824[52]` = `8c092a50`; the song page's press method takes keys 6-9
+alone; other pages' press methods were not swept for key 52). With `C+0x3060`
+set, `8c092a50` only sets the byte `G+0x12` (`G` = `0x0801ebec`, the global
+controller) and returns: nothing is cleared and the transport is not stopped.
+The global periodic `8c0911c8` is the only reader of `G+0x12`: with keys 50 and
+52 both in the held-key list and the shorter of their held times at least 800
+(`8c0915c4`; milliseconds inferred), it clears the selected track's current
+pattern (`8d5940a4` → `8d593db0` over the selected track, then `8d593484`, which
+zeroes that track's pattern areas; which bytes are notes and which locks was not
+traced), then clears `G+0x12`. Both calls set `C+0x4610` to -1, the state in
+which stock's undo (`8d5929f0`, Shift + Record) returns at once, so the clear is
+beyond undo (checked on hardware). Stop's release (`8c092f12`) only clears `G+0x12`.
+Withholding the Stop press and its release leaves 52 out of the held-key list
+and `G+0x12` clear, so nothing is armed; Record's byte and the armed byte are
+untouched, and the next Rec + Stop press stock gets starts its own 800 ms
+(read). Shift + Stop is the Shift table's `8c0925f8`, another gesture. The same
+code runs playing or stopped; what the clear does to notes already sounding was
+not traced. Checked on hardware: a withheld first press clears nothing, a second
+press held clears the pattern, playing carries on, and Shift + Record does not
+restore it.
+
+**Popup time.** `Actions::notify` and `notify_for` call stock's message popup
+`8d549168(text, 1, 0, seconds)`. The fourth argument is the display time in
+seconds as binary32 bits: stock scales it by 1024.0 (ROM calls inferred to be a
+float multiply and conversion) into an integer countdown at `0x84eb5ba0`, which
+the popup's per-frame update (slot 3 of its method table `0x840579e8`,
+`8d5494e4`) lowers by the elapsed time; the message stays up while it is
+positive. A 2 s `notify_for` was checked on hardware in a development build. Every stock caller passes 2.0 (`0x40000000`);
+`notify` passes 0.5, and `notify_for` builds the bits with integer arithmetic
+from milliseconds. A later message, stock's or an extension's, replaces the text
+and the countdown.
+
 History uses the same position getter, pickup convention and scaled Q8 duration
 deltas as stock recording. Pattern quantization remains stock playback behavior.
 Completed notes do not expire with elapsed time. New onsets replace same-pitch
@@ -518,7 +637,7 @@ press snapshots the take; completing the second tap commits that snapshot.
 Interrupted/expired pairs never commit the saved snapshot.
 Capture replaces the track's notes. After resetting and taking one stock undo
 snapshot, the SDK unlinks every note from the stock note list
-([`note_container.hpp`](../sdk/platform/opxy-1.2.1/note_container.hpp)), as
+([`NoteContainer.hpp`](../sdk/platform/opxy-1.2.1/player/NoteContainer.hpp)), as
 stock's own editor does inline; it first validates the whole used and free
 lists and refuses, before the undo snapshot, if a note is still being recorded
 (flag bit 1). It then inserts the take through the stock note container with
@@ -545,25 +664,25 @@ name map must not point elsewhere. The stock initializer clears and refills the
 records on every run, so registration is re-checked each time rather than cached.
 
 The startup and catalog glue
-([`startup.cpp.in`](../sdk/platform/opxy-1.2.1/startup.cpp.in), generated only
+([`startup.cpp.in`](../sdk/platform/opxy-1.2.1/runtime/startup.cpp.in), generated only
 for the profile services a build links) names no machine. Each machine's own
 objects define its record
-([`machine_record.hpp`](../sdk/platform/opxy-1.2.1/machine_record.hpp)): its
+([`MachineRecord.hpp`](../sdk/platform/opxy-1.2.1/runtime/MachineRecord.hpp)): its
 registration entry points, its numbers and its rows in the SDK's shared tables.
 A build's one selection-specific object lists the selected machines' records by
 kind (synths, drum kits, sample engines, effects, players), then ID, and reserves
 the space the shared tables take. Startup, on each role, first builds the tables
 by copying every record's rows
-([`machine_tables.cpp`](../sdk/platform/opxy-1.2.1/machine_tables.cpp)), then
+([`MachineTables.cpp`](../sdk/platform/opxy-1.2.1/runtime/MachineTables.cpp)), then
 registers effects, then engines, then (on the GUI role) players' pages, each kind
 in record order.
 The second role's build writes the same bytes at the same addresses, so a reader
 on the first never sees a row change; each table's address is published before
 its count. The checks are
-[`registration.cpp`](../sdk/platform/opxy-1.2.1/registration.cpp), bound to the
+[`Registration.cpp`](../sdk/platform/opxy-1.2.1/runtime/Registration.cpp), bound to the
 stock tables in `registration_stock.cpp.in`. The two initializer hooks jump
 into the middle of stock functions, so
-[`startup_exit.s`](../sdk/platform/opxy-1.2.1/startup_exit.s) calls the C++
+[`startup_exit.s`](../sdk/platform/opxy-1.2.1/runtime/startup_exit.s) calls the C++
 and then completes the stock epilogue it replaced.
 
 ## Identities
@@ -571,13 +690,13 @@ and then completes the stock epilogue it replaced.
 | Table | Size | Never use | Notes |
 | --- | --- | --- | --- |
 | Engines | 256 (relocated) | 33 (stock "none"), IDs stock registers | IDs above 32 exist only with the relocated tables |
-| Screen pages | 256 (relocated) | 81 (stock "none") | Sample engines show stock page 2 or 7 instead |
+| Screen pages | 256 (relocated) | 81 (stock "none"), 255 (the shown mod's page) | Sample engines show stock page 2 or 7 instead |
 | Effects | 63 (relocated) | 19 (stock "none"), IDs stock registers, stock engine IDs (2–4, 6, 7, 20, 22, 29–33) | Free IDs: 1, 8, 11, 21, 23–28, 34–62; all effects use page 21 |
 
 Presets store the engine **name**. Projects store the engine **number**.
 Firmware without the relocated tables opens a project that uses an engine above
 32 with Prism (18) instead. A firmware's numbers therefore never change: layouts
-keep them ([identity](api.md#identity)), and engine and page IDs reach the
+keep them ([identity](rules.md#identity)), and engine and page IDs reach the
 module only as absolute link-time symbols, so one set of objects serves any
 numbering.
 
@@ -607,7 +726,7 @@ checks (`11a09aaa`, `8d51b880`) stay stock.
 ### Idle cut
 
 The same threshold, relative to each note's own peak, for the voices stock's
-release floor never sees (`idle_cut.hpp`, `idle_cut.cpp`). The track's voice loop
+release floor never sees (`IdleCut.hpp`, `IdleCut.cpp`). The track's voice loop
 `8d51c708` calls the renderer chooser `8d51bbaa` at `8d51c7a6`; that call goes to
 `sdk_idle_render`, which calls the chooser and, for a voice it did not finish
 (amplitude stage not 0, 6 or 7), may call stock's kill `8d51a998` (gate off,
@@ -643,12 +762,21 @@ adapters' own cut never fires (only the idle sends act). The hook is the
 
 ## Synth voices
 
+The common onset path reads the parent voice's key byte at +0x50 and
+velocity byte at +0x54 before calling method +16 at `8d51b1ae`. With
+[`synthNoteKey`](machines/synth.md#original-note-key), the adapter keeps
+the key separately for each of the 256 stock indices until that owner
+starts. A file using the key carries the whole adapter. The split
+voice entry keeps its owner and strike convention.
+
+
 Stock asks the factory for a voice object per voice index and calls
 it through an 11-entry method table (for sample engines the index is a voice
 wrapper's number, 0..26, see [sample engines](#sample-engines); the synth
 adapter answers any index from 0 to 255 and does not rely on that): render once per 64-sample block, start on
-a note, and unchanged stock defaults for the rest (see
-[`voice.cpp.in`](../sdk/platform/opxy-1.2.1/voice.cpp.in)). It never checks
+a note, and unchanged stock defaults for the rest, except the last entry with an
+[output gain](machines/synth.md#output-gain) (see
+[`voice.cpp.in`](../sdk/platform/opxy-1.2.1/audio/voice.cpp.in)). It never checks
 for a missing object, so the factory gives every index a small handle. Stock
 asks for an index's object again before each note it starts there, renders the
 index once per block while its note sounds, and never calls the destructor
@@ -684,14 +812,18 @@ then one past its first 8 blocks (as stock spares young voices), then the one
 rendered least recently, then the one whose note started first. As stock does
 with a voice it takes, that note fades linearly to silence over its next
 block, and the new note starts in the voice once it has, or once stock has
-stopped rendering the old note. A handle that has lost its
-voice renders silence. One adapter serves every synth.
+stopped rendering the old note. A note the adapter took renders silence. A
+note whose voice was freed as ended while stock still renders it (its index
+missed renders, or the cycle clock jumped past 60 ticks during an audio stall)
+takes a free voice at its next render and restarts there, instead of staying
+silent until its index's next note (`tests/test_voice_chords.py`). One adapter
+serves every synth.
 
-**Heap voices (SDK 1.19).** A synth whose voices take more than 128 KiB
+**Heap voices.** A synth whose voices take more than 128 KiB
 (`voiceBytes × (min(voiceCapacity, 27) + 1)`) and that declares SDK 1.19 keeps
 them in an arena from the stock application heap instead of in module memory
 ([`voice_heap.py`](../tooling/voice_heap.py),
-[`voice_heap.hpp`](../sdk/platform/opxy-1.2.1/voice_heap.hpp)). Its
+[`VoiceHeap.hpp`](../sdk/platform/opxy-1.2.1/audio/VoiceHeap.hpp)). Its
 `_register` reserves the arena before registering the engine. Startup calls
 `_register` on the audio role and, for an engine with its own page, again on
 the GUI role, and the initializers may run more than once; only the first call
@@ -711,25 +843,39 @@ cut from its tail; stock's data page table (DCPLB, `0x840af2f0`) maps all of
 DDR as identical 64 MiB pages, write-back and cached in L1 (with the experimental
 `l2_data` capability, one 256 MiB page with the same attributes), so heap and module
 voices are cached alike. A collection's heap arenas take at most 1 MiB. The
-builder's experimental 3.8 MiB memory takes that heap's room for module memory
+builder's experimental 3.84 MiB memory takes that heap's room for module memory
 instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
 heap ones, and they reserve nothing. `sdk.py build --memory expanded` builds the
-same units for that memory, so its module equals the builder's.
+same units for that memory, so its module equals the builder's. [Full memory](#full-memory)
+links them too.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
 velocity, envelope, filter and mixing run afterwards.
 
+### Engine level
+
+The method table's last entry is the voice's engine level. Both of stock's voice
+renderers, the normal one and the drum renderer, call it once per voice per
+block and multiply the voice by the Q31 word it returns, together with
+velocity, the amplitude envelope, pan and gain. The normal renderer first
+shifts the render's samples down 3 bits; the drum renderer shifts the level
+down 3 bits instead, so the two scale a voice alike. Stock's default for that
+entry, used by its synths, its drum sampler and every SDK adapter, returns a
+constant 0x03ffffff (1/32). A machine declaring `outputGainDb` gets the
+adapter's own function there, returning that constant raised by the gain and
+capped at 0x7fffffff (`tooling/definitions.py` `output_level`).
+
 ## Screens
 
 A synth's page is a stock screen object: 76 stock bytes, plus adapter state,
 plus an SVG asset named after the machine. The SDK screen shell
-([`screen.hpp`](../sdk/platform/opxy-1.2.1/screen.hpp)) supplies the four
+([`Screen.hpp`](../sdk/platform/opxy-1.2.1/display/Screen.hpp)) supplies the four
 control titles and values that stock fills in. The machine's artwork
 supplies the rest. One drawing renderer
-([`screen_drawing.hpp`](../sdk/platform/opxy-1.2.1/screen_drawing.hpp)),
+([`ScreenDrawing.hpp`](../sdk/platform/opxy-1.2.1/display/ScreenDrawing.hpp)),
 sized by the machine's declaration (see the [display API](display.md)), binds
 the artwork's nodes, text slots and palette entries by ID and applies each
 frame through stock's own setters: matrix words for a node's transform, palette
@@ -749,7 +895,7 @@ unchanged. This reports stock note activity, not audio-envelope state.
 The amp envelope comes from stock's GUI getter `8d4d7680(track)`, which
 returns a vector of the track's parameter words 8..15, read like words 0..7 by
 the parameter getter at `8d4d72a8`
-([`amp_envelope.hpp`](../sdk/platform/opxy-1.2.1/amp_envelope.hpp)). Stock's
+([`AmpEnvelope.hpp`](../sdk/platform/opxy-1.2.1/audio/AmpEnvelope.hpp)). Stock's
 envelope page (frame `8d5292bc`, layout `8d527fdc`) draws words 8..11 as the
 amp attack, decay, sustain and release, reading them through `8d4d7458(track, 8)`
 as floats; the filter envelope starts at word 32. The screen reads the first
@@ -771,14 +917,14 @@ at boot or from another kit's hits never shows. Whether a project load
 re-activates the page or moves the counter is not established; if it does
 neither, the screen keeps naming the pad of the last hit before the load,
 resolved on the loaded kit. Only the screen of a kit declaring SDK 1.21 or later calls it, so its unit
-(`drum_trigger.cpp`) is the `played_pad` service's, which a build links only
+(`DrumTrigger.cpp`) is the `played_pad` service's, which a build links only
 with such a kit.
 
-A drum kit's [extended](display.md#extended-drawing) screen (SDK 1.28) is drawn by
+A drum kit's [extended](display.md#extended-drawing) screen is drawn by
 the extended renderer
-([`extended_drawing.hpp`](../sdk/platform/opxy-1.2.1/extended_drawing.hpp)) with the
+([`ExtendedDrawing.hpp`](../sdk/platform/opxy-1.2.1/display/ExtendedDrawing.hpp)) with the
 same kit input as the plain one, from the same calls
-([`kit_screen.hpp`](../sdk/platform/opxy-1.2.1/kit_screen.hpp)). A whole-screen
+([`KitScreen.hpp`](../sdk/platform/opxy-1.2.1/drum/KitScreen.hpp)). A whole-screen
 kit's display file carries the template's header after the kit's drawing, its
 bar as eight paths `bar_0`..`bar_7`; stock's control binder `8d521704` finds its
 values and titles as on any kit's page. While Shift is not held, the renderer
@@ -786,14 +932,16 @@ clears each bar path's visibility byte (+92, which stock's path draw reads, as
 for an extended display's hidden node) and blanks the eight texts each frame
 after the kit's page has written them. A note player's extended page applies
 its frame with the same retained frame application (`ExtendedRetained`,
-[`extended_retained.hpp`](../sdk/platform/opxy-1.2.1/extended_retained.hpp)) in
+[`ExtendedRetained.hpp`](../sdk/platform/opxy-1.2.1/display/ExtendedRetained.hpp)) in
 the player's own unit. Neither adds an edit.
 
 Stock paints the screen slots in ascending page order each frame, so page
 numbers are layers. The compositor's loop advance is hooked: when the selected
 page is an owned synth's, it is painted right after slot 0, beneath stock
 overlays such as the octave indicator. Every other slot keeps its order and
-page IDs are unchanged.
+page IDs are unchanged. The last slot is for the mod's page that shows, whose
+number is past the table ([pages](loadable.md#pages)): it is painted only
+out of order, never in its turn.
 
 The stock SVG parser **asserts (halts) on a number with five or more decimal
 places**, and parses exponents on a separate, unverified path. Every authored
@@ -807,9 +955,9 @@ locks and publication; shifted turns edit `4 + e`. The engine page's
 parameters are the first eight words of the vector the voice renders. Stock's
 key dispatcher passes an encoder click (released without a turn or shift) to a
 handler the engine page ignores.
-[`synth_controls.cpp`](../sdk/platform/opxy-1.2.1/synth_controls.cpp) replaces
+[`SynthControls.cpp`](../sdk/platform/opxy-1.2.1/synth/SynthControls.cpp) replaces
 both calls: while the engine page shows an owned synth with
-[alternates](api.md#alternate-controls), a press moves the position to its next
+[alternates](parameters.md#alternate-controls), a press moves the position to its next
 parameter slot and a turn edits that slot. For owned synths, Shift's indices
 4..7 map back to the same shown positions; continuous controls receive a copy
 of the turn event with its step divided by ten, keeping detents and
@@ -891,7 +1039,7 @@ effect name a `division` control's value, as stock does only for its delay
 
 ### LFO destinations
 
-[`lfo.cpp`](../sdk/platform/opxy-1.2.1/lfo.cpp) extends the engine destination
+[`Lfo.cpp`](../sdk/platform/opxy-1.2.1/synth/Lfo.cpp) extends the engine destination
 group of the Value, Random and Element LFOs on instrument tracks 0..7.
 Generated metadata supplies each instrument's declared parameter count, encoder assignments and
 record-ownership probe, without requiring its screen to be loaded. Only an
@@ -926,11 +1074,33 @@ The three name calls (`8d53ffb0`, `8d54107e`, `8d543970`) and icon mapping
 clamp retained selectors beyond the declared count to the last slot, just
 as audio does. Changing from a larger machine therefore keeps a valid name
 and icon until the user edits the destination.
-The [API guide](api.md#alternate-controls) describes saved-selector compatibility.
+The [API guide](parameters.md#alternate-controls) describes saved-selector compatibility.
+
+### Drawn shapes
+
+Stock draws every visible shape again each frame. A path's outline is a 64-byte object of its Anti-Grain
+rasterizer, in 1/32 pixels: a reset (`8d5ecdfc`), a start (`8d5ed96c`), lines (`8d5ed8a4`), and for a painter
+its cells in order (`8d5edb28`, which closes the outline and sorts it with `8d5eda84`). A cell is one pixel that a
+line crosses, 8 bytes, and the solid fill (`8d5ede3c`) walks them all. The screen's memory rows are its columns
+([Developer tools](#developer-tools)), so a bar along the screen has two cells for every pixel of its length.
+
+A build with the machine loader hooks those six entries
+([`ShapeFill.cpp`](../sdk/platform/opxy-1.2.1/display/ShapeFill.cpp)):
+
+- While every line of an outline runs along a row or a column, it keeps the corners in the outline's first
+  block instead of making cells (state bit 8 at +56). The solid fill reads them as rectangles and draws those
+  from the corners, with the opacity the cells would give. Rectangles that share a pixel, any other polygon,
+  more than 60 corners, or another painter get their cells: the corners go through stock's own functions,
+  and the outline keeps cells until its next reset (bit 9).
+- An outline with cells is sorted by rows: its cells are counted by row, placed, and each row put in order.
+  One over 2,048 rows tall or 65,535 cells is sorted by comparing.
+
+Every pixel is stock's: `tests/test_shape_fill.py` compares both with stock's way, done pixel by pixel, on
+random outlines. A build without the loader has stock's bytes there.
 
 ### Hidden pages
 
-[`synth_pages.cpp`](../sdk/platform/opxy-1.2.1/synth_pages.cpp) runs once per
+[`SynthPages.cpp`](../sdk/platform/opxy-1.2.1/synth/SynthPages.cpp) runs once per
 GUI tick from track control's tick. The instrument controller's page word
 (`080238bc`: 0 for the engine page, 1..3 for M2..M4) is set by `8c0b19c4`,
 which M1..M4, track changes and menus all reach. When the selected track's synth
@@ -950,10 +1120,13 @@ when it changed.
 
 `8c0baacc`, the GUI's per-tick update, calls the void leaf `8d580074` just
 before the sequencer tick. That call at `8c0baade` routes through
-`sdk_gui_tick` ([`track_control.cpp`](../sdk/platform/opxy-1.2.1/track_control.cpp)),
-which makes the original call first. Then it treats any live value that
+`sdk_gui_tick` ([`TrackControl.cpp`](../sdk/platform/opxy-1.2.1/track/TrackControl.cpp)),
+which makes the original call first. The rest waits until 2.9 ms have passed
+since it last ran, unless a key, a turn, a note or one of the SDK's own presses
+waits, the selected track or the sequencer's state changed, or a live value
+differs from the one written. Then it treats any live value that
 differs from the one it last wrote as stock's, and runs every instrument
-track's synth with [track control](api.md#track-control) in track order (track
+track's synth with [track control](machines/track-control.md#track-control) in track order (track
 engines from `8d58781c`; a unique one only while no other track holds the same
 engine), then the machine holding each aux track ([aux tracks](#aux-tracks)),
 giving each every track's values without overlays. It writes their overlays through `8d5acea8`, the later track's
@@ -1008,7 +1181,7 @@ value while either play flag (`860c9b39`, `860c9b3a`) is set and the base value
 (`8d5ac910`) when not, adds the track's LFO amount when the LFO targets that
 index, and clamps at 0. A jump hook replaces its choice at `8d5aca48` with
 `sdk_param_shown(project, track, index, playing)`
-([`track_control_hooks.s`](../sdk/platform/opxy-1.2.1/track_control_hooks.s)),
+([`track_control_hooks.s`](../sdk/platform/opxy-1.2.1/track/track_control_hooks.s)),
 then resumes at `8d5aca8e` to add the LFO amount. An overlaid parameter shows
 its overlay, playing or not, except for 40 GUI ticks after an encoder edit of
 it (`sdk_param_edit_set`), when it shows the base value that edit changed;
@@ -1045,12 +1218,38 @@ applies none of its overlays and tells it (`Input.muted`).
 
 ### Aux tracks
 
+With the optional Four LFOs capability the Aux turn entry at `8c08fa0c`
+checks for the active controller and the shared LFO page (31). Other turns
+replay the prologue and continue through the usual Aux router. The audio loop
+gets each track's words at `8d5106e8` before testing the visible on flag.
+R7 points at its current phase in either memory layout. The three copies run
+through `8d50f3a4` with independent phases, reset alongside stock at
+`8d50f2f6`. The visible oscillator runs last. At `8d51072c` stock restores
+that slot, then the SDK unwinds just that track's three saves in reverse order.
+The calls at `8d50f422` and `11a04628` pass the visible slot to stock.
+For each background slot the renderer keeps the most recent destination
+and signed high 13 bits of waveform and depth in one word. At most once
+every 32 ms the audio service takes the selected track's three readings,
+clears them and tries one 42-byte B5 snapshot after machine telemetry.
+An empty set sends nothing. Service key `0x4002` uses wire track zero and
+the actual track plus one as generation. The GUI discards old sequences,
+multiplies the signed fractions and checks for stale knob readings every
+eight GUI ticks. Readings expire after 96 ms without a new frame.
+At `8d5aca48` it sums matching enabled slots with the visible amount and
+saturates before the stock base or live addition. A controller on the shared
+CV page bypasses this sum to avoid counting its modulation twice.
+
+For a shared CV controller, id 25 instead carries the combined engine-control
+deltas. Its high nibble selects controls 0-3. The other bits store signed
+amounts in index order with 28, 14, 9 or 7 bits each for one to four changed
+controls. This packing affects only the GUI-side controller input.
+
 One controller object serves the aux tracks (method table `0803fb6c`, object
 `08014db4`). The selected track is the byte at `840a0534`; its page tab, M1..M4
 as 0..3, is the word at `0801eae4`, which `8c08f74c(controller, tab)` sets. Its
 sites are in `8c0…`, out of relative-branch range of the module, so each hook
 there replaces eight bytes with an absolute call, and a stub
-([`aux_hooks.s`](../sdk/platform/opxy-1.2.1/aux_hooks.s)) either replays those
+([`aux_hooks.s`](../sdk/platform/opxy-1.2.1/track/aux_hooks.s)) either replays those
 bytes or leaves the stock method as its own epilogue would. No stock branch
 lands inside any of the eight bytes; the M1 handler's call at `8c08fd5a` is not
 usable for that reason (its branches share `8c08fd60`).
@@ -1071,7 +1270,7 @@ tracks, copies the word with a pattern and saves it; its readers on aux tracks
 only compare it with stock engines (MIDI 29, Drumline 4, the sample engines).
 Taking a pattern over keeps the role's eight controls aside, with the project
 in its [companion](projects.md#open-xycontrol)
-([`aux_tracks.cpp`](../sdk/platform/opxy-1.2.1/aux_tracks.cpp)). GUI and
+([`AuxTracks.cpp`](../sdk/platform/opxy-1.2.1/track/AuxTracks.cpp)). GUI and
 audio share no memory: while a machine holds track 12, the GUI writes the mark
 `0x4f584155` to its last live word (57), which stock never locks, through
 `8d5acea8`, which publishes it; the audio hooks read it from the audio side's
@@ -1088,6 +1287,9 @@ A project load reaches the SDK from inside stock's read (`8d58913e`), before
 the loaded project is in use: touching a track there (`8d587708` and the
 setters above) fails stock's assertion `data.cpp:985` at boot. The restore only
 records the holder; the next GUI tick marks the track.
+
+The patterns are still the old project's until stock swaps the loaded one in (`8d585cdc`), and with them the count at
+`840a0538` changes. Only then does the tick drop the controls kept for a pattern that holds no machine.
 
 A held aux track owns its input before stock's CV dispatch. The hook at
 `8c08fd30` covers 12 complete bytes after the unshifted key handler's prologue
@@ -1155,6 +1357,58 @@ The record's +0xd stays the source pitch, so every stock lookup by pitch (a key'
 other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
 path, where stock runs its remap.
 
+## Developer tools
+
+The `dev_tools` capability ([messages](dev-tools.md#messages)) is `DevTools.cpp`, linked with its one hook.
+
+**Messages.** te-serial frames from USB MIDI are queued for the MIDI command handler, whose update
+(`8d5774b8`) runs in the GUI main loop just before the controller update. It copies each frame to a stack
+buffer (route, number, type, length, payload, CRC), handles types `0xba` to `0xc2` through a table, and
+calls the common dispatcher `8d5aeb58(handler, frame)` for every other type. The dispatcher handles types 1 to
+14, `0x70`, `0x71`, `0x73`, `0x93`, `0xb0`, `0xbd` and `0xc8`; any other only reaches a log line. The hook
+replaces that call at `8d577530`. Answers go out as stock's do, through `11a00cbc(link, frame)` with the link
+at handler + 4: it numbers the frame and fills a zero route with the link's reply route. On a device,
+answers of 248 payload bytes arrived and longer ones never did.
+
+**The screen.** The display task (`8c0b5888`) draws into two buffers in turn, whose addresses are the words
+at `84017a60` and `84017a64`. It stores the one it is about to draw into at `08035d44`, draws and presents it,
+then clears the byte at `8400e6f1`, which the vsync callback (`8c0b5994`) sets when it wakes the task. So
+the finished frame is the buffer at `08035d44` while that byte is clear, otherwise the other one. A buffer is 480
+columns stored right to left, each 256 RGB565 pixels from the top, of which 222 are visible.
+
+**Keys.** The MIDI router (word `840706cc`) holds eight port records of 0x6c bytes from +4: in use when the
+first word is not 0, the port's id at +4 (`a5bd0000` is the computer) and flags at +0x2c. Bit 3 is remote
+mode. Stock's SysEx `0x70` sets the same bit (`8d576f26`), only if the file `/yaffs2/op1.dev` was there at
+start-up.
+
+**Patterns.** `8d585c34(track, pattern)` selects a track's pattern in the current scene, as stock does after
+adding one (`8d587d58`). The project (word `840a0524`) holds the current scene at +6, each scene's 33-byte record
+from +0x98, starting with the tracks' selected patterns, and track t's pattern count at
++0xd7c + t * 0x53f44 + 0x53f40.
+
+Four LFOs wraps the display task's draw call at 8c0b590a. The original
+renderer runs first. Only stock LFO pages 26 through 31 on the matching
+instrument or Aux M4 page receive markers. The GUI task checks the current
+buffer against the display pair and writes the empty left margin before
+stock flushes the frame. The selected slot uses the stock pattern's enable
+flag. The other three use their GUI enable flags. The display task caches
+four shapes for the on/off and selected/unselected combinations. Knob
+animation continues to use the modulation reports independently.
+
+Four LFOs reads the sound link mask at +0xc and source pattern indices
+at +0xe before consulting the scene. Its two full-pattern clipboard hooks
+replace the ROM copy calls at `8d581a5e` and `8d581ad8`. They copy the original
+record and mirror the corresponding companion row by pattern address.
+Partial paste across track groups leaves the destination LFOs in place.
+Sound copy and paste at 8d581d7c and 8d581f02 retain destination automation.
+Synth presets carry the optional open-xy.lfo-v1 hex row through the stock
+writer and apply calls at 8d4e5918 and 8d4e35bc. The selected oscillator
+remains in the ordinary preset. The step handlers at 8d5939b0 and 8d593b2c
+follow both native lock paths. The pattern refresh at 8d597682 sends the
+settings for all four oscillators in one processor-link message (type 0xe1). The dispatcher
+at 8d5b18c4 validates a complete row before publishing it to the renderer.
+Loadable builds share the dispatcher. The LFO service does not claim USB.
+
 ## Sample engines
 
 Stock's sampler, multisampler, drum and drumline engines are synth
@@ -1174,10 +1428,13 @@ its output writes alternating 32-bit left/right words.
 Requirements: flag 1, an engine ID of 34–255, and page 2 or 7. The engine never
 touches the sample cache or its lock.
 
+A nonzero byte at `840a052d` has the next GUI frame gather every track's samples again (`8d593594`). The loader sets it
+when a machine becomes active, as stock gathered none for an engine that wasn't there.
+
 Stock's sample predicate and note-region dispatcher also have explicit engine
 ID checks. One table, built at startup from the selected sample machines'
-records, describes them ([`sample_callbacks.cpp`](../sdk/platform/opxy-1.2.1/sample_callbacks.cpp));
-[`sample_machines.cpp`](../sdk/platform/opxy-1.2.1/sample_machines.cpp)
+records, describes them ([`SampleCallbacks.cpp`](../sdk/platform/opxy-1.2.1/sample/SampleCallbacks.cpp));
+[`SampleMachines.cpp`](../sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp)
 admits an ID only while its registration is still ours, and an owned engine
 borrows a stock payload: the sampler's on page 2, routed as the sampler's one
 sample for every key, and the multisampler's on page 7. Track and voice IDs
@@ -1213,14 +1470,14 @@ canonical pad, and checked before DSP or analysis lookup.
 
 Hooks that replace a CALL are C++ with the C ABI. Hooks entered inside a stock
 function are tiny assembly stubs: they save everything compiled C++ may
-clobber through one routine pair ([`hook.s`](../sdk/platform/opxy-1.2.1/hook.s):
+clobber through one routine pair ([`hook.s`](../sdk/platform/opxy-1.2.1/runtime/hook.s):
 R0-R3, P0-P2, ASTAT, the I/M/B/L registers, both hardware loops and both
 accumulators), call C++, and replay or deliver what stock expects. Stubs remain
 only where the contract is not C: an argument in R5, outputs in R5/R7/P4/CC, a
 return-address marker, the caller's frame, and replayed instructions.
 Stock addresses used by more than one unit are in
-[`stock.hpp`](../sdk/platform/opxy-1.2.1/stock.hpp); every sample record
-offset is in [`stock_sample.hpp`](../sdk/platform/opxy-1.2.1/stock_sample.hpp).
+[`Stock.hpp`](../sdk/platform/opxy-1.2.1/runtime/Stock.hpp); every sample record
+offset is in [`StockSample.hpp`](../sdk/platform/opxy-1.2.1/sample/StockSample.hpp).
 
 ### Sample analysis
 
@@ -1314,7 +1571,7 @@ Stock saves every project, the workspace included, through one function,
 stock `save`, and when it succeeds reads the saved file back with stock's
 newlib `fopen`, `fread` and `fclose` (`0x8fed0348`, `0x8fed05bc`,
 `0x8fed00ae`) for its size and CRC-32, then writes the companion beside it with
-`fwrite` (`0x8fed0780`) ([`project_companion.cpp`](../sdk/platform/opxy-1.2.1/project_companion.cpp)).
+`fwrite` (`0x8fed0780`) ([`ProjectCompanion.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp)).
 The machines it lists are the collection's, from their link-time numbers; a
 kit leaves out machines with number 0. A failed save writes nothing.
 
@@ -1328,7 +1585,7 @@ not traced end to end). That call is hooked: the SDK calls stock `deserialize`, 
 succeeds opens the `.oxy` beside the `.xy`, measures the `.xy` as the writer
 does, and uses the companion only when its binding matches, its
 `open-xy.machines` section is version 1 for `opxy-1.2.1`, and the whole file
-is valid JSON of at most 64 KiB ([format](projects.md#format)). The reader
+is valid JSON of at most 144 KiB ([format](projects.md#format)). The reader
 streams the file through a 4 KiB buffer and keeps no document; its
 [limits](projects.md#reader-limits) are part of the format. Any problem
 leaves the project as saved, and the load never fails because of its
@@ -1356,6 +1613,29 @@ treated the same way, and a machine listed twice counts once, by its last
 entry, as in `tooling/projects.py`. The firmware shows no notice for a missing
 machine yet.
 
+Each pattern's note player type is the word at pattern `+ 0x34`. Stock reads it
+only after deserialize: `load_project` calls its validation (`0x8d589024`, at
+`0x8d589184`), which calls `0x8d588f2e` for each of the 16 tracks and that
+`0x8d588d80` for each pattern, where the players hook (`0x8d588d94`) keeps a type
+a player of the build has and stock turns 1 and every other type from 5 into
+Arpeggio (2). So the same hook, after the machines, maps every pattern's type on
+all 16 tracks through the companion's `open-xy.player-types`, all at once, when
+the companion's machines apply ([format](projects.md#open-xyplayer-types)).
+Its machine IDs are matched against `sdk_player_machine`
+([`PlayerMachines.cpp`](../sdk/platform/opxy-1.2.1/player/PlayerMachines.cpp),
+the players service; `kit_absent` without it): each row of the player table with
+its type, the ID from a built-in player's record (its companion row, which the
+machine tables keep out of `sdk_companion_machines`) or from the loader's slot
+(`sdk_loader_player_id`, for a file that is off, refused or missing too). A listed
+player this firmware lacks, and a type two listed players claim, become Arpeggio.
+A companion without the section takes the types its `open-xy.players` names
+(read from the players' part first, when it has one): the current scene is the
+byte at project `+ 6` and track `t`'s current pattern its record's byte
+`+ 0x98 + scene * 33 + t`. The writer lists the same players, sorted by ID,
+between `open-xy.parts` and `open-xy.players`, and the locks' budget leaves 128
+bytes for the section and 32 for each player. The loader then loads the slots
+the translated types name, and publication finds them.
+
 After those numbers, the same hook gives track control machines what they kept:
 in builds with the control service (through `startup.cpp`), it decodes each
 machine's `open-xy.control` entry from a companion whose binding matches and
@@ -1382,7 +1662,7 @@ the workspace pattern uses its padding.
 At boot, stock scans `content/presets` (factory presets, which the device
 never deletes or moves) and then `/presets` (the user's). For each preset it
 reads the top-level `"type"` at `8d4eed56`, and lists only presets with one.
-The SDK hook ([`presets.cpp`](../sdk/platform/opxy-1.2.1/presets.cpp)) calls
+The SDK hook ([`Presets.cpp`](../sdk/platform/opxy-1.2.1/project/Presets.cpp)) calls
 the stock reader unchanged and then, on the factory pass, empties the type
 when no engine of that name is installed: neither stock's resolver knows it
 nor is it one of the build's machines. Such a preset, for example the default
@@ -1390,6 +1670,42 @@ preset of a machine a later build left out, is then not listed; its file stays
 on the device. Until stock's engine name map exists, every name counts as
 installed. User presets stay listed: stock deletes a user folder that lists no
 presets, so hiding them could delete them.
+
+Sound packs (`content/dlc/<id>`) go through stock's folder walk `8c042934`, which
+lists a folder, hands its folders and files to a callback, and walks each of those
+folders. Stock walks all of `content/dlc` for the names of the packs, on both
+processors for the sample browser's shortcuts (callback `8d5b92c6`) and once in the
+preset scan (`8d4e97a0`), then each pack's `presets` folder (`8d4ea9fc`). It keeps
+only `.json` files there, and only `patch.json` in a `.preset` folder.
+`sdk_walk_folder` takes over the walk's call of itself at `8c042a78`:
+
+| Callback | A folder in the listed one |
+|---|---|
+| Pack names (`8d5b92c6`, `8d4e97a0`) | Not entered |
+| A pack's presets (`8d4ea9fc`), `.preset` folder | Not listed: `patch.json` is looked up by name, and a folder without one is left out, as in stock |
+| Anything else | Stock |
+
+One difference: a preset inside another preset's `.preset` folder, as a folder or a
+`.json` file, is no longer found. The file browsers, factory presets, user presets and MTP do not use this walk;
+the files of a single preset (`8d4e3018`) are still listed in full.
+
+### Preset jobs
+
+Stock reads a preset on `bg_worker` and applies it (`8d4e35a8`) in the job's completion, on the events task. A job has
+its type (a vtable) at `+0`, a key at `+4` and its track at `+8`. Vtable entries: run at `+8`, cancel at `+0xc`,
+whether it has a completion at `+0x14`, completion at `+0x18`.
+
+| Type | Posted by | Run | The parsed preset | Applied when |
+|---|---|---|---|---|
+| `84039c44` | `8d4df688`: a track's engine is chosen, with that engine's default preset | `8d4dec40` | `+0x10` | its byte `+0xdcc` is set |
+| `84039c68` | `8d4df400`: a preset in a USB MIDI message | `8d4de7bc` | `+0x28` | always |
+| `84039c8c` | `8d4df490`: a preset file is chosen or auditioned | `8d4ddcec` | `+0x30` | its ticket `+0xc` is the track's newest (`84039bd8 + 4 track`) |
+
+All three read the preset with `8d4e556c(preset, track, json)`, which stores its engine's number at `+0x128`, then the rest
+with `8d4e4074` (called at `8d4e56e4`). The queue is at `08037d78`: 128 jobs, the index of the next one, that of the first
+free place. The running job is at `8403984c`. The worker skips a job when the next in the queue has the same key: `0` for the
+first two types, `-1` (never the same) for a file's. So only a file's jobs can queue up, and those with an old ticket return at once.
+Confirmed by disassembly.
 
 ## Stock voice allocation
 
@@ -1408,9 +1724,69 @@ plays for, `+0x65` and `+0x66`. Stock's choice (`8d51ca94`): at the note's track
 limit only its own voices; otherwise its own, any over its track's limit, and any
 auto track's (category 1 ones for a category 0 note only while category 1 is over
 its budget). It prefers voices whose gate is off, then the note's own track, then
-the lowest score, then the oldest. The score is `INT_MAX` under 8 blocks old; for
+the lowest score, then the oldest. A voice's engine number is `+0x114` and its object `+0x94`. A free voice keeps both,
+and until the next block builds the new note's object, a note's start and its note-off (`8d51e268`) call the old one: an
+object's memory may go only once no voice names it. The score is `INT_MAX` under 8 blocks old; for
 a drum voice (`+0x4e` set) 0 with its gate off, else `INT_MAX`; for any other voice
 `INT_MAX` at stage 1, else its level.
+
+### Voice limiter
+
+At the end of every block stock's limiter (`8d51e4c4`) sheds voices under load: the
+budget cut (`8d51cf3c`, choosing in `8d51ce6a`) and the quiet-tail kill (`8d51e3fc`).
+The audio task has the highest priority on its processor, so while blocks take longer
+than their period nothing else there runs, note-offs included: the limiter alone can
+bring the load down.
+
+A killed voice is in envelope stage 6 with its gate off (`8d51a998`). Its next render
+moves it to stage 7 (`8d51b894`, the only writer of 7; nothing writes a higher stage), and
+the block after frees it if it still is in stage 7 (`8d51b1ec`). Stock's limiter passes
+over stage 6 only, and prefers released, quiet voices: on overloaded blocks in a row it
+kills the same dead voice again, back to stage 6, before it can be freed. That voice then
+takes the cut's place every block, no sounding voice is cut, and the load never falls.
+
+Every build changes the three tests (`8d51ceac`, `8d51d066`, `8d51e442`) from stage 6 to
+stage 6 or more, each still only with the gate off. A stage-7 voice with its gate on is a
+stolen voice about to restart its note; it can be cut as before.
+
+### Voice recount
+
+The recount (`8d51cc4a`) counts in the pool itself: it zeroes `+0xd4`, `+0xd0` and the
+tracks' counts, adds one per voice, and sets `+0xd8` (done) last; rendering clears
+`+0xd8` every block. The note-on calls it (`8d51de08`) in a task the audio task can
+interrupt. The limiter's own recount (`8d51e57a`) then runs in between, the note-on adds
+the rest of its count on top, and the pool says up to twice the voices there are. The
+note-on takes that for a budget overrun (`8d51c4d6`), and its cut (`8d51df7a`, to
+`8d51cf3c`) kills as many sounding voices as the count is too high.
+
+Every build sends the two calls that can run outside the audio task, `8d51de08` and the
+budget cut's `8d51cf46`, to `sdk_voice_recount`, which masks interrupts around stock's
+recount and puts them back as they were.
+
+### Overload relief
+
+Stock's limiter stops cutting at 12 active voices (`8d51e582`), so it settles at 13. Thirteen
+voices of costly synths can take more than a block, and then nothing but the audio task runs
+and every note stays held. No fixed floor is safe: what a voice costs depends on the synth.
+
+Every build therefore replaces the audio task's wait for the next block boundary
+(`8d4d247e`, `AudioRelief.cpp`) and measures how long the task waited, which is all the
+time the rest of the processor gets. When that was under 1/32 over 64 blocks (93 ms), it
+acts every 8 blocks (12 ms) until there is time again:
+
+1. It lowers stock's voice budget by one and calls stock's own cut (`8d51cf3c`).
+2. With no voice left to take (one active, or the budget at 0) and every block since the
+   last step late for its boundary, it waits for one more boundary instead. Blocks that are on
+   time are never repeated. The DMA repeats the last block it was given, as it does after any
+   block that long, and the rest of the processor gets the time.
+
+The windows follow each other, so an overload is noticed after 64 to 128 blocks, and the
+rest gets a turn within about half a second, whatever the voices, effects and tracks cost.
+The limiter's floor and its thresholds are stock's, and it gives the budget back one voice
+every 32 blocks as the load falls. One long block or wait counts for at most 3.6 periods,
+so setting up a synth or a stopped transmit DMA is usually no overload. A profiling build reports
+the steps, the voices cut and the boundaries let pass
+([late blocks](profiling.md#late-blocks-while-you-play)).
 
 ## Send effects
 
@@ -1427,6 +1803,21 @@ an engine reset, then `process(left, right, parameters)` once per 64-sample
 block on in-place stereo buffers. **No destructor ever runs**, so an effect may
 hold no resources. The first slot word is the object's method table, which
 leaves 476 bytes of effect state.
+
+Stock does not clear the slot, and two of its effects read words that neither
+their constructor nor their `init` writes. `lofi` (`8d505bb4`, `8d501c30`) takes its
+filters' and oversampling's past samples from `+0xa4`..`+0xb3`, `+0xbc`..`+0xc3`
+and `+0xe4`..`+0x123`, and its drift from `+0xd4`..`+0xe3`; `chorus` (`8d5006f6`)
+the phase of its LFO from `+0x08`. Stock's effects use at most the first `0x128`
+bytes, and only `lofi` writes past `+0x80`, so in stock it finds zeros or what it
+left there itself. An SDK effect's state can be anything up to `+0x1df`: after one,
+`lofi` played it near full scale for as long as it was selected, with nothing
+sent to it. `delay`, `reverb`, `phaser` and `dist` set every word they read.
+A build with an effect or the startup loader therefore calls `sdk_effect_slot`
+(`effect_slot.s`) at `8d506f54` in `create_send_fx` (`8d506f10`), the only place that
+runs a factory: it clears the 480 bytes, then runs the factory. The old effect
+has faded out by then, so its tail is as long as before. `lofi` and `chorus` now start
+from zeros after a stock effect too. The scratchpad below stays as it is.
 
 A send track reports its effect ID where an instrument track reports its
 engine, and stock's parameter stepping (`0x8d5ad254`) treats that ID as an
@@ -1453,7 +1844,7 @@ source dry contribution by `send * (1 - dry)`. The effect's DSP
 supplies only wet audio. The generated adapter exposes the machine's declared
 `dryParameter`, or returns `INT32_MAX` when none is declared, matching stock's
 absent-object fallback. This is a source-mixer control, not a wet/dry crossfade
-inside the effect. See the [effect API](api.md#effects).
+inside the effect. See the [effect API](machines/effect.md#effects).
 
 The change of a send's effect, as the audio loop (`8d510760`) and the send
 call (`8d50f594`) do it: at the start of a block, before any mixing, the loop
@@ -1469,7 +1860,7 @@ and 5 up, which the return's coefficients follow sample by sample. Stock's
 answer does not move with the gain, so an object answering below unity holds
 the tracks' dry down while its return fades out, and the dry steps when the
 next object answers. The generated adapter of an effect declaring a Dry answers
-`1 - g'*(1-d)` instead (`sdk/platform/opxy-1.2.1/send_fade.hpp`), `g'` the gain
+`1 - g'*(1-d)` instead (`sdk/platform/opxy-1.2.1/audio/SendFade.hpp`), `g'` the gain
 this block's send call reaches from the stored one, so the dry ramps opposite
 to the return on the same blocks. A query for an object in neither send gets
 `d` unchanged. Stock's own delay and reverb keep stock's answer.
@@ -1490,24 +1881,24 @@ towards zero otherwise, writes its level and pan matrix of the result back to
 the bus and meters that (`0x1c`/`0x1d`); the loop adds both buses to the
 master. Without an object it returns at once.
 
-With the [`idle` capability](cpu-capabilities.md#idle) both calls go to `sdk_send_fx` (`send_fx.cpp`, linked only with `idle`). A send idles,
+With the [`idle` capability](cpu-capabilities.md#idle) both calls go to `sdk_send_fx` (`SendFx.cpp`, linked only with `idle`). A send idles,
 skipping the call with silence left in its bus, after its hold of blocks in a
 row in which its object existed, was the requested effect at full gain,
 no engine reset was pending (the engine's first byte, which stock's reset
 `8d50f23c` clears at the end of the block while calling every object's init),
 its input, the scratch output and the bus result stayed below the send's
 floor (64 raw, 2^6, in raw bus units for every effect, whatever its
-[bus shift](api.md#bus-shift); chosen well under the send levels the author read on one
+[bus shift](machines/effect.md#bus-shift); chosen well under the send levels the author read on one
 OP-XY and above the small residue a stock effect was seen to leave at rest in a simulator
 outside this repository, both observations this repository cannot reproduce) and nothing
 else the call reads changed: the track's 58 words, both tempo
 words (`84c69824`, the BPM; `84c69828`, which stock delay reads) and the
 playing bytes (`860c9b39`) and the post filter flag. In builds with `idle`
 every SDK effect's init records its vtable and hold in
-`sdk_send_bus` (`send_bus.hpp`); the hook uses them while the send's object
+`sdk_send_bus` (`SendBus.hpp`); the hook uses them while the send's object
 still has that vtable. The hold is the effect's tail plus 64 blocks: its
 declared `tailFrames`, or its memory read as a 16-bit mono line
-([Idle sends](api.md#idle-sends)); for stock's effects, which record nothing,
+([Idle sends](machines/effect.md#idle-sends)); for stock's effects, which record nothing,
 4,096 + 64 blocks, the 262,144 frames of the largest scratchpad request
 (512 KiB) as 16-bit mono. Whether stock's own lines are 16- or 32-bit is not
 established; the hold assumes the longer. So an output below the floor through
@@ -1545,20 +1936,25 @@ halves at once, leaving at the first nonzero word) and runs the same five
 mixes, skipping a loop whose gain is 0 (FX I only while its step is 0; the
 master only while its first gain and step are both 0) and every loop when the
 buffer is all zero, while still stepping the master ramp and storing FX I's
-last gain as stock does. It jumps back to `8d511182` with `P3` as stock
-leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
+last gain as stock does. A track with a key that sends its own amount
+([per-key sends](#per-key-sends)) in the block takes the aux and tape mixes
+there and then stock's own FX and master loops, from `8d511088`, whose three
+edits mix that key's sends and dry (`sdk_mixer_kept`, asked once a sounding
+track; `kit_absent` without the mixer). Otherwise it jumps back to `8d511182`
+with `P3` as stock leaves it; `R4` (0), `P4`, `P5`, `FP` and `SP` are untouched and every other
 register it uses is written before it is read there. On the BF707
 Functional-Sim, against stock's own relocated bytes from the same memory
-(`tests/test_track_hooks.py`, 400 random cases plus four named ones, no
+(400 random cases plus four named ones, no
 mismatch): stock spends 1,704 cycles a sounding track; the hook 402 on a
-silent buffer (`python tests/sim_cycles.py` prints both; a count moves by a few
+silent buffer (a count moves by a few
 cycles with where the harness places the code). The sim has no DDR model; the
 buses are in DDR on the device.
 
 ### Track stage
 
 The audio loop takes the eight instrument tracks in turn. It skips a track whose
-audio-side engine word (`0x11b01d48 + 4 × track`) is 29 altogether; for every
+audio-side engine word (`0x11b01d48 + 4 × track`) is 29 altogether (choosing a stock sampler or drum
+engine sends no message, so the word stays as it was until that engine's first note, for which `8d595a30` sends one); for every
 other, every block, sounding or silent, it clears the track buffer `11903600`
 (`8d510a72`) and calls the voice loop `8d51c708` from `8d510bea`, with R0 the
 voice manager, R1 the track and R2 the buffer. The loop adds each voice it
@@ -1584,13 +1980,14 @@ nonzero count also has stock put back, after the buses (`8d518d36`, from
 block (`8d518ec4`).
 
 With a track stage, the record at `8d510bea` enters `sdk_track_call`
-(`track_call.s`): it resets the per-key send state (a no-op without per-key
-sends), calls the voice loop with the engine's R0..R2 from its own frame, which
-holds the 12-byte argument area, then passes the track, the buffer and the
-count to `sdk_track_stage` (`track_stage.cpp`) and returns what that returns.
-That reads the track's engine word; on a track whose engine has no stage it
-returns the count and leaves the buffer alone, so every such track mixes as
-stock mixes it. On a stage's track it zeroes the stage's state and calls its
+(`track_call.s`). After each of the loader's wanted sets, a single word tells it which work
+can be skipped. With neither a mixer client nor a stage it jumps directly to
+the voice loop. Otherwise it saves RETS and R5–R7, reserves the loop's 12-byte
+argument area and calls the loop with the original R0–R2. A mixer client
+gets its reset before the loop. When stage rows exist, `sdk_track_stage`
+(`TrackStage.cpp`) receives the track, buffer and voice count after the loop.
+It reads the track's engine word. A track with no stage keeps the original
+count and buffer. On a stage's track it zeroes the stage's state and calls its
 reset when the engine changed, processes the buffer in place, and returns the
 count, or, when no voice rendered, 1 if any word of the processed buffer is
 nonzero: stock then post-processes and mixes the stage's tail, and puts back the
@@ -1619,8 +2016,8 @@ arithmetic and makes the same stores stock makes between and around the calls
 returns to `11a0451c` with `R0` the pass as stock leaves it (`R1` is written
 before it is read on every path from there). Functional-Sim, stock's relocated
 `11a044e6`..`11a0451c` against the hook from the same registers and frame
-(`tests/test_floor_hooks.py`, 3,000 random cases over every type, field value
-and engine, no mismatch): 58 cycles a call against 45 (`python tests/sim_cycles.py`). It runs only while
+(3,000 random cases over every type, field value
+and engine, no mismatch): 58 cycles a call against 45. It runs only while
 LFOs are on, up to 72 calls a block.
 
 ## Idle tape
@@ -1654,7 +2051,7 @@ replaced instruction did and returns to `8d50facc`. The start-up clear (16 KiB
 a block until `+4` reaches `0x80000`) and the record path are unchanged.
 
 Functional-Sim with stock OS 1.2.1 loaded at its own addresses and built by
-its own constructor table (`tests/test_floor_hooks.py`): 400 tape-track calls
+its own constructor table: 400 tape-track calls
 from the same memory (idle, filter on, fading, playing at gain 0, playing,
 random, with the same registers for both: stock's tape machine can read the
 caller's `R4` before setting it, which in the firmware is the audio loop's own
@@ -1662,7 +2059,7 @@ caller's `R4` before setting it, which in the firmware is the audio loop's own
 as stock's; the whole audio loop from start-up with and without the hooks (160
 blocks; a hash of the audio state after every block) differs only in
 `84c69918`, stock's smoothed CPU load, which follows `CYCLES`. A steady idle block costs
-32,563 cycles against 29,953 (`python tests/sim_cycles.py`).
+32,563 cycles against 29,953.
 
 ## Data moves
 
@@ -1681,7 +2078,7 @@ build with the capability adds one loader zero-fill record per block after the
 module (the old range was zeroed by stock's BSS fill; L1 holds whatever the last
 run left), so the new range is zero before any code of either board runs. SDK
 code takes the addresses through link-time symbols (the profile's
-`data_symbols`, declared in `sdk/platform/opxy-1.2.1/stock.hpp`), which
+`data_symbols`, declared in `sdk/platform/opxy-1.2.1/runtime/Stock.hpp`), which
 every link defines: at stock's address, or the moved one with the capability.
 `python -m tooling.data_moves scan --image os.ldr` lists every constant left in
 an image pointing into a block's old range (data words, 64-bit immediates,
@@ -1733,12 +2130,12 @@ edits at exactly these addresses (`data_moves.PROTECTED_SITES`). It moves by
 free: 508 below `mix_buses`, 92 between the blocks and 348 above.
 
 SDK code names an address in either block only through the data symbols: in
-C++ the arrays `stock.hpp` declares (the engine, its dry words and tempo,
+C++ the arrays `Stock.hpp` declares (the engine, its dry words and tempo,
 the two send buses), in assembly the two blocks' own symbols plus an offset
 (`stock_mix_buses + 0xb9c` for the tape bus), in every build. Only the deprecated
-idle send hook keeps stock's literal addresses, so a build refuses idle together
+idle send hook keeps stock's addresses (their stock symbols), so a build refuses idle together
 with the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
-`data_moves.raw_references` finds any other literal in a block's range in `sdk/`
+`data_moves.raw_references` finds any other literal or stock symbol in a block's range in `sdk/`
 and `tests/test_data_moves.py` requires there are none; that scan is a heuristic
 for the literal forms its docstring lists, not a proof.
 
@@ -1821,10 +2218,10 @@ group, then the model in it), the choke group, then nothing, or on a `padMix`
 kit pan and level, its second row the key's pad fields. Track modulation is
 applied after decoding. GUI edits repack and use the stock dirty/publication
 calls; no audio callback writes preset state or performs file I/O. A
-`modelEdit` kit's control turn (SDK 1.25) takes the same route with the model
+`modelEdit` kit's control turn takes the same route with the model
 its editor answers: no new hook or stock address. Only a build with such a kit
 compiles that arm of `sdk_drum_edit` (`OPXY_MODEL_EDIT`) and generates its
-table (`sdk_drum_model_edits`, `drum_model_edit.hpp`).
+table (`sdk_drum_model_edits`, `DrumModelEdit.hpp`).
 
 A `padMix` kit's Shift pan and level edit the pad's own bytes as stock's
 editor does: pan (`8d4d60b0`) adds `(event[2] + 1) * event[1]` to the signed
@@ -1893,7 +2290,7 @@ marked or not, can hold any of those values in the word and the level byte.
 
 The SDK therefore sets a key up before it plays any of these fields: the low
 half of the word is `kDrumPadReady` (`0x4d4b`) and bit 31 is clear
-(`drum_storage.hpp`). None of stock's writers above leaves that low half: each
+(`DrumStorage.hpp`). None of stock's writers above leaves that low half: each
 leaves 0 or the low half of one of the editor's 200 values, and a test checks
 all of them. Only a marked key that is set up plays its level, pad controls
 and sends; any other plays at 0 dB with every field neutral, as an owned kit
@@ -1919,7 +2316,7 @@ what a region that names no `gain` or `pan` gets there is not traced, and a
 preset an SDK 1.9 kit saved names neither when it held 0; whatever it gets
 now plays.
 
-A region's `random` also carries the key's send amounts (SDK 1.15). Stock's
+A region's `random` also carries the key's send amounts. Stock's
 writer exports it as the pad word `>>> 16` through `8d4e3ece(&word)`, called at
 `8d4e73ac` with the record in P4, and stores the result as a JSON integer
 (`8c05361e`, type 1, 32 bits). Its import converts it with `8d4e3558(value)`
@@ -1978,7 +2375,7 @@ main out (`[SP + 0x58]`, `8d51114a`..`8d51117e`; the engine's SP is `FP - 0xe4`
 after `LINK 0xb4`, seven registers and `SP += -0x14`). A track stock
 finds silent (`8d51237a`) skips every bus.
 
-A key's send is a 7-bit **index** (`drum_send.hpp`): 0 (`TRK`) follows the
+A key's send is a 7-bit **index** (`DrumSend.hpp`): 0 (`TRK`) follows the
 track's send; 1..101 send the key's own amount, 0..100 percent of a full send,
 whatever the track's send knob; 102..108 are the 3-bit codes 1..7 of SDK
 1.10..1.14, the steps 0, 17, 33, 50, 67, 83 and 100 at knob positions `(c - 1) / 6`,
@@ -2072,7 +2469,7 @@ correction runs only on a track with an own-amount key.
 
 ### The drum-kit controls
 
-A kit's [drum-kit controls](api.md#the-drum-kit-controls) (SDK 1.23) keep
+A kit's [drum-kit controls](machines/drum.md#the-drum-kit-controls) keep
 everything in the key's pad record, which projects save byte for byte
 (`8d598e68`) and stock's pad and track copies move whole (`8d581e50`), and
 reach the voice through stock's own note payload:
@@ -2089,7 +2486,7 @@ reach the voice through stock's own note payload:
   steps.
 - `ampEnvelope`: each of M2's four values in the low half of one of the key's four
   parameter words, as its top 15 bits plus one (0 is unset). The SDK's own
-  packing (`drum_storage.hpp`) uses only the top halves, which presets keep (>> 16
+  packing (`DrumStorage.hpp`) uses only the top halves, which presets keep (>> 16
   out, << 16 in), so a preset carries no amp values. Publication copies the four
   words whole into payload words 1..4 (`8d5ad70a`..`718`).
 
@@ -2116,7 +2513,7 @@ track words 32..35: the wrapper publishes the voice's amp release request (voice
 has already closed, `8d51afc4`) for the render that follows (whose adapter takes and clears it), then calls the
 stepper unchanged, so the filter envelope is stock's for every kit.
 
-For `trackEnvelope` (`drum_track_envelope.cpp`, the `track_envelope` service)
+For `trackEnvelope` (`DrumTrackEnvelope.cpp`, the `track_envelope` service)
 M2's page comes from the instrument controller's page choice `8c0b1198`: its M2
 case gives Drumline (engine 4) its own page 9, then asks the drum predicate
 `8d5b79f0` at `8c0b127c` (an 8-byte absolute call, engine in R0): a drum engine
@@ -2140,7 +2537,7 @@ drum predicate about M2 (the envelope copy and paste at `8c0b1afc` and
 `8c0b1b94` still treat the kit's envelope as a drum's), and the LFO pages'
 names for the amp words (`8d4d7f88`, still the drum sampler's row).
 
-The shared GUI units reach the controls' unit (`drum_kit_controls.cpp`) only in a
+The shared GUI units reach the controls' unit (`DrumKitControls.cpp`) only in a
 build with such a kit, which compiles every SDK unit with `OPXY_KIT_CONTROLS`.
 In a browser selection of such a build that leaves those kits out, the calls
 resolve to `kit_absent`, a kit without the controls.
@@ -2177,8 +2574,8 @@ renderer already computes a kit voice's filter envelope from words 32..35 with
 `8d50e358` (`8d51b36e`..`8d51b38a`) into the same buffer at `0x11903500`
 (`8d51b3a6`), before it calls the machine's `+0xc` render.
 
-The kit adapter ([`drum_filter.hpp`](../sdk/platform/opxy-1.2.1/drum_filter.hpp),
-[`drum_voice.cpp.in`](../sdk/platform/opxy-1.2.1/drum_voice.cpp.in)) does the
+The kit adapter ([`DrumFilter.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumFilter.hpp),
+[`drum_voice.cpp.in`](../sdk/platform/opxy-1.2.1/drum/drum_voice.cpp.in)) does the
 same inside its `+0xc` render, with no stock hook. With the track's M3 on it
 builds the object in its voice index's slot (the handle's index, below 128) and
 resets it at a note's first filtered block and whenever the track's type
@@ -2206,9 +2603,9 @@ stored words there, and only then does note start (`8d595738`) run. With the
 track filter, M3's words 16..19 are a kit's real filter and lock as on a synth.
 
 A `padMix` kit's per-hit locks (PAN, LEVEL, two pad controls, FX I, FX II;
-[`drum_locks.hpp`](../sdk/platform/opxy-1.2.1/drum_locks.hpp)) sit behind a
+[`DrumLocks.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumLocks.hpp)) sit behind a
 storage interface
-([`drum_lock_store.hpp`](../sdk/platform/opxy-1.2.1/drum_lock_store.hpp)): write a
+([`DrumLockStore.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumLockStore.hpp)): write a
 field for the held step, read the playing step's fields at note start, read the
 held step's for the screen, and keep the stored base at "no lock". The backend
 is the [step-lock handles](#step-lock-handles): every field, PAN included, is a
@@ -2296,7 +2693,7 @@ plays. Words 36 and 38 carry nothing.
   does not run on a kit's track, so the SDK runs the same steps on the same strip from
   the kit's own frame, after it draws the page, so the strip covers the kit's art as
   the track-hold strip covers a track's page
-  ([`drum_hold_strip.hpp`](../sdk/platform/opxy-1.2.1/drum_hold_strip.hpp)). It does
+  ([`DrumHoldStrip.hpp`](../sdk/platform/opxy-1.2.1/drum/DrumHoldStrip.hpp)). It does
   nothing until stock has built Drumline's page, which stock does at a kit's first
   pad press.
 - **Latching.** Note start's Drumline branch calls the pad payload builder
@@ -2359,8 +2756,8 @@ step, as on a synth.
 
 A step can carry SDK locks that stock has no word for: per-key values, and more
 fields than the 42 slots a step has
-([`lock_handles.hpp`](../sdk/platform/opxy-1.2.1/lock_handles.hpp),
-[`lock_pool.hpp`](../sdk/platform/opxy-1.2.1/lock_pool.hpp)). The step keeps a
+([`LockHandles.hpp`](../sdk/platform/opxy-1.2.1/drum/LockHandles.hpp),
+[`LockPool.hpp`](../sdk/platform/opxy-1.2.1/drum/LockPool.hpp)). The step keeps a
 16-bit **handle** as an ordinary stock lock on word 37; the values live in an SDK
 pool under that handle. It is the `drum_locks` service's, so a build links it only
 with a `padMix` kit, a synth with a [Shift row](#a-synths-shift-row) or a
@@ -2491,11 +2888,11 @@ active pool as it was.
 
 ### Drumline's second page
 
-A [`drumline_page` extension](drumline-page.md) (the `drumline` service, which
+A [`drumline_page` extension](extensions/drumline-page.md) (the `drumline` service, which
 also turns on `samples`, `octaves`, `drums`, `mixer`, `drum_sends` and `drum_locks`)
 extends stock's own Drumline, engine 4 ("dbox": its page `dbox.svg`, its factory
 `8d513d1c`, its voices' method table `0x8404ce3c`), on every Drumline track
-([`drumline.hpp`](../sdk/platform/opxy-1.2.1/drumline.hpp)). The extension
+([`Drumline.hpp`](../sdk/platform/opxy-1.2.1/drum/Drumline.hpp)). The extension
 supplies the page's parameters and a per-voice processor; the SDK keeps every
 site below. Without one none of it is linked: the shared hooks below find no
 service through the generated startup's `sdk_drumline_get` (null; the browser
@@ -2536,9 +2933,9 @@ never a kit's alias (`sdk_drum_alias`); an SDK kit's track never has engine 4.
   the last played key there, `8c0b1678`), else on the track's last played key
   (`8d4d6cb0`, the byte `0x080379f0 + track` note start sets, `8d595838`), and
   the dbox page shows that key (`8d530724`, `8d52d7c8`). Page 2's texts and
-  locks use the same (`edit_key` in `drumline.cpp`), as page 1 does, never the
+  locks use the same (`edit_key` in `Drumline.cpp`), as page 1 does, never the
   track's selected key (`8d4d6c98`, set only by a played GUI note), which can be
-  another. (An owned kit instead holds its selected key there, stock.hpp
+  another. (An owned kit instead holds its selected key there, Stock.hpp
   `drum_edit_key`; Drumline keeps stock's choice.)
 - **The page.** Both of the dbox page's branches end at `8d531192`
   (`R0 = B[P4 + 0xb4] (Z)`, `a0e4 b400`): the Shift branch (`8d530fb8`..
@@ -2660,7 +3057,7 @@ lifecycle's kept copies leave them out, so their room is unchanged, and
 mark beside them (`read`, eight 16-bit words at `+0x106c`) of the counts the
 player's adapter last handed to a press or an update. A player declaring
 `encoderTurns` reads them as `Controls.turns` and, from the mark,
-`Controls.turned` ([api](api.md#a-players-encoder-turns-sdk-144)). Its `Player`
+`Controls.turned` ([api](machines/player.md#a-players-encoder-turns)). Its `Player`
 record's last member (`turns_only`, called with the object) calls its optional
 `turns_only(const State&, const Controls&)` or `turns_only(const State&)`, the
 Controls built from the object as the next tick will read them: an encoder whose
@@ -2686,7 +3083,9 @@ press switches nothing, the turn hook edits parameters 0..3 and encoder 4's
 click continues to the stock query.
 
 Player types use the profile's unused 6..31 range and `seq_types` catalog IDs
-are type + 4. The UI selects Maestro's controller for owned types, keeping
+are type + 4. A project stores each pattern's type; its companion records them
+by machine ID and the reader translates them before stock's check
+([project companions](#project-companions)). The UI selects Maestro's controller for owned types, keeping
 its five-entry controller table in bounds. The compositor substitutes an
 owned, ready player page for Maestro's page at its original layer, skips
 the replacement's later slot, and retains stock overlays. Page construction
@@ -2727,7 +3126,7 @@ counts down), asks nothing, so a player's own notes (a free-running engine's, or
 key's) sounded on a muted track.
 
 The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
-(`players.cpp`) after the updates and right before stock's step. On a muted track it
+(`Players.cpp`) after the updates and right before stock's step. On a muted track it
 parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
 starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
 a parked tone is never started or ended. Records, roots and queued or sounding tones are
@@ -2742,9 +3141,9 @@ the live exception) and Maestro's start and release tests against the authentica
 
 ### Players: track instrument
 
-The track instrument (SDK 1.31) adds no hook site and no stock address for players. Only a build
+The track instrument adds no hook site and no stock address for players. Only a build
 with a player declaring `resources.trackInstrument`, or a player declaring
-SDK 1.25 to 1.30, links the `track_instrument` service (`track_instrument.cpp`, `track_instrument_hooks.s`);
+SDK 1.25 to 1.30, links the `track_instrument` service (`TrackInstrument.cpp`, `track_instrument_hooks.s`);
 any other build applies the compositor's loop-advance hook (`8d5214c2`) as
 before. With the service, that hook enters `sdk_instrument_advance` in place
 of `sdk_screen_advance` (the record's `symbols`): the same handler but for the
@@ -2753,16 +3152,23 @@ kind of instrument (`Controls.instrument`) into eight bytes of the service,
 then runs the compositor's step (`sdk_screen_next`) as without it. The
 declaring player's own units compile with `OPXY_PLAYER_INSTRUMENT`; their
 `player_controls` calls reach `sdk_instrument_controls`, which has
-`players.cpp` copy its 112-byte `Controls` into its own (`player_base_controls`)
-and appends the track's published kind. `players.cpp` and
+`Players.cpp` copy its 112-byte `Controls` into its own (`player_base_controls`)
+and appends the track's published kind. `Players.cpp` and
 every other player compile as in a build without the service. The kinds come
 from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 8d587708`, `R0 = [P1 + 0x18]`: the engine word of the current pattern's track
 object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
-to 4 first, so in a build with kits it answers for them; a build without that
-service has none. `8d587708` indexes the project at `[0x840a0524]` by track
+to 4 first. Both built-in and loaded kits mark their engine's low byte in
+`sdk_drum_possible` before publishing their rows (`DrumMark`, `DrumMachines.hpp`).
+A zero byte skips the registry scan. A built-in kit's mark still requires an exact
+engine match and a ready kit. A loadable kit's number is marked as a kit's for good
+when its slot registers, and answers 4 without a scan while the kit is off, refused
+or not loaded: stock asks this inside project load, and otherwise drops the pads'
+step locks. Its callbacks come only from its row, and the hooks of stock's pad
+editor `8d4d5f60` and track scramble `8d4d622c` leave the pads of a kit without one
+as they are. `8d587708` indexes the project at `[0x840a0524]` by track
 (stride `0x53f44`) and checks its indices only with stock's assert
 `8c042f2c`: the publication calls it for tracks 0..7 only, on the GUI, where
 stock calls it too; note callbacks read only the published byte, and any other
@@ -2773,7 +3179,7 @@ against the authenticated stock image by `tests/test_players.py`.
 
 The lifecycle options (SDK 1.38: `controlUpdates`, `lifecycle`, `saveShift`) add
 no hook site. Only a build with a player declaring one links the
-`player_lifecycle` service (`player_lifecycle.cpp`, `player_lifecycle_hooks.s`);
+`player_lifecycle` service (`PlayerLifecycle.cpp`, `player_lifecycle_hooks.s`);
 any other build applies the factory hook (`8d57ee6c`) and Maestro's turn hook
 (`8c084d18`) as before. With the service those hooks enter
 `sdk_life_player_build` and `sdk_life_player_turn` in place of
@@ -2784,7 +3190,7 @@ call, which calls `sdk_player_build` and `sdk_player_turn` as before. The
 declaring player's own unit compiles with `OPXY_PLAYER_CONTROL_UPDATES`,
 `OPXY_PLAYER_LIFECYCLE` or `OPXY_PLAYER_SAVE_SHIFT` (the shift row's length);
 everything they add to `player_object.cpp.in` is inside those conditions, so a
-player declaring none preprocesses to its unit without them. `players.cpp` and
+player declaring none preprocesses to its unit without them. `Players.cpp` and
 every other unit compile as in a build without the service.
 
 The service keeps 124 bytes of words at `+0x1080` of the track's 64 KiB slot
@@ -2847,7 +3253,10 @@ constructs only that object in the slot.
   object through `8d57ed9a` as well and builds the stored type through the
   factory without the flag; when they match but the track's pattern (`8d584238`,
   the scene's pattern byte) changed, it calls all-notes-off and reset only, and
-  the object, with `State`, stays. The service's build entry lets
+  the object, with `State`, stays. While playing, the sequencer updates every track so;
+  stopped, only the selected one. Each pass of its task (loop `8c0babcc`, priority 8, above the frame's
+  task at 3 and the worker at 1) ends by adding 1 to the word at `080352d4` (`8c0badf0`), stopped or
+  playing, about 226 times a second in the emulator. The service's build entry lets
   `sdk_player_build` build, sets the quiet and seen words to 0 for an owned
   type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the
@@ -2864,7 +3273,7 @@ constructs only that object in the slot.
 - **Menu press release.** Stock counts an encoder click as the encoder is
   released, on the page then on top; the menu builds the chosen player as it
   takes its press, so that press's release can land on the new player's page
-  as a click the player never saw pressed. `players.cpp` counts no click on a
+  as a click the player never saw pressed. `Players.cpp` counts no click on a
   track for 20 GUI frames (`sdk_player_substitute` calls) after a build with the
   flag there.
 - **Menu defaults.** The menu's eight stores of `default_params` (the call to the
@@ -2897,7 +3306,7 @@ constructs only that object in the slot.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held
-  it takes the selected track's turn as `players.cpp` does (index 0..3, or 4..7
+  it takes the selected track's turn as `Players.cpp` does (index 0..3, or 4..7
   should stock pass Shift's row so; one page, so row 0), adds its detents to
   `shift_turns`, and for an entry of the row writes word `4 + k` through the
   setter `8d586474` with the entry's next choice, from the word the getter
@@ -2910,11 +3319,11 @@ constructs only that object in the slot.
 
 Players' pattern loops (SDK 1.44, `patternLoop`) share the sequencer's lock-pass
 call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service,
-whose users are both's, enters `lock_handles.cpp` `sdk_lock_step` in a build with
-the handles, else `player_loops.cpp` `sdk_loop_step`. Either calls the stock pass
+whose users are both's, enters `LockHandles.cpp` `sdk_lock_step` in a build with
+the handles, else `PlayerLoops.cpp` `sdk_loop_step`. Either calls the stock pass
 (`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
-position)`, which a build without a declaring player resolves to `kit_absent`.
-Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+position)`, which a build without a declaring player or a loader base resolves to
+`kit_absent`. Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
 call first, with the note's place in the track's current pattern (480 a step);
 every note start whose flags carry bit 1 (the track's player takes notes:
 `8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
@@ -2927,10 +3336,10 @@ the track's declaring player's `loop` (its `Player`'s last member but one), with
 
 ### Players: global state
 
-Players' global state (SDK 1.44, `globalState`) adds no hook site. `players.cpp`'s
+Players' global state (SDK 1.44, `globalState`) adds no hook site. `Players.cpp`'s
 compositor substitute (once a GUI frame) calls `sdk_player_global_frame`, which a
 build without a declaring player resolves to `kit_absent`. The service
-(`player_global.cpp`) reads `user/<id>.g0` and `.g1` through stock's newlib calls
+(`PlayerGlobal.cpp`) reads `user/<id>.g0` and `.g1` through stock's newlib calls
 (`8fed0348` open, `8fed05bc` read, `8fed0780` write, `8fed00ae` close) at the first
 frame: a 20-byte header (magic `OXYG`, format 1, sequence, count of at most 2048,
 FNV-1a checksum), then exactly that many bytes. It keeps two buffers per player:
@@ -2943,21 +3352,21 @@ GUI instructions, so it never reads a buffer being filled.
 
 Players' project state (SDK 1.41, `projectState`) adds no hook site. A build
 with a declaring player links the `player_project` service
-(`player_project.cpp`); the project companion and the lifecycle service reach
+(`PlayerProject.cpp`); the project companion and the lifecycle service reach
 it through `startup.cpp`'s `sdk_project_players_*` calls. `startup.cpp` calls
 the service's `sdk_player_project_*` entry points in every build, so it is the
 same object whether or not a machine declares the option (a sealed site bundle
 may add SDK objects, never change one); a selection without the service
-resolves each entry point to `kit_absent` (`tooling/native.py`
+resolves each entry point to `kit_absent` (`tooling/native/services.py`
 `service_fallbacks`, in every collection), which answers 0, so the companion
 writes no section and builds restore nothing. A declaring player's `Player` ends with a pointer to
 its machine ID and its adapter's calls of its own `save` and `load` on a
 `State`; every other player's `Player` leaves it null.
 
-- **Save.** The companion writer (`project_companion.cpp`, after stock's save
+- **Save.** The companion writer (`ProjectCompanion.cpp`, after stock's save
   `8d599074`) asks the service's size first: 77 bytes plus 1455 per instrument
   track whose live player (its method table is a declaring player's, as
-  `players.cpp` finds it) declares the option, exactly what the section takes
+  `Players.cpp` finds it) declares the option, exactly what the section takes
   when every entry has a 15-character ID and 1024 bytes (11,717 bytes for eight
   tracks). `open-xy.locks` is sized in the room left, and
   `open-xy.control` leaves room for both. After `open-xy.master-filter` the
@@ -2979,7 +3388,9 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   when there are none.
 - **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
   entry of a version 1 section to the service, which stages it whole (track,
-  ID, bytes) or not at all. Only when the companion's binding matches the
+  ID, bytes) or not at all, with this build's type for the ID; the patterns'
+  types are translated to this build's before the project is published
+  ([project companions](#project-companions)), so builds find the entries. Only when the companion's binding matches the
   project does the service note the project buffer they were loaded for, with a
   hash of its instrument tracks' pattern counts and machine numbers as loaded.
 - **Publication.** `sdk_life_project` (the lifecycle service's entry at
@@ -3002,12 +3413,12 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   12.3 KiB of the service's own data.
 - **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
   a room other than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_SIZES`
-  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native.py`
+  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native/services.py`
   `project_state_sizes`); its own buffers stay at 1024. A player declaring more compiles
   its own units with `OPXY_PLAYER_PROJECT_ROOM` and its adapter holds the service's
   buffers for it (`project_room_bytes(n)`: eight entries, the output, the kept copy
   being read and eight staged kept copies, each 44 bytes more), which its `PlayerSavedMore`
-  (`players.hpp`) gives the service. That player's `save` gets its room, its tracks are
+  (`Players.hpp`) gives the service. That player's `save` gets its room, its tracks are
   sized at it (87 bytes plus its room in base64), an entry or kept copy is staged only
   within its room, and its kept copies wait in its buffers, not the slot's pool. Every
   other player is given 1024 and read back to 1024. Without such a player the service's
@@ -3038,13 +3449,13 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   companion again (`write_companion`'s answer), with the players in the part, or,
   the part unwritten, saying `"unwritten"`; three writes at most. A save that
   leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
-  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (players.cpp's
+  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (Players.cpp's
   GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
   own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
   reads it only when both match and its binding does; else its players stage nothing.
 - **Kept copies of other players.** The service measures the `kept` object and
   writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
-  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  leaves room too. The base budget is 64 KiB plus 80 KiB reserved for extra LFO patterns and their locks. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a
@@ -3066,7 +3477,7 @@ above) becomes a site the extensions and the `player_buttons` service share:
 its record's service is `control_keys`, whose users are an extension, a
 track-control machine declaring `inputNotes` (which links the extensions) and a
 player declaring `shiftButtons`, and its `symbols` enter
-`sdk_buttons_key_queue` (`player_buttons.cpp`) whenever the build links that
+`sdk_buttons_key_queue` (`PlayerButtons.cpp`) whenever the build links that
 service, else `sdk_extensions_key_queue` as before. Without either, the site is
 not patched. Both entries return the queue address the span's following load
 gave (`0x08023c78`). The buttons' entry takes an event for minus (53) or plus
@@ -3079,7 +3490,7 @@ handler sets mode 8 for key 0x16), so a menu or overlay pushed over the page,
 which sets its own mode, keeps its keys (the extensions' router refuses chords
 on mode 8, so they never defer on this page), the last GUI
 frame's selected page is Maestro's (46, published by the compositor's
-substitute in `players.cpp`, `player_page_selected`) and the selected track's
+substitute in `Players.cpp`, `player_page_selected`) and the selected track's
 player (`8d4d6f14`, its type `8d57efb8`, its object in the player table) is an
 owned type whose record sets that button's bit (`Player::shift_buttons`, a byte
 in what was padding after `clicks`, so a record without buttons has the same
@@ -3091,9 +3502,10 @@ same path. A taken press whose release never reaches this site (one dispatched
 through the other caller below, or a flushed queue) leaves its route taken: the
 next event of that button, pressed or not, is then neither counted nor given to
 stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
-router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
+router, which forwards to `8c0b5d58` itself, except a press a withholding claim
+keeps and its release: [Withheld keys](#extension-events)) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
-`kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
+`kit_absent` (`tooling/native/services.py` `service_fallbacks`), which the entry
 recognises by address.
 
 In `8c0b5d58` a press with Shift held goes to the top controller's shifted key
@@ -3110,17 +3522,157 @@ as a tap at its release rather than at once.
 
 The declaring player's own units compile with `OPXY_PLAYER_BUTTONS`: its
 `player_controls` calls (the adapter's `OPXY_PLAYER_CONTROLS`) reach
-`controls_with_presses` (`players.hpp`), which has `players.cpp`
+`controls_with_presses` (`Players.hpp`), which has `Players.cpp`
 (`player_base_controls`, a copy of `player_controls`' result) or, with
 `trackInstrument`, the track instrument (`sdk_instrument_controls_into`) write
 the controls before the new member into its own `Controls`, then appends the
 four bytes from the input. `player_controls` itself, which every other player
 calls, is unchanged. The
-service finds the selected track's player with `players.cpp`'s lookup
+service finds the selected track's player with `Players.cpp`'s lookup
 (`player_owned`). With `controlUpdates` the drain also compares and copies
-those bytes (`PlayerLife::shift_presses`, `+0x10ec`). `players.cpp` now zeroes
+those bytes (`PlayerLife::shift_presses`, `+0x10ec`). `Players.cpp` now zeroes
 the four bytes when it builds a player and exports the published page; every
 player's own unit without the declaration compiles to the same object as before.
+
+### Players: note source
+
+The note source (SDK 1.46, `noteSource`) is the `player_source` service
+(`player_source_hooks.s`), linked only with a declaring player or in a
+[loader base](loadable.md#note-players); its one hook, and so the call it
+replaces, is stock in any other build.
+
+Stock hands a track's player a note in one place: note start (`8d595738`,
+`LINK 0x4c`; arguments controller, track, note, `a3`, `a4`, velocity, `a6`,
+then on the stack source, low, high, flags and event), whose call
+`CALL 8d57ede0` at `8d595b6e` reaches the track's player's note-on (vtable
+`+0x14`, `(object, note, 0, flag, velocity)`, `flag` = source == 1). It makes
+the call only for a note whose flags carry bit 1. `8d57ede0` has no other
+caller and no other code calls a player's `+0x14`. The callers that set that
+bit, read from stock:
+
+| Note | Caller | source | event |
+| --- | --- | --- | --- |
+| A step of the track's pattern | the sequencer, `8d5abc86` → `8d593980` | 0 | null |
+| A key of the OP-XY's keyboard | the key path `8d594278` (its call at `8d594376`), from `8c092188`, `8c0b2e4c` and `8c0a5d8c`, each passing a null event | 1 | null |
+| A MIDI-in note-on | `8d579cf8` → `8d58ec3a` (status `0x90`) → `8d58e4a4`, through `8c092188` on the selected track or straight to `8d594278` | 1 | the MIDI message + 4 |
+| A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
+
+Previews, stock machines' own notes and the SDK's track-control notes pass flags
+without bit 1 and never reach a player. A key an aux page plays on another track
+(`play_keys_on`) gets the bits stock's key path sets for that track, less bit 0: bit 1
+while its player is on (`8d57f29c`) and bit 3 for a player with its own routing (`8d57f260`). Note start never writes its source
+(`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
+passes both through. So the service's stub, entered by the hooked call in note
+start's frame, writes `sdk_player_note_source` (one byte): source 0 is
+`SequencedNote`, source 1 with a null event `KeyboardNote`, with an event
+`MidiNote`, anything else `OtherNote`. It then jumps to `8d57ede0` with every
+register and stack argument as stock set them (it uses only `P0`, `P1`, `R3` and
+`CC`, which the call may clobber), and the declaring player's `press` reads the
+byte into its `Controls` (`player_object.cpp.in`). All of this runs before any
+engine-specific code, so it is the same on every track's instrument.
+
+### Players: tone pitch
+
+The tone pitch (SDK 1.46, `tonePitch`) is two services, with decisions in
+`TonePitch.hpp`. The GUI side, `tone_pitch` (`TonePitch.cpp`,
+`tone_pitch_hooks.s`, the hook at `8d57d6c8`), links only with a declaring
+player or in a [loader base](loadable.md#note-players). The audio side,
+`tone_voices` (`ToneVoices.cpp`, `tone_voices_hooks.s`, the other seven hooks),
+links with them. All eight hooks are stock in any other build. A drum kit
+declaring `tonePitch` uses the `kit_tone` service, which links nothing: its
+`sdk_tone_voice_offset` resolves to `ToneVoices.cpp`'s with a declaring player in
+the selection or in a loader base, and to `kit_absent`
+(answers 0) otherwise (`native.service_fallbacks`).
+
+GUI. A declaring player's plans are stored as every player's (`Players.cpp`), then
+`tone_play` and `tone_update` put each new tone's offset in its chord record's
+first spare byte (`PlayerTone::unused[0]`, record tone + 6); `player_append`
+already zeroes both spare bytes of each tone it adds. Stock never reads them:
+Maestro's tone start (`8d57d5e8`) reads a tone's delay, pitch and velocity, its
+release (`8d57d6d0`) the delay and pitch, and the step itself (`8d57d8cc`), when
+it compacts the records, moves whole 72-byte records, so the byte moves with its tone.
+Stock Maestro's own add (`8d57d56a`) writes the spare bytes with whatever is on
+its stack, so they are read only while a declaring player's step runs: its
+adapter calls stock's step through `tone_step`, which sets `sdk_tone_stepping`
+around it. Maestro's tone start calls note start at `8d57d6c8` (`CALL 8d595738`)
+with `P5` the tone's pitch byte (`P5 = record + 4`, `+ 8` a tone; the pitch it
+passes is `B[P5]`); the service's hook there passes any other call straight to
+note start, and for a tone whose spare byte is not 0 jumps to `sdk_tone_start`,
+which sends the audio processor a message of kind `0x9a` (track, offset) through
+stock's note-message channel (`11a00ec0` on endpoint `841460b4`, as stock's
+note-on `0x98` is sent from inside note start), calls note start with the same
+arguments, then sends `0x9a` (track, 0). A note start that sends no note-on
+(a muted track, a full note list) leaves nothing behind.
+
+Audio. Stock's message receiver (`8d5b1260`) reads the kind at message + 2 and
+dispatches kinds `0x98..0xc9` through the table at `840ab380`; kind `0x9a`'s
+entry, like every kind stock does not handle, is its exit `8d5b1298`
+(`R0 = 0 || P5 = [SP + 0x18]`, then `UNLINK; RTS`), which no stock sender
+reaches with `0x9a`. The service's hook replaces that bundle with a jump to
+`sdk_tone_receive_hook`, which for kind `0x9a` stores the offset as the track's
+pending one (`sdk_tone_receive`) and answers 1, and for any other kind answers 0
+as stock does, then repeats the exit. The voice manager's note-on call
+`CALL 8d51ddc4` at `8d50e954` (in `8d50e81c`, kind `0x98`'s handler, tracks 0..7)
+enters `sdk_tone_note_on`, which records the track's pending offset for the
+note's key (8 × 128 signed bytes), clears the pending one (so a lost end message
+moves one note at most) and calls `8d51ddc4` with its arguments. That handler
+returns early for engine `0x1d` before the call, and `8d51ddc4`'s other caller,
+`8d51e33c` (a mono voice returning to a key still held), passes no message:
+there the key keeps the offset its own note-on recorded.
+
+Messages are sent only when stock's queue sends kind `0x9a` as it sends any
+other kind, in order: the queue object the channel names (its word at
+`+ 0x3f4f8`, the intercore queue `84185824`, vtable `0803f134`) with the bits of
+`0x9a` and of stock's note-on `0x98` clear in its per-kind bitmap at `+ 0x38`, which stock's enqueue (`11a00838`)
+tests to send a kind by another path. The telemetry service tests the same for
+its own kind. Otherwise the tone starts unmoved. A
+voice's pitch (`8d51aa70`, the voice's key at wrapper `+0x50`) computes the target
+phase increment for every kind of instrument (from the key and transpose for a
+synth or sampler voice, from the tune table `840ad1b8` for Drumline, from the
+sample rate, region tuning and transpose for the drum sampler and SDK kits)
+and hands it to `8d51a6d2(wrapper + 0x74, track, flag, increment, glide, x)` by
+its three calls at `8d51abf6`, `8d51ac7e` and `8d51acf4`, its only callers. Each
+enters `sdk_tone_target`, which scales the increment by 2^(offset/12) for the
+key being computed, held at `0x7fffffff`, and calls `8d51a6d2`. `8d51aa70` has
+two callers: a voice's start (`CALL` at `8d51aed6` in `8d51adf8`, with
+`R1 = B[voice + 0x50]`, the key it holds) and a legato retune (`CALL` at
+`8d51adf2` in `8d51ad04`, with `R1` the new key, which the voice takes only
+after, at `8d51adae`). Both calls enter `sdk_tone_pitch`, which notes the key
+argument and the voice for `sdk_tone_target` and calls `8d51aa70`. Its third
+caller, stock's normal voice renderer in L1 (an absolute `CALL` at `11a09f1e`,
+with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
+whose pitch stock asks to recompute, `8d5be958`), is not hooked. A voice's
+offset is fixed where it is computed for a key: the service keeps it per voice,
+by the wrapper's number (its byte 0, 0..26, stored by the wrapper constructor
+`8d51c546`), with the key, the track and the pitch state's address, and the
+renderer's recompute, or any computation for a voice other than the noted one,
+reads that entry while the voice holds the same key on the same track
+(`B[wrapper + 0x50]`, its pitch state's address − 0x24), else its key's latest
+offset. (A voice start whose engine factory returns 0 returns before computing
+the pitch, leaving the voice's entry as it was; the key and track checks keep it
+from applying to the new note.) The renderers read the result: the synth
+renderer and SDK synths and sample engines through the per-voice increments
+(`11902c00`), the drum renderer (`8d51b274`) through the increment's top half
+(`8d51b440`), from which SDK kits get `pitch` (`drum_voice.cpp.in`).
+
+A drum kit declaring `tonePitch` reads, beside a declaring player (otherwise its
+call resolves to `kit_absent`, 0), its voice's
+entry through `sdk_tone_voice_offset(owner)`: `owner` is the SDK drum adapter's
+stock voice index plus one (`drum_voice.cpp.in`), and that index is the
+wrapper's number, which the voice start (`8d51adf8`) passes to the engine
+factory (`8d506e92`) from the wrapper's byte 0 before it computes the pitch. An
+entry the service never wrote, or an owner past the table, reads 0.
+
+Not established: whether a note start on another GUI task (a key or MIDI in)
+can run between a tone's offset message and its note start, which would hand
+that note the offset; and what stock's queue does when full, now that a tone
+with an offset adds two messages to its note-on.
+
+Kind `0x9a` and the exit's bytes, the receiver's table entries, the tone
+start's `P5` and its pitch read, note start's frame and its player call, and the
+bytes of every hooked call are checked against the authenticated stock image by
+`tests/test_player_source_pitch.py`. Not traced: whether every Drumline engine's
+synthesis follows the rate `8d51a6d2` sets.
 
 ## Effect pages and shift rows
 
@@ -3130,7 +3682,7 @@ slot, through the same press handler as a synth's (`sdk_synth_press`).
 A shift row is up to four enum controls packed into one word of the send
 track, word 36 of its 58: index × bucket + bucket / 2, the first control most
 significant, a bucket being `0x7fffffff / combinations`
-([`shift_row.hpp`](../sdk/platform/opxy-1.2.1/shift_row.hpp)). Word 36 is 0
+([`ShiftRow.hpp`](../sdk/platform/opxy-1.2.1/synth/ShiftRow.hpp)). Word 36 is 0
 on all 16 tracks in every project examined, no stock page edits it (the aux
 controller edits words 0..3, 8..15, 16..19 and 24..27; the instrument
 controller's Shift + M2 row is 32..35), and no stock code reads it: no GUI
@@ -3151,9 +3703,16 @@ keeps its slot from `init(object, slot)`, reads word 36 of track 14 or 15
 from `84eab39c + slot × 0xe8`, and passes the DSP its eight words and each
 control's choice as a ninth to twelfth.
 
+**Send meters.** Stock's FX page (`8d53b676`) moves its two meter
+lines by the GUI's level table at `080376e4`, a word per meter that the setter
+at `8d4d666a` writes and flags. Entry 26 + send is the send's input and
+28 + send its return (send A 0, B 1); the page converts each word as a signed
+Q31 value and moves its `vu_in` and `vu_out` lines by `trunc(70 × word / 2^31)`
+px, down when positive and up when negative. The SDK reads the same two words on request from the GUI processor.
+
 ## A synth's Shift row
 
-A synth's Shift row ([API](api.md#a-synths-shift-row)) adds one firmware edit
+A synth's Shift row ([API](machines/synth.md#a-synths-shift-row)) adds one firmware edit
 of its own, for paging with Shift held (below): the turn, title and caption
 hooks of [alternate controls](#alternate-controls) act on it, its values travel
 in two words of the instrument track, and its presets and step locks use the
@@ -3163,7 +3722,7 @@ Shift fields do.
 
 **Storage.** Entries 0..3 live in word 36 of the track's 58, entries 4..7 in
 word 37: four 7-bit fields each, the first entry lowest, and `0x40000000` as a
-mark ([`synth_shift.hpp`](../sdk/platform/opxy-1.2.1/synth_shift.hpp)). On a
+mark ([`SynthShift.hpp`](../sdk/platform/opxy-1.2.1/synth/SynthShift.hpp)). On a
 synth track no stock code uses either word: no accessor call passes index 36
 or 37, no load reads `+0x90` or `+0x94` of a track record, a GUI block or a
 pattern's stored words, no page, modulation or LFO target reaches them, and the
@@ -3222,7 +3781,7 @@ word is the one that plays.
 
 **Step locks.** With a step held (`8d5b7e34`) a turn locks the entry at that
 step through the [step-lock handles](#step-lock-handles), whose client a synth
-with a Shift row now is (`pattern_client`, `drum_locks.cpp`): the step's handle,
+with a Shift row now is (`pattern_client`, `DrumLocks.cpp`): the step's handle,
 a stock lock on word 37, and in the SDK pool its step-wide entry, field = the
 entry, value = the field. Turned back to the track's own field, it is unlocked.
 Stock's lock pass writes the handle into live word 37 (`handle << 16`, through
@@ -3308,15 +3867,24 @@ vtable method while Shift is held. Keys 10–13 are encoder clicks. Stock
 continuous stepping is `8d4d6cc8`; an actual edit uses dirty marker `8d585ee8`.
 B3 virtual IDs 128–137, and in a build with the [device identity](#device-identity)
 138–145, are consumed before stock's unbounded parameter setter
-`8d50eb8c`, including malformed values. ID 128 begins a parameter transaction:
-selection in bits 0–4 (0 is EQ, 1–16 are registered processors), count in bits
+`8d50eb8c`, including malformed values. A tape machine's IDs 161–222 are its own in a loader base, and
+never reach that setter: until its audio part is there, `TapeHost.cpp` keeps them, in order.
+Of the numbers nothing takes, only stock's own 0–3 go on to the setter. ID 128 begins a parameter transaction:
+selection in bits 0–4 (0 is EQ, 1–16 the extension's row plus one), count in bits
 5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
-IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence
-only if every declared slot has arrived. Incomplete/mismatched transactions leave
+IDs 129–136 stage full nonnegative Q31 slot values. For processors with a Shift row, ID 137 commits its bits
+0–9 are the sequence's low ten bits and bits 10–30 the shift row's choices as one
+mixed-radix index, the first control most significant (as an effect's shift-row
+word orders them; tooling keeps the product of choice counts within 2^21). The
+receiver applies it only if the low bits match the staged sequence, every
+declared slot has arrived and the index names a combination of the staged
+processor's row; it then stages each choice's stepped word in slots 8–11, which
+`prepare` reads after the eight parameters. A processor without a row keeps the full
+21-bit sequence in its commit. Incomplete/mismatched transactions leave
 the previous audio snapshot intact; no virtual ID reaches a stock array index. Audio state is private to the audio
 role; processing is 64 stereo Q31 samples at 44.1 kHz. A committed reset request
 advances an audio epoch so a later parameter update cannot erase it. Audio block
-boundaries implement the reset/fade policy in the [processor contract](master-filter.md#parameters-and-audio).
+boundaries implement the reset/fade policy in the [processor contract](extensions/master-filter.md#parameters-and-audio).
 
 Project publication calls getter `8d584210` after activation. Companion
 state is associated with the deserialized project buffer and consumed once
@@ -3333,8 +3901,9 @@ positive-scale hide transform for degenerate geometry. All this runs on the GUI 
 
 ## Device identity
 
-The `device_identity` service gives machines declaring `"deviceIdentity": 1` the
-[device identity](api.md#device-identity) (`device_identity.cpp`,
+The `device_identity` service gives machines declaring `"deviceIdentity": 1` (or a
+device seed), and every machine a [loader base](loadable.md#a-machines-part) loads from its file, the
+[device identity](api.md#device-identity) (`DeviceIdentity.cpp`,
 `device_identity_hooks.s`). Each processor keeps its own copy, which never
 changes once marked known; `opxy_device_identity` copies it out.
 
@@ -3385,9 +3954,10 @@ processor's boot ROM, not of stock's OS: the vendor's utility ROM at
 `boot_rom` record names each routine the SDK uses, its address, the vendor's
 name for it and the stack it takes. Every build checks the record
 ([`rom_float.py`](../tooling/rom_float.py) `check_profile`); a build with a
-declaring machine links the addresses from it natively, and a browser kit whose
-collection has one carries them for every selection (a selection without such
-a machine links the same bytes as without them).
+declaring machine, and every [loader base](loadable.md#a-machines-part), links the
+addresses from it natively, and a browser kit whose collection has one, or with a
+loader base, carries them for every selection (a selection that uses neither
+links the same bytes as without them).
 
 | Helper or function | ROM address | Vendor routine |
 | --- | --- | --- |
@@ -3428,7 +3998,9 @@ frame of its own: the routine returns straight to the machine and may use the
 caller's 12-byte argument area, as any GNU callee may. An object that defines one of these
 names itself is refused. Other machines' objects are not touched, their float
 operations link libgcc's members as before, and a build without a declaring
-machine links neither the unit nor any reference to the addresses.
+machine, other than a loader base, links neither the unit nor any reference to the
+addresses. A machine in its own file imports the entries from the base
+([interface](loadable.md#a-machines-part)), so no file holds a ROM address.
 
 **Calling convention.** Each routine takes its operands in R0 and R1 and
 returns R0, as the GNU helpers do. In the simulator, over 2000 to 3400 operands
@@ -3458,3 +4030,18 @@ listening run, with no faults; their edge-case results
 the simulator saw the routine write over those operands, and it equals, for
 every routine, the sum of the stack reservations (pushes, `LINK` and SP
 adjustments) along the deepest path of its call tree in the vendor's code.
+
+## Audio and sequencer units
+
+The audio adapter supplies 64 frames per block at 44,100 frames per second.
+A send slot can reserve up to 524,288 bytes. The delay selector divides its
+travel into eight equal parts. In sixteenths of a quarter note these last
+2, 3, 4, 6, 8, 12, 16 and 32 units, from a thirty-second to a half note.
+See the [effect buffer and timing contract](machines/effect.md).
+
+The tempo word counts tenths of a BPM. Zero means unavailable. Transport
+positions use 96 ticks per quarter while playing. The player scheduler
+appears to use 1,920 sequencer ticks per quarter and advance a player once
+every eight ticks, giving 240 player steps per quarter. These last two
+rates are inferred from code and still need hardware timing.
+See the [player clock](machines/player.md).

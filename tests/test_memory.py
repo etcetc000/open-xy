@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from test_sample_services import HOST_CXX, ROOT
+from tooling.language import PORTABLE_STD
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
@@ -17,12 +18,12 @@ class Memory(unittest.TestCase):
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             runtime = folder / 'runtime.o'
             # Renamed, so the host's own memset and memcpy stay in place.
-            command = [HOST_CXX, '-std=c++11', '-O2', '-ffreestanding', '-fno-builtin', '-Wall', '-Werror',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-ffreestanding', '-fno-builtin', '-Wall', '-Werror',
                        '-Dmemset=opxy_memset', '-Dmemcpy=opxy_memcpy', '-c',
                        str(ROOT / 'sdk/platform/blackfin/memory.cpp'), '-o', str(runtime)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                        str(ROOT / 'tests/fixtures/memory.cpp'), str(runtime), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
