@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 from .. import (
-    data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, release_floor,
+    data_moves, extensions, full_memory, hot_code, knowledge, l2_loader, load_governor, odd_meter, release_floor,
     rom_float, runtime, stock_limits, stock_tables
 )
 from ..firmware import active_services, patch_active
@@ -119,6 +119,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    odd_meter.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)
