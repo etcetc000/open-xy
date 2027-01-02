@@ -2,11 +2,11 @@
 #include <cstdlib>
 #include "player_object_probeplayer.cpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
-namespace { opxy::u32 updates=0, releases=0, resets=0, offs=0, ticks=0, before_tick=0; }
+namespace { opxy::u32 updates=0, releases=0, resets=0, offs=0, ticks=0, before_tick=0, gates=0; }
 void release_stock(void*,opxy::u32) { ++releases; }
 void reset_stock(void*) { ++resets; }
 void all_off_stock(void*) { ++offs; }
-void step_stock(void*) { ++ticks; require(updates==before_tick); }
+void step_stock(void*) { ++ticks; require(updates==before_tick && gates==ticks); }
 const void* stock_address(opxy::u32 address) {
     using namespace opxy::platform;
     if(address==kMaestroRelease) return reinterpret_cast<const void*>(&release_stock);
@@ -19,6 +19,8 @@ void* player_state(void* object) { return object; }
 player::Controls player_controls(void*) { return player::Controls{}; }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update& change) { require(change.root==60); ++updates; }
+// The track-mute gate runs once per step, after the updates and right before stock's step.
+void player_mute_gate(void*) { require(updates==before_tick); ++gates; }
 }}
 extern "C" const char probeplayer_player_id[]="";
 int main() {
@@ -36,7 +38,7 @@ int main() {
     s.pending=100; before_tick=updates+8; step(&s);
     require(ticks==1 && s.pending==92); // bounded updates precede stock scheduling
     s.pending=1; before_tick=updates+1; step(&s);
-    require(ticks==2 && s.pending==0);
+    require(ticks==2 && gates==2 && s.pending==0);
     s.pending=2; alloff(&s); require(offs==1 && s.pending==0 && s.option==3);
     std::puts("optional player updates and reset callbacks executed through generated vtable");
 }

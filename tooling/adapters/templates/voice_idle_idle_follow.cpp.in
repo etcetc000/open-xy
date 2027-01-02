@@ -1,0 +1,12 @@
+        // The idle cut: the engine's own output, before stock's envelope, against
+        // the note's peak. Stock's kill fades the voice once its note is released
+        // (IdleCut.cpp asks @PREFIX@_settled).
+        if (kSettles) {
+            // Asked once: a full registry (IdleCut.cpp) leaves this machine uncut, not rescanned.
+            if (!idle_asked) {
+                idle_asked = true;
+                IdleLinks<kSettles>::add(@PREFIX@_vtable, &@PREFIX@_settled);
+            }
+            slot->idle = opxy::platform::idle_cut::follow(slot->follow, opxy::platform::idle_cut::peak(output, @OUTPUT_FRAMES@),
+                                                          sdk_settles::query(@VOICE_OF_HELD@, shared), IdleLinks<kSettles>::floor());
+        }

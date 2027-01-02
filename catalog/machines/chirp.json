@@ -1,0 +1,29 @@
+{
+  "id": "chirp",
+  "kind": "synth",
+  "maintainer": "Hecedu",
+  "status": "published",
+  "repository": "https://github.com/Hecedu/open-xy-chirp",
+  "tag": "v1.0.0",
+  "commit": "99e8dc5004d5a5bd0645dbb4260c0cfa5aeda897",
+  "path": ".",
+  "keywords": [
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "99e8dc5004d5a5bd0645dbb4260c0cfa5aeda897",
+    "firmware_sha256": "face8365235ed030e6bdba295e17bf0cdc2c9e99937a73bec2bdbf16d4331702",
+    "runs": 1,
+    "block_percent": 2.166781,
+    "peak_percent": 2.973983,
+    "midpoint_percent": 1.966888,
+    "combined_percent": 1.934844,
+    "worst_setting": {
+      "control": 0,
+      "label": "Bird",
+      "value": 2013265919,
+      "option": "Owl"
+    }
+  }
+}

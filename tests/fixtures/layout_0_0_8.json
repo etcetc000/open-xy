@@ -1,0 +1,23 @@
+{
+  "about": "Numbers as an Open-XY with its machines built in gave them: those with fixed numbers, effects and a sample engine on stock's pages, machines with pages of their own, and one since dropped (bend).",
+  "format": "opxy-layout/1",
+  "profile": "opxy-1.2.1",
+  "selected": ["fm2op", "macroosc", "timestretch", "ringmod", "pingpong", "halo", "padlock", "karplus", "additive", "gem", "chords", "scales", "chroma"],
+  "extensions": [],
+  "machines": {
+    "additive": {"engine": 237, "page": 237},
+    "bend": {"effect": 42, "page": 21},
+    "chords": {"player": 20, "page": 172},
+    "chroma": {"effect": 27, "page": 113},
+    "fm2op": {"engine": 34, "page": 82},
+    "gem": {"engine": 92, "page": 128},
+    "halo": {"effect": 61, "page": 21},
+    "karplus": {"engine": 191, "page": 84},
+    "macroosc": {"engine": 26, "page": 83},
+    "padlock": {"engine": 70, "page": 2},
+    "pingpong": {"effect": 8, "page": 21},
+    "ringmod": {"effect": 1, "page": 21},
+    "scales": {"player": 22, "page": 143},
+    "timestretch": {"engine": 35, "page": 7}
+  }
+}

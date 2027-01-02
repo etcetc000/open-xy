@@ -39,8 +39,8 @@ IDENTICAL_AGREE, IDENTICAL_MARGIN = 0.7, 0.25
 SOURCES = ('sdk/platform/opxy-1.2.1', 'tooling', 'linker', 'tools', 'tests', 'docs')
 SUFFIXES = ('.py', '.mjs', '.cpp', '.hpp', '.s', '.in', '.inc', '.ld', '.md')
 # A stock address in code, data or RAM, with or without 0x (comments and docs name them
-# bare); round region bases (low half-word 0) are constants.
-ADDRESS = re.compile(r'(?<![0-9a-fA-F\w])(?:0x)?((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{5,6})(?![0-9a-fA-F])')
+# bare) or as its symbol (stock_8d4d2910, runtime/Stock.hpp); round region bases (low half-word 0) are constants.
+ADDRESS = re.compile(r'(?:(?<![0-9a-fA-F\w])|(?<=stock_))(?:0x)?((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{5,6})(?![0-9a-fA-F])')
 # An address assembly builds from half-words: `P0.H = 0x11a0; P0.L = 0x969c;`, a `.short`
 # absolute call or jump (0xde00/0xdc00, high, low, 0) or a high, low macro argument pair.
 HALVES = re.compile(r'0x((?:8[4-9a-f]|08|11[89ab])[0-9a-fA-F]{2})(?:;\s*\w+\.L =|,) 0x([0-9a-fA-F]{4})\b')
@@ -374,12 +374,15 @@ def main(argv=None):
         else:
             candidate.append(dict(edit, port_status='review'))
     # The target image's own facts. What the port also changes (the linker script, stock
-    # content) and the release naming stay null until they are reviewed and set.
+    # content) and the release naming stay null until they are reviewed and set. The names
+    # of stock's own content are the new OS's to list (docs/porting.md): carrying the old
+    # OS's would let a machine overwrite a screen the new one added. Without them every
+    # build and the browser builder refuse the profile.
     candidate_profile = dict(profile, id=None, firmware_version=None, stock_sha256=sha(target.data),
                              stock_bytes=len(target.data), stock_records=len(target.records),
                              module_base=new_end - profile['reserved_bytes'], heap_fill_base=new_fill['target'],
                              heap_fill_bytes=new_fill['count'], linker_sha256=None, stock_catalog_sha256=None,
-                             stock_svg_sha256=None, patches=candidate)
+                             stock_svg_sha256=None, stock_content=None, patches=candidate)
     # The builder's experimental larger memory is reviewed per release: a port starts
     # without it rather than carrying addresses of the old one.
     candidate_profile.pop('experimental_memory', None)

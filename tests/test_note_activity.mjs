@@ -21,13 +21,18 @@ function signed(value) {
 const vector = items => [...unsigned(items.length), ...items.flat()];
 const section = (id, bytes) => [id, ...unsigned(bytes.length), ...bytes];
 const name = value => [...unsigned(value.length), ...new TextEncoder().encode(value)];
-function fixture(abi = 2, inputBytes = {1:68, 2:76, 3:84, 4:88, 5:104, 6:112}[abi]) {
+function fixture(abi = 2, inputBytes = {1:68, 2:76, 3:84, 4:88, 5:104, 6:112, 7:152}[abi], readings = false) {
   const constants = {opxy_display_abi:abi, opxy_display_state_bytes:16,
     opxy_display_input_bytes:inputBytes, opxy_display_frame_bytes:100,
     opxy_display_state:1024, opxy_display_input:2048, opxy_display_frame:4096, opxy_display_valid:1};
   const functions = Object.entries(constants).map(([name, value]) => ({name, type:0, body:[0x41, ...signed(value)]}));
   functions.push({name:'opxy_display_reset', type:1, body:[]}, {name:'opxy_display_render', type:1, body:[]});
-  const types = vector([[0x60,0,1,0x7f], [0x60,0,0]]);
+  // Store the optional tempo argument in scratch memory outside the drawing input.
+  if (readings) functions.push({name:'opxy_display_set_tempo', type:2,
+    body:[0x41,...signed(5000),0x20,0,0x36,2,0]});
+  if (readings) functions.push({name:'opxy_display_set_send', type:3,
+    body:[0,1,2].flatMap(i => [0x41,...signed(5012 + 4*i),0x20,i,0x36,2,0])});
+  const types = vector([[0x60,0,1,0x7f], [0x60,0,0], [0x60,1,0x7f,0], [0x60,3,0x7f,0x7f,0x7f,0]]);
   const exports = vector([[...name('memory'),2,0], ...functions.map((f,i) => [...name(f.name),0,...unsigned(i)])]);
   const bodies = vector(functions.map(f => { const bytes = [0,...f.body,0x0b]; return [...unsigned(bytes.length),...bytes]; }));
   return new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,
@@ -94,7 +99,7 @@ test('ABI 1 previews retain their original storage and unsupported layouts fail'
   const after = new Uint32Array(display.memory,2048+68,1); after[0] = 0xabcdef;
   display.tick(input(),17,2,0,false,{held_notes:2,note_off_serial:9});
   assert.equal(display.input.length, 17); assert.equal(after[0], 0xabcdef);
-  for (const [abi, bytes] of [[1,76],[2,68],[3,76],[2,92],[4,92],[5,88]]) assert.throws(() => new PreviewDisplay(fixture(abi,bytes)), /ABI/);
+  for (const [abi, bytes] of [[1,76],[2,68],[3,76],[2,92],[4,92],[5,88],[6,104],[6,128],[7,112],[7,116],[7,156],[8,152],[8,156]]) assert.throws(() => new PreviewDisplay(fixture(abi,bytes)), /ABI/);
 });
 
 test('ABI 5 publishes the amp envelope after the drum model, and omission marks it unknown', () => {
@@ -117,6 +122,36 @@ test('ABI 4 previews ignore a supplied envelope and keep their storage', () => {
   const after = new Uint32Array(display.memory,2048+88,1); after[0] = 0xabcdef;
   display.tick(input(),17,1,0,false,null,0,0,[0,0,0,0],{attack:1,decay:2,sustain:3,release:4});
   assert.equal(display.input.length, 22); assert.equal(after[0], 0xabcdef);
+});
+
+test('ABI 7 keeps the played drum independent of selection and validates before publication', () => {
+  const display = new PreviewDisplay(fixture(7));
+  const trigger = {key:54,model:9,controls:[0x70000000,1,2,3,4,5,6,0x7fffffff]};
+  const amp = {attack:1,decay:2,sustain:3,release:4};
+  display.tick(input(),17,4,0,false,null,0,0,[0,0,0,0],amp,{},0,null,null,trigger);
+  assert.deepEqual([...display.input.slice(22,26)], [1,2,3,4]);
+  assert.equal(display.input[21],0);
+  assert.deepEqual([...display.input.slice(28)], [54,9,...trigger.controls]);
+  const before = new Uint8Array(display.memory).slice();
+  for (const bad of [{...trigger,key:52},{...trigger,key:77},{...trigger,model:128},
+    {...trigger,controls:[]},{...trigger,controls:[...trigger.controls.slice(0,7),NaN]}]) {
+    assert.throws(() => display.tick(input(),17,5,0,false,null,0,0,[0,0,0,0],null,{},0,null,null,bad));
+    assert.deepEqual(new Uint8Array(display.memory),before);
+  }
+  display.tick(input(),17,4);
+  assert.deepEqual([...display.input.slice(28)],Array(10).fill(0));
+});
+
+test("a 1.23 kit's selected key takes the reserved byte after line, and stays 0 when omitted", () => {
+  const display = new PreviewDisplay(fixture(7));
+  display.tick(input(),17,4,0,false,null,0,0,[0,0,0,0],null,{pan:-3,level:-6},1,null,null,null,23);
+  assert.equal(display.input[26], ((-3 & 255) | (-6 & 255) << 8 | 1 << 16 | 23 << 24) >>> 0);
+  display.tick(input(),17,4,0,false,null,0,0,[0,0,0,0],null,{pan:-3,level:-6},1);
+  assert.equal(display.input[26] >>> 24, 0);
+  const before = new Uint8Array(display.memory).slice();
+  for (const bad of [24, -1, 1.5, '3'])
+    assert.throws(() => display.tick(input(),17,4,0,false,null,0,0,[0,0,0,0],null,{},0,null,null,null,bad), /selected key/);
+  assert.deepEqual(new Uint8Array(display.memory), before);
 });
 
 test('an edit shows its parameter at its position, or its whole page on a paged synth', () => {
@@ -176,4 +211,38 @@ test('ABI 6 publishes a padMix kit key\'s pan, level, pad fields and the encoder
   const five = new PreviewDisplay(fixture(5));
   five.tick(input(), 17, 1, 0, false, null, 0, 0, [0, 0, 0, 0], null, {pan: 50, level: -3}, 1);
   assert.equal(five.input.length, 26);
+});
+
+test('project tempo is optional and never replaces the played drum snapshot', () => {
+  const display = new PreviewDisplay(fixture(7, 152, true));
+  const tick = (d, bpmX10) => d.tick(input(), 34, 0, 1, false, null, 0, 0, [0,0,0,0],
+    null, {pan:0, level:0}, 0, null, null, {key:56, model:2, controls:Array(8).fill(4)}, 0, null, null, {bpmX10});
+  const tempo = new Uint32Array(display.memory, 5000, 1);
+  for (const value of [200, 1375, 3000, 0, undefined]) {
+    tick(display, value);
+    assert.equal(tempo[0], value ?? 0);
+    assert.deepEqual([...display.input.slice(28,30)], [56,2]);
+  }
+  const before = new Uint8Array(display.memory).slice();
+  for (const bad of [199, 3001, 1.5, -1, '1200']) assert.throws(() => tick(display, bad), /tempo/);
+  assert.deepEqual(new Uint8Array(display.memory), before);
+  tick(new PreviewDisplay(fixture(7)), 1300);
+});
+
+test('send readings follow the displayed send and distinguish silence from no data', () => {
+  const display = new PreviewDisplay(fixture(7, 152, true));
+  const tick = (track, send) => display.tick(input(), 34, 0, track, false, null, 0, 0, [0,0,0,0],
+    null, {pan:0, level:0}, 0, null, null, null, 0, null, null, {send});
+  const words = new Int32Array(display.memory, 5012, 3);
+  tick(14, {in:0x7fffffff, out:-0x80000000});
+  assert.deepEqual([...words], [14,0x7fffffff,-0x80000000]);
+  tick(15, {in:0, out:0});
+  assert.deepEqual([...words], [15,0,0]);
+  const before = new Uint8Array(display.memory).slice();
+  for (const bad of [{in:0x80000000,out:0}, {out:0,in:1.5}, {}, 7])
+    assert.throws(() => tick(14, bad), /send/);
+  assert.throws(() => tick(0, {in:0,out:1}), /send/);
+  assert.deepEqual(new Uint8Array(display.memory), before);
+  tick(15, null);
+  assert.deepEqual([...words], [0,0,0]);
 });
