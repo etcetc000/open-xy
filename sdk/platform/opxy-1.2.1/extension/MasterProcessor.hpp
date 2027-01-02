@@ -28,18 +28,27 @@ const Parameter* parameters(u32& count);
 /// The committed parameter words, including all four optional Shift slots.
 const u32 master_slots = master::prepared_slots;
 /// Bits reserved for the sequence in a Shift commit. The index takes the remaining 21 bits.
-const u32 sequence_bits = 10, sequence_mask = (1u << sequence_bits) - 1;
+const u32 sequence_bits = 10;
+/// Low bits checked against the transaction header when the row is present.
+const u32 sequence_mask = (1u << sequence_bits) - 1;
+/// @param count Receives the number of controls.
+/// @param type Processor number or zero for stock.
 /// @return The type's optional row and its length in count.
 const Shift* shifts(u32& count, u32 type);
+/// @param count Receives the number of controls.
 /// @return The row of the visible processor.
 const Shift* shifts(u32& count);
 // A shift-row choice as the word an effect's DSP sees for it: the middle of its
 // bucket (shift_row.hpp midpoint), and back. A word outside 0..0x7fffffff reads 0.
+/// @param choice Zero-based index below count.
+/// @param count Number of choices, 2 to 256.
 /// @return The Q31 midpoint of a valid choice.
 inline i32 shift_word(u32 choice, u32 count) {
     const u32 bucket = 0x7fffffffu / (count ? count : 1);
     return static_cast<i32>(choice * bucket + bucket / 2);
 }
+/// @param word Saved value, clamped to the first or last choice if necessary.
+/// @param count Number of choices, 2 to 256.
 /// @return A bounded choice from a saved Q31 word.
 inline u32 shift_choice(i32 word, u32 count) {
     if (count < 2 || word <= 0) return 0;
@@ -95,6 +104,7 @@ struct Menu {
     void click(u32);
     /// @return Change key used to decide whether to repaint the menu.
     u32 signature() const;
+    /// @param control Zero-based Shift position.
     /// @return The current Shift choice, or zero outside the row.
     u32 choice(u32 control) const;
 };

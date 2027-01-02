@@ -254,8 +254,11 @@ void sdk_master_frame(void *object, i32 elapsed) {
 }
 
 namespace {
-// The commit's shift index into slots 8..11 as stepped words; false when it
-// names no combination of the staged processor's row (a mismatched commit).
+/// @brief Check the sequence and unpack the Shift choices, if any.
+/// @param state Pending transaction. Discard it if this call fails.
+/// @param word Commit payload from the GUI.
+/// @param sequence Sequence number from the matching header.
+/// @return True for a matching sequence and a valid combination of choices.
 bool unpack_shift(State &state, u32 word, u32 sequence) {
     u32 count = 0;
     const Shift *row = shifts(count, state.type);
