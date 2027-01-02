@@ -20,6 +20,9 @@ opxy::u32 sdk_control_copies(opxy::u32) { return 1; }
 opxy::i32 sdk_control_display(opxy::u32) { return 0; }
 opxy::u32 sdk_control_project_name(char* out, opxy::u32 capacity) { if (out && capacity) out[0] = 0; return 0; }
 opxy::u32 sdk_control_project_copied() { return 0; }
+static opxy::u32 displayTempo;
+opxy::u32 opxy_display_tempo() { return displayTempo; }
+void opxy_display_set_tempo(opxy::u32 value) { displayTempo = value; }
 opxy::u32 opxy_display_abi() { return 7; }
 opxy::u32 opxy_display_state_bytes() { return sizeof(state); }
 opxy::u32 opxy_display_input_bytes() { return sizeof(input); }

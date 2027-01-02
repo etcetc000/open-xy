@@ -145,7 +145,9 @@ test('the effect page ticks on track 14 with zero note activity and amp envelope
   stub.tick(...effectTickArguments(page, 34, true, { available: 1, mask: 2 }, audio));
   const [input, elapsed, serial, track, reducedMotion, activity, model, shift, choices, amp, mix, line, shiftRow,
          encoders, trigger, selectedKey, snapshot, levels] = args;
-  assert.equal(args.length, 18);
+  assert.equal(args.length, 19);
+  assert.deepEqual(args[18], { bpmX10: 0 });
+  assert.deepEqual(effectTickArguments(page, 34, true, null, audio, 1375)[18], { bpmX10: 1375 });
   assert.deepEqual(input, page.input);
   assert.equal(elapsed, 34); assert.equal(serial, 0); assert.equal(track, 14); assert.equal(reducedMotion, true);
   assert.equal(activity.held_notes, 0); assert.equal(activity.note_off_serial, 0);

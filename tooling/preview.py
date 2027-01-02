@@ -23,7 +23,7 @@ VOICE_EXPORTS = ('opxy_preview_abi', 'opxy_state_bytes', 'opxy_state_alignment',
                  '__heap_base')
 SYNTH_EXPORTS = VOICE_EXPORTS + ('opxy_note',)
 DISPLAY_EXPORTS = tuple('opxy_display_' + name for name in ('abi', 'state_bytes', 'input_bytes', 'frame_bytes', 'state',
-                                                            'input', 'frame', 'reset', 'render', 'valid', 'sample'))
+                                                            'input', 'frame', 'reset', 'render', 'valid', 'set_tempo', 'sample'))
 # An extended display's: what its input appends, and the browser's control gestures.
 EXTENDED_EXPORTS = ('opxy_display_extension', 'opxy_display_audio_words', 'opxy_control_source', 'opxy_control_event')
 # A synth's audio snapshots (audioWords), and with the transport its handshake.

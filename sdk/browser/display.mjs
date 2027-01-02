@@ -178,9 +178,12 @@ export class PreviewDisplay {
   // and for the wide input sequence, requested, applied, resetSupported}; null when none was taken.
   // levels: stock's levels for a display with outputLevels, {outputLeft, outputRight, input},
   // each a signed Q31 word; null reads silence with available 0.
+  // readings.bpmX10 is the project tempo in tenths of BPM, zero when unavailable.
   tick(input, elapsed, serial, track = 0, reducedMotion = false, activity = null, model = 0, shift = 0, choices = [0, 0, 0, 0],
        amp = null, mix = {pan: 0, level: 0}, line = 0, shiftRow = null, encoders = null, trigger = null, selectedKey = 0,
-       audio = null, levels = null) {
+       audio = null, levels = null, readings = {}) {
+    const {bpmX10 = 0} = readings;
+    if (bpmX10 !== 0) integer(bpmX10, 200, 3000, 'tempo');
     if (typeof reducedMotion !== 'boolean') throw new Error('Invalid display input');
     // Validate the complete snapshot before mutating input/state.
     const [p0, p1, p2, p3, shown, ...slots] = inputWords(input);
@@ -248,6 +251,7 @@ export class PreviewDisplay {
     if (snapshot) this.input.set(snapshot, this.audioAt);
     if (encoder) this.input.set(encoder, this.encodersAt);
     if (meters) this.input.set(meters, this.levelsAt);
+    this.api.opxy_display_set_tempo?.(bpmX10);
     this.api.opxy_display_render();
     if (this.api.opxy_display_valid() !== 1) throw new Error('Display emitted an invalid drawing frame');
     return this.frame;

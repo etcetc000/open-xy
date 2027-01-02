@@ -882,6 +882,12 @@ bool sdk_synth_value(u32 track, u32 slot, opxy::i32 value, char* text) {
     return m && m->format(slot, value, text);
 }
 
+/// @brief Read the GUI project's tempo only when a display requests it.
+/// @return Tenths of BPM, or zero on the audio processor or without a valid tempo.
+extern "C" opxy::u32 opxy_display_tempo() {
+    return gui_role() ? project_bpm_x10() : 0;
+}
+
 // The synth's Shift row as its display reads it (opxy/synth_shift.hpp). GUI only.
 /// @brief The synth's Shift row as its display reads it (opxy/synth_shift.hpp).
 /// @param track Zero-based stock track index.

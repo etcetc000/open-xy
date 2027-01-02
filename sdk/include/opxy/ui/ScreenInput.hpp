@@ -1,9 +1,17 @@
 /// @file
 #pragma once
+#include <opxy/detail/abi/DisplayReadings.hpp>
 #include <opxy/ui/Frame.hpp>
 
 namespace opxy {
 namespace draw {
+/// @brief Read the project tempo during a display callback.
+/// @return Tenths of BPM in the range 200 to 3000, or zero when unavailable.
+inline u32 projectTempoX10()
+{
+    return opxy_display_tempo();
+}
+
 // The track's stock amplitude envelope as Q31 words, 0..0x7fffffff, on the
 // scale of slots: a larger attack or decay is a longer stage, but a larger
 // release is a shorter one (stock reads it mirrored). Sustain is a linear

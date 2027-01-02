@@ -111,6 +111,11 @@ public:
     /// Latest Q31 meter sample, valid when available is set.
     ScreenLevels levels;
 
+    /// @return Project tempo in tenths of BPM, or zero when unavailable.
+    u32 bpmX10() const
+    {
+        return draw::projectTempoX10();
+    }
     /// @return The selected track, including auxiliary tracks.
     hardware::Track track() const
     {

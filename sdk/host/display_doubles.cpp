@@ -2,6 +2,12 @@
 #include <opxy/testing/Doubles.hpp>
 using namespace opxy;
 extern "C" {
+#ifndef OPXY_PROVIDES_opxy_display_tempo
+u32 opxy_display_tempo()
+{
+    return testing::displayState().bpmX10;
+}
+#endif
 #ifndef OPXY_PROVIDES_opxy_sample_overview
 const draw::SampleOverview* opxy_sample_overview()
 {

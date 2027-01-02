@@ -468,6 +468,16 @@ The browser builder links these machines like any other; the transport links
 only when a selected machine declares `audioTransport`.
 
 
+### Project tempo
+
+For a machine that uses project tempo, declare `"sdk": "^2.1"` in `machine.json`.
+Read `input.bpmX10()` in a machine screen callback, or `opxy::draw::projectTempoX10()`
+in a legacy display. The project tempo is in tenths of BPM (1375 means 137.5 BPM).
+Zero means unavailable. It gives a rate, not the playhead position or clock phase.
+A browser host can pass `{bpmX10: 1375}` after the levels argument of `PreviewDisplay.tick`.
+Without a tempo the preview supplies zero. Only files importing the new reading
+need loader interface 1.9 or later for this feature.
+
 ### Output levels
 
 Declare `outputLevels: 1`. Check `input.levels.available` before reading
