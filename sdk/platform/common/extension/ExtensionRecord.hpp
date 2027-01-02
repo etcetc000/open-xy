@@ -61,8 +61,8 @@ struct Registration {
 };
 } // namespace master_processor
 
-/// Third stable claim in profiles/extensions.json. Its owner supplies RecorderHooks.
-constexpr u32 recorder_claim = 1u << 2;
+/// Sixth stable claim in profiles/extensions.json. Its owner supplies RecorderHooks.
+constexpr u32 recorder_claim = 1u << 5;
 /// Only a recorder.stereo owner uses this table. It stays resident while active.
 /// The GUI calls these handlers, never the audio callback or disk worker.
 struct RecorderHooks {

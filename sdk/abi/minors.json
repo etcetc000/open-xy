@@ -209,6 +209,24 @@
     "exports": 290,
     "detectable": true,
     "package": [
+      "uses extensionControls"
+    ],
+    "shown": {
+      "sdk/include/opxy/extension/Extension.hpp Context, longer": [
+        "uses extensionControls"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Control, longer": [
+        "uses extensionControls"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Actions, longer": [
+        "uses extensionControls"
+      ]
+    }
+  },
+  {
+    "exports": 290,
+    "detectable": true,
+    "package": [
       "need recorder.stereo"
     ],
     "shown": {
