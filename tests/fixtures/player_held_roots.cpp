@@ -9,15 +9,20 @@ using namespace opxy::platform;
 namespace {
 alignas(8) char slot[0x1100], other[0x1100];
 bool compact;
-u32 releases;
+u32 scene, ends[128];
 } // namespace
 void stock_release(void* object, u32 root)
 {
-    ++releases;
     auto* records = player_root_records(object);
     auto& held = player_root_count(object);
     for (u32 i = 0; i < held; ++i) {
         if (records[i].count && records[i].root == root) {
+            for (u32 j = 0; j < records[i].count; ++j) {
+                const auto& tone = records[i].tones[j];
+                if (tone.delay <= 0) {
+                    ++ends[tone.pitch];
+                }
+            }
             if (compact) {
                 for (u32 j = i + 1; j < held; ++j) {
                     records[j - 1] = records[j];
@@ -39,8 +44,15 @@ u32 stock_active(void* object)
 {
     return player_root_count(object) != 0;
 }
-void stock_step(void*)
+void stock_step(void* object)
 {
+    // Maestro starts tones at delay zero, then counts every delay down.
+    auto* records = player_root_records(object);
+    for (u32 i = 0; i < player_root_count(object); ++i) {
+        for (u32 j = 0; j < records[i].count; ++j) {
+            --records[i].tones[j].delay;
+        }
+    }
 }
 const void* stock_address(u32 at)
 {
@@ -80,8 +92,9 @@ void update_plan(void* obj, const player::v1::Update& u)
                      stock_release(obj, key);
                  });
 }
-void player_mute_gate(void*)
+void player_mute_gate(void* object)
 {
+    player_mute_gate_at(object, [](u32) { return scene; });
 }
 void player_keep_state(void*, u32)
 {
@@ -113,10 +126,20 @@ int main()
         s.pending = 1;
         step(slot);
     };
+    auto check_step = [&](u32 root, bool live) {
+        assert(has(root));
+        for (u32 i = 0; i < held; ++i) {
+            if (records[i].count && records[i].root == root) {
+                assert(records[i].count == 1 && records[i].tones[0].pitch == root);
+                const auto delay = records[i].tones[0].delay;
+                assert(live ? delay == -1 : player_parked(delay));
+            }
+        }
+    };
     for (bool mode : {false, true}) {
         compact = mode;
         reset(slot);
-        releases = 0;
+        scene = 0;
         change(60, UpdateMode::Replace, 1);
         assert(!has(60) && !roots.owns(60));
         assert(on(slot, 60, 0, 0, 90) == 1 && roots.owns(60) && !has(60)); // silent initial press
@@ -171,5 +194,51 @@ int main()
         assert(!roots.owns(63));
         change(63, UpdateMode::Replace, 1);
         assert(!has(63));
+
+        scene = kTrackMuted;
+        for (u32 live : {0u, 1u}) {
+            reset(slot);
+            ends[60] = ends[61] = 0;
+            // The probe takes 60 silently. Its first tone comes from an update.
+            assert(on(slot, 60, 0, live, 90) == 1 && !has(60));
+            change(60, UpdateMode::Replace, 1);
+            check_step(60, live);
+            // An empty press from the other source must not steal an existing root.
+            assert(on(slot, 60, 0, !live, 90) == 1 && has(60) && ends[60] == 0);
+            change(60, UpdateMode::Replace, 0);
+            assert(!has(60) && roots.owns(60) && ends[60] == live);
+            assert(on(slot, 60, 0, !live, 90) == 1 && !has(60));
+
+            // Reuse the vacated record for the other source. Both are due together.
+            assert(on(slot, 61, 0, !live, 90) == 1);
+            change(60, UpdateMode::Replace, 1);
+            check_step(61, !live);
+            check_step(60, live);
+            s.consume = 1;
+            s.latch = 60;
+            off(slot, 61);
+            assert(!has(61) && !roots.owns(61) && ends[61] == !live);
+            off(slot, 60);
+            assert(has(60) && roots.owns(60) && ends[60] == live);
+
+            // The latch retains the source through another rest, until EndRoot.
+            change(60, UpdateMode::Replace, 0);
+            assert(!has(60) && roots.owns(60) && ends[60] == 2 * live);
+            change(60, UpdateMode::Replace, 1);
+            check_step(60, live);
+            change(60, UpdateMode::EndRoot, 0);
+            assert(!has(60) && !roots.owns(60) && ends[60] == 3 * live);
+            change(60, UpdateMode::Replace, 1);
+            assert(!has(60));
+
+            s.latch = 0;
+            assert(on(slot, 60, 0, !live, 90) == 1);
+            change(60, UpdateMode::Replace, 1);
+            check_step(60, !live);
+            off(slot, 60);
+            assert(!has(60) && !roots.owns(60) && ends[60] == 3 * live + !live);
+            change(60, UpdateMode::Replace, 1);
+            assert(!has(60));
+        }
     }
 }

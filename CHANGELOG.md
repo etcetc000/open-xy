@@ -5,6 +5,10 @@
 - SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
   for strike velocity in previews, built-in synths and machine files. Enable
   the experimental `synthVelocity` feature in the machine manifest.
+- Muting a track no longer silences live keyboard or MIDI notes transformed
+  by a player. Sequenced notes and free-running output still follow track mute.
+  For loadable players, update the base before installing new player files:
+  they require `player.liveMute`.
 
 ## 0.9.8 beta
 

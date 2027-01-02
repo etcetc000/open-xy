@@ -140,6 +140,7 @@ int main() {
     // Built: State zeroed, the shift row at its defaults, counters zero, whatever a
     // previous player left in the slot (Shift + button presses, SDK 1.39, among them).
     slot[0x900]=1;
+    platform::player_live_roots(slot).take(60);
     {
         volatile platform::PlayerInput* left=platform::player_input(slot);
         for(u32 i=0;i<4;++i) { left->clicks[i]=static_cast<u8>(0xa5+i); left->shift_presses[i]=static_cast<u8>(0xb5+i); }
@@ -149,6 +150,7 @@ int main() {
         for(u32 i=0;i<8;++i) counted->read[i]=static_cast<u16>(0x200+i);  // and where it took them
     }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
+    require(!platform::player_live_roots(slot).owns(60));
     // The mark the adapter keeps of the counts the player took restarts with them: a build is no turn.
     for(u32 i=0;i<8;++i) require(tn->read[i]==0);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);

@@ -3,6 +3,7 @@
 // Bounded edits to the records consumed by the stock player scheduler.
 #pragma once
 #include "PlayerActivity.hpp"
+#include "Players.hpp"
 namespace opxy { namespace platform {
 /// @brief Validate the number of tones and their note ranges before scheduling.
 /// @param plan Read-only plan borrowed for this call.
@@ -13,31 +14,27 @@ inline bool valid_player_plan(const player::Plan& plan) {
         if (plan.tones[i].pitch > 127 || plan.tones[i].velocity > 127) return false;
     return true;
 }
-// Track mute (Players.cpp player_mute_gate): a tone due while the track is muted is parked
+// Track mute (Players.cpp player_mute_gate): a non-live tone due while the track is muted is parked
 // at this delay instead of sounding. Stock's step counts it down one a step, which would take
 // weeks to reach zero, and stock's release ends only tones at or below zero, so a parked tone
 // is never started and never ended: the note is dropped, as stock's arpeggiator drops its
 // notes on a muted track. Its record, and the root it keeps, stay.
-/// Track mute (Players.cpp player_mute_gate): a tone due while the track is muted is parked at this delay
-///     instead of sounding.
+/// Delay used to drop a muted tone without removing its record.
 const i32 kPlayerParked = 0x7fffffff;
 /// @brief Whether a tone is parked: stock counts a parked delay down every step, and a plan's delays are at
 ///     most 0xffff, so any delay past 2^30 is one.
 /// @param delay Interval to wait before the next event.
 /// @return True when `delay > 0x40000000`.
 inline bool player_parked(i32 delay) { return delay > 0x40000000; }
-// Parks every tone of the records that stock's next step would start (delay 0: the step
-// starts a tone whose delay it finds at zero, then counts it down). Tones already sounding
-// (negative) or still queued (positive) are left: the first end at their own release, the
-// second are parked in turn if they come due while the track stays muted.
-/// @brief Parks every tone of the records that stock's next step would start (delay 0: the step starts a
-///     tone whose delay it finds at zero, then counts it down).
-/// @param records Live player chord used by scheduling held chords on the player clock.
-/// @param held Whether the original press is still active.
-inline void player_park_due(PlayerChord* records, u32 held) {
+/// @brief Park only non-live tones due on this step. Leave sounding and queued tones alone.
+/// @param records Maestro's chord records.
+/// @param held Number of records in use.
+/// @param live Live roots, keyed by input pitch, not by record position or output pitch.
+inline void player_park_due(PlayerChord* records, u32 held, const PlayerRoots& live) {
     if (held > kPlayerChords) held = kPlayerChords;
     for (u32 i = 0; i < held; ++i) {
         const u32 count = records[i].count < player::max_tones ? records[i].count : player::max_tones;
+        if (count && live.owns(records[i].root)) continue;
         for (u32 j = 0; j < count; ++j)
             if (records[i].tones[j].delay == 0) records[i].tones[j].delay = kPlayerParked;
     }
@@ -65,7 +62,7 @@ template <class SceneFlags> void player_mute_gate_at(void* object, SceneFlags sc
     const u32 track = *reinterpret_cast<const volatile u32*>(at + kPlayerTrackAt);
     if (track >= kPlayerTracks || !player_track_muted(scene_flags(track))) return;
     player_park_due(reinterpret_cast<PlayerChord*>(at + kPlayerRecordsAt),
-                    *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt));
+                    *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt), player_live_roots(object));
 }
 /// @brief Handle player append during scheduling held chords on the player clock.
 /// @param record Live player chord used by scheduling held chords on the player clock.

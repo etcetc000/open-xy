@@ -215,9 +215,11 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
                 **({'player': room} if room else {}), **({'uses': uses} if uses else {})}
     required = needs(part)
-    if m.kind == 'player' and m.definition['resources'].get('heldRootUpdates'):
-        # Older bases do not clear these keys when rebuilding a track.
-        required.append('player.heldRoots')
+    if m.kind == 'player':
+        # The adapter records live roots, but the base clears them on build and runs the mute gate.
+        required.append('player.liveMute')
+        if m.definition['resources'].get('heldRootUpdates'):
+            required.append('player.heldRoots')
     head = manifest(m.id, m.native_name, m.kind, needs=required, own_page=own_page, memory=memory,
                     **package_metadata(m, metadata), **more)
     sections = [(b'MACH', encode_part(part)), *([(b'L2PL', l2)] if l2 else [])]

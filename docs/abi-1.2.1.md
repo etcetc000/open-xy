@@ -3048,15 +3048,22 @@ key's) sounded on a muted track.
 
 The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
 (`Players.cpp`) after the updates and right before stock's step. On a muted track it
-parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
+parks each non-live tone whose delay is 0 at `0x7fffffff`: the step
 starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
 a parked tone is never started or ended. Records, roots and queued or sounding tones are
 left, so the player's records and timing carry through the mute and its next tone due
 after the unmute sounds. An `Add` re-arms a parked pitch (any delay above 2^30: stock keeps
 counting it down, and a plan's delays are at most `0xffff`). The GUI's output keyboard shows
-only negative delays, so a parked tone is not shown as sounding. Unlike the arpeggiator, the gate parks the tones
-of keys played live too: a player's tones are not tied to the key that started them
-(a free-running player's have none), and the player's note-on flag is not kept.
+only negative delays, so a parked tone is not shown as sounding.
+
+The adapter keeps the fourth argument of the player's note-on (1 for live input)
+in a 128-bit set at `+0x7e0`, just before held-root ownership at `+0x7f0`.
+The gate tests the record's root, not its position or its output pitches. This
+survives record compaction, chord edits and held-root rests. Release clears the
+bit before updates, except for an explicitly retained root. `EndRoot`, reset,
+all-notes-off and rebuilding the player also clear the corresponding bits.
+Neither set is saved. For a loadable player, rebuild both player and base for
+the live exception: the adapter records the source and the base runs the gate.
 `tests/test_players.py` checks the getter, note start's and the arpeggiator's tests (with
 the live exception) and Maestro's start and release tests against the authenticated image.
 

@@ -312,6 +312,7 @@ using opxy::u32;
 /// @param object Borrowed object supplied by the current stock callback.
 /// @param p Read-only player borrowed for this call.
 void sdk_player_become(void* object, const Player* p) {
+    player_live_roots(object).clear();
     __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
     volatile PlayerInput* input = player_input(object);
     for (u32 i = 0; i < 8; ++i) {
