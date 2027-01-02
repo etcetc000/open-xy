@@ -76,8 +76,6 @@ struct Root {
     char name[kRootNames][16]; // aux: the real folders, then CONT's
     /// For each of the packages' names, the slot whose package holds the folder.
     u32 slot[kRootNames]; // the slot whose CONT holds a CONT folder
-    /// Presets: a bit for each slot that has a real folder, which wins over its package's.
-    u32 seen[(kSlots + 31) / 32]; // presets: slots with a real folder
 };
 /// The open listing of a folder that only a package has.
 struct Folder {
@@ -129,13 +127,6 @@ const char* nextPath(const char*& at, const char* prefix)
     }
     return nullptr;
 }
-/// Whether the open presets root listed a real folder for a slot.
-/// @param k The slot.
-/// @return True when it did.
-bool seen(u32 k)
-{
-    return root.seen[k / 32] >> (k % 32) & 1;
-}
 /// Whether a slot's presets come from its package: it has some, and no real folder was listed for
 /// it.
 /// @param k The slot; slot_count gives false.
@@ -147,7 +138,7 @@ bool virtualPresets(u32 k)
         return false;
     }
     readManifest(k);
-    return slots[k].presets && !seen(k);
+    return slots[k].presets && !slots[k].realPresets;
 }
 // The aux root's CONT folders: each aux_presets/<folder>/ of the slots, by its first slot, after
 // the real ones.
@@ -285,7 +276,7 @@ File* openAt(u32 k, u32 at)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderFileSize(const char* path)
 {
-    const int size = stock<int(const char*)>(OPXY_STOCK(8c0409d4))(path);
+    const int size = fileSize(path);
     if (catalog_on) {
         return size > 0 ? size + static_cast<int>(catalog_bytes) : size;
     }
@@ -408,6 +399,9 @@ void* sdkLoaderDirOpen(const char* path)
             folderClose(root.real);
         }
         root = Root{};
+        for (u32 k = 0; kind == PresetRoot && k < slot_count; ++k) {
+            slots[k].realPresets = false;
+        }
         root.real = folderOpen(path);
         root.kind = kind;
         root.open = true;
@@ -479,7 +473,7 @@ const unsigned char* sdkLoaderDirNext(void* dir)
             if (root.kind == PresetRoot) {
                 const u32 k = slotOf(name, n);
                 if (k < slot_count) {
-                    root.seen[k / 32] |= 1u << k % 32;
+                    slots[k].realPresets = true;
                 }
             } else if (n < 16 && root.names < kRootNames) {
                 for (u32 c = 0; c < 16; ++c) {

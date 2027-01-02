@@ -119,7 +119,9 @@ const u32 kSequencerPasses =
 /// GUI frames so far.
 /// @var scanned_at
 /// The voice tick of the last scan.
-u32 frames, scanned_at;
+/// @var scans
+/// Scans so far.
+u32 frames, scanned_at, scans;
 /// Memory was freed since the last scan, so what was refused for want of it is tried again.
 volatile bool room_again; // a part went since the last scan
 /// Read a word stock may change at any time.
@@ -193,16 +195,16 @@ void followUse()
         scanned_at = now;
         const bool room = room_again;
         room_again = false;
-        u32 uses[kMaskWords] = {};
+        ++scans;
         eachPattern(atAddress(project), [&](u32 track, const u32* block) {
-            eachNamed(track, block, [&](u32 k) { uses[k / 32] |= 1u << k % 32; });
+            eachNamed(track, block, [](u32 k) { slots[k].foundBy = scans; });
         });
         for (u32 k = 0; k < slot_count; ++k) {
             Slot& s = slots[k];
             if (s.pool == contract::Extensions) {
                 continue;
             }
-            if (!(uses[k / 32] >> k % 32 & 1)) {
+            if (s.foundBy != scans) {
                 const bool held =
                     s.tape || (s.pool == contract::Players && s.active && playerHeld(s));
                 if (held || s.used) {

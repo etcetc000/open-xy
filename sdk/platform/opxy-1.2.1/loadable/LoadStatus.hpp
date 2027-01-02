@@ -213,7 +213,7 @@ void writeStatus(bool (*stop)())
     if (audio_role) {
         w << ",\n\"installed\": [";
         for (u32 k = 0; k < installed_count; ++k) {
-            w << (k ? ", \"" : "\"") << installed[k] << "\"";
+            w << (k ? ", \"" : "\"") << installed[k].id << "\"";
         }
         w << "]";
     }

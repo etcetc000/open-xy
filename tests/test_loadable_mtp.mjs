@@ -573,7 +573,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     extensions: [],
     loader: {
       interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
@@ -906,7 +906,7 @@ test('loader bases hide experimental expanded memory and fall back to standard o
     ...baseKit,
     loader: {
       interface: '1.0', abi: [1, 0], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
       capabilities: ['memory.voices'], exports: [],
     },

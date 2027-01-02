@@ -19,14 +19,14 @@ before activating it, and a machine that the open project no longer uses [leaves
 | `state.damaged.json` | The loader keeps a damaged state file here when it can move it aside. |
 | `crash.json` | The loader records a retained crash on its next start. |
 | `logs/status-audio.json`, `logs/status-gui.json` | Each processor reports its result. The audio processor also lists installed packages. |
-| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB. |
+| `logs/audio.log`, `logs/gui.log` | Each processor's trace, capped at 128 KiB and 384 bytes for each enabled mod. |
 | `logs/starting.json`, `logs/starting-gui.json` | Each processor tracks its unfinished starts with modules enabled. |
 
 A module ID is a lowercase ASCII letter followed by at most 14 lowercase ASCII
 letters, digits or underscores. The package's ID and file stem must agree.
 All JSON records have a `schema` and a `schema_version` of `1`. The loader
-reads settings, one-shot requests and state up to 32 KiB, 2,048 JSON values
-including keys, and 16 levels deep. Objects must have unique keys. Readers ignore
+reads them whole, however long, up to 16 levels deep. One up to 0.9.8 takes a record past
+32 KiB or 2,048 JSON values, keys included, as damaged. Objects must have unique keys. Readers ignore
 unknown fields. Managers preserve a newer version of an existing record, except
 settings: a manager that installs an older Open-XY over newer settings copies them
 whole to `settings.newer.json`, then writes version 1 settings in which each module
@@ -47,7 +47,9 @@ options aren't restored.
 
 A package copied by hand stays off until its ID has `enabled: true`. A manager
 enables what it installs and preserves the device's other module entries and options.
-Settings can enable up to 256 IDs. Missing, invalid or newer settings enable nothing.
+Settings can enable any number of IDs, as far as memory goes; a loader up to 0.9.5 plans the first 144, and one up to 0.9.8
+reads settings that enable more than 256 as damaged.
+Missing, invalid or newer settings enable nothing.
 Changes apply on the next start.
 
 **`next-start.json`**
@@ -108,8 +110,8 @@ It must keep to this:
   damage.
 - A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so a loader up to 0.9.8 gives
   it to no other module. Write one that isn't a held number as text, or outside `numbers`.
-- The file stays within 32 KiB, 2,048 JSON values, 256 modules in `numbers` and 32 skips. A rewrite past the first two isn't
-  written.
+- `numbers` holds up to 256 modules, whose pages all differ. For a loader up to 0.9.8 the file also stays within 32 KiB,
+  2,048 JSON values and 32 skips.
 
 Anything else needs a higher `schema_version`, and then a loader up to 0.9.8 gives out no numbers. A manager follows the same rules.
 

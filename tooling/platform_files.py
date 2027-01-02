@@ -47,7 +47,7 @@ DOMAINS = {
         'LoadHeap.hpp',
         'LoadJson.hpp', 'LoadLeaving.hpp', 'LoadLog.hpp', 'LoadManifest.hpp', 'LoadMessages.hpp', 'LoadMissing.hpp', 'LoadOnChip.hpp',
         'LoadOverlay.hpp', 'LoadPackage.hpp', 'LoadPages.hpp', 'LoadPart.hpp', 'LoadPlan.hpp', 'LoadRooms.hpp', 'LoadRows.hpp',
-        'LoadSites.hpp', 'LoadSlots.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
+        'LoadSites.hpp', 'LoadSlots.hpp', 'LoadSource.hpp', 'LoadStandIns.hpp', 'LoadStatus.hpp', 'LoadStock.hpp', 'LoadValues.hpp', 'LoadWanted.hpp',
     ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',

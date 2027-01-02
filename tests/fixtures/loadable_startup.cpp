@@ -19,12 +19,16 @@ bool disk_full;
 const char kLogs[] = "logs", kStarting[] = "logs/starting.json", kStartingGui[] = "logs/starting-gui.json",
            kCrash[] = "crash.json", kState[] = "state.json", kStatePrevious[] = "state.previous.json",
            kStateDamaged[] = "state.damaged.json";
-u32 readWhole(const char* path, unsigned char* to, u32 room) {
-    if (!files.count(path)) return ~0u;
-    const std::string& f = files[path];
-    std::memcpy(to, f.data(), f.size() < room ? f.size() : room);
-    return static_cast<u32>(f.size());
+struct File { const std::string& text; u32 at; };
+File* fileOpen(const char* path, const char*) { return files.count(path) ? new File{files[path], 0} : nullptr; }
+u32 fileRead(void* to, u32, u32 count, File* file) {
+    const u32 left = static_cast<u32>(file->text.size()) - file->at, n = count < left ? count : left;
+    std::memcpy(to, file->text.data() + file->at, n);
+    file->at += n;
+    return n;
 }
+void fileClose(File* file) { delete file; }
+int fileSize(const char* path) { return files.count(path) ? static_cast<int>(files[path].size()) : -1; }
 bool writeWhole(const char* path, const void* from, u32 bytes) {
     if (disk_full || (!std::strncmp(path, "logs/", 5) && made != "logs")) return false;
     files[path] = std::string(static_cast<const char*>(from), bytes);
@@ -78,17 +82,18 @@ bool startupPending() { return startup_state == StartupPending; }
 /// @return Whether mods load.
 bool start(bool audio, bool modules, bool finishes, bool stays = true) {
     static contract::Start o;
-    static unsigned char text[contract::kJsonBytes + 4];
-    static contract::Token tokens[contract::kTokens];
+    static contract::Skip skips[4];
+    SourceFile file;
     std::memset(&o, 0, sizeof o);
+    o.skipped = skips;
     audio_role = audio;
     startup_state = StartupIdle;
     startup_attempts = 0;
     startup_agreed = crash_row_open = false;
     o.noModules = !modules;
-    crashPolicy(o, text, tokens);
+    crashPolicy(o, file);
     const char* const marker = audio ? kStarting : kStartingGui;
-    const u32 prior = contract::priorStartupAttempts(text, readWhole(marker, text, contract::kJsonBytes), tokens);
+    const u32 prior = contract::priorStartupAttempts(file.read(marker));
     if (contract::startupFallback(prior)) {
         o.noModules = true;
         startup_state = prior == contract::kInvalidStartup ? StartupDamaged : StartupHeld;
@@ -191,10 +196,9 @@ int main() {
         if (c != 4 && c != 6) files[kStatePrevious] = c == 3 ? saved.substr(0, 60) : saved;
         if (c == 7) files[kStatePrevious].replace(files[kStatePrevious].find("version\":1") + 9, 1, "2");
         static contract::Start o;
-        static unsigned char text[contract::kJsonBytes + 4];
-        static contract::Token tokens[contract::kTokens];
+        SourceFile file;
         std::memset(&o, 0, sizeof o);
-        const bool restored = readSaved(o, text, tokens);
+        const bool restored = readSaved(o, file);
         std::printf("saved %d: restored=%d held=%u missing=%d invalid=%d\n", c, restored, o.heldCount,
                     o.state == contract::Missing, o.state == contract::Invalid);
     }
@@ -205,17 +209,16 @@ int main() {
         files[kState] = "{\"schema\":\"open-xy.state\",\"schema_version\":1,\"later\":[1],\"skipped\":"
                         "{\"b\":{\"sha256\":\"77\"},\"a\":{\"sha256\":\"78\"}},\"numbers\":{\"b\":{\"kit\":9}}}";
         static contract::Start o;
-        static unsigned char saved[contract::kJsonBytes + 4];
-        static char text[contract::kJsonBytes];
-        static contract::Token tokens[contract::kTokens];
-        readSaved(o, saved, tokens);
+        static char text[1024];
+        SourceFile saved;
+        readSaved(o, saved);
         addSkip(o, "b\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 0x101);
-        const u32 bytes = contract::writeState(o, text, sizeof text, saved, tokens);
+        const u32 bytes = contract::writeState(o, text, sizeof text, saved.source);
         for (u32 i = 0; i < bytes; ++i) {
             text[i] = text[i] == '\n' ? ' ' : text[i];
         }
         std::printf("kept: %.*s\n", static_cast<int>(bytes), text);
-        std::printf("no room: %u\n", contract::writeState(o, text, bytes - 1, saved, tokens));
+        std::printf("no room: %u\n", contract::writeState(o, text, bytes - 1, saved.source));
     }
 
     // Two crashes no mod is blamed for, with a start of 30 s between them, one of 3 s, and one that isn't finished.

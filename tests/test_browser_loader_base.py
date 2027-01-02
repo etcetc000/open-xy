@@ -132,8 +132,9 @@ class LoaderRecordsParity(unittest.TestCase):
             ('invalid_dup_key',
              b'{"schema":"open-xy.settings","schema_version":1,"a":1,"a":2}\n',
              ['additive']),
-            ('invalid_oversize',
-             b'x' * (contract.JSON_BYTES + 1),
+            ('thousands',
+             json.dumps(dict(schema='open-xy.settings', schema_version=1, options={},
+                             modules={f'm{i:04d}': {'enabled': i % 2 == 0} for i in range(5000)})).encode(),
              ['additive']),
         ]
         payload = [dict(name=n, raw=None if d is None else d.decode('latin1'), enable=e) for n, d, e in cases]
@@ -228,7 +229,7 @@ console.log(JSON.stringify(cases.map(c => [parseState(enc(c)).how, (b => b && Bu
             interface=f'{xymod.ABI_MAJOR}.{xymod.ABI_MINOR}',
             abi=[xymod.ABI_MAJOR, xymod.ABI_MINOR],
             format=xymod.STANDARD, device=xymod.DEVICE, os=xymod.OS,
-            slots=xymod.SLOTS, rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
+            rowBytes=loader_source.LOADER_ROW_BYTES, companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET, capabilities=list(xymod.CAPABILITIES),
             exports=[loader_source.export_binding(n, s)
                      for n, s in zip(xymod.EXPORT_NAMES, xymod.EXPORT_SYMBOLS)],

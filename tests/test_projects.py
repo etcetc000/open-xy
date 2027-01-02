@@ -1521,7 +1521,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
                 copy_unit(out, unit)
             (out / 'loader_players.inc').write_text(
-                '\n'.join(map(loadable_source.piece, ('slot lookup', 'waiting player', 'player rooms'))), encoding='utf-8')
+                '\n'.join(map(loadable_source.piece, ('slot lookup', 'slot names', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
             (out / 'loader_missing.inc').write_text(loadable_source.piece('missing'), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
@@ -1568,7 +1568,7 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
 
     def test_every_reason_a_player_may_not_run_keeps_its_bytes(self):
         for reason in self.REASONS:
-            for first in (0, 9):  # the players first, or after other mods
+            for first in (0, 9, 400):  # the players first, or after other mods
                 with self.subTest(reason=reason, first=first):
                     before, after = self.trip('edit', reason, first)
                     self.assertIn('5:probeheld:3728:3003069944', before)

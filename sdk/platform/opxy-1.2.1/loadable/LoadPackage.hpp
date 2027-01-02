@@ -39,12 +39,12 @@ bool contentSlots()
 /// @return The slot.
 u32 slotOf(const char* id, u32 n)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        u32 i = 0;
-        while (i < n && slots[k].id[i] && slots[k].id[i] == id[i]) {
-            ++i;
-        }
-        if (i == n && !slots[k].id[n]) {
+    const u32 planned = slotPlanned(id, n);
+    if (planned < planned_count) {
+        return planned;
+    }
+    for (u32 k = planned_count; k < slot_count; ++k) {
+        if (!orderOf(slots[k].id, id, n)) {
             return k;
         }
     }
@@ -194,7 +194,7 @@ void readManifest(u32 k)
         char need[32];
         u32 minor;
         const u32 reason = checkManifest(s, kind, text, bytes, tokens, s.name, minor, need);
-        const contract::Json j{text, bytes, 0, 0, tokens, true}; // the values checkManifest found
+        const contract::Json j{text, bytes, 0, 0, tokens, contract::kTokens, true}; // the values checkManifest found
         if (reason != 12) {
             readContent(k, j); // 12: there may be none
             contract::modVersion(j, s.version);

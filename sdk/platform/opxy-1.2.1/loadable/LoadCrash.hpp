@@ -6,6 +6,7 @@
 #include "LoadHeap.hpp"
 #include "LoadLog.hpp"
 #include "LoadSlots.hpp"
+#include "LoadSource.hpp"
 #include "LoadStock.hpp"
 
 namespace {
@@ -160,7 +161,7 @@ char crash_blamed_id[contract::kIdBytes];
 /// to state.json.
 bool crash_skip_added;
 /// A skip added for this start (the GUI role's own, or the audio role's to write).
-/// @param o The start's inputs. Nothing is added once it has kMaxSkipped skips.
+/// @param o The start's inputs, which have room for one more.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32, which replaces that of a skip it already has.
 void addSkip(contract::Start& o, const char* id, u32 crc)
@@ -171,9 +172,6 @@ void addSkip(contract::Start& o, const char* id, u32 crc)
             return;
         }
     }
-    if (o.skippedCount == contract::kMaxSkipped) {
-        return;
-    }
     contract::Skip skip{{}, crc, "crashed"};
     contract::copyId(skip.id, id);
     contract::insertRecord(o.skipped, o.skippedCount, skip);
@@ -181,14 +179,12 @@ void addSkip(contract::Start& o, const char* id, u32 crc)
 /// Read the last crash's record at a start, write crash.json from it, clear it, and apply the
 /// policy above to the start.
 /// @param o The start's inputs, given a skip or noModules.
-/// @param text Scratch for crash.json: kJsonBytes and one more.
-/// @param tokens Scratch for its values: kTokens.
-void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens)
+/// @param file Scratch for crash.json.
+void crashPolicy(contract::Start& o, SourceFile& file)
 {
     contract::Json j{};
     u32 inARow = 0;
-    if (contract::open(j, text, readWhole(kCrash, text, contract::kJsonBytes), tokens,
-                       "open-xy.crash") == contract::Ok) {
+    if (contract::open(j, file.read(kCrash), "open-xy.crash") == contract::Ok) {
         const u32 n = contract::member(j, 0, "unattributed_in_a_row");
         if (!n || !contract::integer(j, n, inARow)) {
             inARow = 0;
@@ -244,66 +240,69 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
 /// which otherwise stays as it is, says so (settleStartup, audio role).
 void endCrashRow()
 {
-    const u32 room = contract::kJsonBytes + 4;
-    unsigned char* const text =
-        static_cast<unsigned char*>(heapTake(room + contract::kTokens * sizeof(contract::Token)));
-    if (!text) {
-        return;
-    }
-    const u32 bytes = readWhole(kCrash, text, contract::kJsonBytes);
-    if (contract::endRow(text, bytes, reinterpret_cast<contract::Token*>(text + room))) {
-        emit(put(0, writeWhole(kCrash, text, bytes)
+    SourceFile file(kCrash);
+    if (contract::endRow(file.source)) {
+        emit(put(0, writeWhole(kCrash, file.source.text, file.source.bytes)
                         ? "crash row ended"
                         : "crash row not ended: crash.json not written"));
     }
-    heapGive(text);
 }
 /// Read the saved numbers and skips: state.json, or, when it is missing or cut short with no
 /// damaged one set aside, the copy a manager keeps while it replaces the file (an interrupted copy,
 /// then a start).
 /// @param o Receives them.
-/// @param text Room for the file, contract::kJsonBytes. writeState needs it as this leaves it.
-/// @param tokens Room for its tokens.
+/// @param file Receives the file, which writeState needs as this leaves it.
 /// @return True when they come from the copy, so state.json is still to be written.
-bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens)
+bool readSaved(contract::Start& o, SourceFile& file)
 {
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    contract::readState(o, file.read(kState));
     if ((o.state != contract::Missing && o.state != contract::Invalid) ||
         fileExists(kStateDamaged)) {
         return false;
     }
-    contract::readState(o, text, readWhole(kStatePrevious, text, contract::kJsonBytes), tokens);
+    contract::readState(o, file.read(kStatePrevious));
     if (o.state == contract::Ok || o.state == contract::TooNew) {
         return o.state == contract::Ok; // a newer Open-XY's is only read, as its state.json is
     }
     // No usable copy: as without one.
-    contract::readState(o, text, readWhole(kState, text, contract::kJsonBytes), tokens);
+    contract::readState(o, file.read(kState));
     return false;
+}
+/// Write state.json: a start's numbers and skips, and what this version doesn't know of the file.
+/// @param o The start.
+/// @param before The file readSaved gave.
+/// @return The bytes written; zero when it wasn't.
+u32 writeSaved(const contract::Start& o, const contract::Source& before)
+{
+    const u32 room = contract::stateRoom(o, before);
+    char* const text = static_cast<char*>(heapTake(room));
+    if (!text) {
+        return 0;
+    }
+    const u32 bytes = contract::writeState(o, text, room, before);
+    const bool written = bytes && writeWhole(kState, text, bytes);
+    heapGive(text);
+    return written ? bytes : 0;
 }
 /// The audio role keeps a skip the GUI role reports (firstSet): state.json read again and rewritten.
 /// @param id The mod's ID.
 /// @param crc Its package's CRC-32.
 void persistSkip(const char* id, u32 crc)
 {
-    const u32 room = contract::kJsonBytes + 4;
-    unsigned char* const scratch = static_cast<unsigned char*>(heapTake(
-        sizeof(contract::Start) + room + room + contract::kTokens * sizeof(contract::Token)));
-    if (!scratch) {
+    contract::Start* const start =
+        static_cast<contract::Start*>(heapTake(sizeof(contract::Start)));
+    if (!start) {
         return;
     }
-    contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
-    unsigned char* const text = scratch + sizeof(contract::Start);
-    unsigned char* const saved = text + room;
-    contract::Token* const tokens = reinterpret_cast<contract::Token*>(saved + room);
-    readSaved(o, saved, tokens);
-    if (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged))) {
+    contract::Start& o = *start;
+    SourceFile saved;
+    readSaved(o, saved);
+    if (saved.ok &&
+        (o.state == contract::Ok || (o.state == contract::Missing && !fileExists(kStateDamaged)))) {
         addSkip(o, id, crc);
-        const u32 bytes =
-            contract::writeState(o, reinterpret_cast<char*>(text), room, saved, tokens);
-        emit(put(put(put(0, "gui crash: "), id), bytes && writeWhole(kState, text, bytes)
-                                                     ? " skipped in state.json"
-                                                     : " skip not written"));
+        emit(put(put(put(0, "gui crash: "), id),
+                 writeSaved(o, saved.source) ? " skipped in state.json" : " skip not written"));
     }
-    heapGive(scratch);
+    heapGive(start);
 }
 } // namespace

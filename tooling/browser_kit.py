@@ -543,7 +543,6 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             format=xymod.STANDARD,
             device=xymod.DEVICE,
             os=xymod.OS,
-            slots=xymod.SLOTS,
             rowBytes=loader_source.LOADER_ROW_BYTES,
             companionBytes=loader_source.COMPANION_ROW_BYTES,
             asset=loader_source.GENERIC_ASSET,

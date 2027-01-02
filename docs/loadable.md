@@ -128,10 +128,12 @@ folder that holds machine files (`candidate/content/open-xy/`).
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its number is its slot's ([numbers](#numbers)).
 Stock calls a machine's callbacks without saying whose they are, so the loader writes
-each slot a few instructions of its own for each ([`LoadEntryPoints.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadEntryPoints.hpp)). There are 256 slots
-(`xymod.SLOTS`), as many as can be enabled. The audio processor stores the
-slots of the start's plan, the GUI processor all 256, for [machines that aren't here](#numbers). Each processor allocates one block for its slot data and SDK
-tables, reported as `slots taken count= rows= bytes=` in its log. The loader extends the tables
+each slot a few instructions of its own for each
+([`LoadEntryPoints.hpp`](../sdk/platform/opxy-1.2.1/loadable/LoadEntryPoints.hpp)). There are as many slots as enabled
+modules, as far as [their tables have room](#heap-budgets), and on the GUI processor 608 more for
+[machines that aren't here](#numbers): as many as two projects, the open one and the next, can name.
+Without an enabled module those are taken once a project names such a machine. Each processor allocates
+one block for its slot data and SDK tables, reported as `slots taken count= left-out= bytes=` in its log. The loader extends the tables
 that `MachineTables.cpp` built at startup and adds the rows each machine needs. Tasks and the audio
 interrupt search these tables without a lock, so a row never moves: one that goes has its number
 replaced by `kEmptyRow`, which matches nothing, and its place is taken again only once nothing can
@@ -356,8 +358,16 @@ the same file at the same time: it counts the page (`memory.gui` code, data, wor
 renderer. Its [artwork](#a-pages-artwork) isn't counted.
 In standard memory the file, read whole into the same heap, counts too while it loads.
 One that would cross its role's budget is refused with 28 (`over the memory budget`, `heap-budget` in the status file)
-and tried again when it is next asked for. The enabled list doesn't count: every file is registered, whatever they take
-together. (`budgets.budget_plan` still adds up every file, as if all were loaded.)
+and tried again when it is next asked for. What the enabled files would take together doesn't count
+(`budgets.budget_plan` still adds up every file, as if all were loaded).
+
+**The slots' tables** take about 1.6 KB for each enabled module on the audio processor and 2 KB on the GUI processor,
+and 1 MB there for machines that aren't here. In standard memory they count against each processor's budget
+(`slot_block` in its status file) and may take half of the GUI processor's, which is room for over 700 modules. In full
+memory they have 16 MiB of their own, for over 7,000 (`tablesRoom`). Past that the first ones by ID have a slot and the
+rest are left out as `does not fit in memory` (17), the same ones on both processors (`slotsFit`). A project that names
+one of those keeps it, as it keeps a machine that isn't here. So a long list never takes the memory the OS needs to start.
+
 `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
 `counted` and `counted_gui` bytes, 0 for a machine not loaded since the start. A synth refused keeps its engine with the generic page. The runtime picks the
 budgets by where its module region starts (`heapBudget()`, `guiBudget()`: below `84000000` is full
@@ -959,10 +969,10 @@ reads), `head` for one read no further than its manifest, then `screen= register
 <message>`), `gui heap prepared=` with the same times as the audio role's, `manifests-ms=` for reading the heads and
 manifests and `folders-ms=` for listing the presets to stock among them, `gui ready t= slots=`, and at the first answer `answer t=`, a line per slot as it changes (`gui t= slot <k> <id> active display=part|generic` when it starts here, `audio reason=<n>`
 with the answer, for an extension or a player with `active` too, or with `off shows=<id>: <message>`) and `gui heap used=`. Boot and project events (a project load:
-`project-load uses=<bit per slot> companion=<none | other | applied>`, the
-start's slots its patterns name, and what its numbers meant: as
-saved, for another OS version, or translated), the preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most
-128 KiB, then `full`) and rewritten whole.
+ `project-load slots=<n> uses=<slots> companion=<none | other | applied>`, the
+ start's slots its patterns name, and what its numbers meant: as saved, for another OS version, or translated), the
+ preset check (`preset-check slots= registered=`). Both logs are kept in RAM (at most 128 KiB and 384 bytes a module, then
+ `full`) and rewritten whole.
 
 The audio processor writes both files at the start, before and after its first set. From then on each processor writes its
 status file and then its log once nothing has been loaded, left or changed for

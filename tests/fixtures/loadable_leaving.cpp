@@ -53,6 +53,7 @@ struct Slot {
     u32 taken;
     void* blocks[6];
     u32 blockBytes[6];
+    u32 foundBy;
 };
 Slot slots[kSlots];
 u32 slot_count = kSlots;
@@ -297,7 +298,6 @@ contract::Newest newest;
 unsigned char audio_has[kSlots];  // what the audio role answers to every set
 unsigned char wanted_now[kSlots], wanted_sent[kSlots];
 #include "unused.inc"
-const u32 kMaskWords = (kSlots + 31) / 32;
 #include "named.inc"
 u32 asked[kSlots];
 void ask(u32 k) { ++asked[k]; slots[k].coming = true; }

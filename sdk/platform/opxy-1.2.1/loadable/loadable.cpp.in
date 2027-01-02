@@ -46,7 +46,6 @@
 #include "LoadSites.hpp"
 
 // This build's values (tooling/loadable/loader_source.py generate).
-#define OPXY_LOAD_SLOTS @SLOTS@
 #define OPXY_LOAD_FOLDER "@FOLDER@"
 #define OPXY_LOAD_OS "@OS@"
 #define OPXY_LOAD_IMPORT "@IMPORT@"
@@ -88,6 +87,7 @@ namespace {
 #include "LoadStandIns.hpp"
 #include "LoadLog.hpp"
 #include "LoadHeap.hpp"
+#include "LoadSource.hpp"
 #include "LoadRooms.hpp"
 #include "LoadCrash.hpp"
 #include "LoadPlan.hpp"

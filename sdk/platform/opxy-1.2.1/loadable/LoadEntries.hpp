@@ -281,6 +281,24 @@ static bool loading(u32 k)
 
 // END load wait
 
+namespace {
+/// Add the slots a project names to a line of the log.
+/// @param at The line's length so far.
+/// @return Its new length.
+u32 namedSlots(u32 at)
+{
+    at = put(at, " uses=");
+    const char* gap = "";
+    for (u32 k = 0; k < slot_count; ++k) {
+        if (slots[k].named) {
+            at = put(put(at, gap), k);
+            gap = ",";
+        }
+    }
+    return at;
+}
+} // namespace
+
 /// A project deserialized into the inactive buffer (GUI), on the worker, after its companion gave
 /// it this firmware's numbers (a project saved since by stock keeps stock's: Prism for every engine
 /// above 32): each mod a pattern names is loaded here, the first patterns' first. Stock goes on
@@ -290,18 +308,18 @@ static bool loading(u32 k)
 void sdkLoaderProject(void* project)
 {
     u32 count = 0;
-    for (u32& w : project_uses) {
-        w = 0;
+    for (u32 k = 0; k < slot_count; ++k) {
+        slots[k].named = false;
     }
     for (u32 k = 0; k < slot_count; ++k) {
         slots[k].ran = false;
     }
     eachPattern(project, [&](u32 track, const u32* block) {
         eachNamed(track, block, [&](u32 k) {
-            if (project_uses[k / 32] >> k % 32 & 1) {
+            if (slots[k].named) {
                 return;
             }
-            project_uses[k / 32] |= 1u << k % 32;
+            slots[k].named = true;
             ++count;
             ask(k);
             workGui(k);
@@ -310,7 +328,7 @@ void sdkLoaderProject(void* project)
     record(EventProject, count, sdk_companion_outcome);
     waitLoaded([] {
         for (u32 k = 0; k < slot_count; ++k) {
-            if ((project_uses[k / 32] >> k % 32 & 1) && loading(k)) {
+            if (slots[k].named && loading(k)) {
                 return true;
             }
         }

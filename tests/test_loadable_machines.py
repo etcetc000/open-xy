@@ -1231,10 +1231,10 @@ int main(int argc, char**) {
         for (u32 k = 0; k < kMachines; ++k)
             for (u32 i = 0; i < row_tables[t].bytes; ++i) made[t][k][i] = static_cast<u8>(1 + k * 40 + (i + t) % 40);
     for (u32 t = 0; t < kTables; ++t) std::memcpy(const_cast<void*>(*row_tables[t].rows), made[t][0], row_tables[t].bytes);
-    u8* at = room + machineTableBytes(more);
-    machineTablesStart(room, more);
+    u8* at = room + machineTableBytes(more, more);
+    machineTablesStart(room, more, more);
     if (!more) {  // a start with synths alone leaves the tables only machines add to as startup built them
-        std::printf("%d %d %d\n", machineTableBytes(0) == 0, sdk_drum_kits == built_sdk_drum_kits, sdk_players == built_sdk_players);
+        std::printf("%d %d %d\n", machineTableBytes(0, 0) == 0, sdk_drum_kits == built_sdk_drum_kits, sdk_players == built_sdk_players);
         return 0;
     }
     for (u32 i = 0; i < kSynthTables; ++i) extend(at, row_tables[i], *row_tables[i].count + more);
@@ -1636,6 +1636,96 @@ int main() {
 '''
 
 
+ROOM_HARNESS = r'''#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <initializer_list>
+#include "LoadContract.hpp"
+#include "LoadWanted.hpp"
+#include "ModNumbers.hpp"
+using opxy::u32;
+using opxy::u8;
+namespace contract = opxy::platform::contract;
+namespace opxy { namespace platform { inline void barrier() {} const u32 kFirstModPage = 0x10000; }}
+using Address = std::uintptr_t;
+namespace {
+struct Slot { u32 number, page, counted, countedGui; bool placed; };
+Slot* slots;
+u32 slot_count, planned_count, slot_room, slot_block_bytes, saved_count, left_count, *left_reason;
+char (*left_out)[contract::kIdBytes];
+contract::Held* saved_numbers;
+bool audio_role;
+u32 room, refused, heap;  // what the tables may take, the smallest block the heap refuses, and what it gave
+bool full;
+bool fullMemory() { return full; }
+u32 guiBudget() { return 2 * room; }  // they get half
+u32 player_rooms_apart;
+struct SlotRoom { u32 planned, missing, left, saved; };
+struct SlotTables { char* records; u8* marks; int synths, companions, machines; u32 end; };
+// 100 bytes a slot, 60 one that isn't here, 24 an ID left out: more on the GUI processor's.
+SlotTables slotsLay(u32 at, const SlotRoom& r, bool gui) {
+    static struct { Slot all[2000]; char ids[1000][contract::kIdBytes]; u32 why[1000]; contract::Held numbers[1]; } made[2];
+    auto& m = made[!r.planned && r.missing];
+    slots = m.all, left_out = m.ids, left_reason = m.why, saved_numbers = m.numbers;
+    return {{}, {}, 0, 0, 0, at + (gui ? 100 : 60) * r.planned + 60 * r.missing + 24 * r.left};
+}
+void* heapKeep(u32 bytes) {
+    if (bytes >= refused) return nullptr;
+    heap += bytes;
+    return reinterpret_cast<void*>(Address(8));
+}
+u32 alignUp(u32 n, u32) { return n; }
+void clear(u32, u32) {}
+u32 tableRows(u32 n) { return n; }
+void sdk_machine_tables() {}
+void tablesStart(int, u32) {}
+void companionsStart(int, u32) {}
+void machineTablesStart(int, u32, u32) {}
+void entriesStart(u32) {}
+void startRecords(char*) {}
+struct { u32 silence, slots; } newest, wants;
+void* page_objects;
+void* sdk_mod_pages;
+u8* sdk_mod_marks;
+u32 sdk_mod_page_count, sdk_mod_mark_count;
+template <class... T> u32 put(T...) { return 0; }
+void emit(u32) {}
+#include "section.cpp"
+}
+int main() {
+    static contract::Start o;
+    static contract::Planned planned[1000];
+    std::strcpy(o.held[0].id, "small"), o.heldCount = 1;
+    for (u32 k = 0; k < 1000; ++k) std::snprintf(planned[k].id, sizeof planned[k].id, "m%03u", k);
+    planned[999].outcome = 25;
+    // The mods, the room for the tables and the first block the heap refuses.
+    const u32 starts[][3] = {{0, 100000, ~0u}, {600, 100000, ~0u}, {1000, 100000, ~0u}, {1000, 10, ~0u}, {1000, 100000, 60000},
+                             {1000, 100000, 9}};
+    for (const auto& s : starts)
+        for (const bool audio : {true, false}) {
+            audio_role = audio, o.enabledCount = s[0], room = s[1], refused = s[2];
+            slot_count = planned_count = slot_room = slot_block_bytes = left_count = saved_count = heap = 0;
+            startSlots(o, planned);
+            std::printf("%s %u+%u left %u", audio ? "audio" : "gui", slot_count, slot_room - slot_count, left_count);
+            if (left_count) std::printf(" %s %u..%s %u", left_out[0], left_reason[0], left_out[left_count - 1], left_reason[left_count - 1]);
+            std::printf(" fits %d counts %d\n", heap <= room + 8, heap == slot_block_bytes);
+        }
+    refused = ~0u, slot_room = 0, left_count = 1, saved_count = 1;
+    o.enabledCount = 1, room = 10;
+    startSlots(o, planned);
+    missingTake();
+    std::printf("asked %d %s %s\n", slot_room == kMissingSlots, left_out[0], saved_numbers[0].id);
+    // What a processor's budget holds: a loaded mod, and this processor's tables in standard memory.
+    slots[0].placed = true, slots[0].counted = 10, slots[0].countedGui = 20, slot_count = 1, player_rooms_apart = 5;
+    slot_block_bytes = 1000;
+    for (const bool f : {false, true})
+        for (const bool audio : {false, true}) full = f, audio_role = audio, std::printf("%u %u ", countedNow(false), countedNow(true));
+    std::printf("%u\n", tablesRoom());
+}
+'''
+
+
 OWN_HARNESS = r'''#include <cstdio>
 typedef unsigned u32;
 typedef __UINTPTR_TYPE__ Address;
@@ -1665,12 +1755,13 @@ namespace opxy { namespace platform { inline void barrier() {} }}
 namespace {
 struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect; };
 Slot slots[10];
-u32 slot_count = 3, slot_room = 10, rows, left_count = 1, left_reason[2] = {19};
+u32 slot_count = 3, slot_room, planned_count = 3, rows, left_count = 1, left_reason[2] = {19};
 char left_out[2][contract::kIdBytes] = {"late"};
 bool audio_role, status_due;
 struct Placed {};
 void prepareSlot(u32, Placed&, u32&) {}
-void registerPage(u32) {}
+int startPage(u32) { return 1; }
+void missingTake() { slot_room = sizeof slots / sizeof *slots; }
 void addCompanion(const Slot&) { ++rows; }
 void addPlayer(u32) {}
 struct { char name[32]; } mod_records[10];
@@ -1692,13 +1783,15 @@ void unlisted(const char* what, u32 number) {
     const u32 here = sdkLoaderUnlisted(contract::Engines, number);
     std::printf("%s %#x %s\n", what, here, slots[here - 0x10000].id);
 }
-int main() {
-    for (u32 k = 0; k < slot_room; ++k) slots[k].number = 0x10000 + k;  // as slotsTake gives them
+int main(int argc, char**) {
     std::strcpy(slots[0].id, "first"), slots[0].pool = contract::Engines;
+    std::strcpy(slots[1].id, "one"), std::strcpy(slots[2].id, "two");
     slots[1].pool = slots[2].pool = contract::Players;
+    for (u32 k = 0; k < sizeof slots / sizeof *slots; ++k) slots[k].number = 0x10000 + k;  // as slotsTake gives them
     std::strcpy(saved_numbers[0].id, "karplus"), saved_numbers[0].pool = contract::Engines, saved_numbers[0].number = 36;
     std::strcpy(saved_numbers[1].id, "wrong"), saved_numbers[1].pool = contract::Engines, saved_numbers[1].number = 18;  // stock's
     ask("first", named(contract::Engines, "first"));
+    ask("two", named(contract::Players, "two"));
     ask("gone", named(contract::Engines, "gone", "Long Gone"));
     ask("gone", named(contract::Engines, "gone"));
     ask("gone as an effect", named(contract::Effects, "gone"));
@@ -1850,10 +1943,10 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
 
     def test_a_machine_that_is_not_here_gets_a_slot_until_the_restart(self):
-        run = self.program('slot lookup, missing', MISSING_HARNESS)
+        run = self.program('slot names, missing', MISSING_HARNESS)
         self.assertEqual(run().splitlines(), [
             # Three slots of the start, then one for each ID and kind that is asked for, the same one every time.
-            'first 0x10000', 'gone 0x10003', 'gone 0x10003', 'gone as an effect 0x10004',
+            'first 0x10000', 'two 0x10002', 'gone 0x10003', 'gone 0x10003', 'gone as an effect 0x10004',
             # A number nobody lists: one from state.json or of old; the firmware's and stock's own; nobody's.
             'state.json 0x10005 karplus', 'fixed 0x10006 oldkit', 'taken 0', 'not known 0', "another session's 0",
             'long 0x10009', 'long 0x10009', 'full 0',
@@ -1868,6 +1961,23 @@ class RuntimeMachines(unittest.TestCase):
         # A part's page, a sampler's part on stock's page, one that is only off, one that isn't here; not a player's, a
         # page without its object, or nobody's.
         self.assertEqual(self.program('page owner', OWNER_HARNESS)(), '1 0 1 1 0 0 0 ')
+
+    def test_as_many_mods_get_a_slot_as_there_is_memory_for(self):
+        lines = self.program('missing slots, heap counts, slot room, plan slots', ROOM_HARNESS)().splitlines()
+        most = 'left 635 m365 17..m999 25 fits 1 counts 1'  # why the last one is off anyway stays its reason
+        self.assertEqual(lines, [
+            # Without a mod nobody pays for the machines projects may name that aren't here.
+            'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
+            'audio 600+0 left 0 fits 1 counts 1', 'gui 600+608 left 0 fits 1 counts 1',
+            # Both processors keep the same ones when there isn't room for all.
+            f'audio 365+0 {most}', f'gui 365+608 {most}',
+            # Room for none, or a heap that refuses the block: each is left out.
+            'audio 0+0 left 1000 m000 17..m999 25 fits 0 counts 1', 'gui 0+0 left 1000 m000 17..m999 25 fits 0 counts 1',
+            f'audio 365+0 {most}', 'gui 0+0 left 1000 m000 17..m999 25 fits 1 counts 1',
+            'audio 0+0 left 0 fits 1 counts 1', 'gui 0+0 left 0 fits 1 counts 1',
+            # The first missing machine a project names brings their slots; what was left out and saved stays known.
+            'asked 1 m000 small',
+            '10 1025 1010 25 10 25 10 25 16777216'])
 
     def test_a_track_waits_for_its_player(self):
         lines = self.program('waiting player', PLAYER_HARNESS)().splitlines()

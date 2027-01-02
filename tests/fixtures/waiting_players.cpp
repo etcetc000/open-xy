@@ -258,7 +258,7 @@ void sdkPlayerBecome(void* object, const Player* player) {
 namespace contract = opxy::platform::contract;
 namespace {
 using opxy::platform::MachineRecord;
-const u32 kSlots = 16;
+const u32 kSlots = 512;
 struct Slot {
     char id[opxy::platform::kModIdBytes + 1], name[16];
     u32 number, page, pool, off, reason, playerRoom, playerExtra;
@@ -267,7 +267,7 @@ struct Slot {
     const opxy::platform::Player* player;  // the placed file's own
 };
 Slot slots[kSlots];
-u32 slot_count, slot_room = kSlots;
+u32 slot_count, planned_count, slot_room = kSlots;
 u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
 u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
 u32 player_rooms_apart;
@@ -335,7 +335,8 @@ void addPlayer(u32 k) {
 // What a slot added while a project loads takes from the loader's other files.
 struct Placed {};
 void prepareSlot(u32 k, Placed&, u32&) { slots[k].page = 200 + k; }
-void registerPage(u32) {}
+int startPage(u32) { return 1; }
+void missingTake() {}
 void addCompanion(const Slot&) {}
 struct { char name[32]; } mod_records[kSlots];
 bool packageInstalled(const char*, const void*) { return false; }
@@ -359,15 +360,16 @@ void start_loader(const char* reason, u32 first) {
     const bool known = runs || !std::strcmp(reason, "refused") || !std::strcmp(reason, "nomemory");
     if (!std::strcmp(reason, "nomemory")) heap_most = 8192;
     for (u32 k = 0; k < first; ++k) {
-        std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
+        std::snprintf(slots[k].id, sizeof slots[k].id, "held%04u", k);
     }
     for (u32 k = 0; k < kSlots; ++k) {
         slots[k].number = opxy::platform::kFirstModNumber + k;
+        if (k < first || k >= first + 48) continue;  // no player's, and the fixture has few functions
         entries[k].player.write(&playerAt, k);
         entries[k].waitingSave.write(&waitingSave, k), entries[k].waitingLoad.write(&waitingLoad, k);
     }
     waiting_players = waiting_rows;
-    slot_count = first;
+    slot_count = planned_count = first;
     if (!std::strcmp(reason, "absent")) return;
     for (u32 i = 0; i < spec_count; ++i) {
         Slot& s = slots[first + i];
@@ -382,7 +384,7 @@ void start_loader(const char* reason, u32 first) {
         made[i].kind = opxy::platform::machine_kind::kPlayer;
         made[i].player = &kOwnRows[i];
     }
-    slot_count = first + spec_count;
+    slot_count = first + spec_count; // specs come in any order, so none counts as planned
     loader_first = first;
     for (u32 i = 0; i < spec_count; ++i) addPlayer(first + i);
     for (u32 i = 0; runs && i < spec_count; ++i) {  // placed and running: its room's buffers, as placeSlot takes them

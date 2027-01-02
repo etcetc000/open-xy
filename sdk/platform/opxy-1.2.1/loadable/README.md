@@ -2,7 +2,7 @@
 
 Loads machine files at startup and registers them alongside built-in machines.
 
-- `LoadJson.hpp` reads bounded JSON without allocation.
+- `LoadJson.hpp` reads JSON into the room its caller has.
 - `LoadContract.hpp` plans a start and assigns numbers.
 - `LoadWanted.hpp` says which mods should run, and answers what does.
 - `LoadManifest.hpp` checks compatibility and required services.
@@ -21,6 +21,7 @@ Loads machine files at startup and registers them alongside built-in machines.
 - `LoadStandIns.hpp` is what stock holds for a slot that isn't running.
 - `LoadLog.hpp` keeps the log and a load's times.
 - `LoadHeap.hpp` takes a slot's memory from stock's heap and gives it back.
+- `LoadSource.hpp` reads a contract file whole, however long.
 - `LoadCrash.hpp` records a crash and skips the mod it blames.
 - `LoadPlan.hpp` reads the contract's files into a start's plan.
 - `LoadPart.hpp` has the package format's constants and places one part.

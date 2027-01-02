@@ -91,10 +91,12 @@ char line[320];
 // The log in RAM: kSmallText bytes until a role starts loading (logRoom), then a heap
 // block of kText, so a start with many slots keeps every line.
 /// @var kText
-/// The log's room on the heap, in bytes.
+/// The log's room on the heap, in bytes, without the mods' lines.
+/// @var kModText
+/// Room for the lines a start and a load write for one mod.
 /// @var kSmallText
 /// Its room before that, in bytes.
-const u32 kText = 131072, kSmallText = 4096;
+const u32 kText = 131072, kModText = 384, kSmallText = 4096;
 /// The log until logRoom has a heap block for it.
 char small_text[kSmallText];
 /// The log's text: small_text or the heap block.
@@ -172,26 +174,10 @@ u32 hex(u32 at, const char* label, u32 number)
     }
     return at;
 }
-// A bit per slot, slot 0 the lowest of the first word: a word for each 32 slots, the first
-// word first, joined by '.'.
-/// Words that hold a bit for every slot.
-const u32 kMaskWords = (kSlots + 31) / 32;
-/// Adds text and then a bit per slot, as many words as slot_count needs and at least one.
+/// Adds the slots the last loaded project names (LoadEntries.hpp).
 /// @param at Where in the line to go on.
-/// @param label The text, NUL-ended.
-/// @param words The bits, slot 0 the lowest of the first word.
 /// @return Where the line ends now.
-u32 masks(u32 at, const char* label, const u32* words)
-{
-    at = put(at, label);
-    for (u32 w = 0; w < (slot_count + 31) / 32 || !w; ++w) {
-        at = hex(w ? put(at, ".") : at, "", words[w]);
-    }
-    return at;
-}
-/// A bit for each slot the last loaded project names. Written on the GUI processor
-/// (sdkLoaderProject).
-u32 project_uses[kMaskWords]; // the slots the last project loaded uses (sdkLoaderProject)
+u32 namedSlots(u32 at);
 /// One finished line into the RAM log; past the end, one "full" line and nothing more.
 /// On the GUI processor two tasks write lines, so the worker's are written with interrupts masked.
 /// @param at Where the line ends.
@@ -233,21 +219,30 @@ void save(bool (*stop)() = nullptr)
 /// @param bytes Its size.
 /// @return The block, or null when there is no room.
 void* heapTake(u32 bytes);
-/// Moves the log to a heap block of kText bytes, once. Without room it stays where it is.
-void logRoom()
+/// Give back a block from heapTake (LoadHeap.hpp).
+/// @param block The block.
+void heapGive(void* block);
+/// Moves the log to a heap block of kText bytes, and once the plan is known to one with room for
+/// its mods' lines too. Without memory it stays where it is.
+/// @param mods How many the plan has.
+void logRoom(u32 mods = 0)
 {
-    if (text != small_text) {
+    const u32 bytes = kText + kModText * mods;
+    if (bytes <= text_room) {
         return;
     }
-    char* const room = static_cast<char*>(heapTake(kText));
+    char* const room = static_cast<char*>(heapTake(bytes));
     if (!room) {
         return;
     }
     for (u32 i = 0; i < used; ++i) {
-        room[i] = small_text[i];
+        room[i] = text[i];
+    }
+    if (text != small_text) {
+        heapGive(text);
     }
     text = room;
-    text_room = kText;
+    text_room = bytes;
     full = false; // "full" only when the small log filled: nothing was lost but its last line
 }
 /// Writes the log's first line, which names the processor and the folder, if the log is empty.
@@ -267,7 +262,7 @@ void formatEvents()
         const Event& e = events[written % kEvents];
         u32 at = put(put(put(put(0, written), " t=", e.ticks), " "), kKinds[e.kind]);
         if (e.kind == EventProject) {
-            at = put(put(masks(put(at, " slots=", e.value), " uses=", project_uses), " companion="),
+            at = put(put(namedSlots(put(at, " slots=", e.value)), " companion="),
                      kCompanions[e.more % 5]);
         }
         if (e.kind == EventPresets) {

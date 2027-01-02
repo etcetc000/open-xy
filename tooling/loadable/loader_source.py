@@ -11,7 +11,7 @@ from .budgets import ARTWORK_ROOM, FULL_BUDGET, GUI_BUDGET, HEAP_BUDGET, MACHINE
 from .eligible import loaded
 from .xymod import (
     ABI_MAJOR, ABI_MINOR, CAPABILITIES, DEFAULT_ROOT, DISPLAY_REASONS, EXPORTS, EXPORT_NAMES, EXPORT_SYMBOLS, IMPORT,
-    KINDS, MESSAGES, OS, ROOT, SLOTS, WHY, head_kinds
+    KINDS, MESSAGES, OS, ROOT, WHY, head_kinds
 )
 
 TEMPLATE = 'loadable/loadable.cpp.in'
@@ -265,7 +265,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     folder = folder_of(root)
     from ..adapters import PLAYER_CATALOG_OFFSET
     values = dict(FOLDER=folder, PLAYER_CATALOG_OFFSET=PLAYER_CATALOG_OFFSET, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
-                  MACHINE_BYTES=MACHINE_BYTES, FIXED_NUMBERS=fixed_rows(), OS=OS, IMPORT=IMPORT, SLOTS=SLOTS, HEAP_BUDGET=f'{audio}u',
+                  MACHINE_BYTES=MACHINE_BYTES, FIXED_NUMBERS=fixed_rows(), OS=OS, IMPORT=IMPORT, HEAP_BUDGET=f'{audio}u',
                   GUI_BUDGET=f'{gui}u', ARTWORK_ROOM=f'{ARTWORK_ROOM}u', FULL_BUDGET=f'{full}u',
                   KINDS=', '.join(f'{{{code}, "{name}", contract::{KINDS[name].pool.capitalize()}s}}'
                                   for code, name in head_kinds().items()),

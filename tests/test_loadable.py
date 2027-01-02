@@ -963,7 +963,7 @@ class Glue(unittest.TestCase):
         self.assertIn('r.name = slots[k].id;', body)
         self.assertIn('bool readContract() {\n    if (contract_read) return contract_ok;', text)  # once per role
         self.assertIn('const bool damagedWaiting = o.state == contract::Missing && fileExists(kStateDamaged);', text)
-        self.assertIn('if (damagedWaiting) contract::salvageState(o, text, readWhole(kStateDamaged, text, contract::kJsonBytes), tokens);', text)
+        self.assertIn('if (damagedWaiting) contract::salvageState(o, other.read(kStateDamaged));', text)
         self.assertIn('if (audio_role && (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&',
                       text)
 
@@ -1314,18 +1314,28 @@ from test_sample_services import HOST_CXX  # noqa: E402
 CONTRACT_HARNESS = r'''
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <string>
+#include <vector>
 typedef unsigned int u32;
 #include "LoadContract.hpp"
-
-using namespace opxy::platform::contract;
-
-u32 read(const char* path, unsigned char* text, u32 room) {
-    FILE* file = std::fopen(path, "rb");
-    if (!file) return ~0u;
-    const u32 n = std::fread(text, 1, room, file);
-    std::fclose(file);
-    return n;
+namespace contract = opxy::platform::contract;
+using namespace contract;
+using File = std::FILE;
+u32 blocks;
+void* heapTake(u32 bytes) { ++blocks; return std::calloc(1, bytes); }
+void heapGive(void* p) { --blocks; std::free(p); }
+File* fileOpen(const char* path, const char* mode) { return std::fopen(path, mode); }
+int fileSize(const char* path) {
+    std::FILE* const file = std::fopen(path, "rb");
+    if (!file) return -1;
+    std::fseek(file, 0, SEEK_END);
+    const long size = std::ftell(file);
+    return std::fclose(file), static_cast<int>(size);
 }
+u32 fileRead(void* to, u32 size, u32 count, File* file) { return static_cast<u32>(std::fread(to, size, count, file)); }
+void fileClose(File* file) { std::fclose(file); }
+#include "source_file.inc"
 
 u32 packageCrc(const char* id, void*) {
     static const char crashy[kIdBytes] = "crashy";
@@ -1341,13 +1351,14 @@ const Kind* packageKind(const char* id, void*) {
 }
 
 int startup_policy() {
-    static Token tokens[kTokens];
+    static Token tokens[16];
     const char one[] = "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":1}";
     const char two[] = "{\"schema\":\"open-xy.starting\",\"schema_version\":1,\"attempts\":2}";
     const char* records[] = {nullptr, one, two, "{\"schema\":\"open-xy.starting\",\"attempts\":1"};
     for (const char* text : records) {
-        const u32 bytes = text ? std::strlen(text) : ~0u;
-        const u32 prior = priorStartupAttempts(reinterpret_cast<const unsigned char*>(text), bytes, tokens);
+        std::string copy = text ? text : "";
+        const Source from{reinterpret_cast<unsigned char*>(&copy[0]), text ? static_cast<u32>(copy.size()) : ~0u, tokens, 16, nullptr};
+        const u32 prior = priorStartupAttempts(from);
         std::printf("%u %u %u\n", startupFallback(prior), armStartupAttempt(prior, true),
                     armStartupAttempt(prior, false));
     }
@@ -1363,13 +1374,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "startup")) return startup_policy();
     if (argc != 4) return 1;
     static Start start;
-    static unsigned char text[kJsonBytes + 1], saved[kJsonBytes + 1];
-    static Token tokens[kTokens];
-    readSettings(start, text, read(argv[1], text, sizeof text), tokens);
-    readNextStart(start, text, read(argv[2], text, sizeof text), tokens);
-    readState(start, saved, read(argv[3], saved, sizeof saved), tokens);
+    SourceFile settings(argv[1]), next(argv[2]), saved(argv[3]);
+    readSettings(start, settings.source);
+    readNextStart(start, next.source);
+    readState(start, saved.source);
     std::printf("%s %s %d %s\n", kHows[start.settings], kHows[start.nextStart], start.noModules, kHows[start.state]);
-    for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i]);
+    for (u32 i = 0; i < start.enabledCount; ++i) std::printf("enabled %s\n", start.enabled[i].id);
 
     static const char* const pools[] = {"engine", "effect", "player"};
     for (u32 i = 0; i < start.heldCount; ++i) {
@@ -1377,17 +1387,17 @@ int main(int argc, char** argv) {
         std::printf("held %s %s %u %u\n", h.id, pools[h.pool], h.number, h.page);
     }
 
-    static Planned slots[@SLOTS@];
-    const u32 count = plan(start, slots, @SLOTS@, packageCrc, packageKind, nullptr);
-    for (u32 i = 0; i < count; ++i) {
-        const Planned& slot = slots[i];
+    std::vector<Planned> slots(start.enabledCount);
+    plan(start, slots.data(), packageCrc, packageKind, nullptr);
+    for (const Planned& slot : slots) {
         std::printf("slot %s %s %u %s\n", slot.id, slot.pool == Extensions ? "extension" : pools[slot.pool], slot.outcome,
                     slot.kind ? slot.kind->name : "none");
     }
     if (start.state == Ok) {
-        const u32 n = writeState(start, reinterpret_cast<char*>(text), sizeof text, saved, tokens);
-        std::fwrite(text, 1, n, stdout);
+        std::string text(stateRoom(start, saved.source), 0);
+        std::fwrite(text.data(), 1, writeState(start, &text[0], static_cast<u32>(text.size()), saved.source), stdout);
     }
+    return blocks == 9 ? 0 : 2; // three for each file
 }
 '''
 
@@ -1397,7 +1407,8 @@ class RuntimeContractTests(unittest.TestCase):
     @staticmethod
     def build_contract(root):
         harness, program = root / 'contract_test.cpp', root / ('contract_test.exe' if os.name == 'nt' else 'contract_test')
-        harness.write_text(CONTRACT_HARNESS.replace('@SLOTS@', str(xymod.SLOTS)), encoding='utf-8')
+        harness.write_text(CONTRACT_HARNESS, encoding='utf-8')
+        (root / 'source_file.inc').write_text(loadable_source.piece('source file'), encoding='utf-8')
         subprocess.run([HOST_CXX, PORTABLE_STD, *LOADER_INCLUDES, '-O1', '-o', str(program), str(harness)], check=True, capture_output=True)
         return program
 
@@ -1419,9 +1430,10 @@ class RuntimeContractTests(unittest.TestCase):
         escaped_duplicate = duplicate.replace(b'"a":', b'"\\u0061":', 1)
         bad_types = document('settings', modules={'a': {'enabled': 1}}, options=[])
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
-        overflow = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
+        long = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
         many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
-        over_old_limit = document('settings', modules={f'en{i:03d}': {'enabled': True} for i in range(164)})
+        thousands = document('settings', modules={f'm{i * 7 % 5000:04d}': {'enabled': i % 5 != 0} for i in range(5000)})
+        all_skipped = C.write_state({}, {f'm{i:04d}': (i, 'crashed') for i in range(5000)} | {'crashy': (0x9F3A12BC, 'crashed')})
         kinds = document('settings', modules={id: {'enabled': True} for id in ('fxa', 'fxb', 'npa', 'npb', 'ena', 'zeta')})
         extensions = document('settings', modules={id: {'enabled': id != 'xtc'} for id in ('xta', 'xtb', 'xtc', 'ena', 'zeta',
                                                                                     'xt' + 'x' * 17, 'xt' + 'x' * 18)})
@@ -1456,11 +1468,10 @@ class RuntimeContractTests(unittest.TestCase):
             'state cut off': (enabled, None, several[:several.index(b'"zeta"') + 9]),
             'a quote lost in state': (enabled, None, several.replace(b'"a":', b'a":')),
             'a skip that is damaged': (enabled, None, several.replace(b'9f3a12bc', b'9f3a12b')),
-            'oversized settings': (overflow, None, held),
-            'more than 64 slots': (many, None, None),
-            'past the former slot limit': (over_old_limit, None, None),
-            'as many as can be enabled': (document('settings', modules={
-                f'{"xt" if i < C.MAX_EXTENSIONS else "en"}{i:03d}': {'enabled': True} for i in range(C.MAX_ENABLED)}), None, None),
+            'a long value in the settings': (long, None, held),
+            'thousands of mods, in any order': (thousands, None, None),
+            'thousands of skips': (enabled, None, all_skipped),
+            'a key twice among thousands': (thousands.replace(b'"m4999"', b'"m0007"'), None, None),
             'more extensions than rows': (document('settings', modules={
                 f'xt{i:03d}': {'enabled': True} for i in range(17)}), None, None),
             'each kind from its pool': (kinds, None, None),
@@ -1483,7 +1494,7 @@ class RuntimeContractTests(unittest.TestCase):
             'a later version with another range': (enabled, None, Contract.LATER.replace(
                 b'"schema_version":1', b'"schema_version":2').replace(b'"page":95', b'"page":1000')),
             'more entries of another form than mods': (enabled, None, document('state', numbers={f'k{i}': i for i in range(257)})),
-            'an addition that fills the file': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
+            'a long addition': (enabled, None, Contract.LATER.replace(b'null', b'"' + b'x' * 32150 + b'"')),
         }
         # The same with a byte lost, doubled or changed, or a piece moved: Python and the firmware agree on each.
         random, whole = Random(1), Contract.LATER
@@ -1519,8 +1530,7 @@ class RuntimeContractTests(unittest.TestCase):
                         lines.append(f'slot {id} {kinds.get(id[:2], "engine")} {outcome} {id[:2] if id[:2] in kinds else "none"}')
                     expected = '\n'.join(lines) + '\n'
                     if state_how == C.OK:
-                        after = C.write_state(numbers, skipped, state)
-                        expected += after.decode('utf-8') if C.state(after)[2] == C.OK else ''  # too long: not written
+                        expected += C.write_state(numbers, skipped, state).decode('utf-8')
                     self.assertEqual(out, expected)
 
     def test_a_stock_page_is_one_rule_for_sdk_build_and_the_builder(self):
@@ -1876,7 +1886,6 @@ class StandalonePackaging(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             text = loadable_source.unit(loader_source.generate(folder))
             tested = loadable_source.unit(loader_source.generate(folder, heap_budget=5 << 20))
-        self.assertIn(f'const u32 kSlots = {xymod.SLOTS},', text)
         self.assertIn(f'kHeapBudget = {budgets.HEAP_BUDGET}u, kGuiBudget = {budgets.GUI_BUDGET}u, kFullBudget = {budgets.FULL_BUDGET}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kGuiBudget = {5 << 20}u, kFullBudget = {5 << 20}u', tested)
         self.assertIn(f'kArtwork = {budgets.ARTWORK}, kArtworkElement = {budgets.ARTWORK_ELEMENT}, kArtworkAttribute = '
@@ -1884,9 +1893,7 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'kArtworkRoom = {budgets.ARTWORK_ROOM}u;', text)
         self.assertEqual(l2_hot.POOL_VTABLES[1], tuple(range(8, 8 * 44, 44)))
         # Every slot's state is on the heap: no per-slot array in the base.
-        self.assertNotIn('slots[kSlots]', text)
-        self.assertNotIn('pages[kSlots]', text)
-        self.assertEqual(xymod.SLOTS, contract.MAX_ENABLED)
+        self.assertNotIn('kSlots', text)
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = part_link.synthetic_exports()
@@ -1895,12 +1902,6 @@ class StandalonePackaging(unittest.TestCase):
         for addr in exports:
             self.assertLess(abs(addr - part_link.SYNTHETIC_LINK_ADDRESS), 1 << 24)
             self.assertLess(abs(addr - (part_link.SYNTHETIC_LINK_ADDRESS + part_link.DELTA)), 1 << 24)
-
-    def test_check_machines_allows_more_than_slots_when_unbounded(self):
-        many = [machine(f'm{i}', is_loadable=i + 1) for i in range(xymod.SLOTS + 8)]
-        with self.assertRaisesRegex(ValueError, f'At most {xymod.SLOTS}'):
-            eligible.check_machines(many)
-        eligible.check_machines(many, limit=None)
 
     def test_loadable_files_carry_the_synths_own_content_and_prepare_none_below_content(self):
         from unittest import mock
@@ -2305,8 +2306,10 @@ class RuntimeStartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'loadable_contract.inc').write_text('\n'.join((
-                function('bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {'),
-                function('bool readContract() {'), loadable_source.piece('slot lookup'), loadable_source.piece('missing'))), encoding='utf-8')
+                loadable_source.piece('source file'), 'void crashPolicy(contract::Start&, SourceFile&) {}',
+                function('bool readSaved(contract::Start& o, SourceFile& file) {'), loadable_source.piece('missing slots'),
+                loadable_source.piece('plan slots'), function('bool readContract() {'), loadable_source.piece('slot names'),
+                loadable_source.piece('missing'))), encoding='utf-8')
             program = root / ('contract.exe' if os.name == 'nt' else 'contract')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', *platform_files.FLAGS, f'-I{root}', f'-I{xymod.ROOT / "sdk/include"}',
                                     *(f'-I{p}' for p in platform.iterdir() if p.is_dir()), '-o', str(program),
@@ -2316,8 +2319,8 @@ class RuntimeStartTests(unittest.TestCase):
             def start(enabled, *audio):
                 settings = json.dumps({'schema': 'open-xy.settings', 'schema_version': 1, 'modules': {name: {'enabled': True} for name in enabled}})
                 return subprocess.run([str(program), settings, state, *audio], capture_output=True, text=True, timeout=10).stdout.strip()
-            self.assertEqual(start([]), '1 slots=0 room=256 gone=0x10000 old=0x10001 oldsynth')
-            self.assertEqual(start(['on']), '1 slots=1 room=256 gone=0x10001 old=0x10002 oldsynth')
+            self.assertEqual(start([]), '1 slots=0 room=0 gone=0x10000 old=0x10001 oldsynth')
+            self.assertEqual(start(['on']), '1 slots=1 room=609 gone=0x10001 old=0x10002 oldsynth')
             self.assertEqual(start(['on'], 'audio'), '1 slots=1 room=1 gone=0 old=0')
 
     def test_markers_and_crash_rows_from_one_start_to_the_next(self):
@@ -2329,12 +2332,12 @@ class RuntimeStartTests(unittest.TestCase):
             root = Path(temp)
             heads = ('u32 crashCheck(const CrashRecord& r) {', 'void crashHandler(u32 exception, u32 arg) {',
                      'void addSkip(contract::Start& o, const char* id, u32 crc) {',
-                     'void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
-                     'bool readSaved(contract::Start& o, unsigned char* text, contract::Token* tokens) {',
+                     'void crashPolicy(contract::Start& o, SourceFile& file) {',
+                     'bool readSaved(contract::Start& o, SourceFile& file) {',
                      'void endCrashRow() {', 'bool writeAttempts(u32 attempts) {', 'void settleStartup() {',
                      'bool startupSettles() {',
                      'void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned, u32 count) {')
-            (root / 'loadable_startup.inc').write_text(states + '\n'.join(map(function, heads)), encoding='utf-8')
+            (root / 'loadable_startup.inc').write_text(loadable_source.piece('source file') + states +'\n'.join(map(function, heads)), encoding='utf-8')
             program = root / ('start.exe' if os.name == 'nt' else 'start')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O1', '-Wno-int-to-pointer-cast', '-I', str(root), '-I', str(xymod.ROOT / 'sdk/include'),
                                     '-I', str(loadable_source.FOLDER), '-o', str(program),

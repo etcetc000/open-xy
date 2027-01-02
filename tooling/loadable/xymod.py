@@ -4,7 +4,6 @@ from pathlib import Path
 import struct
 from typing import NamedTuple
 
-from ..contract import SLOTS as SLOTS
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = json.loads((ROOT / 'sdk/abi/exports.json').read_text(encoding='utf-8'))

@@ -222,9 +222,6 @@ void guiLoadAll()
         for (u32 k = 0; k < slot_count; ++k) {
             guiReregister(k);
         }
-        for (u32 k = slot_count; k < slot_room; ++k) {
-            registerPage(k);
-        }
         return;
     }
     gui_loaded = true;
@@ -241,9 +238,6 @@ void guiLoadAll()
                 } else {
                     guiSlot(k);
                 }
-            }
-            for (u32 k = slot_count; k < slot_room; ++k) { // for what a project names that isn't here
-                startPage(k);
             }
         }
         heapHold(kArtworkRoom);

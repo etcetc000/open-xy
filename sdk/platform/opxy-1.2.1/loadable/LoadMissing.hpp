@@ -55,6 +55,9 @@ u32 whyMissing(const char* id)
 /// @return The slot, or slot_count when there is no room for another.
 u32 addMissing(u32 pool, const char* id, const char* name)
 {
+    if (!slot_room) {
+        missingTake();
+    }
     const u32 k = slot_count;
     if (k >= slot_room) {
         emit(put(0, "missing machine: no slot left"));
@@ -72,7 +75,7 @@ u32 addMissing(u32 pool, const char* id, const char* name)
     Placed o = {};
     u32 ticks;
     prepareSlot(k, o, ticks);
-    registerPage(k);
+    startPage(k);
     addCompanion(s);
     // A preset saved from its track names the machine by it.
     if (length < sizeof mod_records[k].name) {

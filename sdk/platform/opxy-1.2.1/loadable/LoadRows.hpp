@@ -53,17 +53,19 @@ static_assert(sizeof(void*) != 4 ||
                   (sizeof(SynthControls) == 56 && sizeof(LfoMachine) == 20 &&
                    sizeof(ControlMachine) == 80 && sizeof(CompanionMachine) == 16),
               "tooling/loadable/loader_source.py LOADER_ROW_BYTES");
-/// The places in each table the runtime sized for this start; 0 while startup's tables stay.
+/// The places in each table any synth may need; 0 while startup's tables stay.
 u32 runtime_rows;
 /// The track control table, once this start has its own. GUI only.
 ControlMachine* runtime_control; // GUI only: the track control table (TrackControl.hpp)
 /// The companions' table, once this start has its own; an empty row ends it.
 CompanionMachine* runtime_companions; // ends with an empty row, as companions list machines
+/// @var companion_count
 /// How many companion rows there are, the built-in machines' included.
-u32 companion_count;
-/// Bytes one place takes in the four tables every loaded synth may need.
-const u32 kRowBytes =
-    sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
+/// @var companion_room
+/// How many there is room for.
+u32 companion_count, companion_room;
+/// Bytes one place takes in the tables every loaded synth may need.
+const u32 kRowBytes = sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine);
 
 // BEGIN machine rows
 /// Move a startup table into zeroed slot storage before publishing any new rows.
@@ -173,17 +175,14 @@ u32 tableBytes(const RowTable& t, u32 room)
     return alignUp((t.bytes + sizeof(RowOwner)) * room, 8);
 }
 // The room for `more` whole machines' rows, players' included; the tables, moved there.
-/// What the tables only whole machines and players need take in the slot block, the players'
-/// included.
-/// @param more How many whole machines and players the plan has.
-/// @return Bytes; 0 when it has none.
-u32 machineTableBytes(u32 more)
+/// What the tables only whole machines and players need take in the slot block.
+/// @param more How many slots the plan has.
+/// @param players How many slots there are, with those for machines that aren't here.
+/// @return Bytes; 0 when there are none.
+u32 machineTableBytes(u32 more, u32 players)
 {
-    if (!more) {
-        return 0;
-    }
-    u32 bytes = (sdk_player_count + more) * sizeof *sdk_players;
-    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+    u32 bytes = players ? (sdk_player_count + players) * sizeof *sdk_players : 0;
+    for (u32 i = kSynthTables; more && i < sizeof row_tables / sizeof *row_tables; ++i) {
         bytes += tableBytes(row_tables[i], *row_tables[i].count + more);
     }
     return bytes;
@@ -201,18 +200,18 @@ void extend(u8*& at, RowTable& t, u32 room)
     opxy::platform::barrier();
     at += tableBytes(t, room);
 }
-/// Moves the whole machines' tables and the players' to the slot block, once a start.
-/// @param at The machineTableBytes for the same `more`.
-/// @param more How many whole machines and players the plan has; with none the tables stay.
-void machineTablesStart(u8* at, u32 more)
+/// Moves the whole machines' tables and the players' to the slot block, each once a start.
+/// @param at The machineTableBytes for the same numbers.
+/// @param more How many slots the plan has; with none the whole machines' tables stay.
+/// @param players How many slots there are; with none the players' table stays.
+void machineTablesStart(u8* at, u32 more, u32 players)
 {
-    if (!more) {
-        return;
-    }
-    for (u32 i = kSynthTables; i < sizeof row_tables / sizeof *row_tables; ++i) {
+    for (u32 i = kSynthTables; more && i < sizeof row_tables / sizeof *row_tables; ++i) {
         extend(at, row_tables[i], *row_tables[i].count + more);
     }
-    extend(at, sdk_players, sdk_player_count, sdk_player_count + more);
+    if (players) {
+        extend(at, sdk_players, sdk_player_count, sdk_player_count + players);
+    }
 }
 /// Puts a row in a table's first free place, its first word last, so a search finds it whole.
 /// Without a free place it is left out.
@@ -288,34 +287,48 @@ void addMachineRows(u32 k, const opxy::platform::MachineRecord& m)
 // END machine rows
 // The tables' rows for `slots` slots: the built-in machines' (sdk_loader_table_rows) and one a
 // slot.
-/// How many places the tables every synth may need get.
-/// @param count The start's slots.
-/// @return The built-in machines' rows and one a slot; 0, to keep startup's tables, when the
-/// build's records don't match these row sizes.
+/// How many places the tables every synth may need, or the companions' table, get.
+/// @param count How many slots may have a row there.
+/// @return The built-in machines' rows and one a slot; 0, to keep startup's tables, without a slot
+/// and when the build's records don't match these row sizes.
 u32 tableRows(u32 count)
 {
     const u32 built =
-        static_cast<Address>(sdk_loader_table_rows) * kRowBytes + sizeof(CompanionMachine) ==
+        static_cast<Address>(sdk_loader_table_rows) * (kRowBytes + sizeof(CompanionMachine)) +
+                    sizeof(CompanionMachine) ==
                 sdk_loader_table_space_bytes
             ? sdk_loader_table_rows
             : 0;
-    return built ? built + count : 0;
+    return built && count ? built + count : 0;
 }
-/// Moves the tables every synth may need to the slot block.
+/// Moves the tables every synth may need to the slot block, once a start.
 /// @param at Where they go: zeroed, with room for `rows` places in each.
-/// @param rows What tableRows gave.
+/// @param rows What tableRows gave; with none they stay.
 void tablesStart(u8* at, u32 rows)
 {
+    if (!rows) {
+        return;
+    }
     runtime_rows = rows;
     for (u32 i = 0; i < kSynthTables; ++i) {
         extend(at, row_tables[i], rows);
     }
     runtime_control = extend(at, sdk_control_machines, sdk_control_machine_count, rows);
-    while (companion_count < rows && sdk_companion_machines[companion_count].id) {
+}
+/// Moves the companions' table to the slot block, once a start.
+/// @param rows Where it goes: zeroed, with an empty row more, which ends the list.
+/// @param room What tableRows gave; with none it stays.
+void companionsStart(CompanionMachine* rows, u32 room)
+{
+    if (!room) {
+        return;
+    }
+    companion_room = room;
+    while (companion_count < room && sdk_companion_machines[companion_count].id) {
         ++companion_count;
     }
-    // The zeroed slot block has an extra empty row terminating the companion list.
-    runtime_companions = extend(at, sdk_companion_machines, companion_count, rows);
+    u8* at = reinterpret_cast<u8*>(rows);
+    runtime_companions = extend(at, sdk_companion_machines, companion_count, room);
 }
 
 // Per slot: its Shift row and titles (SynthShift), and its track control callbacks (the GUI part's
@@ -761,7 +774,7 @@ void startRecords(ModRecord* rows)
 /// @param s The slot.
 void addCompanion(const Slot& s)
 {
-    if (s.pool == contract::Players || companion_count >= runtime_rows) {
+    if (s.pool == contract::Players || companion_count >= companion_room) {
         return;
     }
     CompanionMachine& m = runtime_companions[companion_count++];
