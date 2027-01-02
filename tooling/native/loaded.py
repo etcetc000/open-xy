@@ -303,6 +303,7 @@ def package_record(m, data, verified, entry):
                   **{key: head[key] for key in ('needs', 'memory', 'content', 'licence', 'description')},
                   # The file's name is a machine's ID; people see its title, else the name its definition gives.
                   **({'title': m.title} if m.title and m.title != head['name'] else {}),
+                  **({'how_to': head['how_to']} if 'how_to' in head else {}),
                   **({'player': head['player']} if 'player' in head else {}))
     source = ('repository', 'tag', 'commit', 'path', 'maintainer')
     if entry and all(key in entry for key in source):

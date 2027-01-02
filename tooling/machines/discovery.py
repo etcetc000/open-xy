@@ -15,6 +15,7 @@ from ..definitions import (
     extended_display, paged, shift_parameters, stock_name, synth_shift, validate_definition
 )
 from ..formats import require
+from ..how_to import read_how_to
 from ..pipeline import config
 from .model import FIELDS, ICON, Machine, SAMPLE_BASES, _WARNED_RELEASE, implementation_kind
 from .versions import IDLE_SDK, MACHINE_TITLE_SDK, PLAYER_DRAWING_SDK, require_sdk, sdk_version
@@ -430,7 +431,7 @@ def machine_at(root, identity=None):
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title, experimental=experimental, manifest_kind=declared)
+                   title=title, experimental=experimental, manifest_kind=declared, how_to=read_how_to(root))
     if 'modules' in value:
         from .. import machine_modules
         from ..native import own_unit_defines

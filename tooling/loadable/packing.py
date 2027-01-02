@@ -169,7 +169,7 @@ def package_metadata(m, metadata=None):
                 sdk='.'.join(map(str, sdk)) if isinstance(sdk, tuple) else str(sdk or ''),
                 source=str(meta.get('source') or ''),
                 licence=str(meta.get('licence') if 'licence' in meta and meta['licence'] is not None else machine_licence(m)),
-                description=str(description))
+                description=str(description), **({'how_to': m.how_to} if getattr(m, 'how_to', '') else {}))
 
 
 def start_facts(m):
