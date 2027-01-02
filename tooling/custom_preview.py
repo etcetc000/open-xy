@@ -239,7 +239,8 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
         shutil.copyfile(ROOT / 'LICENSE', out / 'LICENSE')
         print('Repository-ready source: README.md, AGENTS.md, QA.md and CI included; Git is not initialized.')
     from .machines import SDK_VERSION
-    target = '^2.0' if schema == 2 else '%d.%d' % SDK_VERSION
+    # The v2 synth sound test uses the strike dispatcher introduced in 2.1.
+    target = ('^2.1' if kind == 'synth' else '^2.0') if schema == 2 else '%d.%d' % SDK_VERSION
     python = 'python3' if Path(sys.executable).name.startswith('python3') else 'python'
     if kind == 'effect':
         from .machines import machine_at

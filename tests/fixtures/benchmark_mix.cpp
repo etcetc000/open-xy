@@ -53,7 +53,7 @@ void benchmark_one(void* controller, const Test* test, u32 index, u32 total) {
 struct Voice { const void* const* vtable; u32 machine, started; };
 Voice voices[kSynthCount][256];
 int destroy(void* self) { ++destroys; --live; static_cast<Voice*>(self)->started = 0; return 0; }
-int start(void* self) { ++starts; ++live; static_cast<Voice*>(self)->started = 1; return 0; }
+int start(void* self, u32, u32) { ++starts; ++live; static_cast<Voice*>(self)->started = 1; return 0; }
 int render(void* self, i32* output, const i32* parameters) {
     const Voice* voice = static_cast<Voice*>(self);
     need(voice->started && parameters[0] == 0x40000000 && parameters[7] == 0x40000000);

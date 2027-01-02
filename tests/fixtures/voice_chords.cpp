@@ -48,6 +48,11 @@ typedef int (*Method)(void*);
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
 void call(void* handle, unsigned entry) {
     const void* const* table = *static_cast<const void* const* const*>(handle);
+    if (entry == 4) {
+        using Start = int (*)(void*, opxy::u32, opxy::u32);
+        reinterpret_cast<Start>(const_cast<void*>(table[entry]))(handle, 60, 127);
+        return;
+    }
     reinterpret_cast<Method>(const_cast<void*>(table[entry]))(handle);
 }
 // What a render carried: 0 silence, 1 the machine's audio, 2 its audio after

@@ -43,8 +43,14 @@ Address host_stock_address(Address address) {
 int main() {
     for (int i = 0; i < 40; ++i) host::table[i] = 1000 + i;
     host::table[1] = -7;
-    if (opxy::platform::output_levels().available) return 1;
+    opxy::i32 input = 0, output = 0;
+    using opxy::platform::send_levels;
+    if (send_levels(14, &input, &output) || opxy::platform::output_levels().available) return 1;
     host::role = 1;
+    host::table[29] = -49;
+    if (!send_levels(14, &input, &output) || input != 1026 || output != 1028) return 3;
+    if (!send_levels(15, &input, &output) || input != 1027 || output != -49) return 4;
+    if (send_levels(13, &input, &output) || send_levels(16, &input, &output)) return 5;
     const opxy::draw::OutputLevels l = opxy::platform::output_levels();
     if (!l.available || l.output_left != 1000 || l.output_right != -7 || l.input != 1002) return 2;
     return 0;
