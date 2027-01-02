@@ -106,12 +106,10 @@ be unprefixed (`<svg>`, `<path>`); use the default SVG namespace, never
 Display state resets on project activation; the next frame carries every slot
 and the parameter index shown at each encoder position.
 
-`draw::Input.choices` holds the shift row's current choices at all times (0 beyond
-the declared ones), and `shift` is 1 while Shift is held on a processor with a
-shift row. Meanwhile the header leaves show the row's labels as titles and the
-selected choice labels (at most seven characters) as values, as a send effect's
-page does; `Frame.header` overrides still apply. `slots` holds the eight
-parameters as before.
+The panel receives the current Shift choices even when Shift is released.
+While Shift is down the header shows each control's title and selected
+choice (up to seven characters). A custom header can override these
+captions. The eight regular parameters stay available.
 
 `opxy::draw::projectTempoX10()` gives the panel the project's tempo in tenths
 of BPM (0 when unknown). It is GUI-only: audio reads the tempo through
