@@ -394,3 +394,154 @@ u32 sdk_extensions_key_queue(const u32* event) {
     // A 12-byte span admits CALL.A across the module's relative-call range.
     return 0x08023c78;
 }
+
+#include "Registration.hpp"
+extern "C" opxy::u32 sdk_name_editor_key(void*, opxy::u32, opxy::u32)
+    __asm__("sdk_name_editor_key");
+extern "C" opxy::u32 sdk_project_name_editor_key(void*, opxy::u32)
+    __asm__("sdk_project_name_editor_key");
+
+extern "C" void sdk_name_editor_render(void*, const void*) __asm__("sdk_name_editor_render");
+
+namespace opxy { namespace platform {
+namespace {
+using registry::StockString;
+using namespace extensions;
+
+constexpr u32 light_gray_click = 12; ///< Toggle the date.
+constexpr u32 white_click = 13; ///< Suggest another name.
+/// Address of the local device calendar.
+constexpr u32 rtc_time = 0x08010e88;  // Stock local struct tm used for log filenames.
+
+/// Working text to recognize on the next field update.
+const char* rolled_text;
+/// Last active field for which the hint was shown.
+const void* hinted_name_field;
+
+/// @brief Resolve a stock string's inline or heap storage.
+/// @param text The editor's working string.
+/// @return Borrowed writable characters.
+char* string_data(StockString& text) {
+    return text.capacity < 16 ? text.text : *reinterpret_cast<char* const*>(text.text);
+}
+
+/// Borrowed stock text update.
+struct NameFieldUpdate {
+    u8 active; ///< Editing is active.
+    u8 unchanged; ///< Stock change indicator.
+    u32 cursor; ///< Current byte position.
+    const char* text; ///< Text being drawn.
+};
+
+/// @brief Read the stock calendar.
+/// @return Local date, or zeros if unavailable.
+NameDate name_date() {
+    const auto* time = at<const volatile i32>(rtc_time);
+    const i32 day = time[3], month = time[4], year = time[5];
+    if (year < 100 || year > 199 || month < 0 || month > 11 || day < 1 || day > 31) return {};
+    return {u32(year + 1900), u32(month + 1), u32(day)};
+}
+
+/// @brief Check characters, termination and length before copying.
+/// @param draft Proposed name.
+/// @param limit Active editor's byte limit.
+/// @return Whether the draft fits the editor and alphabet.
+bool valid_draft(const NameDraft& draft, u32 limit) {
+    if (!draft.length || draft.length > limit || draft.length > name_capacity ||
+        draft.text[draft.length]) return false;
+    for (u32 i = 0; i < draft.length; ++i) {
+        const char c = draft.text[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '#') continue;
+        return false;
+    }
+    return true;
+}
+
+/// @brief Apply an optional draft without touching the cancel snapshot.
+/// @param editor Borrowed editing state.
+/// @param key Stock key index.
+/// @param target Kind of file being named.
+/// @return True when the click should be consumed.
+bool suggest_name(char* editor, u32 key, NameTarget target) {
+    if (key != white_click && key != light_gray_click) return false;
+    if (!*reinterpret_cast<const u8*>(editor + 0x40) || !unmodified(key)) return false;
+    auto* text = reinterpret_cast<StockString*>(editor + 4);
+    char* current = string_data(*text);
+    if (!current) return false;
+    Time time = 0;
+    stock<void(Time*)>(OPXY_STOCK(8d5be3a0))(&time);
+    const NameRequest request{target, key == white_click ? NameCommand::suggest : NameCommand::toggle_date,
+                              current, name_date(), u32(time)};
+    const NameDraft draft = extensions_name_editor_command(request);
+    const u32 capacity = text->capacity;
+    const bool accepted = valid_draft(draft, *reinterpret_cast<const u32*>(editor + 0x44)) &&
+                          draft.length <= capacity;
+    if (accepted) {
+        // The editor already owns room for this draft. Copy from byte zero
+        // through the terminator and leave the cancel snapshot at +0x20 alone.
+        for (u32 i = 0; i <= draft.length; ++i) current[i] = draft.text[i];
+        text->length = draft.length;
+        rolled_text = current;
+        *reinterpret_cast<u32*>(editor + 0x3c) = draft.length;
+        stock<void(void*)>(OPXY_STOCK(8c095198))(editor);
+    }
+    if (request.command != NameCommand::toggle_date) return false;
+    if (accepted && draft.feedback == NameFeedback::date_on) extension_notify("date on");
+    if (accepted && draft.feedback == NameFeedback::date_off) extension_notify("date off");
+    if (draft.feedback == NameFeedback::date_unavailable) extension_notify("set device date");
+    return accepted || draft.feedback == NameFeedback::date_unavailable;
+}
+}
+}}
+
+/// @brief Offer an unmodified encoder click to the active editor.
+/// @param editor Stock name editor, borrowed for this call.
+/// @param key Stock controller key.
+/// @param sample Nonzero for a user sample.
+/// @return The stock result or one for a consumed date toggle.
+extern "C" opxy::u32 sdk_name_editor_key(void* editor, opxy::u32 key, opxy::u32 sample) {
+    using namespace opxy::platform;
+    if (suggest_name(static_cast<char*>(editor), key, sample ? NameTarget::sample : NameTarget::project)) return 1;
+    return stock<opxy::u32(void*, opxy::u32)>(OPXY_STOCK(8c095568))(editor, key);
+}
+
+/// @brief Forward a project editor key.
+/// @param editor Active editor.
+/// @param key Stock controller key.
+/// @return Editor key result.
+extern "C" opxy::u32 sdk_project_name_editor_key(void* editor, opxy::u32 key) {
+    return sdk_name_editor_key(editor, key, 0);
+}
+
+/// @brief Draw stock text and keep the beginning of a new draft visible.
+/// @param field Active stock text field.
+/// @param update Borrowed field update.
+extern "C" void sdk_name_editor_render(void* field, const void* update) {
+    using namespace opxy::platform;
+    stock<void(void*, const void*)>(OPXY_STOCK(8d56cfa0))(field, update);
+    const auto& view = *static_cast<const NameFieldUpdate*>(update);
+    if (!extensions_name_editor_enabled()) return;
+    if (view.active) {
+        if (hinted_name_field != field) {
+            hinted_name_field = field;
+            stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))("WHITE: ROLL   GRAY: DATE ON/OFF", 1, 0,
+                                                                 0x40400000u);
+        }
+    } else if (hinted_name_field == field) {
+        hinted_name_field = nullptr;
+    }
+    if (!rolled_text || view.text != rolled_text) return;
+    if (!view.active) { rolled_text = nullptr; return; }
+    if (view.cursor > 1 || !rolled_text[0] || !rolled_text[1]) return;
+    // Stock's final width pass may replace the whole label with a suffix
+    // even while its caret is at the left. Keep the start visible there.
+    auto* label = *reinterpret_cast<char**>(static_cast<char*>(field) + 0x14);
+    if (!label) return;
+    auto& label_text = *reinterpret_cast<opxy::platform::registry::StockString*>(label + 0x70);
+    const char* shown = string_data(label_text);
+    if (!shown) return;
+    const char* suffix = rolled_text + 1;
+    while (*shown && *shown == *suffix) { ++shown; ++suffix; }
+    if (*shown == *suffix) set_text(label, rolled_text);
+}

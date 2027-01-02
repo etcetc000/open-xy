@@ -115,6 +115,8 @@ def unseen_services(m):
             uses.append('extensionControls')
             if m.master_processor is not None:
                 uses.append('masterControls')
+        if m.linked and 'with_name_editor_command' in (m.prototype or m.root / 'extension.cpp').read_text(encoding='utf-8'):
+            uses.append('name_editor')
         return uses
     from ..adapters import player_buttons, player_pattern_loop
     return [name for name, used in (('patternLoop', player_pattern_loop(m)), ('shiftButtons', player_buttons(m))) if used]

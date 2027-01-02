@@ -159,7 +159,9 @@ class Runtime(unittest.TestCase):
             # The probe also holds withholding claims here, to drive the key hook's skip.
             probe = replace(extension_at(PROBE), motion=True,
                             claims=('record_double_tap', 'song_page_shift_m1', 'record_stop'))
-            generate_collection(folder, [probe])
+            copy_unit(folder, "Registration.hpp")
+            name_probe = replace(probe, id='nameprobe', claims=(), actions=(), motion=False)
+            generate_collection(folder, [probe, name_probe])
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)
 

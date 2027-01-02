@@ -228,6 +228,48 @@ using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&)
 /// Synchronous usb host ready callback. Borrow arguments only until return.
 using OnUsbHostReady = usb::OnUsbHostReady;
 
+/// A mod reads a value it doesn't know as an unsupported target and returns an empty draft.
+enum class NameTarget {
+    project, ///< Project Rename or Save As.
+    sample ///< Rename a user sample.
+};
+/// A mod reads a value it doesn't know as an unsupported command and returns an empty draft.
+enum class NameCommand {
+    suggest, ///< Request another draft.
+    toggle_date ///< Toggle the date suffix.
+};
+/// Local calendar date, with a zero year when unavailable.
+struct NameDate {
+    u32 year; ///< Four-digit year.
+    u32 month; ///< Month from 1 to 12.
+    u32 day; ///< Day of month.
+};
+/// A request from a stock editor on the controller task.
+struct NameRequest {
+    NameTarget target; ///< Kind of name being edited.
+    NameCommand command; ///< Requested operation.
+    const char* draft; ///< NUL-terminated text borrowed for this call.
+    NameDate date; ///< Device date.
+    u32 entropy; ///< Clock value for varying suggestions.
+};
+/// Maximum proposed length excluding the terminator.
+constexpr u32 name_capacity = 15;
+/// Optional feedback for a date toggle.
+enum class NameFeedback {
+    none, ///< No popup.
+    date_on, ///< Dates enabled.
+    date_off, ///< Dates disabled.
+    date_unavailable ///< No usable device date.
+};
+/// A bounded replacement for the editor's working text.
+struct NameDraft {
+    char text[name_capacity + 1]; ///< NUL-terminated ASCII draft.
+    u32 length; ///< Byte count, zero to keep the current text.
+    NameFeedback feedback; ///< Status to show in a stock popup.
+};
+/// Return a draft synchronously without storage access.
+using OnNameEditorCommand = NameDraft (*)(const NameRequest&);
+
 // One callback per event, named for what it delivers. Each event lists its
 // firmware sites in the profile ("events"); docs/extensions.md says how to
 // widen one or propose another. An extension names the events it takes:
@@ -366,6 +408,17 @@ struct Hooks {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
                      queued_control, f, input_activity_details);
     }
+    /// @brief Subscribe after all other callbacks. Earlier builders reset this field.
+    /// @param f Draft provider, or null to leave stock editing unchanged.
+    /// @return Updated subscription table.
+    constexpr Hooks with_name_editor_command(OnNameEditorCommand f) const
+    {
+        Hooks next = *this;
+        next.name_editor_command = f;
+        return next;
+    }
+    /// Optional draft provider. Extensions built before interface 1.14 have no such field.
+    OnNameEditorCommand name_editor_command = nullptr;
 };
 
 // A motion subscription is independent of the controller and USB callback table.

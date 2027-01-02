@@ -96,6 +96,8 @@ void extensions_input_activity(u32 track, u32 pitch, u32 velocity, bool pressed)
 void extensions_recordable_note_on(u32 track, u32 pitch, u32 velocity);
 void extensions_selected_note_off(u32 track, u32 pitch);
 void extensions_recording_tick(u32 delta);
+extensions::NameDraft extensions_name_editor_command(const extensions::NameRequest& request);
+bool extensions_name_editor_enabled();
 void extensions_queued_control(const extensions::Control& control, const ClaimState& state);
 bool extensions_key_withheld(const extensions::Control& control, const ClaimState& state, bool enabled = true);
 #ifndef OPXY_PLAIN_EXTENSIONS

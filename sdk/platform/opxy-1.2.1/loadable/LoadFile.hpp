@@ -342,7 +342,7 @@ constexpr RecordSize kPlayerShiftSizes[] = {{0, sizeof(op::PlayerShift)}};
 /// The sizes this table of a player has had.
 constexpr RecordSize kPlayerGlobalSizes[] = {{0, sizeof(op::PlayerGlobal)}};
 /// The sizes each table an ExtensionRecord points to has had.
-constexpr RecordSize kHooksSizes[] = {{0, sizeof(opxy::extensions::Hooks)}};
+constexpr RecordSize kHooksSizes[] = {{0, 32}, {14, sizeof(opxy::extensions::Hooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
 constexpr RecordSize kMotionHooksSizes[] = {{0, sizeof(opxy::extensions::MotionHooks)}};
 /// The sizes this table an ExtensionRecord points to has had.
