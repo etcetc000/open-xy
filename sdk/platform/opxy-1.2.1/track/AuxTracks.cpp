@@ -76,6 +76,11 @@
 #define AUX_TURN_SYMBOL "sdk_aux_machine_turn"
 #endif
 
+#ifdef OPXY_RECORDER
+/// Mix playback once per block into the stock interleaved stereo monitor feed.
+void sdkRecorderRender(opxy::i32* stereo);
+#endif
+
 extern "C" {
 void sdk_aux_machine_menu() __asm__(AUX_MENU_SYMBOL);
 /// @brief Whether an engine number is a loadable machine's that is not active (startup.cpp.in).
@@ -897,6 +902,13 @@ extern "C" void sdk_lfo_aux_publish(u32 track, u32 slot, i32 wave, i32 depth) {
 /// @brief 8d512214, audio side: CV output, unless a machine holds the CV track.
 /// @param argument Payload retained until callback dispatch.
 void sdk_cv_output(u32 argument) {
+#ifdef OPXY_RECORDER
+    // Stock 1.2.1: 11a02b2a passes the L1 monitor buffer in R1 to 8d510760.
+    // Both output curves rejoin before this callback at 8d512214. After the
+    // mixer returns, 11a02b50 reads those 64 stereo frames for output gain.
+    // Do this regardless of CV ownership, without touching its output or gate.
+    sdkRecorderRender(reinterpret_cast<opxy::i32*>(0x11b00948));
+#endif
     if (!cv_held()) {
         cv_silenced = false;
         stock<void(u32)>(OPXY_STOCK(8d50f1cc))(argument);

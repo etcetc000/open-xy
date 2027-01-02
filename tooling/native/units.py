@@ -89,8 +89,16 @@ def sdk_unit_defines(profile, machines):
     native build's are."""
     # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
     from . import active_services, service_users
-    kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
+    services = active_services(profile, service_users(machines))
+    kit = 'kit_controls' in services or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
+    owners = (*linked_extensions(machines), *getattr(machines, 'loaded_extensions', ()))
+    if any('mix_recorder' in getattr(e, 'claims', ()) for e in owners):
+        require({'output_slack', 'loadable', 'multi_lfo', 'aux'} <= set(services),
+                'The stereo recorder needs a loader base with output slack (enable CPU)')
+    if {'loadable', 'multi_lfo', 'aux'} <= set(services):
+        defines += ('-DOPXY_RECORDER',)
+
     if any('instrumentScreen' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +

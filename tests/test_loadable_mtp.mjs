@@ -1068,3 +1068,23 @@ test('loader bases hide experimental expanded memory and fall back to standard o
     restoreGlobals();
   }
 });
+
+test('a stereo recorder needs a compatible loader, CPU and exclusive MIX controls', () => {
+  const pkg = {id: 'album', name: 'Album', kind: 'extension', format: 4, interface: '1.14', needs: ['recorder.stereo']};
+  const kit = {loader: {capabilities: ['recorder.stereo'], format: 4, interface: '1.14'}, packages: {packages: [pkg]}};
+  const linked = {services: new Set(['loadable', 'multi_lfo', 'aux', 'output_slack'])};
+  const select = () => Core.checkLoadableSelection(kit, linked, ['album']);
+  assert.deepEqual(select().packages, [pkg]);
+  assert.deepEqual(Core.loadableExtensions(kit)[0].claims, ['mix_recorder']);
+  kit.loader.interface = '1.13';
+  assert.throws(select, /newer Open-XY/);
+  kit.loader.interface = '1.14';
+  kit.extensions = [{id: 'other', claims: ['mix_recorder']}];
+  linked.extensions = ['other'];
+  assert.throws(select, /only one/);
+  linked.extensions = [];
+  linked.services.delete('output_slack');
+  assert.throws(select, /enable CPU/);
+  kit.loader.capabilities = [];
+  assert.throws(select, /update the loader/);
+});

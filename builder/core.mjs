@@ -1723,7 +1723,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services, sel
   const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? (e.absent ?? 'kit_absent') : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
-  const {capabilities} = loader;
+  const capabilities = [...offeredLoadableCapabilities(kit, {services})];
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
   const exportsAt = 0x114, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
@@ -2244,6 +2244,10 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
       .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
+  if (kit.extensions?.some(e => extensions.has(e.id) && e.claims?.includes('mix_recorder'))) {
+    check(offeredLoadableCapabilities(kit, {services}).has('recorder.stereo'),
+      'Album requires a recorder-capable loader with output slack. Enable CPU.');
+  }
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
   if (services.has('sample_studio') && !services.has('samples')) {
     const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');
@@ -2473,6 +2477,8 @@ export function packageMachine(pkg) {
     has_gui_part: pkg.has_gui_part,
     has_l2: pkg.has_l2,
     needs: pkg.needs ?? [],
+    ...(pkg.kind === 'extension' && pkg.needs?.includes('recorder.stereo') ?
+      {claims: ['mix_recorder'], claim_labels: {mix_recorder: 'MIX + Record'}} : {}),
     memory: pkg.memory ?? {},
     content: pkg.content ?? [],
     licence: pkg.licence ?? '',
@@ -2523,7 +2529,11 @@ export function partitionSelection(kit, ids = []) {
 // Capabilities offered by a linked loader base (the manifest's `needs` name them).
 export function offeredLoadableCapabilities(kit, linked) {
   if (!kit?.loader || !linked?.services?.has('loadable')) return new Set();
-  return new Set(kit.loader.capabilities);
+  const offered = new Set(kit.loader.capabilities);
+  if (!['output_slack', 'aux', 'multi_lfo'].every(service => linked.services.has(service))) {
+    offered.delete('recorder.stereo');
+  }
+  return offered;
 }
 
 // Unmet capability needs of a loadable package against a linked loader base.
@@ -2567,6 +2577,7 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
   const byId = new Map(kit.packages.packages.map(p => [p.id, p]));
   const offered = offeredLoadableCapabilities(kit, linked);
   const ordered = [...synthIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  let recorder = kit.extensions?.some(e => linked.extensions?.includes(e.id) && e.claims?.includes('mix_recorder'));
   const resolved = [];
   for (const id of ordered) {
     const pkg = byId.get(id);
@@ -2577,6 +2588,12 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
     const refusal = interfaceRefusal(kit.loader.interface, pkg.interface);
     check(!refusal, `${id}: ${refusal}`);
     for (const need of pkg.needs ?? []) {
+      if (need === 'recorder.stereo') {
+        check(!recorder, 'Choose only one extension for MIX + Record.');
+        recorder = true;
+        check(kit.loader.capabilities.includes(need), `${id}: update the loader for recorder.stereo.`);
+        check(linked.services.has('output_slack'), `${id}: enable CPU for recorder.stereo.`);
+      }
       check(offered.has(need), `${id}: requires ${need}, which this base does not offer.`);
     }
     const room = playerRoomRefused(pkg);

@@ -328,6 +328,13 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
     extensions_selected_note_off(track, note);
     stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller,track,note,a3,flags,event);
 }
+#ifdef OPXY_RECORDER
+void sdkRecorderToggle();
+void sdkRecorderTransport(u32);
+void sdkRecorderRelease(u32);
+void sdkRecorderHold(bool down);
+bool sdkRecorderExpanded();
+#endif
 namespace {
 /// Dispatch table for stock control events.
 ControlRouter control_router;
@@ -366,6 +373,9 @@ void claimed_control(const u32* event, u32 modifier, bool enabled) {
     extensions::Control control(event[0], event[1] != 0, enabled, false, 0, modifier);
     const ClaimState state = {extension_page(), shift_held(), extension_record_held()};
     stock<void(extensions::Time*)>(OPXY_STOCK(8d5be3a0))(&control.time);
+#ifdef OPXY_RECORDER
+    if (modifier == 5 && event[0] == 50 && control.pressed && enabled) sdkRecorderToggle();
+#endif
     extensions_queued_control(control, state);
 }
 /// @brief Check the normal controls condition for permission-checked extension events.
@@ -381,9 +391,37 @@ bool normal_controls() {
 void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
+#ifdef OPXY_RECORDER
+    const bool mix = control_router.pending && control_router.deferred[0] == 5;
+    if (event[0] >= 51 && event[0] <= 54) {
+        static u32 captured;
+        const u32 bit = 1u << (event[0] - 51);
+        if (captured & bit) {
+            if (!event[1]) {
+                captured &= ~bit;
+                sdkRecorderRelease(event[0]);
+            }
+            return;
+        }
+        if (mix && event[1] && sdkRecorderExpanded() && normal_controls() && byte(kInputEnabled)) {
+            captured |= bit;
+            control_router.used = true;
+            sdkRecorderTransport(event[0]);
+            return;
+        }
+    }
+    const bool owned = event[0] == 50 && (control_router.swallowed[50] ||
+        (mix && event[1] && normal_controls() && unmodified(50) && byte(kInputEnabled)));
+    if (mix && event[0] == 5 && !event[1] && sdkRecorderExpanded()) control_router.used = true;
+    if (!owned && (sdk_control_record_key(event) || sdk_control_track_key(event))) return;
+#else
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
+#endif
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
+#ifdef OPXY_RECORDER
+    sdkRecorderHold(control_router.pending && control_router.deferred[0] == 5);
+#endif
 }
 /// @brief Dispatch queued input to extensions in collection order.
 /// @param event Incoming event borrowed until return.

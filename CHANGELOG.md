@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Experimental built-in and loadable extensions can claim MIX to record the stereo output
+  and play finished takes after master dynamics on a native loader build. A panel
+  can also offer confirmed deletion of a stopped take.
+
 - [Note player pages](docs/machines/player.md#frame-clock-and-focus) can track focus and update while playback is stopped.
 
 - [Master effects](docs/extensions/master-filter.md#shift-row) can follow the audio clock and save up to four Shift choices per project.

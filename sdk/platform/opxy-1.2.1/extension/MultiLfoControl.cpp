@@ -4,6 +4,9 @@
 #include "Stock.hpp"
 
 using namespace opxy;
+#ifdef OPXY_RECORDER
+bool sdkRecorderTurn(u32, const i32*);
+#endif
 using namespace opxy::platform;
 
 extern "C" {
@@ -78,6 +81,11 @@ bool selectLfo(void* controller, u32 position, const i32* event, bool aux)
 /// @param event Stock encoder event.
 void sdkPageTurn(void* controller, u32 position, const i32* event)
 {
+#ifdef OPXY_RECORDER
+    if (sdkRecorderTurn(position, event)) {
+        return;
+    }
+#endif
     if (!selectLfo(controller, position, event, false)) {
         sdkPageStockTurn(controller, position, event);
     }
@@ -89,6 +97,11 @@ void sdkPageTurn(void* controller, u32 position, const i32* event)
 /// @param event Stock encoder event.
 void sdkPageAuxTurn(void* controller, u32 position, const i32* event)
 {
+#ifdef OPXY_RECORDER
+    if (sdkRecorderTurn(position, event)) {
+        return;
+    }
+#endif
     if (!selectLfo(controller, position, event, true)) {
         sdkPageStockAuxTurn(controller, position, event);
     }

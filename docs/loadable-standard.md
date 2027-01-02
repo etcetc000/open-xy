@@ -278,7 +278,7 @@ values of `uses` that a file can have since it (`package`). The packer reads fro
 | A service that the base calls the mod for, with nothing else in the file to show it | names it in `uses`, a manifest field for the packer alone: `patternLoop` and `shiftButtons`, for a player that declares them |
 | A field at the end of a mod's record or table | is a whole file (`MACH`), whether or not it sets the field: a machine's for a machine's tables, an extension's for an extension's. Only sample engines carry the sample table. A synth in parts has none |
 | An enumerator, a field at the end of what the base fills, an entry of a part, a descriptor's record or display flag, or anything else | is packed with that version or a later one |
-| A kind or a capability | never by itself: a base that lacks it refuses the file whatever version it states (`kind`, `needs`) |
+| A kind or a capability | a missing kind or capability causes refusal at any version. The `recorder.stereo` need also identifies the recorder hooks table, which requires interface 1.14 |
 
 Newly compiled extensions with code declare `extensionControls` in `uses` and require interface 1.11.
 Copying a callback argument such as `Context` reads the full record even when the code never names the

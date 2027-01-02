@@ -164,6 +164,9 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
 /// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
 /// @param record The extension's record.
 void supply(const ExtensionRecord& record) {
+    if (record.claims & recorder_claim) {
+        sdk_extension_parts.recorder = reinterpret_cast<const RecorderHooks*>(record.hooks);
+    }
     if (record.actions & action_monitor_input) activeMonitor = &record;
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;

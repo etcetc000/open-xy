@@ -68,5 +68,11 @@ u32 sdk_slack_prepare(u32 tx, u32 rx) {
 #ifdef OPXY_LATE_BLOCKS
     sdk_late_delivered();
 #endif
+#ifdef OPXY_RECORDER
+    // The complete main output, after the transmit pointer is committed and
+    // before stock renders the next block over the queue. No writes or waits.
+    extern void sdkRecorderAudio(const volatile u32*);
+    sdkRecorderAudio(queue);
+#endif
     return reinterpret_cast<u32>(queue);
 }

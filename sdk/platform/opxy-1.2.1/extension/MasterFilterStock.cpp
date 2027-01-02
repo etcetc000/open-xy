@@ -9,6 +9,9 @@
 #include "ProjectCompanion.hpp"
 
 using namespace opxy;
+#ifdef OPXY_RECORDER
+bool sdkRecorderTurn(u32, const i32*);
+#endif
 using namespace opxy::platform;
 using namespace opxy::platform::master_processor;
 
@@ -194,6 +197,11 @@ u32 sdk_master_shift_buttons(void *controller, const u32 *event) { return button
 /// @param position Offset in the current sequence.
 /// @param event Incoming event borrowed until return.
 void sdk_master_turn(void *controller, u32 position, const i32 *event) {
+#ifdef OPXY_RECORDER
+    if (sdkRecorderTurn(position, event)) {
+        return;
+    }
+#endif
     if (controller && event && page(controller) == 1 && position < 8) {
         const u32 encoder = position & 3u;
         if (menu.type) {

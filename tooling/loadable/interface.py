@@ -68,6 +68,9 @@ def package_uses(manifest, sections):
     uses = {section(b'SUMS', *xymod.KNOWN[b'SUMS'][:2])}  # container.pack adds it
     for tag, _data, *word in sections:
         uses.add(section(tag, *((word[0] >> 8 & 255, word[0] & 255) if word else xymod.KNOWN[tag][:2])))
+    # This need also identifies the longer hooks table, first understood by 1.14.
+    if 'recorder.stereo' in manifest.get('needs', ()):
+        uses.add('need recorder.stereo')
     uses.update(f'uses {name}' for name in manifest.get('uses', ()))
     return uses | {f'field {name}' for name in fields({k: v for k, v in manifest.items() if k not in FOR_PEOPLE})}
 
@@ -75,7 +78,7 @@ def package_uses(manifest, sections):
 def lowest_minor(manifest, sections):
     """The lowest minor version whose base has all that the file can use. Not below one that added something a file does
     not show (without `detectable`), and the packer's own when the file has something that no minor version lists. A
-    kind or a need is not looked at: a base that lacks it refuses the file whatever version it states."""
+    need that identifies a new table also sets a minimum version. Other needs are checked by the base."""
     if any(tag not in IMPORTS for tag, *_ in sections):
         return xymod.ABI_MINOR
     imports = {ordinal for tag, data, *_ in sections for ordinal in IMPORTS[tag](data)}

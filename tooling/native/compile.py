@@ -558,7 +558,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                        **({'preload': True} if loadable_preload else {}),
                        abi=[xymod.ABI_MAJOR, xymod.ABI_MINOR],
                        l2=l2_loader.SERVICE in linked_services,
-                       capabilities=list(xymod.CAPABILITIES),
+                       capabilities=list(xymod.offered_capabilities(linked_services)),
                        built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
                        taken=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(taken))),
                        reserved=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(

@@ -73,7 +73,13 @@ MANIFEST_SCHEMA = 'open-xy.module'
 # engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
 # carrying them needs them (with_content), and an older base refuses it instead of missing them.
 CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog',
-                'player.heldRoots', 'synth.velocity')
+                'player.heldRoots', 'synth.velocity', 'recorder.stereo')
+
+
+def offered_capabilities(services):
+    """Capabilities of this selection. Capture requires the delivered output queue."""
+    return tuple(c for c in CAPABILITIES if c != 'recorder.stereo' or
+                 {'loadable', 'multi_lfo', 'aux', 'output_slack'} <= set(services))
 
 
 # Records carry their size (in the section or the part header) so later minors can append fields.

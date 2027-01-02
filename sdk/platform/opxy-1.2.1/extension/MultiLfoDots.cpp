@@ -3,6 +3,9 @@
 #include "MultiLfo.hpp"
 #include "Stock.hpp"
 
+#ifdef OPXY_RECORDER
+void sdkRecorderDraw(unsigned short* buffer);
+#endif
 namespace opxy {
 namespace platform {
 namespace multi_lfo {
@@ -211,6 +214,12 @@ extern "C" u32 sdkLfoDots(u32 buffer)
     if (enabled()) {
         dots::draw(buffer);
     }
+#ifdef OPXY_RECORDER
+    if (buffer && !(buffer & 3) && buffer == word(0x08035d44) &&
+        (buffer == word(OPXY_STOCK(84017a60)) || buffer == word(OPXY_STOCK(84017a64))) &&
+        word(OPXY_STOCK(840a0524)) && !word(OPXY_STOCK(840a0528)))
+        sdkRecorderDraw(at<unsigned short>(buffer));
+#endif
     return result;
 }
 
