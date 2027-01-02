@@ -38,7 +38,10 @@ Build with `--memory full --loader-base`. These callbacks are resident. Only the
 - Source tracks and destinations are zero-based. Release a generated pitch before reusing the same destination and key. Muting or retiring an owner drains outstanding gates. Nonzero release groups associate active and pending voices with a source. Fade only the intended group on the relevant destination. The aftertouch and phrase policy live in the client. The old idle renderer and a router cannot claim the same render site.
 - The microphone block is 64 interleaved stereo frames in Q31. It is read before the monitor mix. Null indicates unavailable input. Process the block without allocating, locking, editing or calling GUI functions. Copy only bounded messages between processors. Use `hold(track, key, velocity)` during the GUI update. Velocity zero releases through the original path even after a player change. Up to 32 simultaneous keys may be held.
 - The editor pins eligible source tracks, then commits a mask of up to eight ordered lanes, at most 120 notes each, into fresh patterns. Check the returned mask and error string. A null error indicates success. A changed source, invalid note, shared target or parked BAR data can prevent a write. Undo checks the written copy again. Use preview for audition. Keep printed-pattern protection in the client's own record.
-- Return `Pass` for unclaimed presses. `Consume` takes the pair, `Focus` also asks for turns and frames, and `Done` relinquishes focus. Cancel drops pending ownership and absorbs the outstanding key-up. Render only during `Draw`. The instrument page is one-based. The 480 × 220 surface has a budget of 4096 grayscale spans per frame. The [BAR service](../sdk/platform/opxy-1.2.1/bar/README.md) shares the frame boundary and protects the selected edit page without moving playback.
+- Return `Pass` for unclaimed presses. `Consume` takes the pair, `Focus` requests turns and frames, and `Done` relinquishes focus. Use `Dismiss` to close the panel and forward the press. Cancellation absorbs any outstanding release. Return `FocusControls` only for pages that own all four module keys and all four encoders. Those events can wait behind a draw. The queue holds 24 events and cancels focus on overflow. Other keys keep their usual routing.
+- An active-track tap reports the original page. Tempo starts a provisional capture on press. Only a hold takes focus. A short press goes back to the normal controls. Use the cancellation event to unpin the take. Stop ends audition even when a panel remains visible.
+- Draw only in `Draw`. The compositor owns the 480 × 220 surface. Up to 16,384 horizontal spans coalesce into 3,072 rectangles per frame. The optional tile holds up to 9,216 pixels. Pack two intensity indices per byte, low nibble first, top to bottom in each column, right to left across columns. A tile is copied during the call, drawn above the spans and below the labels. Choose a neutral or red palette at presentation time. No client sees a framebuffer pointer.
+- The [BAR service](../sdk/platform/opxy-1.2.1/bar/README.md) shares the frame boundary and protects the selected edit page without moving playback.
 - Callback arguments are borrowed. Provider tables must have static lifetime. Project data uses one `performance.<id>` section per owner with underscores mapped to hyphens. Encode a version in at most 256 bytes. Restore with a null buffer resets state. Matching companions retain well-formed absent-owner sections within the four-slot budget when record support is present. Reject oversized writes. Clients handle migrations from older private formats.
 
 ## Shared panel artwork in the native builder
@@ -53,9 +56,6 @@ can also supply the complete set of 89 shapes (`panel_node_0` to `panel_node_88`
 Use identical definitions for shared elements. The builder emits the palette,
 then the shapes in authored order, then the labels. This keeps opaque backgrounds
 behind the text. Incompatible banks or colliding output paths fail the build.
-
-Packaging the shared asset covers the host side. The retained display and input
-adapters are still under integration. The current public panel callback uses spans.
 
 ## Review and verification
 

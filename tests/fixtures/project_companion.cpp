@@ -212,6 +212,12 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8c040c78: return reinterpret_cast<Address>(&stock_rename);
     case 0x8c0bd666: return reinterpret_cast<Address>(&stock_unlink);
     case 0x86c05ca4: return reinterpret_cast<Address>(&gui_board);
+#ifdef OPXY_PROJECTRECORD
+    case 0x840a0524: case 0x840a0538: {
+        static opxy::u32 identity = 27;
+        return reinterpret_cast<Address>(&identity);
+    }
+#endif
     case 0x840a0528: return reinterpret_cast<Address>(&loading);
     }
     if (const Address at = host_heap::at(address)) return at;

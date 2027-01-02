@@ -1,6 +1,9 @@
 /// @file
 /// Four LFOs on the instrument and Aux controllers' M4 page.
 #include "MultiLfo.hpp"
+#ifdef OPXY_PANEL
+#include "PerformanceRuntime.hpp"
+#endif
 #include "Stock.hpp"
 
 using namespace opxy;
@@ -78,6 +81,14 @@ bool selectLfo(void* controller, u32 position, const i32* event, bool aux)
 /// @param event Stock encoder event.
 void sdkPageTurn(void* controller, u32 position, const i32* event)
 {
+#ifdef OPXY_PANEL
+    // Take physical movement before stock remaps the knob (or turns on an
+    // inactive LFO). Leave the AUX router and all unfocused gestures alone.
+    if (controller && event && position < 8 &&
+        opxy::platform::performance::instrumentTurn(position, event)) {
+        return;
+    }
+#endif
     if (!selectLfo(controller, position, event, false)) {
         sdkPageStockTurn(controller, position, event);
     }

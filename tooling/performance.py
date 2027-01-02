@@ -119,7 +119,6 @@ def select_profile(profile, extensions, memory, loader):
             call('performance_output', field, address, offset, '00dea011c00e0000')
     if 'performancePanel' in features and 'barEditing' not in features:
         services['performance_display'] = ['performancePanel']
-        call('performance_display', 'finish_frame', 0x8d5214d8, 0x158734, 'ffe368ef')
     if 'performanceRecord' in features:
         services['performance_records'] = ['performanceRecord']
     if 'physicalMic' in features:

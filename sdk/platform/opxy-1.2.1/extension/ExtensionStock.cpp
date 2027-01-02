@@ -300,6 +300,9 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
                         const void* event) {
     // A page that takes the keyboard (track control machines' own_keys): the key plays nothing; one whose
     // keyboard plays an instrument track (play_keys_on): the note goes there.
+#ifdef OPXY_MICROPHONE
+    if (a7==1 && !event && perf::piano(track,note,velocity)) return;
+#endif
     const u32 route = sdk_control_key_offer(track, note, 1, event);
     if (route == 1) return;
     if (route & 0x100) {
@@ -341,6 +344,9 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 /// @param event Incoming event borrowed until return.
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+#ifdef OPXY_MICROPHONE
+    if (a3==1 && !event && perf::piano(track,note,0)) return;
+#endif
     const u32 route = sdk_control_key_offer(track, note, 0, event);
     if (route == 1) return;
     if (route & 0x100) {
@@ -409,7 +415,7 @@ void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
 #ifdef OPXY_PANEL
-    if(perf::key(event, byte(kInputEnabled) && normal_controls()))return;
+    if(perf::key(event, byte(kInputEnabled) && normal_controls(),event[0]>=14 && event[0]<=21 && event[1] && unmodified(event[0])))return;
 #endif
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};

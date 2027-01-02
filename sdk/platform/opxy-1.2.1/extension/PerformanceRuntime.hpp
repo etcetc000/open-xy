@@ -14,8 +14,12 @@ ProjectProvider projectRecord(u32 index, const char*& key);
 void clearRecords();
 /// Retire the active performance before restoring a project.
 void clearLive();
-/// Render the one focused panel at the end of the GUI frame.
+/// Visit the frozen set used by this save, including its empty-set marker.
+void visitWriting(void (*visit)(const char*, const u8*, u32));
+/// Render the one focused panel during selection, before stock paints the page.
 void draw();
+/// Resolve a registered panel before the compositor paints the instrument layer.
+u32 panelPage(u32 source);
 /// Get the one post-player transform, if linked.
 /// @return Selected router or null.
 Route route();
@@ -39,6 +43,11 @@ Panel panel(u32 index);
 /// @param shift Current Shift state.
 /// @return True if the foreground panel handled the turn.
 bool turn(u32 track, u32 index, const i32* values, bool shift);
+/// Consume a physical turn once before the underlying instrument edits its own page.
+/// @param index Physical encoder including the alternate bank.
+/// @param values Signed motion and detents.
+/// @return True only for a focused panel that claimed this turn.
+bool instrumentTurn(u32 index, const i32* values);
 /// Process the input mailbox on the GUI role.
 void pollMicrophone();
 /// Determine whether the audio role needs to service a command or refresh.

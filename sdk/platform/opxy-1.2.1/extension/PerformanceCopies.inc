@@ -235,7 +235,7 @@ template <class Editor> struct Writer {
                     !sources[t].matches(v.records[slot])) {
                     return "Pattern changed";
                 }
-                if (!pass->lanes[t].notes || !pass->lanes[t].count ||
+                if ((!pass->lanes[t].notes && pass->lanes[t].count) ||
                     pass->lanes[t].count > Capacity) {
                     return "Invalid lane";
                 }
@@ -407,6 +407,11 @@ struct PatternHost {
 PatternHost host;
 Writer<PatternHost> writer;
 bool editing;
+u32 appendedMask;
+u32 appended(u32 t)
+{
+    return editing && t < Tracks && (appendedMask & (1u << t)) ? writer.counts[t] : MaxSlots;
+}
 u32 pin()
 {
     if (!editing) {
@@ -421,14 +426,21 @@ const char* commit(const Lane (&lanes)[8], u32 span, u32 mask)
         return "Outside editor";
     }
     Pass pass{lanes, span};
-    return writer.write(host, &pass, mask);
+    const auto error = writer.write(host, &pass, mask);
+    appendedMask = error ? 0 : mask;
+    return error;
 }
 bool undo()
 {
-    return editing && writer.undo(host);
+    if (!editing || !writer.undo(host)) {
+        return false;
+    }
+    appendedMask = 0;
+    return true;
 }
 void reset()
 {
+    appendedMask = 0;
     writer.pinned = writer.undo_mask = 0;
 }
 } // namespace opxy::platform::performance::copies

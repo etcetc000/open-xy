@@ -69,6 +69,49 @@ class Performance(unittest.TestCase):
                 with self.assertRaisesRegex(Exception, 'multiple owners'):
                     extensions.check_collection([extensions.extension_at(e['extension']) for e in entries])
 
+    def test_physical_turn_priority(self):
+        from test_extension_runtime import build_and_run, map_stock
+        with TemporaryDirectory() as root:
+            folder = Path(root)
+            map_stock(folder)
+            fixture = Path(__file__).parent / 'fixtures'
+            source = folder / 'panel_turn.cpp'
+            source.write_text(r"""
+#define OPXY_PANEL 1
+#define main ordinary_turns
+#include "multi_lfo_control.cpp"
+#undef main
+static unsigned accepted;
+static bool claim;
+bool opxy::platform::performance::instrumentTurn(u32 index, const i32* delta) {
+    if (!claim || (index != 1 && index != 4) || delta[1] != 2) return false;
+    ++accepted;
+    return true;
+}
+int main() {
+    if (ordinary_turns()) return 1;
+    passed=0;
+    top=0x8400dff8;
+    selected=3;
+    page=3;
+    shift=1;
+    multi_lfo::testOn = true;
+    claim = true;
+    popup=0;
+    i32 event[]{0,2};
+    sdkPageTurn(&top,1,event);
+    sdkPageTurn(&top,4,event);
+    CHECK(accepted==2 && !passed && !popup);
+    sdkPageAuxTurn(&top,1,event);
+    CHECK(accepted==2 && passed==1);
+    claim = false;
+    sdkPageTurn(&top,1,event);
+    CHECK(accepted==2 && passed==2);
+    return 0;
+}
+""")
+            build_and_run(self, source, folder, (fixture,))
+
     def test_delivery(self):
         from test_extension_runtime import build_and_run, map_stock, PLATFORM
         with TemporaryDirectory() as root:

@@ -1417,6 +1417,54 @@ void opxy::platform::control_loaded(const ControlMachine& machine) {
     if (index < 32) started_machines |= 1u << index;
 }
 
+#ifdef OPXY_PROJECTRECORD
+namespace opxy::detail {
+// The single GUI processor runs a file task and the GUI event task. Only
+// the former publishes a completed named save. Only the latter queues
+// a stock workspace update. Never enter the writer from a save callback.
+struct WorkspaceRequest {
+    u32 project, generation, attempts;
+    volatile u32 pending;
+
+    void cancel() { pending = 0; }
+
+    bool active() const {
+        return !platform::word(kProjectLoading) && project &&
+               project == platform::word(OPXY_STOCK(840a0524)) &&
+               generation == platform::word(OPXY_STOCK(840a0538));
+    }
+
+    void request(u32 buffer, u32 gen) {
+        cancel();
+        project = buffer;
+        generation = gen;
+        attempts = 0;
+        __asm__ volatile("" ::: "memory");
+        pending = 1;
+    }
+
+    void tick() {
+        if (!pending) return;
+        __asm__ volatile("" ::: "memory");
+        if (!active()) { cancel(); return; }
+        // Stock workspace job, same queue and fixed OS-owned path as the
+        // normal autosave task. Zero means accepted. No controller path.
+        if (attempts && ++attempts % 16u) return;
+        if (!attempts) attempts = 1;
+        const u32 result = platform::stock<u32(const char*)>(OPXY_STOCK(8d4df89c))(
+            platform::at<const char>(OPXY_STOCK(840a7584)));
+        if (!result || attempts >= 48u) cancel();
+    }
+};
+static WorkspaceRequest workspaceRequest{};
+void requestControllerWorkspace(u32 buffer, u32 generation) {
+    workspaceRequest.request(buffer, generation);
+}
+void cancelControllerWorkspace() { workspaceRequest.cancel(); }
+} // namespace opxy::detail
+
+#endif
+
 void opxy::platform::control_stock_set(u32 track, u32 index, i32 value) {
     if (Applied* a = track < control::tracks && index < control::track_parameters ? find(track, index) : nullptr)
         a->underlying = value;
@@ -1542,6 +1590,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
+#ifdef OPXY_PROJECTRECORD
+    opxy::detail::workspaceRequest.tick();
+#endif
     const ReadyScope ready_scope;
 #ifdef OPXY_TAPE_HOST
     sdkTapeLiftTick();

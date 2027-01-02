@@ -100,9 +100,6 @@ void sdkBarFinishFrame(u32 mode)
     bars::finishRelease();
     Pixels pixels;
     bar_controls::badge(pixels, current(bar_controls::Surface::Badge));
-#ifdef OPXY_PANEL
-    ::opxy::platform::performance::draw();
-#endif
     stock<void(u32)>(OPXY_STOCK(8d51f3a8))(mode);
 }
 

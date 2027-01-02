@@ -55,6 +55,11 @@ extern "C" opxy::u32 sdkBarDenseLoad(opxy::u8*,const char*) __asm__("sdk_bar_den
 #endif
 namespace master_processor = opxy::platform::master_processor;
 
+#ifdef OPXY_PROJECTRECORD
+namespace opxy::detail {
+void finishControllerSave(const char* path, bool complete);
+}
+#endif
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
 /// Local name for `__INT32_TYPE__` in project companion serialization.
@@ -2247,6 +2252,16 @@ extern "C" {
 const char* sdk_project_saving;
 }
 
+#ifdef OPXY_PROJECTRECORD
+void opxy::platform::performance::visitWriting(void (*visit)(const char*, const opxy::u8*, u32)) {
+    // Deleting the final setting must refresh a nonempty workspace too.
+    visit("performance.", nullptr, 0);
+    for (const auto& row : records::writing) {
+        if (row.seen) visit(row.key, row.bytes, row.used);
+    }
+}
+#endif
+
 /// @brief Write the companion for the current stock project.
 /// @param project Current project binding, invalidated on project change.
 /// @param path Storage path valid for this operation.
@@ -2286,6 +2301,9 @@ u32 sdk_project_save(void* project, const char* path) {
         if (bars.reserve && !bars.complete) notice = kDiskFull;
 #endif
         if (!companion_whole(companion)) notice = kDiskFull;
+#ifdef OPXY_PROJECTRECORD
+        opxy::detail::finishControllerSave(path, !notice);
+#endif
     }
     sdk_project_saving = nullptr;
 #ifdef OPXY_PROJECTRECORD

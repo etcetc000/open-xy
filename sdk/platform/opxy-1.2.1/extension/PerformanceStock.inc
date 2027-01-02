@@ -1,5 +1,11 @@
 // Compiled in ExtensionStock.cpp. All client code runs outside the audio ISR except
 // the two read-only microphone callbacks. The original sender never re-enters us.
+#ifdef OPXY_PANEL
+#include <opxy/ui/Drawing.hpp>
+
+#include "../display/ExtendedRetained.hpp"
+#include "../runtime/Registration.hpp"
+#endif
 namespace opxy::platform::performance {
 namespace {
 constexpr u32 attack = 0x98, release = 0x99, clear = 0xa7;
@@ -89,7 +95,7 @@ struct Guard {
         current = previous;
     }
 };
-Frame state;
+Frame state{};
 u32 project;
 Bits routed, previewed, replaced;
 bool read(Frame& f, u32& id)
@@ -118,12 +124,36 @@ bool read(Frame& f, u32& id)
             f.muted |= u8(1u << t);
         }
     }
+#if defined(OPXY_EDITOR) && defined(OPXY_ROUTE) && defined(OPXY_PROJECTRECORD)
+    // Resolve the editor's pattern protection at GUI rate or on a slot change.
+    bool changed = !project || id != project || f.generation != state.generation;
+    for (u32 t = 0; t < tracks; ++t) {
+        changed |= state.slots[t] != f.slots[t];
+    }
+    if (!changed) {
+        f.printed = state.printed;
+    } else {
+        for (u32 i = 0; i < 4; ++i) {
+            const char* key = nullptr;
+            auto get = projectRecord(i, key);
+            if (!get) {
+                break;
+            }
+            if (auto protectedTracks = get().protectedTracks) {
+                f.printed |= protectedTracks(f.slots);
+            }
+        }
+    }
+#endif
     const auto clock = audio_transport();
     f.position96 = clock.ticks96;
     f.playing = clock.playing;
     f.bpm10 = clock.playing && clock.bpm_x10 ? clock.bpm_x10 : project_bpm_x10();
-    f.selected = u8(selected_track());
+    f.selected = u8(byte(kSelectedTrack));
     f.micros = now();
+#ifdef OPXY_ROUTE
+    f.voiceTicks = sdk_voice_ticks();
+#endif
     return !word(OPXY_STOCK(840a0528)) && word(OPXY_STOCK(840a0524)) == id &&
            word(OPXY_STOCK(840a0538)) == f.generation && byte(id + 6) == scene &&
            byte(id + 12) == links;
@@ -299,6 +329,36 @@ u32 dispatch(u32 expected, const Packet& p)
     notify(&g);
     return result;
 }
+#if defined(OPXY_EDITOR) || defined(OPXY_MICROPHONE)
+bool idleStorage()
+{
+    const auto flags = OPXY_STOCK(860c9b39);
+    return !state.playing && !byte(flags) && !byte(flags + 1) && !byte(flags + 2) &&
+           !byte(flags + 3);
+}
+bool fixedFile(const char* path, void* data, u32 size, bool write)
+{
+    auto file =
+        stock<void*(const char*, const char*)>(OPXY_STOCK(8fed0348))(path, write ? "wb" : "rb");
+    if (!file) {
+        return false;
+    }
+    u32 done =
+        write ? stock<u32(const void*, u32, u32, void*)>(OPXY_STOCK(8fed0780))(data, 1, size, file)
+              : stock<u32(void*, u32, u32, void*)>(OPXY_STOCK(8fed05bc))(data, 1, size, file);
+    return !stock<int(void*)>(OPXY_STOCK(8fed00ae))(file) && done == size;
+}
+#endif
+#ifdef OPXY_EDITOR
+bool editorSettings(u32 slot, void* data, bool write)
+{
+    if (current != Scope::Audition || slot > 1 || !data || !idleStorage() || !valid()) {
+        return false;
+    }
+    const char* path = slot ? "/fat32/print-player-b.cfg" : "/fat32/print-player-a.cfg";
+    return fixedFile(path, data, 6, write);
+}
+#endif
 #ifdef OPXY_MICROPHONE
 enum class Path : u8 {
     Empty,
@@ -364,258 +424,66 @@ void releaseInput(u32 t)
         }
     }
 }
+bool availableKey(u32 t, u32 k)
+{
+    return current == Scope::Input && t < tracks && k < keys && !state.stop && valid() &&
+           !(state.muted & (1u << t)) && held[t][k] == Path::Empty && count < 32 &&
+           (!stock<u32(u32)>(kPlayerOn)(t) || byte(OPXY_STOCK(860c9b24)) < 32);
+}
+bool moveKey(u32 t, u32 from, u32 to, u32 v)
+{
+    if (!v || v >= 128 || from >= keys || !availableKey(t, to) || held[t][from] == Path::Empty) {
+        return false;
+    }
+    if (held[t][from] == Path::Direct && !stock<u32(u32)>(kPlayerOn)(t)) {
+        state.moveTrack = u8(t + 1);
+        state.before = u8(from);
+        state.after = u8(to);
+    }
+    const bool ok = hold(t, from, 0) && hold(t, to, v);
+    state.moveTrack = state.before = state.after = 0;
+    return ok;
+}
+int lowest(u32 t)
+{
+    if (current != Scope::Input || t >= tracks || !valid()) {
+        return -1;
+    }
+    auto octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(t);
+    return octave >= -4 && octave <= 4 ? 53 + 12 * int(octave) : -1;
+}
+bool settings(u32 slot, void* data, u32 size, bool write)
+{
+    if (current != Scope::Input || slot > 1 || !data || size != 157 || !idleStorage() || !valid()) {
+        return false;
+    }
+    const char* path = slot ? "/fat32/liminal-mic-b.cfg" : "/fat32/liminal-mic-a.cfg";
+    return fixedFile(path, data, size, write);
+}
+bool piano(u32 t, u32 k, u32 velocity)
+{
+    if (current != Scope::Idle || t >= tracks || k >= keys || velocity >= 128 || !valid()) {
+        return false;
+    }
+    auto owner = microphone();
+    if (!owner) {
+        return false;
+    }
+    Guard lock(Scope::Input);
+    if (auto learn = owner().piano; learn && learn(t, k, velocity)) {
+        return true;
+    }
+    if (velocity && held[t][k] != Path::Empty) {
+        hold(t, k, 0);
+    }
+    return false;
+}
 bool internal;
 #endif
 #ifdef OPXY_PANEL
-Panel focused;
-Panel paired[256];
-bool swallowed[256];
-bool changing;
-bool drawing;
-u32 budget;
-void span(i32 x, i32 y, u32 width, u8 shade)
-{
-    if (!drawing || !budget || x >= 480 || x < 0 || y < 0 || y >= 220 || !width) {
-        return;
-    }
-    --budget;
-    if (width > 480 - u32(x)) {
-        width = 480 - u32(x);
-    }
-    i32 a[] = {1024 * x, 1024 * y}, b[] = {1024 * (x + i32(width) - 1), 1024 * y};
-    const u32 ink = 0xff000000u + 0x10101u * shade;
-    stock<void(i32*, i32*, const u32*)>(OPXY_STOCK(8d51f97e))(a, b, &ink);
-}
-bool offer(Panel owner, const Input& input)
-{
-    if (!owner || changing) {
-        return false;
-    }
-    changing = true;
-    auto event = input;
-    if (event.action != Action::Cancel) {
-        const u32 page = word(0x080238bc);
-        event.page = page < 4 ? page + 1 : 0;
-    }
-    auto claim = owner(event);
-    changing = false;
-    if (claim == Claim::Done || input.action == Action::Cancel) {
-        focused = nullptr;
-    } else if (claim == Claim::Focus) {
-        focused = owner;
-    }
-    return claim != Claim::Pass;
-}
-void cancel()
-{
-    const Input event{Action::Cancel};
-    const auto active = focused;
-    if (active) {
-        offer(active, event);
-    }
-    for (u32 code = 0; code < 256; ++code) {
-        const auto owner = paired[code];
-        if (!owner) {
-            continue;
-        }
-        if (owner != active) {
-            offer(owner, event);
-        }
-        for (u32 i = code; i < 256; ++i) {
-            if (paired[i] == owner) {
-                swallowed[i] = true;
-                paired[i] = nullptr;
-            }
-        }
-    }
-}
-bool key(const u32* event, bool enabled)
-{
-    if (!event || event[0] >= 256 || changing) {
-        return false;
-    }
-    const u32 code = event[0];
-    if (swallowed[code]) {
-        if (!event[1]) {
-            swallowed[code] = false;
-        }
-        return true;
-    }
-    Panel& owner = paired[code];
-    if (!enabled || !valid()) {
-        const bool took = owner;
-        cancel();
-        if (!event[1]) {
-            swallowed[code] = false;
-        }
-        return took;
-    }
-    const Input action{Action::Key, selected_track(), code,        0, 0,
-                       now(),       event[1] != 0,    shift_held()};
-    if (owner) {
-        const auto saved = owner;
-        if (!action.pressed) {
-            owner = nullptr;
-            offer(saved, action);
-        }
-        return true;
-    }
-    if (!action.pressed) {
-        return false;
-    }
-    if (focused) {
-        const auto saved = focused;
-        if (offer(saved, action)) {
-            owner = saved;
-        }
-    } else {
-        for (u32 i = 0; const auto cb = panel(i); ++i) {
-            if (offer(cb, action)) {
-                owner = cb;
-                break;
-            }
-        }
-    }
-    return owner != nullptr;
-}
+#include "PerformancePanel.inc"
 #endif
-void close()
-{
-    state.stop = true;
-#ifdef OPXY_PANEL
-    cancel();
-#endif
-#ifdef OPXY_EDITOR
-    copies::reset();
-#endif
-    {
-        Guard guard(Scope::Router);
-        if (auto cb = route()) {
-            cb(state, nullptr, terminal);
-        }
-    }
-    for (u32 t = 0; t < tracks; ++t) {
-#ifdef OPXY_MICROPHONE
-        releaseInput(t);
-#endif
-        drain(t);
-        replaced.forget(t);
-    }
-    notify(nullptr);
-    project = 0;
-}
-void tick(u32 delta, bool stop, bool update)
-{
-    if (current != Scope::Idle) {
-        return;
-    }
-    Guard guard(Scope::Closing);
-    Frame next{};
-    u32 id{};
-    const bool available = !stop && read(next, id);
-    if (project && (!available || id != project || state.generation != next.generation)) {
-        close();
-    }
-    if (!available) {
-        return;
-    }
-    const auto muted = next.muted & ~state.muted;
-    project = id;
-    state = next;
-    state.delta1920 = delta;
-    state.update = update;
-    for (u32 t = 0; t < tracks; ++t) {
-        if (muted & (1u << t)) {
-#ifdef OPXY_MICROPHONE
-            releaseInput(t);
-#endif
-            drain(t);
-        }
-    }
-    {
-        Guard lock(Scope::Router);
-        if (auto cb = route()) {
-            cb(state, nullptr, terminal);
-        }
-    }
-    notify(nullptr);
-    if (!update) {
-        return;
-    }
-#ifdef OPXY_PANEL
-    if (focused) {
-        if (word(kScreen) || !byte(kInputEnabled) || state.selected >= tracks) {
-            cancel();
-        } else {
-            offer(focused,
-                  {Action::Frame, state.selected, 0, 0, 0, state.micros, false, shift_held()});
-        }
-    }
-#endif
-#ifdef OPXY_MICROPHONE
-    pollMicrophone();
-    if (auto provider = microphone()) {
-        const auto& api = provider();
-        Guard in(Scope::Input);
-        if (api.update) {
-            api.update(state, hold);
-        }
-    }
-#endif
-#ifdef OPXY_EDITOR
-    if (auto edit = editor()) {
-        Guard out(Scope::Audition);
-        constexpr Copies api{copies::pin, copies::commit, copies::undo, audition};
-        copies::editing = true;
-        edit(state, api);
-        copies::editing = false;
-    }
-#endif
-}
-} // namespace
-#ifdef OPXY_PROJECTRECORD
-void clearLive()
-{
-    if (project && current == Scope::Idle) {
-        Guard holdGuard(Scope::Closing);
-        close();
-    }
-}
-#endif
-#ifdef OPXY_PANEL
-void draw()
-{
-    if (!focused || !valid() || changing || drawing) {
-        return;
-    }
-    const u32 track = byte(kSelectedTrack), page = word(0x080238bc);
-    if (word(kScreen) || !byte(kInputEnabled) || track >= tracks || page >= 4) {
-        cancel();
-        return;
-    }
-    const Surface target{span, page + 1};
-    budget = 4096;
-    drawing = true;
-    offer(focused, {Action::Draw, track, 0, 0, 0, now(), false, shift_held(), &target});
-    drawing = false;
-}
-#ifndef OPXY_BAR_EDITING
-extern "C" void sdk_perf_finish_frame(u32) __asm__("sdk_perf_finish_frame");
-void sdk_perf_finish_frame(u32 mode)
-{
-    draw();
-    stock<void(u32)>(OPXY_STOCK(8d51f3a8))(mode);
-}
-#endif
-bool turn(u32 track, u32 index, const i32* v, bool shift)
-{
-    if (!focused || !valid() || word(kScreen) || !byte(kInputEnabled) || !v || (!v[0] && !v[1]) ||
-        (index >= 24 && (index < 32 || index >= 36))) {
-        return false;
-    }
-    return offer(focused, {Action::Turn, track, index, v[0], v[1], now(), false, shift});
-}
-#endif
+#include "PerformanceTransport.inc"
 extern "C" {
 Sender sdk_perf_attack __asm__("sdk_perf_attack");
 Sender sdk_perf_release __asm__("sdk_perf_release");
@@ -647,8 +515,10 @@ void sdk_perf_mic(u32 source, const i32* data)
     internal = false;
     if (source == 14) {
         if (auto provider = microphone()) {
-            if (auto block = provider().block) {
-                block(pass ? data : nullptr, word(0x08034f68), word(0x08034f6c));
+            const auto& api = provider();
+            if (api.block && api.armed && api.armed()) {
+                auto ms = stock<Wide(u32, u32)>(OPXY_STOCK(8d5be290))(0, 0);
+                api.block(pass ? data : nullptr, word(0x08034f68), word(0x08034f6c), u32(ms));
             }
         }
     }

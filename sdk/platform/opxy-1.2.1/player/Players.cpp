@@ -416,7 +416,7 @@ u32 sdk_player_ui_type() {
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
 #ifdef OPXY_PANEL
-    if (::opxy::platform::performance::turn(selected_track(),index,event,shift_held()))return 1;
+    if (::opxy::platform::performance::turn(byte(kSelectedTrack),index,event,shift_held()))return 1;
 #endif
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
     if (!p) return 0;

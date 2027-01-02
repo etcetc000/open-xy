@@ -2,6 +2,7 @@
 /// Experimental SDK 2.1 resident services. All references expire when the callback returns.
 #pragma once
 #include <opxy/core/Types.hpp>
+#include <opxy/ui/ExtendedFrame.hpp>
 
 namespace opxy::performance {
 /// One post-player gate, with an explicit destination. Keep the four expression bytes intact.
@@ -102,6 +103,10 @@ struct Frame {
     bool stop;
     /// True on the GUI update pass.
     bool update;
+    u32 voiceTicks; ///< Release clock shared with the audio processor.
+    u8 printed;     ///< Pattern copies protected from automatic routing.
+    u8 moveTrack{}; ///< One-based track for a synchronous input pitch handoff, zero otherwise.
+    u8 before{}, after{}; ///< Pitch pair valid only for that handoff.
 };
 /// Only a router gets an output. A successful send reserves its paired release.
 struct Output {
@@ -127,25 +132,39 @@ struct Message {
     /// Provider-defined values copied between processors.
     u32 words[kCapacity];
 };
+/// Borrowed during input updates on the GUI. No file names or project pointers cross the boundary.
+struct Keys {
+    bool (*hold)(u32 track, u32 key, u32 velocity); ///< Zero releases an owned key.
+    bool (*available)(u32 track, u32 key);          ///< Preflight a new attack.
+    int (*lowest)(u32 track);                       ///< Lowest physical pitch or -1.
+    bool (*preferences)(u32 slot, void* bytes, u32 count,
+                        bool write);                           ///< Two fixed settings slots.
+    bool instrument;                                           ///< Active instrument screen.
+    bool idle;                                                 ///< Storage may be used.
+    bool (*move)(u32 track, u32 from, u32 to, u32 velocity){}; ///< Replace one latched input.
+};
 /// Exactly one 64-frame interleaved stereo Q31 block borrowed by the audio callback.
 /// Null samples indicate loss of input. The original bus is never modified.
 struct Microphone {
     /// Borrow one block and the two words of the sample clock.
-    void (*block)(const i32* samples, u32 low, u32 high);
+    void (*block)(const i32* samples, u32 low, u32 high, u32 millis);
     /// Accept a configuration packet on the audio processor.
-    void (*command)(const Message&);
+    void (*command)(const Message&, u32 millis);
     /// Read an audio report on the GUI processor.
-    void (*report)(const Message&);
+    void (*report)(const Message&, u32 millis);
     /// Prepare an audio report, returning true when ready.
     bool (*publish)(Message&, u32 millis);
     /// Prepare a configuration packet, returning true when ready.
     bool (*configure)(Message&, u32 millis);
     /// Service held input on the GUI processor. Zero velocity releases a key.
-    void (*update)(const Frame&, bool (*hold)(u32 track, u32 key, u32 velocity));
+    void (*update)(const Frame&, const Keys&);
+    bool (*piano)(u32 track, u32 key, u32 velocity); ///< Learn from unmodified physical keys.
+    void (*reset)(bool stopped); ///< Drop gates on stop or detach on project change.
+    bool (*armed)();             ///< Skip all idle sample clock reads when disarmed.
 };
 /// Supply the microphone listener table with static lifetime.
 using MicrophoneProvider = const Microphone& (*)();
-/// Captured pitch and duration in 96 PPQN. Only nonempty lanes can be submitted.
+/// Captured pitch and duration in 96 PPQN. At least one selected lane must contain notes.
 struct Recorded {
     /// Note onset relative to the beginning of the take.
     u32 start;
@@ -173,6 +192,11 @@ struct Copies {
     bool (*undo)();
     /// Submit an isolated audition gate without recording it.
     bool (*preview)(const Gate&);
+    /// Return the slot appended by the last successful commit on this track, or 16.
+    u32 (*appended)(u32 track){};
+    /// Access one of two fixed six-byte preferences slots while stopped.
+    bool (*preferences)(u32 slot, void* bytes, bool write){};
+    bool idle{}; ///< Preference access is permitted.
 };
 /// Only the owner of the pattern transaction can stage or publish copies.
 using Editor = void (*)(const Frame&, const Copies&);
@@ -182,15 +206,25 @@ struct Project {
     bool (*save)(u8* bytes, u32 capacity, u32& used);
     /// Apply a validated record or reset when given a null buffer.
     void (*restore)(const u8* bytes, u32 used);
+    /// Return protected destinations for the eight effective pattern indices.
+    u8 (*protectedTracks)(const u8 (&slots)[8]){};
 };
 /// Supply callbacks with static lifetime. No file handles cross this boundary.
 using ProjectProvider = const Project& (*)();
+/// A fixed retained page for foreground extensions.
+using Page = draw::ExtendedFrame<0, 1, 89, 48, 8, false>;
 /// GUI-only raster surface. Spans are clipped to 480 by 220 pixels.
 struct Surface {
     /// Draw a grayscale horizontal span in screen coordinates.
     void (*span)(i32 x, i32 y, u32 width, u8 shade);
     /// Instrument page numbered from one to four.
     u32 page;
+    bool (*present)(const Page&){}; ///< Commit a validated frame during Draw.
+    /// Optional opaque foreground tile below text. One per frame, at most 9216 pixels.
+    /// Packed greys, low nibble first, top to bottom then right to left.
+    /// Use the accent palette for an active indicator, greyscale otherwise.
+    /// The service copies the bytes before returning. No display pointers escape.
+    bool (*tile)(u32 x, u32 y, u32 w, u32 h, const u8* pixels, u32 bytes, bool accented){};
 };
 /// The focused subscriber sees detents from every instrument page and paired releases.
 enum class Action : u8 {
@@ -204,6 +238,11 @@ enum class Action : u8 {
     Cancel,
     /// Draw into the surface for this frame only.
     Draw,
+    TempoBegin,    ///< Freeze the last complete take before waiting for a long press.
+    TempoHold,     ///< The owner may take focus after one second.
+    TempoCancel,   ///< Release any pending frozen take.
+    TransportStop, ///< Only a panel explicitly retaining focus may stay visible.
+    TrackTap,      ///< Short active-track tap completed after stock menu dismissal.
 };
 /// Stock key or encoder input with the physical page slot, plus monotonic time.
 struct Input {
@@ -224,6 +263,7 @@ struct Input {
     /// Current state of the Shift modifier.
     bool shift{};
     const Surface* surface = nullptr; ///< Present only during Draw.
+    bool instrumentHud{};             ///< The active instrument controller is visible.
     u32 page{};                       ///< Instrument page M1 to M4, zero if unavailable.
 };
 /// Pass returns the event to stock. Focus keeps the panel until Done, Stop or cancellation.
@@ -234,8 +274,12 @@ enum class Claim : u8 {
     Consume,
     /// Claim the foreground panel.
     Focus,
+    /// Own M1–M4 and encoder clicks and turns while this panel is visible.
+    /// Input received during drawing waits for the next controller update.
+    FocusControls,
     /// Release foreground ownership.
     Done,
+    Dismiss, ///< End focus and pass the event on.
 };
 /// Only the foreground owner receives turns. All subscribers can claim an eligible press.
 using Panel = Claim (*)(const Input&);

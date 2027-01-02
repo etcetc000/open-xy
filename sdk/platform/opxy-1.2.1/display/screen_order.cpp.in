@@ -2,6 +2,9 @@
 // screen slots (tooling/stock_tables.py). sdk_screen_owned is in the
 // collection's startup glue.
 #include "ScreenOrder.hpp"
+#ifdef OPXY_PANEL
+namespace opxy::platform::performance { u32 panelPage(u32); }
+#endif
 #ifdef OPXY_INSTRUMENT_SCREEN
 #include "InstrumentOffer.hpp"
 #endif
@@ -54,6 +57,15 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
         instrument = !substitute && offer.page > 1 && offer.page < @PAGE_LIMIT@ - 1 &&
                      offer.page != selected && sdk_screen_owned(offer.page) == 1;
         if (instrument) substitute = offer.page;
+    }
+#endif
+#ifdef OPXY_PANEL
+    const auto eligiblePanel = selected < @PAGE_LIMIT@ - 1 ||
+        (selected >= opxy::platform::kFirstModPage && sdk_screen_owned(selected) == 1);
+    const auto page = opxy::platform::performance::panelPage(eligiblePanel ? selected : 0);
+    if (page > 1 && page < @PAGE_LIMIT@ - 1 && selected != page) {
+        substitute = page;
+        instrument = true;
     }
 #endif
     const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen, instrument);

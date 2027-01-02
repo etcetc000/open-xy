@@ -59,22 +59,37 @@ void exchange(bool gui)
     if (inbox.full) {
         auto critical = transport::xy_critical();
         transport::Guard guard(critical);
-        if (u32(now - inbox.received) < kExpiry) {
+        if (u32(transport::xy_now_ms() - inbox.received) < 40) {
             m = inbox.value;
         }
         inbox.full = false;
         inbox.started = true;
     }
+    // Serialize the detector with the sample ISR. Never call the queue with interrupts masked.
     const auto incoming = gui ? api.report : api.command;
-    if (m.count && incoming) {
-        incoming(m);
-    }
     auto publish = gui ? api.configure : api.publish;
-    if (!publish || u32(now - inbox.sent) < 10) {
-        return;
+    auto prepare = [&]() {
+        if (m.count && incoming) {
+            incoming(m, now);
+        }
+        if (!publish || u32(now - inbox.sent) < 10) {
+            return false;
+        }
+        m = {};
+        return publish(m, now);
+    };
+    if (gui) {
+        if (!prepare()) {
+            return;
+        }
+    } else {
+        auto critical = transport::xy_critical();
+        transport::Guard guard(critical);
+        if (!prepare()) {
+            return;
+        }
     }
-    m = {};
-    if (!publish(m, now) || !m.sequence || !m.generation || !m.count || m.count > 45) {
+    if (!m.sequence || !m.generation || !m.count || m.count > 45) {
         return;
     }
     transport::Packet packet{};
