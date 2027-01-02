@@ -4,6 +4,15 @@
 
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 
+- SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.
+
+- SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
+- SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
+
+- SDK 2.1 adds an optional [synth `note` callback](docs/machines/synth.md#lifecycle)
+  for strike velocity in previews, built-in synths and machine files. Enable
+  the experimental `synthVelocity` feature in the machine manifest.
+
 ## 0.9.8 beta
 
 - Starting with a project that has a tape machine open no longer upsets the master page's drive. The machine's first

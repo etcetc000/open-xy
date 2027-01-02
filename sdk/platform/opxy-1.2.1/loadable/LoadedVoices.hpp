@@ -14,6 +14,7 @@
 #pragma once
 
 #include "../audio/VoicePool.hpp"
+#include <opxy/synth/VoiceNote.hpp>
 #include "../synth/SynthShift.hpp"
 
 namespace opxy::platform::loaded {
@@ -29,7 +30,7 @@ using Render = void (*)(void* voice, void* shared, u32 owner, i32* output, const
 struct Audio {
     /// Prepares a zeroed voice.
     Note initialize;
-    /// Starts a note.
+    /// Starts a note. With synth.velocity the high half holds the strike.
     Note start;
     /// Ends one.
     Note destroy;
@@ -106,6 +107,8 @@ struct Voices {
     bool shifted{};
     /// Engine number, independent of the position in the loader plan.
     u8 engine{};
+    /// The file requests velocity in the upper half of the start argument.
+    bool strike{};
     /// The Shift row's tables.
     Row row{};
 
@@ -132,18 +135,20 @@ struct Voices {
     /// @brief A voice's new note.
     /// @param slot The voice.
     /// @param id The note's voice ID.
-    void begin(Slot& slot, u32 id)
+    /// @param velocity The incoming strike, 1..127.
+    void begin(Slot& slot, u32 id, u32 velocity)
     {
         pool::zeroBytes(slot.storage, zeroed);
         audio->initialize(slot.storage, shared, id);
-        audio->start(slot.storage, shared, id);
+        restart(slot, id, velocity);
     }
     /// @brief A held voice's note again.
     /// @param slot The voice.
     /// @param id The note's voice ID.
-    void restart(Slot& slot, u32 id)
+    /// @param velocity The incoming strike, 1..127.
+    void restart(Slot& slot, u32 id, u32 velocity)
     {
-        audio->start(slot.storage, shared, id);
+        audio->start(slot.storage, shared, strike ? id | (velocity << 16) : id);
     }
     /// @brief A voice's note has ended.
     /// @param slot The voice.
@@ -225,10 +230,15 @@ inline int destroy(void* self)
 }
 /// @brief Stock's start method.
 /// @param self The handle.
+/// @param velocity Raw strike, clamped to 1..127 for synths that request it.
 /// @return 0.
-inline int start(void* self)
+inline int start(void* self, u32 /*key*/, u32 velocity)
 {
-    machineOf(self).pool.start(handleOf(self));
+    auto& pool = machineOf(self).pool;
+    if (pool.policy.strike) {
+        handleOf(self)->velocity = static_cast<u8>(sdk_voice_note::clampVelocity(velocity));
+    }
+    pool.start(handleOf(self));
     return 0;
 }
 /// @brief Stock's render method.
@@ -377,10 +387,11 @@ inline bool valid(const Shape& shape)
 /// @param choices The Shift row's choices (SynthShift), or null without a row.
 /// @param defaults The Shift row's defaults.
 /// @param increments Stock's pitch increments.
+/// @param strike Whether the file accepts a packed strike at start.
 /// @return The machine.
 inline Machine* build(void* at, Methods (&rows)[kVariants], u8 engine, const Shape& shape,
                       const Audio* audio, bool two, const u8* choices, const u8* defaults,
-                      const u32* increments)
+                      const u32* increments, bool strike = false)
 {
     pool::zeroBytes(at, blockBytes(shape));
     u8* const block = static_cast<u8*>(at);
@@ -406,6 +417,7 @@ inline Machine* build(void* at, Methods (&rows)[kVariants], u8 engine, const Sha
         voices.row.buckets[i] = count >= 2 ? 0x7fffffffu / count : 0;
     }
     voices.engine = engine;
+    voices.strike = strike;
     machine->vtable = rows[(audio->release ? 1 : 0) | (two ? 2 : 0) | (shape.level ? 4 : 0)];
     return machine;
 }

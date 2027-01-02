@@ -882,6 +882,21 @@ bool sdk_synth_value(u32 track, u32 slot, opxy::i32 value, char* text) {
     return m && m->format(slot, value, text);
 }
 
+/// @brief Query the two stock meter readings for one send.
+/// @param track Firmware track supplied by the display.
+/// @param input Destination for the signed Q31 input.
+/// @param output Destination for the signed Q31 return.
+/// @return True when both readings are available.
+extern "C" bool opxy_display_send_levels(u32 track, opxy::i32* input, opxy::i32* output) {
+    return send_levels(track, input, output);
+}
+
+/// @brief Read the GUI project's tempo only when a display requests it.
+/// @return Tenths of BPM, or zero on the audio processor or without a valid tempo.
+extern "C" opxy::u32 opxy_display_tempo() {
+    return gui_role() ? project_bpm_x10() : 0;
+}
+
 // The synth's Shift row as its display reads it (opxy/synth_shift.hpp). GUI only.
 /// @brief The synth's Shift row as its display reads it (opxy/synth_shift.hpp).
 /// @param track Zero-based stock track index.
