@@ -13,20 +13,48 @@
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
-
+#ifdef OPXY_PRESET_STORAGE
+// ProjectCompanion.cpp supplies this in the full SDK build.
+namespace opxy::detail { u32 controllerDestination; }
+#endif
 #include "ScreenOrder.hpp"
 #include <opxy/track_control/Views.hpp>
 
 extern "C" {
-opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
 extern void (*sdk_screen_show)(opxy::u32) __asm__("sdk_screen_show");
+void sdk_input_monitor_frame(opxy::u32, opxy::u32) __asm__("sdk_input_monitor_frame");
+opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
+opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
 extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
 int sdk_screen_owned(opxy::u32) __asm__("sdk_screen_owned");
 void sdk_send_refresh() __asm__("sdk_send_refresh");
-opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
-void sdk_input_monitor_frame(opxy::u32, opxy::u32) __asm__("sdk_input_monitor_frame");
 opxy::u32 sdk_sample_screen(opxy::u32) __asm__("sdk_sample_screen");
 }
+
+#ifdef OPXY_INSTRUMENT_MAPPING
+// Compositor and owner lifetime test. The actual bank table is covered by instrument_mapping.cpp.
+opxy::u32 opxy::platform::instrumentScramble(u32) { return 0; }
+static opxy::u32 simulatedStockSampler;
+void opxy::platform::instrumentLayout(u32 track, bool toggle, track_control::InstrumentLayout& out) {
+    static bool second;
+    if (toggle) second = !second;
+    out.track = hardware::InstrumentTrack::fromNumber(track + 1).value();
+    if (simulatedStockSampler) {
+        out.engine = simulatedStockSampler;
+        for (u32 i = 0; i < 4; ++i) {
+            const auto word = hardware::TrackWord::fromIndex(i);
+            out.positions[i] = {word, word, word};
+        }
+        return;
+    }
+    out.hasAlternates = true;
+    out.secondBank = second;
+    for (u32 i = 0; i < 4; ++i) {
+        const auto a = hardware::TrackWord::fromIndex(i), b = hardware::TrackWord::fromIndex(i+4);
+        out.positions[i] = {a, b, second ? b : a};
+    }
+}
+#endif
 
 namespace {
 using opxy::i32;
@@ -155,14 +183,62 @@ u32 stock_telemetry(u32 id, u32 value) {
     telemetry25 = value;
     return 1;
 }
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+// Profile geometry with three backed slots per track. The guard checks the allocation count separately.
+u32 allocation[16], filters[16][3], generation;
+u8 m3Switch[16][3];
+u32 third_bases[control::tracks][control::track_parameters];
+u32 selectBlock(u32 track, u32 slot) { return kProjectAt + 0xd7c + track * 0x53f44 + slot * 0x53f4; }
+#ifdef OPXY_GUARDED_EDITS
+void (*editScript)(opxy::track_control::GuardedEdits, opxy::track_control::Overlay&);
+#endif
+#ifdef OPXY_PRESET_STORAGE
+void (*presetScript)(opxy::track_control::PresetStorage);
+#endif
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+u32& hostGeneration = generation;
+#else
+u32 hostGeneration;
+#endif
+u32 auxTab, stockCCs, stockNumber, stockAmount, stockPads, recorded;
+i32 physicalPad, auxSaved[2][8];
+u32 auxMasks[2][128];
+bool armed;
+void (*performanceScript)(opxy::track_control::PerformanceSources);
+void stockCC(u32, u32 number, u32 amount) {
+    ++stockCCs;
+    stockNumber = number;
+    stockAmount = amount;
+}
+void stockContact(u32 source, u32 track, i32 pressure, u32 flags) {
+    require(source == 9 && track == 2 && pressure == physicalPad && flags == 17, "Pad forwarding");
+    ++stockPads;
+}
+#endif
 bool pattern_unavailable;
 u32 stock_track_data(u32 track) {
     if (pattern_unavailable) return 0;
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+    return selectBlock(track, pattern[track]);
+#else
     return kBlocks + (track + pattern[track] * 16) * kBlockBytes;
+#endif
 }
 void stock_param_set(u32 project, u32 track, u32 index, i32 v) {
     require(project == kProject && track < 16 && index < control::track_parameters, "Invalid set");
     ++sets;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (track == 11) {
+        require(index < 8 && auxSaved[pattern[11]][index] == v, "AUX storage before setter");
+        value(track,index) = v;
+        if (armed && playing[0]) {
+            ++recorded;
+            auxMasks[pattern[11]][0] |= 1u << index;
+        }
+    }
+#endif
     if (track >= control::tracks) return;
     (pattern[track] ? second_bases : bases)[track][index] = static_cast<u32>(v < 0 ? 0 : v);
     value(track, index) = v < 0 ? 0 : v;
@@ -223,15 +299,42 @@ u32 stock_selected() { return selected; }
 int ready_now = 1, ready_checks;
 int ready() { ++ready_checks; return ready_now; }
 const u32 hud_page = 219, other_hud = 222;
+u32& module = page_word;
 u32 foreground = kInstrumentController, held_keys, requests, decisions, decision_track;
 u32 player_refreshes, player_page;
 bool register_screen, want_screen, hud_ready = true, visible;
+#ifdef OPXY_INSTRUMENT_INPUT
+using Event = opxy::track_control::PanelEvent;
+bool register_input, hide_menu;
+#ifdef OPXY_INSTRUMENT_MAPPING
+u32 selected_filter = 7, layout_reports;
+bool second_bank;
+void layout(const opxy::track_control::InstrumentLayout& view) {
+    ++layout_reports;
+    second_bank = view.secondBank;
+    require(view.filter == selected_filter && view.track.number() == selected + 1, "Stale M1 layout");
+}
+#endif
+u32 cancellations, received;
+unsigned char input_enabled = 1;
+Event batch[opxy::track_control::kPanelCapacity];
+bool claim(const Event& event) {
+    if (event.kind == Event::Kind::Turn) return event.encoder.value() != opxy::hardware::Encoder::MidGray;
+    return event.encoder || (event.shift && event.key == opxy::hardware::Key::M1);
+}
+void receive(opxy::core::Span<const Event> events) {
+    received = events.size();
+    for (u32 i = 0; i < received; ++i) batch[i] = events[i];
+}
+void cancel_panel() { ++cancellations; }
+bool hide_track_menu() { return hide_menu; }
+#endif
 using opxy::hardware::InstrumentTrack;
 using opxy::hardware::Module;
 opxy::track_control::InstrumentFrame last_frame{InstrumentTrack{opxy::hardware::InstrumentId::Track1},
                                                Module::M1, 0, 0, false, false, false};
 const u32* stock_controller() { return &foreground; }
-u32 held_key(u32 key) { return key < 32 && (held_keys & (1u << key)); }
+u32 panel_held_key(u32 key) { return key < 32 && (held_keys & (1u << key)); }
 bool request_screen(const opxy::track_control::InstrumentFrame& frame) {
     ++requests;
     last_frame = frame;
@@ -248,14 +351,12 @@ void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
-    if (register_screen) {
-        opxy::track_control::Overlay legacy{*overlay, {}};
-        require(!legacy.offerInstrumentScreen(request_screen, screen_decision), "Missing opt-in accepted");
-        opxy::track_control::Overlay writes{*overlay, {}, sdk_control_offer_screen};
-        require(!writes.offerInstrumentScreen(nullptr, screen_decision) &&
-                !writes.offerInstrumentScreen(request_screen, nullptr), "Incomplete registration accepted");
-        require(writes.offerInstrumentScreen(request_screen, screen_decision), "Registration rejected");
+#ifdef OPXY_PRESET_STORAGE
+    if (presetScript) {
+        opxy::track_control::Overlay out{*overlay, {},nullptr,false,false,nullptr,nullptr,sdk_control_presets};
+        presetScript(out.presets());
     }
+#endif
     if (check_stored_read) {
         last_reader = input->read_stored;
         require(last_reader(0, 7, read_value), "Current pattern missing");
@@ -321,6 +422,41 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     for (u32 i = 0; i < input->key_count; ++i) seen_keys[i] = input->keys[i];
     require(overlay->input_route == 0, "Input route not cleared");
     overlay->input_route = route_choice;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (performanceScript) {
+        opxy::track_control::Overlay out{*overlay, {},nullptr,false,false,nullptr,sdk_control_performance};
+        performanceScript(out.performance());
+    }
+#endif
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (register_input) {
+        opxy::track_control::InstrumentInput hooks{claim, receive, cancel_panel, hide_track_menu};
+#ifdef OPXY_INSTRUMENT_MAPPING
+        opxy::track_control::Overlay writes{*overlay, {}, sdk_control_offer_screen, true, true};
+        hooks.layout = layout;
+        hooks.bankButton = opxy::core::Optional<opxy::hardware::Encoder>{opxy::hardware::Encoder::DarkGray};
+#else
+        opxy::track_control::Overlay writes{*overlay, {}, sdk_control_offer_screen, true};
+#endif
+        require(writes.offerInstrumentScreen(request_screen, screen_decision, hooks), "Input registration rejected");
+    } else
+#endif
+    if (register_screen) {
+        opxy::track_control::Overlay legacy{*overlay, {}};
+        require(!legacy.offerInstrumentScreen(request_screen, screen_decision), "Missing opt-in accepted");
+        opxy::track_control::Overlay writes{*overlay, {}, sdk_control_offer_screen};
+        require(!writes.offerInstrumentScreen(nullptr, screen_decision) &&
+                !writes.offerInstrumentScreen(request_screen, nullptr), "Incomplete registration accepted");
+        require(writes.offerInstrumentScreen(request_screen, screen_decision), "Registration rejected");
+    }
+#ifdef OPXY_GUARDED_EDITS
+    if (editScript) {
+        opxy::track_control::Overlay writes{*overlay, {false, false, true}, nullptr, false, false, sdk_control_edits};
+        require(!writes.edits().layout(InstrumentTrack::fromNumber(1).value()),
+                "Background layout available without mapping opt-in");
+        editScript(writes.edits(), writes);
+    }
+#endif
     seen_shift = input->shift;
     seen_turn_count = input->turn_count;
     for (u32 i = 0; i < input->turn_count; ++i) seen_turns[i] = input->turns[i];
@@ -389,7 +525,11 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true, false},
     {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
     {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11,
+#ifdef OPXY_PERFORMANCE_SOURCES
+     reinterpret_cast<const char*>(hud_page), {}, true, true},
+#else
      reinterpret_cast<const char*>(hud_page), {}, false, true},
+#endif
     // A second synthetic AUX slot exercises deterministic arbitration.
     {reinterpret_cast<const char*>(43), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 1u << 10,
      reinterpret_cast<const char*>(other_hud), {}, false, false},
@@ -398,9 +538,58 @@ const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machine
 opxy::u32 sdk_control_machine_count = 4;
 }
 
+#if defined(OPXY_PRESET_STORAGE) || defined(OPXY_PERFORMANCE_SOURCES) || defined(OPXY_GUARDED_EDITS)
+// Advance one stock control pass before expecting a new controller callback.
+static void serviceTick() {
+    cycles += 400 * 2900;
+    sdk_gui_tick();
+}
+#endif
+#ifdef OPXY_PRESET_STORAGE
+#include "preset_storage.inc"
+#endif
+#ifdef OPXY_PRESET_STORAGE
+static unsigned workspaceRequests, workspaceBusy;
+static const char workspaceRoot[] = "/fat32/projects/workspace.xy";
+static opxy::u32 requestSaveForTest(const char* root) {
+    if (root != workspaceRoot) std::abort();
+    ++workspaceRequests;
+    return workspaceBusy;
+}
+#endif
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+#ifdef OPXY_PRESET_STORAGE
+    if (address == 0x8d4df89c) return reinterpret_cast<Address>(&requestSaveForTest);
+    if (address == 0x840a7584) return reinterpret_cast<Address>(workspaceRoot);
+#endif
+#ifdef OPXY_PRESET_STORAGE
+    if (const auto file = preset_test::lookup(address)) return file;
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (address == 0x840a0538) return reinterpret_cast<Address>(&hostGeneration);
+    if (address == 0x0801eae4) return reinterpret_cast<Address>(&auxTab);
+    if (address == 0x840ab680) return reinterpret_cast<Address>(&physicalPad);
+    if (address == 0x8d58e5ce) return reinterpret_cast<Address>(&stockCC);
+    if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stockContact);
+    for (u32 slot=0; slot<2; ++slot) {
+        // The combined services use the guarded fixture's project-relative AUX slots.
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+        const auto offset = address - selectBlock(11,slot);
+#else
+        const auto offset = address - kBlocks - (11+16*slot)*kBlockBytes;
+#endif
+        if (offset >= 0x2c58 && offset < 0x3058)
+            return reinterpret_cast<Address>(&auxMasks[slot][(offset-0x2c58)/8]);
+        if (offset >= 0x3864 && offset < 0x3884)
+            return reinterpret_cast<Address>(&auxSaved[slot][(offset-0x3864)/4]);
+        if (offset == 0x24) return reinterpret_cast<Address>(&cv_lfo_on);
+    }
+#endif
     if (address == 0x8c0944b0) return reinterpret_cast<Address>(&stock_controller);
-    if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(&held_key);
+    if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(&panel_held_key);
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (address == 0x08023c48) return reinterpret_cast<Address>(&input_enabled);
+#endif
     if (address >= kLive && address < kLive + sizeof(table))
         return reinterpret_cast<Address>(table) + (address - kLive);
     if (address == 0x8d58f65c) return reinterpret_cast<Address>(&effective_octave);
@@ -430,6 +619,20 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x86bd0080) return reinterpret_cast<Address>(&ticks96);
     if (address == 0x860c9b39) return reinterpret_cast<Address>(&playing[0]);
     if (address == 0x860c9b3a) return reinterpret_cast<Address>(&playing[1]);
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+    if (address == 0x840a0538) return reinterpret_cast<Address>(&generation);
+    for (u32 t = 0; t < 16; ++t) {
+        if (address == selectBlock(t, 16)) return reinterpret_cast<Address>(&allocation[t]);
+        for (u32 slot = 0; slot < 3; ++slot) {
+            const u32 offset = address - selectBlock(t, slot);
+            if (offset == 0x18) return reinterpret_cast<Address>(&engines[t]);
+            if (offset == 0x28) return reinterpret_cast<Address>(&filters[t][slot]);
+            if (offset == 0x2c) return reinterpret_cast<Address>(&m3Switch[t][slot]);
+            if (offset >= 0x3864 && offset - 0x3864 < sizeof(bases[0]) && t < 8)
+                return reinterpret_cast<Address>(&(slot == 2 ? third_bases : slot ? second_bases : bases)[t][(offset - 0x3864) / 4]);
+        }
+    }
+#endif
     if (address == 0x840a0524) return reinterpret_cast<Address>(&project_word);
     if (address == 0x840a0528) return reinterpret_cast<Address>(&project_loading);
     if (address == 0x840a0534) return reinterpret_cast<Address>(&selected_byte);
@@ -438,7 +641,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&stock_key_handler);
     if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&stock_clock);
     if (address == 0x8c091d6c) return reinterpret_cast<Address>(&stock_select_track);
-    if (address == kInstrumentPage) return reinterpret_cast<Address>(&page_word);
+    if (address == 0x080238bc) return reinterpret_cast<Address>(&page_word);
     if (address == 0x8c0b19c4) return reinterpret_cast<Address>(&stock_page_set);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
         return reinterpret_cast<Address>(project_bytes) + (address - kProjectAt);
@@ -446,10 +649,14 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
         const u32 block = (address - kBlocks) / kBlockBytes, track = block % 16;
         const u32 offset = (address - kBlocks) % kBlockBytes;
         if (offset == 0x18) return reinterpret_cast<Address>(&engines[track]);
+#ifdef OPXY_INSTRUMENT_MAPPING
+        if (offset == 0x28) return reinterpret_cast<Address>(&selected_filter);
+#endif
         const u32 at = offset - 0x3864;
         if (track < control::tracks && at < sizeof(bases[0]))
             return reinterpret_cast<Address>(&(block >= 16 ? second_bases : bases)[track][at / 4]);
     }
+    std::fprintf(stderr, "Unmapped host fixture address %lx\n", static_cast<unsigned long>(address));
     std::abort();
 }
 
@@ -471,7 +678,7 @@ void sdk_input_monitor_frame(u32 slot, u32 page) {
 
 // Use stock's traversal order and post-incremented slot pointer. A substitute
 // must appear exactly at the source layer and disappear from its usual slot.
-static void check_frame(u32 source, u32 replacement, u32 position) {
+static void check_frame(u32 source, u32 replacement, u32 position, bool hidden = false) {
     opxy::platform::ScreenCursor cursor{};
     bool visited[256] = {};
     u32 count = 0;
@@ -493,8 +700,8 @@ static void check_frame(u32 source, u32 replacement, u32 position) {
         ++count;
         cursor.slot += 4;
     } while (sdk_screen_next(&cursor, source));
-    require(visited[74] == !(source == 74 && replacement), "Menu visibility");
-    require(count == (replacement && source < 255 ? 254u : 255u), "Wrong slot count");
+    require(visited[74] == (!hidden && !(source == 74 && replacement)), "Menu visibility");
+    require(count == (replacement && source < 255 ? 254u : 255u) - hidden, "Wrong slot count");
     require(!visited[255], "The loader slot must remain unused by resident pages");
     if (source < 255) require(visited[source] == !replacement, "Missing screen slot");
     const u32 expected_page = replacement ? replacement : source == 2 ? 221 : source;
@@ -636,7 +843,208 @@ static void check_instrument_screen() {
             "Project reset kept the old screen");
 }
 
+#ifdef OPXY_INSTRUMENT_INPUT
+// Run the two phases of the real key dispatcher around the stock held-key update.
+static bool edge(u32 code, bool pressed) {
+    auto dispatch = sdk_instrument_input.key;
+    if (dispatch(code, pressed, true) || dispatch(code, pressed, false)) return true;
+    if (pressed) held_keys |= 1u << code;
+    else held_keys &= ~(1u << code);
+    return false;
+}
+
+static void check_panel() {
+    register_screen = want_screen = register_input = true;
+    selected = 2;
+    shift = held_keys = module = 0;
+    tick(0, "Panel registration edited stock");
+    const i32 small[] = {-37, 0, 0};
+    const i32 large[] = {1040, 2, 1};
+    const i32 still[] = {0, 0, 0};
+    const auto turn = sdk_instrument_input.turn;
+    require(turn && sdk_instrument_input.key && !turn(2, 3, small, false), "Input before selection");
+    // Shift first remains stock, including after Shift comes up while Track stays down.
+    shift = 1;
+    require(!edge(16, true), "Claimed the stock track key");
+    check_frame(1, 0, 1);
+    shift = 0;
+    check_frame(1, 0, 1);
+    require(!edge(10, true) && !edge(10, false) && !edge(16, false), "Shift-first leaked to the HUD");
+    // A held track opens the stock menu before the controller's hold timer expires.
+    require(!edge(16, true), "Track did not reach stock");
+    foreground = 123;
+    check_frame(74, 0, 74);
+    hide_menu = true;
+    foreground = kPlayerController;
+    check_frame(74, 0, 74);
+    foreground = kAuxControllerVtable;
+    check_frame(74, 0, 74);
+    foreground = 123;
+    shift = 1;
+    check_frame(74, hud_page, 74);
+    require(visible && !edge(7, true) && !edge(7, false), "Unclaimed menu action intercepted");
+    require(edge(6, true) && edge(6, true) && edge(6, false), "Shift+M1 was not paired");
+    tick(0, "Scope gesture edited stock");
+    require(received == 2 && batch[0].key == opxy::hardware::Key::M1 && !batch[0].encoder &&
+            batch[1].kind == Event::Kind::Release, "M1 repeat or release duplicated");
+    foreground = kInstrumentController;
+    // A held stock key keeps both repeats and the release after Shift changes.
+    shift = 0;
+    require(!edge(6, true), "Unshifted module key taken");
+    shift = 1;
+    require(!edge(6, true) && !edge(6, false), "Repeat stole an existing stock press");
+    check_frame(1, hud_page, 1, true);
+    // Shift can be released before K1 or after it. Use the original press decision.
+    for (bool shiftFirst : {true, false}) {
+        shift = 1;
+        require(edge(10, true), "No Shift+K1");
+        if (shiftFirst) shift = 0;
+        require(edge(10, false), "K1 release leaked to stock");
+        shift = 0;
+        tick(0, "K1 wrote an underlying parameter");
+        require(received == 2 && batch[0].shift && batch[0].heldEncoders == 1 &&
+                batch[1].shift == !shiftFirst && !batch[1].heldEncoders, "Late modifier sampling");
+    }
+#ifdef OPXY_INSTRUMENT_MAPPING
+    require(layout_reports && !second_bank, "No primary layout on selection");
+    require(edge(10, true) && !edge(1, true) && !edge(1, false) && edge(10, false) &&
+            !second_bank, "Tempo inside K1 became a bank click");
+    tick(0, "Modifier changed a stored value");
+    require(turn(2, 0, large, false) && edge(10, true) && edge(10, false) && second_bank &&
+            turn(2, 0, large, false), "No M1 bank change");
+    tick(0, "Bank switch edited stock");
+    require(received == 4 && batch[0].target.word && batch[0].target.word.value().index() == 0 &&
+            batch[3].target.word && batch[3].target.word.value().index() == 4,
+            "K1 turns crossed a bank boundary");
+    received = 0;
+    require(turn(2, 0, large, false), "No turn before a filter change");
+    ++selected_filter;
+    tick(0, "Filter change edited stock");
+    require(!received, "Old filter kept a queued edit");
+    check_frame(1, hud_page, 1, true);
+#endif
+    // K4 sweep. Opposite signed movement, zero-detent motion and two steps stay distinct.
+    require(edge(13, true) && turn(2, 3, small, false), "K4 sweep start");
+    shift = 1;
+    require(turn(2, 7, large, false) && edge(13, false), "K4 sweep end");
+    shift = 0;
+    require(!turn(2, 4, still, false) && !turn(2, 20, large, false) && !turn(1, 0, small, false) &&
+            !turn(2, 1, large, false) && !turn(2, 0, nullptr, false), "Unexpected movement reached HUD");
+    tick(0, "Sweep edited stock");
+    require(received == 4 && batch[0].kind == Event::Kind::Press && batch[1].kind == Event::Kind::Turn &&
+            batch[1].track.number() == 3 && batch[1].heldTracks == 4 && batch[1].heldEncoders == 8 &&
+            batch[1].movement == -37 && batch[1].detents == 0 && !batch[1].shift &&
+            batch[2].shift && batch[2].encoder.value() == opxy::hardware::Encoder::White &&
+            batch[2].movement == 1040 && batch[2].detents == 2 && batch[3].kind == Event::Kind::Release,
+            "Sweep reordered, rounded or resampled");
+    received = 0;
+    tick(0, "Idle HUD edited stock");
+    require(!received, "Batch replayed");
+    require(turn(2, 0, small, true), "Sample-page encoder not routed");
+    const auto before = cancellations;
+    player_page = 220;
+    check_frame(46, player_page, 46);
+    require(!turn(2, 0, small, true) && cancellations == before + 1, "Player did not take priority");
+    player_page = 0;
+    tick(0, "Player handoff edited stock");
+    require(!received && !edge(16, false), "Player inherited movement");
+    check_frame(1, 0, 1);
+    for (u32 m : {1u, 2u}) {
+        module = m;
+        require(!edge(16, true), "Track press intercepted");
+        check_frame(1, hud_page, 1, true);
+        require(turn(2, m == 1 ? 35 : 23, small, false) && !turn(2, 35, small, true), "Wrong module mapping");
+        tick(0, "Page turn changed stock");
+        require(batch[0].target.kind == opxy::track_control::EngineTarget::Kind::Unmapped, "M1 target on M2 or M3");
+        require(received == 1 && batch[0].encoder.value() == opxy::hardware::Encoder::White &&
+                static_cast<u32>(batch[0].module) == m+1, "M2 or M3 mapping");
+        require(!edge(16, false), "Track release intercepted");
+    }
+    module = 0;
+    hide_menu = false;
+    require(!edge(16, true), "Track press intercepted");
+    check_frame(1, hud_page, 1);
+    // One batch at capacity succeeds. The next batch over capacity is cancelled as a whole.
+    for (u32 i = 0; i < opxy::track_control::kPanelCapacity; ++i)
+        require(turn(2, 0, small, false), "Premature overflow");
+    tick(0, "Full queue edited stock");
+    require(received == opxy::track_control::kPanelCapacity, "Full batch truncated");
+    received = 0;
+    auto resetsBefore = cancellations;
+    require(edge(13, true), "Missing K4 down");
+    for (u32 i = 0; i < opxy::track_control::kPanelCapacity; ++i)
+        require(turn(2, 0, large, false), "Overflowing turn leaked to stock");
+    tick(0, "Overflow edited stock");
+    require(!received && cancellations == resetsBefore + 1, "Partial gesture survived overflow");
+    check_frame(1, hud_page, 1);
+    require(edge(13, false), "Cancelled release reached stock");
+    require(turn(2, 0, small, false) && edge(13, true), "Missing handoff input");
+    aux_engines[10] = 43;
+    tick(0, "Takeover edited stock");
+    require(!received && !visible, "New AUX owner inherited pending edits");
+    check_frame(1, 0, 1);
+    require(edge(13, false) && !edge(16, false), "Replacement inherited a release");
+    require(!edge(16, true), "Missing new track hold");
+    check_frame(1, other_hud, 1);
+    require(turn(2, 0, small, false), "New provider failed to start clean");
+    tick(0, "New AUX owner changed stock");
+    require(received == 1 && batch[0].kind == Event::Kind::Turn, "New owner received old input");
+    received = 0;
+    for (u32 change : {0u, 1u, 2u, 3u, 4u, 5u, 6u}) {
+        check_frame(1, other_hud, 1);
+        require(edge(13, true) && turn(2, 0, large, false), "Context change precondition");
+        if (change == 0) ++pattern[2];
+        if (change == 1) ++project_bytes[6];
+        if (change == 2) ++module;
+        if (change == 3) ++selected;
+        if (change == 4) ++engines[2];
+        if (change == 5) input_enabled = 0;
+        if (change == 6) foreground = 100;
+        require(!turn(2, 3, small, false) && edge(13, false), "Stale view still claimed controls");
+        if (change == 0) --pattern[2];
+        if (change == 1) --project_bytes[6];
+        if (change == 2) --module;
+        if (change == 3) --selected;
+        if (change == 4) --engines[2];
+        if (change == 5) input_enabled = 1;
+        if (change == 6) foreground = kInstrumentController;
+        tick(0, "Stale context edited stock");
+        require(!received, "Context change replayed an old edit");
+    }
+    check_frame(1, other_hud, 1);
+    require(edge(13, true) && !edge(16, false) && edge(13, false), "Track-first release leaked");
+    require(!edge(16, true), "Track key captured");
+    check_frame(1, other_hud, 1);
+    require(edge(13, true) && turn(2, 2, small, false), "Reset precondition");
+    sdk_control_forget();
+    require(edge(13, false) && !edge(16, false) && !received && !visible, "Project reset kept a gesture");
+}
+#endif
+
+#ifdef OPXY_GUARDED_EDITS
+#include "guarded_edits.inc"
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+#include "performance_sources.inc"
+#endif
+#ifdef OPXY_TEST_PRESET_RECALL
+#include "preset_recall.inc"
+#endif
 int main() {
+#ifdef OPXY_TEST_PRESET_RECALL
+    preset_test::projectRecall();
+    preset_test::workspaceRecall();
+    return 0;
+#endif
+#ifdef OPXY_PRESET_STORAGE
+    return preset_test::test();
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+    return checkSources();
+#endif
+#ifdef OPXY_GUARDED_EDITS
+    return checkGuardedEdits();
+#endif
     value(0, 1) = 100;
     value(3, 9) = 7;
     plan({{0, 1, 0, 500}});
@@ -1338,6 +1746,7 @@ int main() {
     route_choice = 3;
     register_screen = true;
     tick(0, "Starting route wrote an overlay");
+    require(sdk_instrument_screen, "Live note routing prevented AUX display registration");
     sdk_control_activity(11, 60, 90, true);
     tick(0, "Routing press wrote an overlay");
     require(sounding_count == 1 && sounding[0].track == 2 && sounding[0].pitch == 60, "Press not routed");
@@ -2084,9 +2493,11 @@ int main() {
             "The page didn't get E3's release");
     require(handled_count == handled_before, "Stock saw an encoder press the page took");
     shift = 0;
-
     engines[2] = 0;
     own_turns = shift = 0;
     check_instrument_screen();
+#ifdef OPXY_INSTRUMENT_INPUT
+    check_panel();
+#endif
     return 0;
 }

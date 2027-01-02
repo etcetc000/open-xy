@@ -8,6 +8,9 @@
 #include "DrumMachines.hpp"
 #include "KeyboardOctaves.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+#endif
 #include "SynthControls.hpp"
 #include "StockSample.hpp"
 #include "SamplePreview.hpp"
@@ -784,6 +787,9 @@ void stock_shift_turn(u32 object, u32 encoder, opxy::u8 code, u32 track, const u
 u32 sdk_sample_page_turn(u32 object, u32 encoder, const u32* event) {
     if (replaying) return stock<u32()>(OPXY_STOCK(8d5b7c28))();
     const u32 track = byte(kSelectedTrack);
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (sdk_instrument_input.sampleTurn(track, encoder, reinterpret_cast<const i32*>(event))) return 1;
+#endif
     const u32 id = track < kTracks && word(kInstrumentPage) == 0 ? track_engine(track) : kNoEngine;
     const SynthControls* controls = own_controls(id);
     // The handler reads the encoder as its low two bits; negative means none.

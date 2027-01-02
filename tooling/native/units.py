@@ -91,8 +91,31 @@ def sdk_unit_defines(profile, machines):
     from . import active_services, service_users
     kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
-    if any('instrumentScreen' in getattr(m, 'experimental', ()) for m in machines):
+    from ..machines.features import RESIDENT_SERVICES, preset_namespace
+    requested = set()
+    for machine in machines:
+        features = set(getattr(machine, 'experimental', ())).intersection(RESIDENT_SERVICES)
+        if features:
+            require(not eligible.loaded(machine), 'Controller services require a built-in controller')
+            requested.update(features)
+    if 'instrumentScreen' in requested:
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
+    if 'instrumentInput' in requested:
+        defines += ('-DOPXY_INSTRUMENT_INPUT=1',)
+    resident = [m for m in machines if 'presetStorage' in getattr(m, 'experimental', ())]
+    if resident:
+        entries = ''.join(f"X({m.id},{len(preset_namespace(m.id))})" for m in resident)
+        defines += ('-DOPXY_PRESET_STORAGE=1', '-DOPXY_RESIDENT_PRESETS(X)=' + entries)
+    if 'performanceSources' in requested:
+        hooks = [p.get('symbol') for p in profile.get('patches', ()) if p.get('service') == 'aux_performance']
+        require(len(hooks) == 2 and set(hooks) == {'sdk_aux_midi_control', 'sdk_aux_pitch_contact'} and
+                'performanceSources' in profile.get('services', {}).get('aux_performance', ()),
+                'performanceSources requires the MIDI and pitch pad dispatch pair')
+        defines += ('-DOPXY_PERFORMANCE_SOURCES=1', '-DOPXY_PERFORMANCE_MIDI=1', '-DOPXY_PERFORMANCE_PAD=1')
+    if 'guardedEdits' in requested:
+        defines += ('-DOPXY_GUARDED_EDITS=1',)
+    if 'instrumentMapping' in requested:
+        defines += ('-DOPXY_INSTRUMENT_MAPPING=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 

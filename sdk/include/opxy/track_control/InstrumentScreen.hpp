@@ -2,7 +2,7 @@
 /// @brief Experimental GUI callbacks for a registered AUX display.
 #pragma once
 
-#include <opxy/hardware/Track.hpp>
+#include <opxy/track_control/InstrumentInput.hpp>
 
 namespace opxy {
 inline namespace v2 {
@@ -24,8 +24,9 @@ struct InstrumentScreen {
     using Request = bool (*)(const InstrumentFrame&);
     /// Report the decision before drawing. An empty track with false clears any claim.
     using Selected = void (*)(core::Optional<hardware::InstrumentTrack>, bool);
-    Request request;   ///< Called at most once per eligible GUI frame.
-    Selected selected; ///< Called even when another page wins, and on withdrawal.
+    Request request{};       ///< Called at most once per eligible GUI frame.
+    Selected selected{};     ///< Called even when another page wins, and on withdrawal.
+    InstrumentInput input{}; ///< Empty for a display-only registration.
 };
 } // namespace track_control
 } // namespace v2

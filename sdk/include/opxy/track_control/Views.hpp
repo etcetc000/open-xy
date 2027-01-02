@@ -109,12 +109,43 @@ public:
     /// @brief Borrow the queue of edits for this control tick.
     /// @param raw Host record backing the borrowed view.
     /// @param permissions Operations declared by this controller.
-    /// @param offer Registration service for this controller, absent without the opt-in.
+    /// @param offer Optional screen service supplied by an experimental v2 adapter.
+    /// @param inputEnabled True only in an adapter that opted into instrumentInput.
+    /// @param mappingEnabled True only when the adapter also opted into instrumentMapping.
+    /// @param edits Optional factory provided only to guardedEdits controllers.
+    /// @param performance Optional factory for the performanceSources opt-in.
+    /// @param presets Optional factory for the presetStorage opt-in.
     explicit Overlay(detail::abi::TrackOverlay& raw, Permissions permissions,
-                     void (*offer)(const InstrumentScreen&) = nullptr)
-        : raw_(raw), permissions_(permissions), offer_(offer)
+                     void (*offer)(const InstrumentScreen&) = nullptr, bool inputEnabled = false,
+                     bool mappingEnabled = false, GuardedEdits (*edits)() = nullptr,
+                     PerformanceSources (*performance)() = nullptr,
+                     PresetStorage (*presets)() = nullptr)
+        : raw_(raw), permissions_(permissions), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled),
+          edits_(edits), performance_(performance), presets_(presets)
     {
     }
+    /// @return Preset operations for this callback. Empty without presetStorage.
+    [[nodiscard]] PresetStorage presets() const
+    {
+        return presets_ ? presets_() : PresetStorage{};
+    }
+
+    /// @return The callback-scoped performance inputs, empty without performanceSources.
+    [[nodiscard]] PerformanceSources performance() const
+    {
+        return performance_ ? performance_() : PerformanceSources{};
+    }
+
+    /// @return The guarded editor for this callback. Empty without the guardedEdits opt-in.
+    [[nodiscard]] GuardedEdits edits() const
+    {
+        auto result = permissions_.store && edits_ ? edits_() : GuardedEdits{};
+        if (!mappingEnabled_) {
+            result.layout_ = nullptr;
+        }
+        return result;
+    }
+
     /// @brief Queue an instrument word overlay for the current tick.
     /// @param track Track receiving this operation.
     /// @param parameter Target word within the track.
@@ -165,10 +196,11 @@ public:
     {
         raw_.own_turns = capture;
     }
-    /// @brief Renew an experimental screen offer during this GUI tick.
-    /// @param request Decide whether to offer this controller's page on M1 through M3.
-    /// @param selected Receive the final decision each frame and on withdrawal.
-    /// @return False without the instrumentScreen opt-in or either callback.
+    /// @brief Renew an AUX display request for one GUI tick. This grants no input rights.
+    /// @param request Decide whether to offer this machine's own page on an instrument frame.
+    /// @param selected Receive the decision and clear display state on withdrawal.
+    /// @return False for missing callbacks or a controller without the instrumentScreen opt-in.
+    /// @note Registration can lose to a lower AUX track. Only selected reports visibility.
     [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
                                              InstrumentScreen::Selected selected)
     {
@@ -176,6 +208,24 @@ public:
             return false;
         }
         offer_({request, selected});
+        return true;
+    }
+    /// @brief Renew display and panel callbacks together for this GUI tick.
+    /// @param request Offer the registered display on an eligible frame.
+    /// @param selected Receive the final visibility decision.
+    /// @param input Claim individual controls after selection. Callbacks live until withdrawal.
+    /// @return False without required opt-ins and callbacks or for an invalid bank button.
+    [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
+                                             InstrumentScreen::Selected selected,
+                                             const InstrumentInput& input)
+    {
+        if (!inputEnabled_ || !offer_ || !request || !selected || !input.claim || !input.receive ||
+            !input.cancel || (input.layout && !mappingEnabled_) ||
+            (input.bankButton &&
+             (!input.layout || static_cast<u32>(input.bankButton.value()) >= 4))) {
+            return false;
+        }
+        offer_({request, selected, input});
         return true;
     }
     /// @return The writable words shared with the controller display.
@@ -189,8 +239,18 @@ private:
     detail::abi::TrackOverlay& raw_;
     /// Operations this controller can request during this callback.
     const Permissions permissions_;
-    /// Available only during the host's control callback.
+    /// GUI submission function for this adapter, null for ordinary controllers.
     void (*offer_)(const InstrumentScreen&);
+    /// Permission for the input overload, independent of other machines in this build.
+    bool inputEnabled_;
+    /// Permission for the optional layout and bank controls.
+    bool mappingEnabled_;
+    /// Optional GUI factory. No raw pattern address crosses this boundary.
+    GuardedEdits (*edits_)();
+    /// Optional factory for GUI-side performance inputs.
+    PerformanceSources (*performance_)();
+    /// Optional factory for GUI-side preset pairs.
+    PresetStorage (*presets_)();
 };
 } // namespace track_control
 } // namespace v2

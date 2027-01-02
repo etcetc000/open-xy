@@ -46,7 +46,9 @@ def service_users(machines):
     'playedPad': a drum kit declaring SDK 1.21 or later, whose screen reads the played pad;
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom,
     ampEnvelope or trackEnvelope, 'ampEnvelope' one declaring ampEnvelope and 'trackEnvelope' one
-    declaring trackEnvelope; 'audioTransport': a machine
+    declaring trackEnvelope; 'instrumentInput': a resident controller using the queued key dispatcher;
+    'performanceSources': the resident external CV controller's MIDI and pitch pad dispatch;
+    'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
     'saveShift', 'shiftButtons', 'noteSource', 'tonePitch': a note player declaring them;
@@ -71,7 +73,11 @@ def service_users(machines):
     require(not studio or 'sample' in users or 'drum' in users or any(e.drumline_page is not None for e in inputs),
             'Sample Studio needs a sample-family machine in the build (the samples service)')
     control = is_loader_base(machines) or any(track_control(m) or 'hidePages' in m.definition for m in machines)
-    return (users + (['checkpoint'] if checkpoint else []) +
+    # A standalone panel needs the shared key queue even when it receives no note events.
+    users.extend(feature for m in machines for feature in getattr(m, 'experimental', ())
+                 if feature in ('instrumentInput', 'performanceSources'))
+    return (users +
+            (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
             ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +

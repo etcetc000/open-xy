@@ -217,6 +217,89 @@ The compositor makes the final decision each frame.
   the selection with an empty track and `false`. If multiple Aux hosts
   qualify, the lowest host track wins.
 
+### Resident controller services
+
+An SDK 2 controller can request these experimental features independently
+of note input. Give it a unique Aux assignment. Build the controller into
+the OS. The loader can still supply the instruments it controls.
+A controller that only draws needs just `instrumentScreen`.
+
+For example, to add panel input and show the selected instrument's M1 labels,
+use this list in `machine.json` alongside any existing opt-ins.
+
+```json
+"experimental": ["instrumentScreen", "instrumentInput", "instrumentMapping"]
+```
+
+- **Panel input.** With `instrumentInput`, pass an
+  `opxy::track_control::InstrumentInput` as the third argument to
+  `overlay.offerInstrumentScreen(request, selected, input)`. Supply a
+  side-effect-free `claim`, an ordered batch handler `receive` and a
+  `cancel` callback. Release follows the owner of the press. On overflow
+  or loss of focus, drop unfinished gestures without committing them.
+  The optional active-track tap observer receives the module from key down.
+  Both edges still reach stock so its hold menu remains available.
+- **M1 mapping.** `instrumentMapping` requires `instrumentInput`, which
+  requires `instrumentScreen`. Copy the layout passed to `input.layout`
+  before returning. Use the target associated with the turn, including its
+  bank and Shift state. Leave unsupported positions to stock.
+- **Stored edits.** Add `guardedEdits` and grant `store` in
+  `resources.trackControl.writes`. Call `overlay.edits().read(track, word)`
+  in `control()`. A successful `write` submission only queues the edit.
+  Wait for its completion callback. Retain the confirmed receipt to
+  continue the edit, `restore` the original, or `keep` the change. A
+  conflicting edit invalidates the receipt. Read again before continuing.
+  Check `filterActive(track)` before offering edits on an off page.
+  Reading the layout of a background instrument also requires `instrumentMapping`.
+- **Performance input.** `performanceSources` requires the dedicated
+  Aux 4 assignment (`externalCv`). Renew requests in each `control()`
+  callback through `overlay.performance()`. For example, `midi(15)` requests
+  CC15 and returns the latest matching value once if available. Use
+  `pad(true)` to request pressure. A contact keeps its owner through release.
+  Check `waiting` before using a new contact. Only a physical encoder turn
+  permits an edit of its Aux lane.
+- **Preset pairs.** `presetStorage` grants `overlay.presets()` during the
+  GUI control callback. Use `capture` to obtain a project selection. This
+  performs no file I/O. Use `scan` only for an explicit user action, with
+  two separate equal-sized buffers of 1 to 8192 bytes. A key combines a slot
+  from 0 to 98, two lowercase bank letters and a three-letter lowercase
+  extension. The SDK owns the file stem. It reserves `morph` for
+  `morphcapture` to preserve existing pairs. No `presetPrefix` field or
+  arbitrary path is accepted.
+
+Use `PresetIntent::Read` for recall. Check each copy's status, size and
+machine-specific format before selecting it. For a save, scan with
+`PresetIntent::Prepare` (which can create empty copies), then `write` only
+the inactive copy in the same callback. The SDK allows one scan and one
+prepared write. It rechecks both copies and the project selection before
+replacement and reads back the new file. A failed operation may have
+reached storage. Keep the last valid copy and re-read on the next action.
+No buffers are retained. The project companion is separate from these
+files. Deferred controller data must arrive before initializing empty
+scene banks from the current sound.
+
+### Saving controller edits with a project
+
+Editing a scene on an instrument overlay can change only the controller's
+saved bytes. Stock can then save the named project while leaving an older
+scene in the startup workspace. With `presetStorage`, the SDK checks the
+resident controller records after a successful save of the open project.
+If they differ from the last workspace save for that project, the next GUI
+tick requests a stock workspace save. This needs no extra machine callback.
+A project change cancels a pending request.
+
+Keep validated data from `control_load` available to `control_save` even
+before the first usable track selection. Returning zero in that interval
+can drop the controller's entry on an early workspace save. Discard pending
+data when the controller resets or a different project loads.
+
+To check recall, save two different scenes in a disposable project. Edit
+only the overlay, overwrite that project and let the save finish. Restart
+from the workspace without manually opening the named project. Check both
+scenes, save without edits and restart again. Repeat using an AUX capture
+that also changes a stock control. The two paths exercise different save
+triggers.
+
 ### Reading and setting other tracks
 
 A track control machine reaches instrument tracks 1-8 (indices 0..7) through these operations:

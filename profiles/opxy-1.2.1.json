@@ -223,6 +223,9 @@
       "drumline_page",
       "tape"
     ],
+    "aux_performance": [
+      "performanceSources"
+    ],
     "control": [
       "trackControl",
       "hidePages"
@@ -233,13 +236,15 @@
     "extensions": [
       "multi_lfo",
       "extension",
-      "controlNotes"
+      "controlNotes",
+      "instrumentInput"
     ],
     "control_keys": [
       "multi_lfo",
       "extension",
       "shiftButtons",
-      "controlNotes"
+      "controlNotes",
+      "instrumentInput"
     ],
     "live_input": [
       "live_input"
@@ -2380,6 +2385,28 @@
       "before": "fee3b16f",
       "symbol": "sdk_benchmark_run",
       "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "AUX controller MIDI control change dispatch",
+      "address": "0x8d58e818",
+      "file_offset": "0x1c5a74",
+      "length": 4,
+      "before": "ffe3dbfe",
+      "symbol": "sdk_aux_midi_control",
+      "call": true,
+      "service": "aux_performance"
+    },
+    {
+      "kind": "hook",
+      "name": "Physical pitch pad contact dispatch",
+      "address": "0x8d5b27f6",
+      "file_offset": "0x1e9a4e",
+      "length": 4,
+      "before": "ffe37526",
+      "symbol": "sdk_aux_pitch_contact",
+      "call": true,
+      "service": "aux_performance"
     },
     {
       "kind": "hook",

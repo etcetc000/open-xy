@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 #define OPXY_CONTROL_INTERACTION 1
+#define OPXY_INSTRUMENT_INPUT 1
 #include <SynthControls.cpp>
+opxy::platform::PanelDispatch sdk_instrument_input{};
 // This fixture has no synthesis drum kits, Drumline page or other services.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
 bool sdk_drum_kit_engine(opxy::u32) { return false; }
@@ -66,6 +68,10 @@ opxy::u32 sdk_synth_control_count = 1;
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
     switch (address) {
+    case 99: {
+        static const opxy::i32 movement[3] = {-31, 0, 0};
+        return reinterpret_cast<Address>(movement);
+    }
     case 0x8d58781c: return reinterpret_cast<Address>(&host_engine);
     case 0x8c0944b0: return reinterpret_cast<Address>(&host_top);
     case 0x8d51f184: return reinterpret_cast<Address>(&host_shift);
@@ -110,7 +116,13 @@ int main() {
     // An idle baseline, then each physical turn with the value stock stored.
     opxy::control_interaction::Event e = native_latest(0);
     CHECK(e.available == 1 && e.serial == 0);
+    sdk_instrument_input.turn = [](u32 track, u32 index, const i32* event, bool physical) {
+        return !physical && !track && index == 3 && event[0] == -31 && !event[1];
+    };
+    CHECK(sdk_synth_turn(0x86bd027cu, 0, 3, 99) == 1);
+    CHECK(!turn_calls && native_latest(0).serial == 0);
     CHECK(sdk_synth_turn(0x86bd027cu, 0, 2, 99) == 0x12345678);
+    sdk_instrument_input.turn = nullptr;
     e = native_latest(0);
     CHECK(e.serial == 1 && e.physical_knob == 2 && e.parameter_index == 2 && e.normalized_value_at_event == 124 && reads == 1);
     clamp = true; sdk_synth_turn(0x86bd027cu, 0, 2, 99);

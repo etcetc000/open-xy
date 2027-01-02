@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'efc8bafab7a4a9e17b017ef27b42b2a5f4e34512b99a78ae48e2495dc82be74c';
+export const PROFILE_SHA256 = '73efca5a9d4bc6ca2dadfbc8fb17d6fdb0a4e1cc7fdee94fc3f8f9b534133aa6';
 export const FULL_MEMORY_MAP_SHA256 = 'b22be6b02a05ea1a94048205ea66ed44af05f503f9b22505628e83e89319ae44';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
@@ -598,7 +598,7 @@ const MACHINE_ROLES = {
   sample: {"kind": "sample", "presets": "instrument", "required": [], "services": ["deviceIdentity", "romFloat"]},
   effect: {"kind": "effect", "presets": null, "required": [], "services": ["audioTransport", "deviceIdentity", "romFloat"]},
   player: {"kind": "player", "presets": null, "required": [], "services": ["controlUpdates", "deviceIdentity", "globalState", "lifecycle", "noteSource", "patternLoop", "projectState", "romFloat", "saveShift", "shiftButtons", "tonePitch", "trackInstrument"]},
-  controller: {"kind": "synth", "presets": "aux", "required": ["trackControl", "auxTrack"], "services": ["auxTrack", "controlInteraction", "controlNotes", "deviceIdentity", "romFloat", "trackControl"]},
+  controller: {"kind": "synth", "presets": "aux", "required": ["trackControl", "auxTrack"], "services": ["auxTrack", "controlInteraction", "controlNotes", "deviceIdentity", "instrumentInput", "performanceSources", "romFloat", "trackControl"]},
 };
 // End machine roles
 const KIND_ORDER = Object.keys(MACHINE_ROLES);

@@ -42,6 +42,18 @@ static const ControlMachine sdk_control_machines_rows[] = {
 const ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 u32 sdk_control_machine_count = 2;
 AuxService sdk_aux;
+#ifdef OPXY_PERFORMANCE_SOURCES
+u32 keyRoute;
+bool takeTurn;
+u32 sdk_performance_key(u32 track, u32 key) {
+    require(track == 11 && key >= 6, "Wrong AUX key destination");
+    return keyRoute;
+}
+bool sdk_performance_turn(u32 track, u32 slot, const i32* event) {
+    require(track == 11 && slot < 4 && event, "Wrong physical turn");
+    return takeTurn;
+}
+#endif
 u32 (*sdk_aux_engine)(u32);
 bool (*sdk_aux_owns_page)(u32);
 void sdk_synth_queue_page_key(u32 track, u32 key) { host_key_track = track; host_key = key; }
@@ -127,6 +139,18 @@ int main() {
     event = 6;
     require(sdk_aux_key(kAuxController, &event) && host_tab == 0 && sdk_aux_page() == 121,
             "M1 did not return to the replacement");
+#ifdef OPXY_PERFORMANCE_SOURCES
+    takeTurn = true;
+    const auto turnCount = host_turns;
+    require(sdk_aux_machine_turn(0, 7, 123) && host_turns == turnCount, "Physical turn ran twice");
+    event = 7;
+    keyRoute = 2;
+    host_key = 0;
+    require(!sdk_aux_key(kAuxController, &event) && !host_key, "Stock erase chord was consumed");
+    keyRoute = 1;
+    host_tab = 3;
+    require(sdk_aux_key(kAuxController, &event) == 1 && host_key == 2 && !host_tab, "M2 routing");
+#endif
     take(11, 0);
     for (u32 i = 0; i < 8; ++i) require(host_base(11, i) == static_cast<i32>(100 + i), "CV's controls not restored");
     require(host_engine(11) == 18 && sdk_aux_page() == -1, "CV ownership not restored");

@@ -11,6 +11,9 @@
 #include "SynthShift.hpp"
 #include <opxy/synth_shift.hpp>
 #include "Stock.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+#endif
 #include "DrumMachines.hpp"
 #include "DrumStorage.hpp"
 #include "DrumLocks.hpp"
@@ -57,11 +60,6 @@ using opxy::u8;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
-/// The auxiliary-track controller, which shows a send track's FX page: its vtable, laid out as the
-///     instrument controller's (its turn handler at entry 6).
-const u32 kAuxController = 0x0803fb6c;
-/// The player controller, which shows a track's note-player page: its vtable.
-OPXY_STOCK_AT(kPlayerController, 8400d320);
 /// Send tracks 14 and 15.
 const u32 kSendTracks = 14;
 /// Total track slots in the active profile.
@@ -370,6 +368,9 @@ u32 shift_turn(u32 project, u32 track, const SynthShift& s, const Track& t, u32 
     if (held) return sdk_project_locks_held_set(track, kStepWide, entry, next != own, next) ? 1 : 0;
     const u32 index = row::word_of(entry);
     const opxy::i32 value = row::with(current_value(track, index), entry, static_cast<u32>(next), s.defaults);
+#ifdef OPXY_GUARDED_EDITS
+    sdk_control_shift_edited(track, entry);
+#endif
     *reinterpret_cast<volatile opxy::i32*>(stock<u32(u32)>(OPXY_STOCK(8d587708))(track) + 0x3864 + index * 4) = value;
     stock<void(u32, u32, u32, opxy::i32)>(OPXY_STOCK(8d5acea8))(project, track, index, value);
     return 1;
@@ -401,6 +402,77 @@ const char* shift_title(u32 engine, u32 position) {
     return entry < s->count ? s->titles[entry] : "";
 }
 }
+
+#ifdef OPXY_INSTRUMENT_MAPPING
+namespace {
+/// Incremented once at the end of stock's instrument randomization.
+u32 scrambleSerial[kTracks]{};
+}
+
+opxy::u32 opxy::platform::instrumentScramble(u32 track) {
+    return track < kTracks ? scrambleSerial[track] : 0;
+}
+
+void opxy::platform::instrumentLayout(u32 track, bool toggle, track_control::InstrumentLayout& out) {
+    out = track_control::InstrumentLayout{};
+    if (track >= kTracks) return;
+    out.track = hardware::InstrumentTrack::fromNumber(track + 1).value();
+    out.engine = track_engine(track);
+    out.scramble = instrumentScramble(track);
+    ::Track* t = nullptr;
+    const SynthControls* m = ::machine(track, t);
+    out.registered = m != nullptr;
+    if (!m) {
+        for (u32 i = 0; i < page_controls; ++i) {
+            const auto word = hardware::TrackWord::fromIndex(i);
+            out.positions[i] = {word, word, word};
+        }
+        return;
+    }
+
+    const DrumMachine* drum = sdk_drum_machine(out.engine);
+    u8 model{}, values[kDrumControlCount];
+    const bool validPad = drum && sdk_drum_values(track, &model, values) && model < drum->model_count;
+    const auto slot = [&](u32 s) -> core::Optional<hardware::TrackWord> {
+        if (s >= parameter_slots || (m->absent & (1u << s)) ||
+            (drum && (!validPad || !drum->used(model, s)))) return {};
+        return hardware::TrackWord::fromIndex(s);
+    };
+    for (u32 s = 0; s < parameter_slots; ++s) {
+        if (m->steps[s] && slot(s)) out.choices[s] = m->steps[s];
+    }
+
+    const bool second = (!drum || validPad) && second_row(out.engine, track);
+    u8 alternate[page_controls];
+    for (u32 i = 0; i < page_controls; ++i) {
+        const u8 next = m->next[i];
+        // An explicit blank on page two is different from a shared primary.
+        const bool different = second && next >= page_controls && next < parameter_slots;
+        alternate[i] = different ? next : static_cast<u8>(i);
+        out.hasAlternates |= different;
+        out.positions[i].primary = slot(i);
+        out.positions[i].alternate = slot(alternate[i]);
+        if (drum || m->stock_shift[i]) out.nativeShift |= static_cast<u8>(1u << i);
+    }
+    if (toggle && out.hasAlternates) {
+        const bool back = shift_page(*t) != 0;
+        for (u32 i = 0; i < page_controls; ++i)
+            t->slots[i] = back ? static_cast<u8>(i) : alternate[i];
+    }
+    out.secondBank = shift_page(*t) != 0;
+    for (u32 i = 0; i < page_controls; ++i) out.positions[i].visible = slot(t->slots[i]);
+
+    if (const SynthShift* s = shift_of(m, track)) {
+        out.shiftCount = s->count < parameter_slots ? s->count : static_cast<u8>(parameter_slots);
+        for (u32 i = 0; i < out.shiftCount; ++i) {
+            const u8 choices = s->choices[i];
+            if (choices == row::kAbsent) continue;
+            const auto value = static_cast<u8>(row::bounded(s->defaults[i], choices));
+            out.shift[i] = core::Optional<track_control::ShiftControl>{{choices, value}};
+        }
+    }
+}
+#endif
 
 /// @brief Resolve the visible parameter for one physical encoder.
 /// @param track Zero-based stock track index.
@@ -469,7 +541,7 @@ void sdk_synth_press(u32 encoder) {
 #if OPXY_CONTROL_INTERACTION
         capture_interaction(kProject, byte(kSelectedTrack), m->engine(), encoder, t->slots[encoder]);
 #endif
-    } else if (controller == kAuxController && sdk_aux_owns_page && sdk_aux_owns_page(byte(kSelectedTrack)) &&
+    } else if (controller == kAuxControllerVtable && sdk_aux_owns_page && sdk_aux_owns_page(byte(kSelectedTrack)) &&
                (m = machine(byte(kSelectedTrack), t))) {
         // The page of a machine holding an aux track, as on an instrument track.
         for (u32 i = 0; i < opxy::page_controls; ++i) {
@@ -477,7 +549,7 @@ void sdk_synth_press(u32 encoder) {
             const u32 next = m->next[t->slots[i]];
             if (next < opxy::parameter_slots) t->slots[i] = static_cast<u8>(next);
         }
-    } else if (controller == kAuxController && (m = send_effect(selected_track(), t))) {
+    } else if (controller == kAuxControllerVtable && (m = send_effect(selected_track(), t))) {
         // An owned effect's send page: the click selects the position's next
         // parameter, or every position's on a paged effect.
         for (u32 i = 0; i < opxy::page_controls; ++i) {
@@ -583,6 +655,10 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 /// @param event Incoming event borrowed until return.
 /// @return Whether the gesture was handled by this path.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (event && sdk_instrument_input.turn &&
+        sdk_instrument_input.turn(track, index, at<const opxy::i32>(event), false)) return 1;
+#endif
     Track* t;
     // The instrument controller maps Shift's engine-page row to slots 4..7.
     // Reinterpret it as fine editing of the same visible position, including
@@ -837,6 +913,9 @@ bool sdk_send_view(u32 track, SendView* view) {
 /// @return Result of the stock randomization command.
 u32 sdk_synth_scramble(u32 project, u32 track, u32 index, opxy::i32 value) {
     const u32 result = set_parameter(project, track, index, value);
+#ifdef OPXY_INSTRUMENT_MAPPING
+    if (track < kTracks) ++scrambleSerial[track];
+#endif
     // A padMix kit's per-hit lock words keep a base with no lock (stock's
     // scramble, 8c0b52fc, leaves 36..41 alone; this keeps it so whatever it does).
     if (pad_kit(track)) drum_lock_store_neutral(project, track);

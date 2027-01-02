@@ -36,6 +36,17 @@ extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) _
 /// The project a save is writing (ProjectCompanion.cpp).
 extern "C" const char* sdk_project_saving;
 
+#ifdef OPXY_PRESET_STORAGE
+namespace opxy::detail {
+extern u32 controllerDestination;
+extern void (*finishProjectRead)(const platform::ControlMachine&);
+extern const platform::ControlMachine* deliveredController;
+extern u32 deliveredGeneration;
+void requestControllerWorkspace(u32, u32);
+void cancelControllerWorkspace();
+}
+#endif
+
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
 using opxy::u32;
@@ -499,6 +510,36 @@ bool before(const char* a, const char* b) {
 /// Indices 0..15 as their keys sort, as strings.
 const u32 kKeyOrder[] = {0, 1, 10, 11, 12, 13, 14, 15, 2, 3, 4, 5, 6, 7, 8, 9};
 
+#ifdef OPXY_PRESET_STORAGE
+// A loadable machine can start at any time and reuse project_text and kept.
+// Decode resident records on the worker, then hand the GUI an owned copy.
+// Match engine and exact ID, never a table index that the loader could reuse.
+struct DeferredRead {
+    const char* name; // Stable resident ID, independent of the loader's row order.
+    u32 engine, generation, length, copy;
+    alignas(4) unsigned char data[opxy::control::saved_capacity];
+};
+#define OPXY_COUNT_OWNER(id, length) + 1
+#ifdef OPXY_RESIDENT_PRESETS
+constexpr u32 kResidentCount = 0 OPXY_RESIDENT_PRESETS(OPXY_COUNT_OWNER);
+#else
+constexpr u32 kResidentCount = 1;
+#endif
+#undef OPXY_COUNT_OWNER
+DeferredRead pendingRead[kResidentCount];
+u32 pendingCount;
+
+/// A ready row can still be waiting for its first GUI callback.
+/// @param m Resident machine, even if its AUX track is not selected.
+/// @return Retained data for this exact registration until load() returns.
+DeferredRead* waitingFor(const opxy::platform::ControlMachine& m) {
+    if (!pendingCount || !m.engine() || !m.name || !opxy::platform::residentPrefix(m)) return nullptr;
+    for (auto& pending : pendingRead)
+        if (pending.engine == m.engine() && same(pending.name, m.name)) return &pending;
+    return nullptr;
+}
+#endif
+
 /// @brief Whether a machine keeps its own data now, so a save asks it.
 /// @param m Its row.
 /// @return False while it is off or refused, and for one that keeps nothing.
@@ -512,7 +553,13 @@ bool running(const char* id, u32 length) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
         u32 n = 0;
         while (m.name && n < length && m.name[n] == id[n]) ++n;
-        if (n == length && m.name && !m.name[n]) return keeps(m);
+        if (n != length || !m.name || m.name[n]) continue;
+#ifdef OPXY_PRESET_STORAGE
+        // A decoded record already has its own buffer. Leave damaged data
+        // on the ordinary held path, with no second copy for valid data.
+        if (const auto* pending = waitingFor(m)) return pending->length != 0;
+#endif
+        return keeps(m);
     }
     return false;
 }
@@ -632,6 +679,69 @@ u32 read_text(kept_files::File* file) {
     return length;
 }
 
+#ifdef OPXY_PRESET_STORAGE
+// Compare only the actual resident payloads written by the ordinary writer.
+// Paths, stamps, copy IDs and non-controller sections vary independently.
+// The existing save routine serializes file operations on this processor.
+struct ControllerDigest {
+    u32 count, bytes, hash;
+    void append(const char* name, const unsigned char* data, u32 n) {
+        if (!count) hash = 2166136261u;
+        ++count;
+        bytes += n;
+        while (*name) hash = (hash ^ static_cast<unsigned char>(*name++)) * 16777619u;
+        hash = (hash ^ n) * 16777619u;
+        for (u32 i = 0; i < n; ++i) hash = (hash ^ data[i]) * 16777619u;
+    }
+    bool equals(const ControllerDigest& other) const {
+        return count == other.count && bytes == other.bytes && hash == other.hash;
+    }
+};
+ControllerDigest writingController, workspaceController;
+u32 saveBufferId, saveGeneration, workspaceBuffer, workspaceGeneration;
+bool saveForOpenProject;
+void resetControllerWrites() {
+    writingController = workspaceController = {};
+    saveBufferId = workspaceBuffer = 0;
+    saveForOpenProject = false;
+    opxy::detail::cancelControllerWorkspace();
+}
+void startControllerWrite(const char* path) {
+    writingController = {};
+    saveBufferId = opxy::platform::word(OPXY_STOCK(840a0524));
+    saveGeneration = opxy::platform::word(OPXY_STOCK(840a0538));
+    if (opxy::platform::word(kProjectLoading)) saveBufferId = 0;
+    saveForOpenProject = path && *path && !older_version(path) &&
+                         (!*current || same(path, current)) && !same(path, kWorkspace);
+}
+void cancelRead() {
+    resetControllerWrites();
+    for (auto& pending : pendingRead) pending.engine = 0;
+    pendingCount = 0;
+    opxy::detail::finishProjectRead = nullptr;
+}
+
+void finishRead(const opxy::platform::ControlMachine& m) {
+    if (!opxy::platform::residentPrefix(m) || !m.load || !m.unique || !m.aux) return;
+    auto* entry = waitingFor(m);
+    if (!entry) return;
+    auto& saved = *entry;
+    const u32 advances = opxy::platform::word(OPXY_STOCK(840a0538)) - saved.generation;
+    const u32 target = opxy::detail::controllerDestination;
+    const bool current = !advances || (advances == 1 && target && target == opxy::platform::word(OPXY_STOCK(840a0524)));
+    const u32 count = current && saved.length <= m.saved_bytes ? saved.length : 0;
+    if (count) {
+        opxy::detail::deliveredController = &m;
+        opxy::detail::deliveredGeneration = saved.generation;
+    }
+    opxy::platform::control_loaded(m);
+    given_copy = count ? saved.copy : 0;
+    m.load(saved.data, count);
+    given_copy = 0;
+    saved.engine = 0;
+    if (!--pendingCount) opxy::detail::finishProjectRead = nullptr;
+}
+#endif
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
@@ -665,11 +775,40 @@ void load_kept(const char* path) {
         if (unheard && r.member(unheard_at, unheard_to, id, a, b) && !r.hex(a, b, key)) key = 0;
         return key;
     };
+#ifdef OPXY_PRESET_STORAGE
+    cancelRead();
+#endif
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
-        if (!m.load || m.ready() != 1) continue;
+        if (!m.load) continue;
+        if (m.ready() != 1) {
+#ifdef OPXY_PRESET_STORAGE
+            if (opxy::platform::residentPrefix(m) && m.unique && m.aux && m.engine() &&
+                m.saved_bytes <= sizeof(kept) && pendingCount < kResidentCount) {
+                auto& saved = pendingRead[pendingCount++];
+                saved.name = m.name;
+                saved.engine = m.engine();
+                saved.generation = opxy::platform::word(OPXY_STOCK(840a0538));
+                u32 a, b;
+                saved.length = machines && r.member(machines_at, machines_to, m.name, a, b)
+                    ? r.base64(a, b, m.saved_bytes) : 0;
+                saved.copy = saved.length ? copy_for(m.name) : 0;
+                for (u32 j = 0; j < saved.length; ++j) saved.data[j] = kept[j];
+                opxy::detail::finishProjectRead = finishRead;
+            }
+#endif
+            continue;
+        }
         u32 a, b, count = 0;
-        if (machines && r.member(machines_at, machines_to, m.name, a, b)) count = r.base64(a, b, m.saved_bytes);
+        if (machines && r.member(machines_at, machines_to, m.name, a, b)) {
+            count = r.base64(a, b, m.saved_bytes);
+#ifdef OPXY_PRESET_STORAGE
+            if (count && opxy::platform::residentPrefix(m) && m.unique && m.aux) {
+                opxy::detail::deliveredController = &m;
+                opxy::detail::deliveredGeneration = opxy::platform::word(OPXY_STOCK(840a0538));
+            }
+#endif
+        }
         opxy::platform::control_loaded(m);
         given_copy = count ? copy_for(m.name) : 0;
         m.load(kept, count);
@@ -710,6 +849,12 @@ void copied_open(const char* path) {
     for (Held* h = held_values; h; h = h->next) h->copy = key;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
+#ifdef OPXY_PRESET_STORAGE
+        if (auto* saved = waitingFor(m)) {
+            saved->copy = key;
+            continue;
+        }
+#endif
         if (!keeps(m) || !m.load) continue;
         const u32 count = m.save(kept);
         if (!count || count > m.saved_bytes) continue;
@@ -725,6 +870,9 @@ void copied_open(const char* path) {
 void forget_kept() {
 #ifdef OPXY_MULTI_LFO
     opxy::platform::multi_lfo::clear();
+#endif
+#ifdef OPXY_PRESET_STORAGE
+    cancelRead();
 #endif
     sdk_control_forget();
     forget_held();
@@ -754,15 +902,22 @@ static void begin_machines(Stream& out, bool held, const char* path) {
     if (!held) out.put("    \"open-xy.control\": {\n");
     u32 listed = 0;
     for (const char* last = nullptr;;) {
-        Held* h = nullptr;
+        const char* id = nullptr;
+        u32 copy = 0;
         for (Held* c = held_values; c; c = c->next)
-            if (c->copy && (!last || before(last, c->id)) && (!h || before(c->id, h->id))) h = c;
-        if (!h) break;
-        last = h->id;
+            if (c->copy && (!last || before(last, c->id)) && (!id || before(c->id, id)))
+                id = c->id, copy = c->copy;
+#ifdef OPXY_PRESET_STORAGE
+        for (const auto& c : pendingRead)
+            if (c.engine && c.length && c.copy && (!last || before(last, c.name)) && (!id || before(c.name, id)))
+                id = c.name, copy = c.copy;
+#endif
+        if (!id) break;
+        last = id;
         out.put(listed++ ? ",\n        \"" : "      \"copies\": {\n        \"");
-        out.put(h->id);
+        out.put(id);
         out.put("\": \"");
-        out.hex(h->copy);
+        out.hex(copy);
         out.byte('"');
     }
     if (listed) out.put("\n      },\n");
@@ -779,6 +934,9 @@ static void begin_machines(Stream& out, bool held, const char* path) {
 /// @param file Open stream owned by the caller.
 /// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
+#ifdef OPXY_PRESET_STORAGE
+    startControllerWrite(sdk_project_saving);
+#endif
     Stream out(static_cast<kept_files::File*>(file));
     // The working copy, a backup and an autosave are of the project stock's settings name.
     const char* path = sdk_project_saving;
@@ -815,6 +973,10 @@ extern "C" u32 sdk_control_kept_write(void* file) {
     // begin_machines' text: 40 and the ID for a machine that has yet to hear, 10 to close them, and the path.
     u32 first = *path ? 4 * ((length_of(path) + 2) / 3) + 60 : 0;
     for (Held* c = held_values; c; c = c->next) first += c->copy ? 50 + kIdBytes : 0;
+#ifdef OPXY_PRESET_STORAGE
+    for (const auto& c : pendingRead)
+        if (c.engine && c.length && c.copy) first += 50 + kIdBytes;
+#endif
     // Machines by ID, as the canonical form sorts keys: what each running one keeps, and what
     // the project holds for the others.
     for (const char* last = nullptr;;) {
@@ -822,19 +984,35 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         const opxy::platform::ControlMachine* m = nullptr;
         for (u32 i = 0; i < sdk_control_machine_count; ++i) {
             const opxy::platform::ControlMachine& c = sdk_control_machines[i];
-            if (keeps(c) && (!last || before(last, c.name)) && (!id || before(c.name, id))) m = &c, id = c.name;
+            bool active = keeps(c);
+#ifdef OPXY_PRESET_STORAGE
+            if (const auto* saved = waitingFor(c)) active = saved->length != 0;
+#endif
+            if (active && (!last || before(last, c.name)) && (!id || before(c.name, id))) m = &c, id = c.name;
         }
         Held* h = nullptr;
         for (Held* c = held_values; c; c = c->next)
             if ((!last || before(last, c->id)) && (!id || before(c->id, id))) h = c, id = c->id;
         if (!id) break;
         last = id;
+        // Preserve the incoming payload through saves before first dispatch.
+        const unsigned char* data = kept;
+#ifdef OPXY_PRESET_STORAGE
+        const auto* pending = m ? waitingFor(*m) : nullptr;
+        if (pending) data = pending->data;
+        const u32 count = h ? 0 : pending ? pending->length : m->save(kept);
+#else
         const u32 count = h ? 0 : m->save(kept);
+#endif
         if (!h && (!count || count > m->saved_bytes)) continue;
         const u32 length = h ? h->length : 4 * ((count + 2) / 3) + 2;
         // One that would take the companion past what its readers take is not kept,
         // so the rest of the companion still loads.
         if (out.written() + (listed ? 0 : first) + length_of(id) + length + 62 > section_budget()) continue;
+#ifdef OPXY_PRESET_STORAGE
+        if (!h && m && opxy::platform::residentPrefix(*m))
+            writingController.append(id, data, count);
+#endif
         if (listed++) out.put(",\n        \"");
         else begin_machines(out, held, path);
         out.put(id);
@@ -843,7 +1021,7 @@ extern "C" u32 sdk_control_kept_write(void* file) {
             for (u32 i = 0; i < length; ++i) out.byte(h->text()[i]);
         } else {
             out.byte('"');
-            out.base64(kept, count);
+            out.base64(data, count);
             out.byte('"');
         }
     }
@@ -856,6 +1034,29 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 ///     pending.
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
+
+#ifdef OPXY_PRESET_STORAGE
+// The writer may retry a companion. Only its final complete attempt counts.
+namespace opxy::detail {
+void finishControllerSave(const char* path, bool complete) {
+    const u32 buffer = saveBufferId;
+    saveBufferId = 0;
+    if (!complete || !path || !buffer || !writingController.count ||
+        platform::word(kProjectLoading) || buffer != platform::word(OPXY_STOCK(840a0524)) ||
+        saveGeneration != platform::word(OPXY_STOCK(840a0538))) return;
+    if (same(path, kWorkspace)) {
+        workspaceController = writingController;
+        workspaceBuffer = buffer;
+        workspaceGeneration = saveGeneration;
+        cancelControllerWorkspace();
+    } else if (saveForOpenProject && same(path, current) &&
+               (workspaceBuffer != buffer || workspaceGeneration != saveGeneration ||
+                !writingController.equals(workspaceController))) {
+        requestControllerWorkspace(buffer, saveGeneration);
+    }
+}
+}
+#endif
 
 /// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
 /// @param out Receives the name and a zero.

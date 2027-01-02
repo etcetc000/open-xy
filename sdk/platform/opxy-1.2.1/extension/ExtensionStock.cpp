@@ -6,6 +6,9 @@
 #include "../../common/extension/ExtensionControls.hpp"
 #include "NoteContainer.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+#endif
 #include "SynthControls.hpp"
 
 #ifdef OPXY_MULTI_LFO
@@ -334,6 +337,10 @@ ControlRouter control_router;
 /// @brief Handle forward control during permission-checked extension events.
 /// @param event Incoming event borrowed until return.
 void forward_control(const u32* event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    // The existing chord router gets first refusal on every new press.
+    if (sdk_instrument_input.key && sdk_instrument_input.key(event[0], event[1] != 0, false)) return;
+#endif
     extensions_sync();
     extensions::Control control(event[0], event[1] != 0, false, unmodified(event[0]));
     const bool was_held = extension_record_held();
@@ -379,6 +386,9 @@ bool normal_controls() {
 }
 /// @brief Dispatch queued input to extensions in collection order.
 void sdk_extensions_key(const u32* event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (sdk_instrument_input.key && sdk_instrument_input.key(event[0], event[1] != 0, true)) return;
+#endif
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;

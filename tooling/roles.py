@@ -103,7 +103,7 @@ ROLES = {
                    linked=('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState',
                            'patternLoop', 'globalState', 'noteSource'), pitch='tonePitch', extended=True),
     # Controllers share the synth record and compiler. They have no instrument output.
-    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes', 'controlInteraction'),
+    'controller': Role('synth', (*VOICE, 'trackControl'), derived=('controlNotes', 'controlInteraction', 'instrumentInput', 'performanceSources'),
                        presets=PresetKind.AUX, extended=True),
 }
 KINDS = tuple(ROLES)

@@ -75,6 +75,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
 | Audio floor | 3 | The LFO evaluator's pass check without its two DDR calls ([LFO pass check](#lfo-pass-check)); the tape track's playback and mixing skipped while the tape is silent ([idle tape](#idle-tape)); exact, with [`block_trims`](cpu-capabilities.md#block_trims) |
+| Aux performance input | 2 | Routes selected MIDI control changes and pitch pad contacts to the active Aux 4 controller |
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
@@ -247,6 +248,18 @@ heap. `tooling/full_memory.py` and `builder/core.mjs` each pin its SHA-256 and a
 Both check the stock image's hash before the move and the moved image's hash after it, and
 move the profile's own edits the same way. SDK code reaches stock through link-time symbols,
 so the same objects link for every layout. `tests/test_full_memory.py` compares the two sides.
+
+## Aux performance input
+
+The two `aux_performance` calls are enabled together for a built-in controller
+with [performanceSources](machines/track-control.md#resident-controller-services).
+On 1.2.1 they are the MIDI call at `8d58e818` to `8d58e5ce` and the physical
+pitch call at `8d5b27f6` to `8d5974e0`. The profile supplies the expected
+four bytes at each site. Follow the active memory layout when resolving
+the targets. Unclaimed input still calls the original handler. The selected
+controller can take only its requested CC and must finish a pad contact
+it already owns. The shared panel key queue can run independently without
+granting note input or enabling these two calls.
 
 ## Live input
 
@@ -1574,6 +1587,35 @@ newlib `fopen`, `fread` and `fclose` (`0x8fed0348`, `0x8fed05bc`,
 `fwrite` (`0x8fed0780`) ([`ProjectCompanion.cpp`](../sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp)).
 The machines it lists are the collection's, from their link-time numbers; a
 kit leaves out machines with number 0. A failed save writes nothing.
+
+For resident controllers with `presetStorage`, the companion writer tracks the
+count, byte total and a 32-bit change detector over the serialized controller
+IDs, lengths and data. A successful named save of the open project can request
+a workspace refresh when there is no matching workspace record for this
+buffer and generation. Backup paths and incomplete saves do not request one.
+This comparison is independent of the companion's project CRC.
+
+The GUI tick calls the stock workspace queue at `8d4df89c` with the fixed
+stock path at `840a7584` (`/fat32/projects/workspace.xy`). Zero means accepted.
+The tick rechecks the loading flag (`840a0528`), buffer (`840a0524`) and
+generation (`840a0538`). Requests coalesce. A busy queue gets at most four
+attempts per request, on ticks 1, 16, 32 and 48. A load, reset or completed
+workspace write cancels pending work. The queue runs outside the save callback
+and uses the existing GUI tick hook. No machine supplies a path.
+
+**Workspace recall verification.** The OP-XY hardware test with standalone
+Morph on AUX 4 passed on the full memory layout. In emu-xy `f6be675b`, the
+same image passed two independent overwrite tests on persistent virtual
+storage. One used AUX capture with a stock parameter change. The other
+changed both scenes only in the M2 overlay, leaving the original sound
+unchanged. This distinction matters because a stock edit can trigger its
+own workspace save and mask a missed request.
+
+Both the named project and the workspace retained the new scenes after the
+overwrite and two cold starts with an unedited save between them. All 14
+replay checks passed. The 16 companion records across both runs had valid
+project bindings and controller data. These tests cover completed saves.
+They do not measure write latency or recovery from power loss during a write.
 
 Stock loads every project, the workspace at startup and each project opened,
 through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the file
