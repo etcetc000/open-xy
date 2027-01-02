@@ -1,4 +1,7 @@
 /// @file
+#ifdef OPXY_PROJECTRECORD
+#include "PerformanceRuntime.hpp"
+#endif
 
 // Track control's data kept with each project (docs/projects.md, open-xy.control):
 // what each machine keeps, and which machine holds each aux track it took over
@@ -35,6 +38,13 @@ extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__(
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
 /// The project a save is writing (ProjectCompanion.cpp).
 extern "C" const char* sdk_project_saving;
+
+#ifdef OPXY_PROJECTRECORD
+namespace opxy::detail {
+void requestControllerWorkspace(u32, u32);
+void cancelControllerWorkspace();
+}
+#endif
 
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
@@ -632,9 +642,49 @@ u32 read_text(kept_files::File* file) {
     return length;
 }
 
+#ifdef OPXY_PROJECTRECORD
+// Compare only the actual resident payloads written by the ordinary writer.
+// Paths, stamps, copy IDs and non-controller sections vary independently.
+// The existing save routine serializes file operations on this processor.
+struct ControllerDigest {
+    u32 count, bytes, hash;
+    void append(const char* name, const unsigned char* data, u32 n) {
+        if (!count) hash = 2166136261u;
+        ++count;
+        bytes += n;
+        while (*name) hash = (hash ^ static_cast<unsigned char>(*name++)) * 16777619u;
+        hash = (hash ^ n) * 16777619u;
+        for (u32 i = 0; i < n; ++i) hash = (hash ^ data[i]) * 16777619u;
+    }
+    bool equals(const ControllerDigest& other) const {
+        return count == other.count && bytes == other.bytes && hash == other.hash;
+    }
+};
+ControllerDigest writingController, workspaceController;
+u32 saveBufferId, saveGeneration, workspaceBuffer, workspaceGeneration;
+bool saveForOpenProject;
+void resetControllerWrites() {
+    writingController = workspaceController = {};
+    saveBufferId = workspaceBuffer = 0;
+    saveForOpenProject = false;
+    opxy::detail::cancelControllerWorkspace();
+}
+void startControllerWrite(const char* path) {
+    writingController = {};
+    saveBufferId = opxy::platform::word(OPXY_STOCK(840a0524));
+    saveGeneration = opxy::platform::word(OPXY_STOCK(840a0538));
+    if (opxy::platform::word(kProjectLoading)) saveBufferId = 0;
+    saveForOpenProject = path && *path && !older_version(path) &&
+                         (!*current || same(path, current)) && !same(path, kWorkspace);
+}
+#endif
+
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
 void load_kept(const char* path) {
+#ifdef OPXY_PROJECTRECORD
+    resetControllerWrites();
+#endif
     sdk_control_forget();
     forget_held();
     sdk_control_stopping = hold_running;
@@ -723,6 +773,9 @@ void copied_open(const char* path) {
 /// @brief After a new project: every machine that keeps data gets nothing back, and every aux track has its
 ///     stock role.
 void forget_kept() {
+#ifdef OPXY_PROJECTRECORD
+    resetControllerWrites();
+#endif
 #ifdef OPXY_MULTI_LFO
     opxy::platform::multi_lfo::clear();
 #endif
@@ -779,6 +832,12 @@ static void begin_machines(Stream& out, bool held, const char* path) {
 /// @param file Open stream owned by the caller.
 /// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
+#ifdef OPXY_PROJECTRECORD
+    startControllerWrite(sdk_project_saving);
+    opxy::platform::performance::visitWriting([](const char* key, const opxy::u8* bytes, u32 count) {
+        writingController.append(key, bytes, count);
+    });
+#endif
     Stream out(static_cast<kept_files::File*>(file));
     // The working copy, a backup and an autosave are of the project stock's settings name.
     const char* path = sdk_project_saving;
@@ -857,6 +916,29 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
 
+#ifdef OPXY_PROJECTRECORD
+// The writer may retry a companion. Only its final complete attempt counts.
+namespace opxy::detail {
+void finishControllerSave(const char* path, bool complete) {
+    const u32 buffer = saveBufferId;
+    saveBufferId = 0;
+    if (!complete || !path || !buffer || !writingController.count ||
+        platform::word(kProjectLoading) || buffer != platform::word(OPXY_STOCK(840a0524)) ||
+        saveGeneration != platform::word(OPXY_STOCK(840a0538))) return;
+    if (same(path, kWorkspace)) {
+        workspaceController = writingController;
+        workspaceBuffer = buffer;
+        workspaceGeneration = saveGeneration;
+        cancelControllerWorkspace();
+    } else if (saveForOpenProject && same(path, current) &&
+               (workspaceBuffer != buffer || workspaceGeneration != saveGeneration ||
+                !writingController.equals(workspaceController))) {
+        requestControllerWorkspace(buffer, saveGeneration);
+    }
+}
+}
+#endif
+
 /// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
 /// @param out Receives the name and a zero.
 /// @param capacity Bytes in out.
@@ -880,7 +962,12 @@ u32 sdk_control_project_copied() { return given_copy; }
 u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588114))(a, b, c);
-    if (cleared) forget_kept();
+    if (cleared) {
+        forget_kept();
+#ifdef OPXY_PROJECTRECORD
+        opxy::platform::performance::clearRecords();
+#endif
+    }
     return result;
 }
 
@@ -892,6 +979,11 @@ u32 sdk_project_clear(u32 a, u32 b, u32 c) {
 u32 sdk_project_clear_random(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588988))(a, b, c);
-    if (cleared) forget_kept();
+    if (cleared) {
+        forget_kept();
+#ifdef OPXY_PROJECTRECORD
+        opxy::platform::performance::clearRecords();
+#endif
+    }
     return result;
 }

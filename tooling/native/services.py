@@ -65,6 +65,8 @@ def service_users(machines):
              (['extension'] if linked_extensions(machines) or getattr(machines, 'loaded_extensions', ()) else []) +
              (list(LOADER_BASE_USERS) if is_loader_base(machines)
               else ['loadable'] if has_loader(machines) else []))
+    users += [feature for e in (*extensions_of(machines), *getattr(machines, 'loaded_extensions', ()))
+              for feature in getattr(e, 'performance', ())]
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
     inputs = (*extensions_of(machines), *getattr(machines, 'loaded_extensions', ()))
     studio = any(e.sample_studio for e in inputs)
@@ -411,6 +413,10 @@ def check_companion_room(machines, services):
     need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
     if 'multi_lfo' in services:
         need += LFO_SECTION_MOST
+    if 'performance_records' in services:
+        need += 4 * (128 + 344)  # 4 sections of 256 bytes plus base64 and framing
+    if 'bar_editing' in services:
+        need += 8 * (96 + 16 * 120)
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')

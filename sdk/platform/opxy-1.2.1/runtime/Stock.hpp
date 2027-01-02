@@ -1,3 +1,5 @@
+#ifndef OPXY_STOCK_PROFILE_HPP
+#define OPXY_STOCK_PROFILE_HPP
 /// @file
 
 // Stock OS 1.2.1 functions and globals that more than one platform unit uses.
@@ -269,3 +271,5 @@ inline void set_text(void* node, const char* text) { stock<void(void*, const cha
 /// @return Pointer into the storage used for stock.
 inline void* find_node(void* page, const char* id) { return stock<void*(void*, const char*, u32)>(OPXY_STOCK(8d520308))(page, id, 1); }
 }}
+
+#endif

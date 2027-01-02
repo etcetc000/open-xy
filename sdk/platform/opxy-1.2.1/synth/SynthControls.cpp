@@ -1,3 +1,6 @@
+#ifdef OPXY_PANEL
+#include "PerformanceRuntime.hpp"
+#endif
 /// @file
 
 // Stock OS 1.2.1 instrument-track encoders for synths with alternate controls.
@@ -584,6 +587,10 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 /// @return Whether the gesture was handled by this path.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
     Track* t;
+#ifdef OPXY_PANEL
+    if (::opxy::platform::performance::turn(track, index, event ? at<const opxy::i32>(event) : nullptr,
+                                           shift_held())) return 1;
+#endif
     // The instrument controller maps Shift's engine-page row to slots 4..7.
     // Reinterpret it as fine editing of the same visible position, including
     // an alternate selected by a click. Other pages keep stock routing.

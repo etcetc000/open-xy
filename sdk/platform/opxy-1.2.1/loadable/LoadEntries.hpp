@@ -2,6 +2,9 @@
 /// @brief The loader's other entry points: startup's events and questions, projects and presets,
 /// the frame, the board and the tick.
 #pragma once
+#ifdef OPXY_MICROPHONE
+#include "PerformanceRuntime.hpp"
+#endif
 
 #include "../audio/AudioOwner.hpp"
 #ifdef OPXY_MULTI_LFO
@@ -490,6 +493,11 @@ void sdkLoaderTick()
     if (sdk_audio_owner_count || sdkTapeNumber()) {
         sdkTelemetryAudioService();
     }
+#ifdef OPXY_MICROPHONE
+    else if (::opxy::platform::performance::microphoneWork()) {
+        sdkTelemetryAudioService();
+    }
+#endif
     if (l2Enabled()) {
         sdkL2Tick();
     }

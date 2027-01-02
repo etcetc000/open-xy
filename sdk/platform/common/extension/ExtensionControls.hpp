@@ -2,6 +2,9 @@
 
 #pragma once
 #include <opxy/extension.hpp>
+#ifdef OPXY_BAR_EDITING
+#include "BarService.hpp"
+#endif
 
 namespace opxy { namespace platform {
 
@@ -35,9 +38,16 @@ struct ControlRouter {
     /// @param normal Enable the normal path for this call.
     /// @param host Read-only host borrowed for this call.
     void route(const u32* event, bool enabled, bool clean, bool normal, const Host& host) {
+        const auto forward = [&](const u32* e) {
+#ifdef OPXY_BAR_EDITING
+            bars::forward(e, enabled, host.forward);
+#else
+            host.forward(e);
+#endif
+        };
         const u32 key = event[0];
         const bool pressed = event[1] != 0;
-        if (key >= 56) { host.forward(event); return; }
+        if (key >= 56) { forward(event); return; }
         if (swallowed[key]) {
             if (!pressed) {
                 const u32 modifier = swallowed[key] - 1;
@@ -50,8 +60,8 @@ struct ControlRouter {
             if (pressed) return;
             pending = false;
             if (!used && enabled) {
-                host.forward(deferred);
-                host.forward(event);
+                forward(deferred);
+                forward(event);
             }
             used = false;
             return;
@@ -66,7 +76,7 @@ struct ControlRouter {
             }
             if (!used) {
                 pending = false;
-                if (enabled) host.forward(deferred);
+                if (enabled) forward(deferred);
             }
         }
         if (!pending && pressed && enabled && clean && normal && host.modifier(key)) {
@@ -75,7 +85,7 @@ struct ControlRouter {
             used = false;
             return;
         }
-        host.forward(event);
+        forward(event);
     }
 };
 }}

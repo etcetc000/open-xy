@@ -214,10 +214,25 @@ u32 extension_page() { return word(kSelectedPage); }
 using namespace opxy;
 using namespace opxy::platform;
 
+#ifdef OPXY_PERFORMANCE
+#include "PerformanceRuntime.hpp"
+#ifdef OPXY_ROUTE
+#include "PerformanceGain.inc"
+#endif
+#ifdef OPXY_EDITOR
+#include "PerformanceCopies.inc"
+#endif
+#include "PerformanceStock.inc"
+namespace perf = opxy::platform::performance;
+#endif
+
 /// @brief Publish the active editing context to subscribed extensions.
 /// @param controller Active controller borrowed from stock.
 /// @param elapsed Time since the previous update.
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
+#ifdef OPXY_PERFORMANCE
+    perf::tick(0,false,true);
+#endif
     extensions_sync();
 #ifdef OPXY_MULTI_LFO
     multi_lfo::tick();
@@ -234,6 +249,9 @@ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
 /// @param state Bookkeeping preserved between calls.
 /// @param delta Signed change relative to the preceding update.
 void sdk_extensions_recorder_tick(u32 state, u32 delta) {
+#ifdef OPXY_PERFORMANCE
+    perf::tick(delta,false,false);
+#endif
     extensions_recording_tick(delta);
     stock<void(u32, u32)>(OPXY_STOCK(8d590b0a))(state, delta);
 }
@@ -241,6 +259,9 @@ void sdk_extensions_recorder_tick(u32 state, u32 delta) {
 /// @param controller Active controller borrowed from stock.
 void sdk_extensions_stop(u32 controller) {
     stock<void(u32)>(OPXY_STOCK(8d591964))(controller);
+#ifdef OPXY_PERFORMANCE
+    perf::tick(0,true,false);
+#endif
     // Observe Stop even when an external Stop/Start pair arrives in one update.
     // Both stock playing flags are already clear at this call site.
     extensions_sync();
@@ -279,6 +300,9 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
                         const void* event) {
     // A page that takes the keyboard (track control machines' own_keys): the key plays nothing; one whose
     // keyboard plays an instrument track (play_keys_on): the note goes there.
+#ifdef OPXY_MICROPHONE
+    if (a7==1 && !event && perf::piano(track,note,velocity)) return;
+#endif
     const u32 route = sdk_control_key_offer(track, note, 1, event);
     if (route == 1) return;
     if (route & 0x100) {
@@ -292,6 +316,9 @@ void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u3
     if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
     extensions_input_activity(track, note, velocity, true);
     const LiveNoteOn previous = live_note_on;
+#ifdef OPXY_PERFORMANCE
+    perf::Origin live(track,note,a7,event);
+#endif
     live_note_on = {track, note, velocity, flags, true};
     stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595738))
         (controller,track,note,a3,a4,velocity,a6,a7,low,high,flags,event);
@@ -317,6 +344,9 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 /// @param event Incoming event borrowed until return.
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+#ifdef OPXY_MICROPHONE
+    if (a3==1 && !event && perf::piano(track,note,0)) return;
+#endif
     const u32 route = sdk_control_key_offer(track, note, 0, event);
     if (route == 1) return;
     if (route & 0x100) {
@@ -326,6 +356,9 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
     }
     if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
     extensions_selected_note_off(track, note);
+#ifdef OPXY_PERFORMANCE
+    perf::Origin live(track,note,1,event);
+#endif
     stock<void(u32,u32,u32,u32,u32,const void*)>(OPXY_STOCK(8d595420))(controller,track,note,a3,flags,event);
 }
 namespace {
@@ -381,6 +414,9 @@ bool normal_controls() {
 void sdk_extensions_key(const u32* event) {
     // A page that takes Record or the track keys (track control machines' own_record_key, own_track_keys) first:
     // what it takes never reaches stock (nor the extensions' router).
+#ifdef OPXY_PANEL
+    if(perf::key(event, byte(kInputEnabled) && normal_controls(),event[0]>=14 && event[0]<=21 && event[1] && unmodified(event[0])))return;
+#endif
     if (sdk_control_record_key(event) || sdk_control_track_key(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);

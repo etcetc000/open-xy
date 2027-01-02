@@ -18,6 +18,9 @@ addresses, assembly, platform conditionals or OS headers. The SDK installs each
 authenticated hook once and forwards stock input unchanged. This interface is
 experimental and source-level; it is not a dynamic loader or binary ABI.
 
+For the experimental SDK 2.1 note, microphone, pattern, panel, project and BAR callbacks,
+see [resident performance services](performance-services.md).
+
 ## How the SDK exposes the firmware
 
 Three layers, kept apart:

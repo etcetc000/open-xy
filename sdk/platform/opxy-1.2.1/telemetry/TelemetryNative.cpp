@@ -10,6 +10,9 @@
 #include "MultiLfo.hpp"
 #endif
 
+#ifdef OPXY_MICROPHONE
+#include "PerformanceMic.inc"
+#endif
 /// @brief Transfer or compare the active telemetry native.cpp state.
 /// @param destination Caller-owned target of the transfer.
 /// @return Pointer into the storage used for cross-processor delivery of audio snapshots.
@@ -236,6 +239,9 @@ void audio_service() {
     }
     wire::XYQueue queue;
     endpoint.service(now, wire::xy_send, &queue);
+#ifdef OPXY_MICROPHONE
+    opxy::platform::performance::exchange(false);
+#endif
 #ifdef OPXY_MULTI_LFO
     animation_service(now, queue);
 #endif
@@ -255,6 +261,9 @@ bool receive(const wire::u8* bytes, u32 length) {
     wire::Header h;
     if (!wire::decode(bytes, length, h)) return true;
     const bool gui_side = gui_role();
+#ifdef OPXY_MICROPHONE
+    if (opxy::platform::performance::receive(gui_side,h,bytes,length)) return true;
+#endif
     if ((h.kind == wire::Kind::Snapshot) != gui_side) return true;
 #ifdef OPXY_MULTI_LFO
     if (h.key.engine == animation_key) {

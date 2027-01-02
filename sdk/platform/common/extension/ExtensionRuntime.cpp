@@ -1,6 +1,9 @@
 /// @file
 
 #include "ExtensionRuntime.hpp"
+#ifdef OPXY_BAR_EDITING
+#include "BarService.hpp"
+#endif
 
 /// This processor's parts, from its active extensions (ExtensionRecord.hpp).
 opxy::platform::ExtensionParts sdk_extension_parts;
@@ -161,9 +164,18 @@ const ExtensionRecord* conflict(const ExtensionRecord& record) {
     }
     return nullptr;
 }
+#ifdef OPXY_BAR_EDITING
+const ExtensionRecord* barOwner;
+#endif
 /// @brief Give the hooks what an active extension supplies: conflict() lets a start have one of each.
 /// @param record The extension's record.
 void supply(const ExtensionRecord& record) {
+#ifdef OPXY_BAR_EDITING
+#define OPXY_BAR_NAME_(x) #x
+#define OPXY_BAR_NAME(x) OPXY_BAR_NAME_(x)
+    if (same_text(record.id, OPXY_BAR_NAME(OPXY_BAR_OWNER)) && !record.claims && !record.actions &&
+        record.hooks->queued_control) barOwner = &record;
+#endif
     if (record.actions & action_monitor_input) activeMonitor = &record;
     if (record.live) sdk_extension_parts.live = record.live;
     if (record.page) sdk_extension_parts.page = record.page;
@@ -178,6 +190,9 @@ bool ready() {
     if (initialized) return registry != nullptr;
     initialized = true;
     activeMonitor = nullptr;
+#ifdef OPXY_BAR_EDITING
+    barOwner = nullptr;
+#endif
     u32 count = 0;
     const ExtensionRecord* const* const list = extension_collection(count);
     const ExtensionRegistry& known = extension_registry();
@@ -650,6 +665,21 @@ void extensions_usb_host_ready(const usb::Registry& registry) {
 
 using namespace opxy;
 using namespace opxy::platform;
+
+#ifdef OPXY_BAR_EDITING
+namespace opxy::platform::bars {
+bool available() { return ready() && barOwner && !dispatching; }
+void request(extensions::bars::Event& e) {
+    if (!available()) return;
+    dispatching = true;
+    running = barOwner;
+    const extensions::Actions noActions{};
+    barOwner->hooks->queued_control(current, e, noActions);
+    running = nullptr;
+    dispatching = false;
+}
+}
+#endif
 
 u32 sdkExtensionsBuiltIn() { return ready() ? built_in : 0; }
 bool sdkExtensionsHold(u32 row, const ExtensionRecord* record, const char** other) {

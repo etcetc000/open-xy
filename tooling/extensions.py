@@ -281,6 +281,7 @@ class Extension:
     note_edit_claim: str = None
     sdk: tuple = ()
     how_to: str = ''
+    performance: tuple = ()  # SDK-owned, opt-in performance services
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
     # What the packager reads of any module (tooling/native/loaded.py): an extension has no number, page or controls.
@@ -339,7 +340,9 @@ def extension_at(folder):
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
-    experimental = opt_ins(data, version, {'usbHost'})
+    from .performance import PERMISSIONS, validate
+    experimental = opt_ins(data, version, {'usbHost', *PERMISSIONS})
+    performance = validate(experimental, linked, data)
     hooks = hook_points.subscriptions(data.get('hooks', []))
     require(not hooks or linked, 'Named subscriptions need extension.cpp')
     name = data['id']
@@ -453,7 +456,7 @@ def extension_at(folder):
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
                      input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
-                     sdk=version, how_to=read_how_to(root))
+                     sdk=version, how_to=read_how_to(root), performance=performance)
 
 
 def drumline_page_of(name, value):
@@ -527,6 +530,8 @@ def check_collection(extensions):
     """A build's extensions: distinct, within the limit, no claim held twice and no
     capability with a setting declared twice (both would write one site)."""
     require(len(extensions) <= MAX_EXTENSIONS, f'At most {MAX_EXTENSIONS} extensions')
+    from .performance import check_owners
+    check_owners(extensions)
     ids, owners = set(), {}
     claims, actions = registry()
     action_owners = {}
@@ -644,6 +649,8 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     for e in extensions:
         lines += [f'    if (const auto* record = sdk_extension_{e.id}_entry())', '        collection_records[count++] = record;']
     lines += ['    return collection_records;', '}', '}}', '']
+    from .performance import collection_bindings
+    lines.extend(collection_bindings(extensions))
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
     return target
@@ -699,6 +706,8 @@ def generate_extension(folder, extension):
                         '&sdk_drumline_page_table' if page else 'nullptr',
                         *((f'&{namespace}::editor', f'&{namespace}::player') if extension.sample_studio else ('nullptr', 'nullptr')),
                         *(('1',) if 'multi_lfo' in extension.capabilities else ())])
+    from .performance import client_bindings
+    extra += client_bindings(extension)
     target.write_text('#include "' + source + '"\n#include "' +
                       (ROOT / 'sdk/platform/common/extension/ExtensionRecord.hpp').as_posix() + '"\n' + extra + motion + live + master + page +
                       f'{record}{prefix}_record __asm__("{prefix}_record");\n'
