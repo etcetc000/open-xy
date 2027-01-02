@@ -739,7 +739,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player', controller: 'Controller · Aux 12 (CV)'};
   const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player', controller: 'Aux controller'};
+  function showGuide(target, text) {
+    const guide = target.querySelector('.how-to');
+    guide.open = false;
+    guide.hidden = typeof text !== 'string' || !/^[ -~]{1,240}$/.test(text) || !text.trim();
+    guide.querySelector('p').textContent = guide.hidden ? '' : text;
+  }
   function describeMachine(target, m) {
+    showGuide(target, m.how_to);
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
     part('detail-kind').textContent = KIND_TITLES[core.browseKind(m)] +
@@ -1516,6 +1523,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const part = name => $('machine-summary').querySelector('.' + name);
     $('detail-kind').textContent = KIND_TITLES[core.browseKind(m)];
     $('detail-name').textContent = m.title ?? m.name; $('detail-description').textContent = m.description;
+    showGuide($('machine-summary'));
     $('detail-keywords').hidden = true; $('detail-keywords').replaceChildren();
     part('detail-cpu-high').hidden = true; $('community-notice').hidden = true;
     part('detail-bundle').hidden = false; part('detail-bundle').textContent = Bundles.bundleTag(bundle);
@@ -1627,6 +1635,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!extension) return;
     $('extension-name').textContent = extension.name;
     $('extension-tag').hidden = settledExtensions.has(extension.id);
+    showGuide($('extension-details'), extension.how_to);
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;

@@ -56,6 +56,8 @@ const Address kSnapValues = 0x788, /**< Profile layout value for snap values in 
 // The GUI's live words, 58 a track (8d5acea8 writes them; the lock pass too).
 /// First live track word on the GUI board.
 OPXY_STOCK_AT(kLive, 86bd42fc);  // 86bd027c + 0x4080
+/// The GUI's project, which stock's live setter (8d5acea8) takes.
+OPXY_STOCK_AT(kGuiProject, 86bd027c);
 const u32 kLiveBytes = 0xe8; /**< Profile layout value for live bytes in storage and recall of drum step locks. */
 
 /// Fixed storage for pools in storage and recall of drum step locks.
@@ -542,12 +544,12 @@ using opxy::i32;
 // 37's (no slide) or, sliding, whatever differs from the stored word.
 /// @brief 8d5939aa: stock's lock pass for the step of a note about to start (8d593980: base into live words,
 ///     this pass, then note start).
-/// @param project Current project binding, invalidated on project change.
+/// @param controller Stock's note controller, passed on to the lock pass, which ignores it.
 /// @param track Zero-based stock track index.
 /// @param position Offset in the current sequence.
 /// @return Value of `result` on completion.
-u32 sdk_lock_step(u32 project, u32 track, u32 position) {
-    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5936c0))(project, track, position);
+u32 sdk_lock_step(u32 controller, u32 track, u32 position) {
+    const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d5936c0))(controller, track, position);
     // The players' pattern loops share this site (PlayerLoops.cpp); kit_absent without them.
     sdk_player_loop_note(track, position);
     if (track >= kAllTracks || !handle_client(track)) return result;
@@ -565,7 +567,9 @@ u32 sdk_lock_step(u32 project, u32 track, u32 position) {
     }
     step_handle[track] = static_cast<opxy::u16>(h);
     step_fresh[track] = true;
-    step_applied(project, track, h);
+    // Not the hook's first argument: 8d593980 passes the note controller (860c6adc), which
+    // the pass ignores. A live word written from there lands in the recorder's snapshot.
+    step_applied(kGuiProject, track, h);
     return result;
 }
 
