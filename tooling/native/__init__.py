@@ -64,7 +64,7 @@ from .units import (
     PROJECT_SIZES_DEFINE, SAMPLE_STUDIO_ASSET, SAMPLE_STUDIO_UNITS, SDK_UNITS, SHARED_HEADERS,
     SPLIT_UNITS, UNIT_HEADERS, UNIT_HOST, UNIT_SERVICES, UNIT_SOURCES, base_plan, build_sdk_unit, built_in,
     check_unit_sources, compile_unit_source, control_interaction_unit, controls_defines, has_loader, host_units,
-    hot_code_offered, hot_code_on, includes_header, is_loader_base, l2_data_unit, master_shared, own_unit_defines,
+    hot_code_offered, hot_code_on, includes_header, is_loader_base, l2_data_unit, master_shared, master_page_defines, own_unit_defines,
     plan, sdk_assembler_flags, sdk_defines, sdk_plan, sdk_unit_defines, sdk_unit_source,
     shared_headers, shipped_hot_code_plan, unit_sources, unit_variants
 )

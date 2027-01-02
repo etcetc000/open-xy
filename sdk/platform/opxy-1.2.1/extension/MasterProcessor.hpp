@@ -109,6 +109,14 @@ struct Menu {
     u32 choice(u32 control) const;
 };
 extern Menu menu;
+Menu& visible_menu();
+#ifdef OPXY_M3_ALT_OWNER
+extern Menu insert_menu;
+extern bool insert_page;
+extern State pending_insert;
+u32 insert_index();
+void restore_insert(const State&);
+#endif
 void clear_pending();
 void frame(i32 elapsed); void parameter_reset(u32 slot); void reset_project();
 }}}

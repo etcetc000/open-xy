@@ -721,7 +721,27 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
             w.put("\": ");
             w.number(static_cast<u32>(master.values[i].value));
         }
-        w.put("}\n    }");
+        w.put("}");
+#ifdef OPXY_M3_ALT_OWNER
+        const auto& insert=master_processor::insert_menu;
+        if(insert.type) {
+            u32 count = 0;
+            const auto* params=master_processor::parameters(count,insert.type);
+            w.put(",\n      \"" OPXY_M3_ALT_OWNER "\": {");
+            for(u32 i=0;i<count;++i) {
+                w.put(i ? ", " : "");w.put("\"");w.put(params[i].id);w.put("\": ");
+                w.number(static_cast<u32>(insert.values[i]));
+            }
+            u32 length = 0;
+            const auto* row = master_processor::shifts(length, insert.type);
+            for (u32 i = 0; i < length; ++i) {
+                w.put(count || i ? ", " : ""); w.put("\""); w.put(row[i].id); w.put("\": ");
+                w.number(static_cast<u32>(insert.values[opxy::parameter_slots + i]));
+            }
+            w.put("}");
+        }
+#endif
+        w.put("\n    }");
     }
     if (parted) {
         w.put(kPartsOpen);
@@ -1547,6 +1567,9 @@ NamedPlayer named_players[kPlayerTracks];
 
 /// The master processor's choice in the companion file, and whether it has a valid one.
 master_processor::Saved master_saved;
+#ifdef OPXY_M3_ALT_OWNER
+master_processor::State insert_state;
+#endif
 #ifdef OPXY_MULTI_LFO
 // open-xy.lfo-copies: like open-xy.locks, the bytes of versions 1-5 go one by
 // one to the LFOs' staged section; lfo_ok says it was read whole, lfo_version
@@ -1599,6 +1622,9 @@ bool saved_name(char (&to)[master_processor::Saved::name_bytes], const Text& fro
 /// @return Whether the section was parsed or safely skipped.
 bool master_section(Parser& p, bool& valid) {
     master_applies = valid = false;
+#ifdef OPXY_M3_ALT_OWNER
+    insert_state=master_processor::defaults(master_processor::insert_index());
+#endif
     if (p.peek() != '{') return p.skip();
     bool version_ok = false, sweep_ok = false, processor_ok = false, values_ok = true;
     u32 version = 0, sweep = 0;
@@ -1606,6 +1632,34 @@ bool master_section(Parser& p, bool& valid) {
     const bool read = p.object([&](const Text& key) {
         if (key.is("version")) return p.natural(version, version_ok);
         if (key.is("sweep")) return p.natural(sweep, sweep_ok);
+#ifdef OPXY_M3_ALT_OWNER
+        if(key.is(OPXY_M3_ALT_OWNER) && insert_state.type) {
+            if(p.peek()!='{')return p.skip();
+            return p.object([&](const Text& id){
+                u32 count=0;
+                const auto* params=master_processor::parameters(count,insert_state.type);
+                for(u32 i=0;i<count;++i)if(id.is(params[i].id)) {
+                    u32 value=0;bool ok=false;
+                    if(!p.natural(value,ok))return false;
+                    if(ok && value<=0x7fffffffu)insert_state.values[i]=static_cast<i32>(value);
+                    return true;
+                }
+                const auto* row = master_processor::shifts(count, insert_state.type);
+                for (u32 i = 0; i < count; ++i) if (id.is(row[i].id)) {
+                    u32 value = 0;
+                    bool ok = false;
+                    if (!p.natural(value, ok)) return false;
+                    if (ok && value <= 0x7fffffffu) {
+                        const u32 n = row[i].choices;
+                        insert_state.values[opxy::parameter_slots + i] =
+                            master_processor::shift_word(master_processor::shift_choice(static_cast<i32>(value), n), n);
+                    }
+                    return true;
+                }
+                return p.skip();
+            });
+        }
+#endif
         if (key.is("parameters")) {
             master_saved.count = 0;
             values_ok = p.peek() == '{';
@@ -2105,6 +2159,9 @@ bool apply_companion(void* project, const char* path) {
     if(machines_apply)remap(static_cast<unsigned char*>(project));
 #ifdef OPXY_MULTI_LFO
     lfo_applies = lfo_ok;
+#endif
+#ifdef OPXY_M3_ALT_OWNER
+    if(master_applies) master_processor::pending_insert = insert_state;
 #endif
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_saved);
     // Its players in its part: they load only from the part this companion names (its size and

@@ -73,9 +73,14 @@ static void show_browser(void *object, browser_abi::Catalog *data, i32 selected,
                          browser_abi::Delegate *delegate, u32 mode) {
     require(object == browser_storage && mode == 0 && data->filesystem == 0,
             "Stock non-filesystem browser API");
-    require(data->rows.end - data->rows.begin == 3 && data->rows.capacity == data->rows.end,
+#ifdef OPXY_M3_ALT_OWNER
+    constexpr u32 rows=2;
+#else
+    constexpr u32 rows=3;
+#endif
+    require(data->rows.end - data->rows.begin == rows && data->rows.capacity == data->rows.end,
             "Registered processors plus EQ");
-    for (u32 i = 0; i < 3; ++i) {
+    for (u32 i = 0; i < rows; ++i) {
         const browser_abi::Row &row = data->rows.begin[i];
         require(row.id == static_cast<i32>(i) && row.flags == 0 && row.name.allocator == 0 &&
                     row.name.capacity == 15,
@@ -117,6 +122,8 @@ u32 sdk_master_stock_buttons(void *c, const u32 *e) {
     ++stock_buttons;
     if (c && e && e[0] == 7)
         static_cast<u32 *>(c)[0x88 / 4] = 1;
+    if (c && e && e[0] == 8)
+        static_cast<u32 *>(c)[0x88 / 4] = 2;
     return 42;
 }
 u32 sdk_master_stock_shift_buttons(void *, const u32 *) {
@@ -270,9 +277,14 @@ const Shift probe_shift[]={{"tone","tone",shift_labels,6,shift_word(2,6)},{"bits
 const master_processor::Registration* sdkExtensionsMaster(u32 row){
     using namespace master_processor;
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
-    static const Parameter other[]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
+    static const Parameter other[8]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
     static Registration first={"probe",&probe_processor,p,1,nullptr};
-    static const Registration second={"second",&second_processor,other,2,nullptr,nullptr,0,second_transport};
+    static Registration second={"second",&second_processor,other,2,nullptr,nullptr,0,second_transport};
+#ifdef OPXY_M3_ALT_OWNER
+    second.parameterCount=8;
+    second.shift=probe_shift;
+    second.shift_count=4;
+#endif
     first.shift=shift_count ? probe_shift : nullptr;
     first.shift_count=shift_count;
     first.parameterCount=parameter_count;
@@ -296,6 +308,54 @@ int main() {
     u32 controller[35] = {};
     u32 key[1] = {7};
     i32 turn[3] = {256, 1, 0};
+#ifdef OPXY_M3_ALT_OWNER
+    {
+        menu.reset();
+        controller[34]=1;
+        sdk_master_shift_buttons(controller,key);
+        browser_highlight_id(0,1);browser_click_encoder(0);
+        require(menu.type==3,"M2 filter selected");
+        const auto initial=menu.signature();
+        key[0]=8;
+        sdk_master_buttons(controller,key);
+        require(controller[34]==2,"First M3 opens saturator");
+        sdk_master_buttons(controller,key);
+        require(controller[34]==1 && visible_menu().type==6,"Second M3 opens insert");
+        sdk_master_turn(controller,0,turn);
+        const i32 depth = insert_menu.values[0];
+        require(insert_menu.choice(0) == 2, "M3 has its own Shift defaults");
+        shifted = true;
+        sdk_master_turn(controller,0,turn);
+        shifted = false;
+        require(insert_menu.choice(0) == 3 && insert_menu.values[0] == depth, "M3 Shift leaves depth intact");
+        const auto saved=insert_menu.signature();
+        for (u32 click=10;click<=13;++click) {
+            key[0]=click;
+            sdk_master_buttons(controller,key);
+            for (u32 i=0;i<4;++i)
+                require(insert_menu.shown[i]==i+(click%2 ? 0 : 4),"Whole row toggles");
+            require(insert_menu.signature()==saved,"Page switch leaves audio intact");
+        }
+        require(insert_menu.values[0]>1234 && menu.signature()==initial,"Independent editing");
+        key[0]=7;
+        sdk_master_buttons(controller,key);
+        require(visible_menu().type==3,"M2 returns to filter");
+        i32 left[64]={},right[64]={};
+        for(u32 n=0;n<20;++n)sdk_master_process(nullptr,left,right);
+        require(transport_calls == 20 && transport_prepares + 1 == audio_prepares[1], "M3 transport before prepare");
+        require(audio_processes[0]==20 && audio_processes[1]==20,"Both run once per block");
+        require(prepared_values[1][0]==insert_menu.values[0],"Insert retains edits");
+        require(prepared_values[1][parameter_slots] == shift_word(3,6), "M3 Shift reaches prepare");
+        pending_insert=insert_state;
+        loaded_state(23,{"probe",0,{}});
+        require(restore_state(23).type==3 && insert_menu.values[0]>1234,"Both restored");
+        require(insert_menu.choice(0) == 3, "Restored insert retains Shift");
+        restore_state(24);
+        require(insert_menu.choice(0) == 2, "New project resets insert Shift");
+        require(insert_menu.values[0]==1234,"No stale insert on next project");
+        return 0;
+    }
+#endif
     shifted = false;
     require(press(controller, key) == 42 && controller[34] == 1, "Shortcut outside EQ delegates");
     sdk_master_frame(nullptr, 16);

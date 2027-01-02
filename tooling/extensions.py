@@ -358,8 +358,10 @@ def extension_at(folder):
     require(not ('master_filter' in data and 'master_processor' in data), 'Declare master_processor only once')
     master_filter = data.get('master_processor', data.get('master_filter'))
     if master_filter is not None:
-        require(isinstance(master_filter, dict) and {'artwork'} <= set(master_filter) <= {'artwork', 'state_id', 'transport'} and
+        require(isinstance(master_filter, dict) and {'artwork'} <= set(master_filter) <= {'artwork', 'state_id', 'page', 'transport'} and
                 isinstance(master_filter['artwork'], str), f'{name}: master_processor declares artwork')
+        require(master_filter.get('page', 'm2') in ('m2', 'm3'),
+                f'{name}: master_processor page must be m2 or m3')
         require(isinstance(master_filter.get('transport', False), bool), 'master_processor transport must be boolean')
         state_id = master_filter.get('state_id', name)
         require(isinstance(state_id, str) and NAME.fullmatch(state_id) and state_id != 'eq',

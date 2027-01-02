@@ -75,6 +75,8 @@ def disqualified_extension(e):
     """Why an extension cannot be loadable, or None. Its events and note edits are the base's extension runtime's;
     a firmware capability is part of the base itself, but for those the loader can switch on (extensions.SITES, ROOMS)."""
     from ..extensions import ROOMS, SITES
+    if e.master_processor and e.master_processor.get('page') == 'm3':
+        return 'M3 insert (linked into the base)'
     built_in = [c for c in e.capabilities if c not in SITES and c not in ROOMS]
     if built_in:
         return f'the {built_in[0]} capability (capabilities), which is part of the base'

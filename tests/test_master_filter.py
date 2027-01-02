@@ -19,6 +19,21 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
 class MasterFilter(unittest.TestCase):
+    def test_insert_selection(self):
+        from types import SimpleNamespace
+        from tooling.native import master_page_defines
+        other = SimpleNamespace(id='first', master_processor={'artwork': 'panel.svg'})
+        insert = SimpleNamespace(id='second', master_processor={'page': 'm3', 'state_id': 'saved'})
+        self.assertEqual(master_page_defines([other]), ())
+        self.assertEqual(master_page_defines([other, insert]), ('-DOPXY_M3_ALT_OWNER="saved"',))
+        with self.assertRaisesRegex(ValueError, 'Only one master processor'):
+            master_page_defines([insert, insert])
+        for field in ('version', 'processor', 'parameters', 'sweep'):
+            insert.master_processor['state_id'] = field
+            with self.assertRaisesRegex(ValueError, 'M3 state_id'):
+                master_page_defines([insert])
+
+
     def test_palette_and_optional_header_safety_match_instruments(self):
         import xml.etree.ElementTree as ET
         from tooling import extensions, native
@@ -288,14 +303,17 @@ class MasterFilter(unittest.TestCase):
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                       str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
+                       '-DOPXY_M3_ALT_OWNER="second"', str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
                        str(PLATFORM / 'extension/MasterFilterState.cpp'),
                        str(folder / 'StockBrowser.cpp'),
                        '-o', str(binary)]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for dual in (True, False):
+                if not dual:
+                    command.remove('-DOPXY_M3_ALT_OWNER="second"')
+                result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
     def test_exact_stock_hook_boundaries(self):

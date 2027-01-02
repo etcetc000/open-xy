@@ -48,6 +48,38 @@ const Parameter* parameters(u32& count, u32 type) {
 /// @param count Number of valid elements.
 /// @return The current processor's, or the first's while the EQ plays.
 const Parameter* parameters(u32& count) { return parameters(count, menu.type ? menu.type : first_processor()); }
+/// @brief Choose the controls shown on the current MIX page.
+/// @return The insert menu while M3 is visible, otherwise the M2 menu.
+Menu& visible_menu() {
+#ifdef OPXY_M3_ALT_OWNER
+    if(insert_page)return insert_menu;
+#endif
+    return menu;
+}
+#ifdef OPXY_M3_ALT_OWNER
+Menu insert_menu = {};
+bool insert_page;
+State pending_insert;
+u32 insert_index() {
+    for (u32 i = 1; i <= max_processors; ++i)
+        if (const auto* entry = registration(i))
+            if (same(entry->id, OPXY_M3_ALT_OWNER)) return i;
+    return 0;
+}
+void restore_insert(const State& state) {
+    insert_page=false;
+    insert_menu.reset();
+    insert_menu.type=insert_menu.candidate=state.type;
+    for(u32 i=0;i<master_slots;++i)insert_menu.values[i]=state.values[i];
+}
+#endif
+/// @brief Discard the saved controls awaiting a project switch.
+void clear_pending() {
+    pending_project = 0;
+#ifdef OPXY_M3_ALT_OWNER
+    pending_insert = {};
+#endif
+}
 const Shift* shifts(u32& count, u32 type) {
     const auto* entry = registration(type);
     count = entry && entry->shift ? entry->shift_count : 0;
@@ -56,11 +88,9 @@ const Shift* shifts(u32& count, u32 type) {
 const Shift* shifts(u32& count) { return shifts(count, menu.type ? menu.type : first_processor()); }
 u32 Menu::choice(u32 control) const {
     u32 count = 0;
-    const Shift* row = shifts(count);
+    const Shift* row = shifts(count, type);
     return control < count ? shift_choice(values[parameter_slots + control], row[control].choices) : 0;
 }
-/// @brief Clear pending during master-bus processing.
-void clear_pending() { pending_project = 0; }
 /// @brief Selection observed by this update.
 /// @return Computed state for this operation.
 State current() {
@@ -122,9 +152,21 @@ bool adopt(State& state) {
 /// @return Computed state for this operation.
 State restore_state(u32 project) {
     if(project && project==pending_project)kept=pending;else kept.owner[0]=0;
+#ifdef OPXY_M3_ALT_OWNER
+    const u32 index = insert_index();
+    restore_insert(project && project == pending_project && pending_insert.type == index
+                   ? pending_insert : defaults(index));
+#endif
     clear_pending();
     State state;
-    return adopt(state) ? state : defaults();
+    if (!adopt(state)) return defaults();
+#ifdef OPXY_M3_ALT_OWNER
+    if (state.type && state.type == index) {
+        restore_insert(state);
+        return defaults();
+    }
+#endif
+    return state;
 }
 /// @brief The choice to save with the current project: the kept one, else what plays now.
 /// @param saved Set to it.
@@ -178,7 +220,7 @@ void Menu::confirm(){
 void Menu::cancel(){open=false;}
 void Menu::click(u32 encoder){
     if(encoder>=page_controls)return;
-    u32 count=0;const Parameter* p=parameters(count);const u32 slot=shown[encoder];
+    u32 count=0;const Parameter* p=parameters(count, type ? type : first_processor());const u32 slot=shown[encoder];
     if(slot>=count)return;
     u32 next=slot;
     for(u32 n=1;n<count;++n)if(p[(slot+n)%count].position==encoder){next=(slot+n)%count;break;}
