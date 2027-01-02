@@ -1,0 +1,415 @@
+{
+ "format": "opxy-hot-code/1",
+ "firmware": "opxy-1.2.1",
+ "note": "Stock OS 1.2.1 code that runs every audio block in every project, or for every voice whatever its engine, as traced on the device, plus the voice renderer's direct calls; each region named by its stock bytes (docs/cpu-capabilities.md#hot_code).",
+ "regions": [
+  {
+   "entry": "0x8d510188",
+   "end": "0x8d5101c0",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "7bf52dfb574887fec49ffb060f3b88862f2997a04ae747d4bf6b61174d12be02",
+   "dismissed": [
+    {
+     "kind": "short",
+     "at": "0x8d50ffbe",
+     "value": "0x8d51018c",
+     "witness": "0x8d50fdc0"
+    }
+   ]
+  },
+  {
+   "entry": "0x8d4db51c",
+   "end": "0x8d4db530",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "128dcb7a46cd68f7b989b0ad0e298cde6cf070a976c906f239ec8b30374f4f50",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4db490",
+   "end": "0x8d4db4a4",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "cc0013501d74f164cfdae6537e2c2093cb3a2dd57a6b8c3eb4fe9f4cbf710be5",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51a9f0",
+   "end": "0x8d51aa46",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "6191ecfac4b55beb425c7d31cfb1f5cfc603c225b7fad29dca7a7bb306cf775d",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d5c0afc",
+   "end": "0x8d5c0b1a",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "a5d886bc2c9b2fda3141a7c915b2ecff1df8e19429df2f61d138f94d4e7bb978",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d518d94",
+   "end": "0x8d518da6",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "04d2233850fafec491197d4c9a21426c311f5fc1f91e2795fc95a5effa318ccc",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4fea72",
+   "end": "0x8d4fee42",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "53ecebac65f3d485860624fdeb5a8d7e8659743ac9f891eed31dece47ffc631e",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4db328",
+   "end": "0x8d4db362",
+   "subs": [
+    "0x8d4db330"
+   ],
+   "cls": "idle",
+   "stock_sha256": "9c8477719347ae5d8c12015bea5577d1da22922f3a52fe4c1dede62ea73e3377",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d502828",
+   "end": "0x8d502c1c",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "ebe3560bca3e198bfbd000bdf1097b9a3837d25926b70da097e55780e0c6ed8f",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4fff50",
+   "end": "0x8d4fff64",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "ff06b78f3b0479c84220f6527d79b233a0a22fbdc6ad714e85293d74a1a2796b",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d504cd4",
+   "end": "0x8d504fc4",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "c0f38ca82fa7355b51238c07b51fcce507591c3ca352f91bde303016210c9a31",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4db70c",
+   "end": "0x8d4db724",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "31848f1a083dfea37bf33c2317f66a9c424a98847ab4166a17f2004025d8daea",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51c860",
+   "end": "0x8d51c8ac",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "61e392b879575d8d15a45d78972fe056b3281fd16c0dcf5c5c3151d457ac99ba",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51020c",
+   "end": "0x8d5106a8",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "36061ab239af233e9c5069f3eab4592f14acaedad474693ce8d28463377259d2",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50ec6c",
+   "end": "0x8d50ee72",
+   "subs": [
+    "0x8d50ec8a"
+   ],
+   "cls": "idle",
+   "stock_sha256": "f8602d2fadc8c20e7868d2a68e83ccb74782642a2aac20f862af9dfb2e4e601d",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4fee42",
+   "end": "0x8d4fefc0",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "94b6951c6ad7e48e3f9c3d921c6132ecd80c1021a7b7c978bd995d2ce21e071d",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50e110",
+   "end": "0x8d50e1ae",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "b46d72fc0a28343c4f7762571d7a03f364e31bb791de05b4b77c7f69bac436bd",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d4dc418",
+   "end": "0x8d4dc434",
+   "subs": [
+    "0x8d4dc424"
+   ],
+   "cls": "idle",
+   "stock_sha256": "dcc67a10b870ae0e5f6ef9bd40efa9cb5eefdde382dce5f6231aaccaeac8a610",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d5106a8",
+   "end": "0x8d510714",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "7b7de95bb72e94c8f2c69ac05758b42107e04df79f5e00f5506e139230ab3810",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50e5cc",
+   "end": "0x8d50e5e4",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "fa26a1634a87ed0a3a398e090c98cdc3c20fb6b7f0b3a7bd43b2a1ee3e6bf0d3",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51c530",
+   "end": "0x8d51c546",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "91c7c8db0b13eb67a03a34c367498c31769213f807167916c2eb0eb9d155088c",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d510714",
+   "end": "0x8d51075c",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "6c11f2a8ff5be31629e197c0780200dfbf21cf50d9f0d3950465511a0352e3e6",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d518f0c",
+   "end": "0x8d518f72",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "92cbfa323139c02439702299fd31b2eb9ea0b84c3738a6b665a5ade8b40706a4",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d5b5f14",
+   "end": "0x8d5b5f72",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "8b73cc14058652a951adaf8cd11553c6be98bd26581510a04d602749288b1d9c",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50fa88",
+   "end": "0x8d50facc",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "e891d158ffa7d5d249f23852cd9ad0955fd825bb0b3f71c19d7037cff6410013",
+   "dismissed": [
+    {
+     "kind": "short",
+     "at": "0x8d50fa5a",
+     "value": "0x8d50fa8a",
+     "witness": "0x8d50f944"
+    }
+   ]
+  },
+  {
+   "entry": "0x8d50f1cc",
+   "end": "0x8d50f23c",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "e50be4ae5803ec59e01c716dae679dae072cb7036ddaca6dcc77be2b5d84d7c3",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50374c",
+   "end": "0x8d503a46",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "a2e79fa81868342a00afa011fa1ca718e6d893684ba71530454b997056c6f45c",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50f23c",
+   "end": "0x8d50f2c0",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "5e4ebb7f716c199e2b4e0bcbd356076fae7b57355ea99408bccfb75fd20141a1",
+   "dismissed": [
+    {
+     "kind": "short",
+     "at": "0x8d50f07e",
+     "value": "0x8d50f242",
+     "witness": "0x8d50efd8"
+    }
+   ]
+  },
+  {
+   "entry": "0x8d4d68f8",
+   "end": "0x8d4d692e",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "137a239e1127a3c7fd1d44412e2aa16c3309caf70e835b3dfb02937156b64278",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50efd8",
+   "end": "0x8d50f142",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "282dc5a989089884aaae4cc6ac076f57edd306a33b2462da4486cf34152fade3",
+   "dismissed": [
+    {
+     "kind": "short",
+     "at": "0x8d50ff84",
+     "value": "0x8d50efdc",
+     "witness": "0x8d50fdc0"
+    }
+   ]
+  },
+  {
+   "entry": "0x8d507500",
+   "end": "0x8d5075ee",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "fab9f0ccc6033e780e4a73b4ea0cb5e5a1252eac5dc963c70dd245cc34995d75",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51a688",
+   "end": "0x8d51a6d2",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "25041912256458132c901a5d0882bcd9511e4da7de548a9da8ebdd431f62370e",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51e4c4",
+   "end": "0x8d51e5ee",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "3ee3b079443be2cf3c37bf9f956e8575b041c3d22feb0f59195bc838ef2bb69c",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d5be958",
+   "end": "0x8d5be970",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "916be71de3e9f8ee9d7867a06845470079e2f9da95297c952d970730159d5eaf",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50c7ac",
+   "end": "0x8d50c9fc",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "561c06549354f3056fa606a5e563673ae97788f8141cf3ec730086f2c93b4c23",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d5ba68c",
+   "end": "0x8d5ba73e",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "3f3d82e814efe00bdb78e508f5c50d8063974fdbed2b89d6a9f8658632d38065",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d518cfe",
+   "end": "0x8d518d36",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "c722d38410363594e8ba970a2824a7d42bf73b40477ff3503bf22bc7f74c326b",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50f144",
+   "end": "0x8d50f1ca",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "fb82a10254594a1fa94a320d7f5169dbdaf55108887aac1a20482d75bd7b2caa",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d518d36",
+   "end": "0x8d518d76",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "b9320714a1078e82e9bac4c743b09c1afb3b3ca056c34a339de1f8941689c846",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51c480",
+   "end": "0x8d51c4d6",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "f44eb7e19680b752d031bf2fc836ce26416e372b65d8793363d61c7e3369fcf2",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d51bbaa",
+   "end": "0x8d51bbd2",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "f1a5cdd1f864ed4bdab3d1d914427ae37f372e74fe113744203a0f15e6c07564",
+   "dismissed": [
+    {
+     "kind": "short",
+     "at": "0x8d51b9ba",
+     "value": "0x8d51bbb0",
+     "witness": "0x8d51b274"
+    }
+   ]
+  },
+  {
+   "entry": "0x8d50ee74",
+   "end": "0x8d50ef88",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "305c456539ea6f75ceb97129ea5998681e916b3e79cddac30ccbb16a21509038",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d518cb8",
+   "end": "0x8d518cfe",
+   "subs": [],
+   "cls": "voice",
+   "stock_sha256": "68dcfa17816828d3319349f64c5d2554f3fdeed3e748e79cc2f3082956733268",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50fdc0",
+   "end": "0x8d510188",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "c8d0c972c647998e3f6f506c7cd6cb5f22c148e83f15281db8ff9482d7b7ce6a",
+   "dismissed": []
+  },
+  {
+   "entry": "0x8d50f594",
+   "end": "0x8d50f940",
+   "subs": [],
+   "cls": "idle",
+   "stock_sha256": "3ffb18f4d3ac06e6ab5fb251414fa32194d928ff2287bb2717388407da29a2f7",
+   "dismissed": []
+  }
+ ],
+ "direct_calls": [
+  {
+   "caller": "0x11a09308",
+   "end": "0x11a09f48",
+   "what": "stock normal voice renderer: its absolute calls to cloned helpers go to the clones"
+  }
+ ]
+}

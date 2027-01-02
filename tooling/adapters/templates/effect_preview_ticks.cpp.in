@@ -1,0 +1,5 @@
+    // 64 frames at bpm_x10 / 10 beats per minute, in 96ths of a quarter note, at 44.1 kHz.
+    fx_tick_remainder += 64u * 96u * bpm_x10;
+    fx_ticks96 += fx_tick_remainder / (600u * 44100u);
+    fx_tick_remainder %= 600u * 44100u;
+    const opxy::Transport transport = {bpm_x10, fx_ticks96, bpm_x10 != 0};

@@ -1,4 +1,5 @@
 """Exercise the generated drum adapter's parameter transport and voice lifecycle."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -10,10 +11,14 @@ import unittest
 from tooling.adapters import generate_voice
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = '''#pragma once
 #include <opxy/audio.hpp>
+#include <opxy/transport.hpp>
+// The audio clock, for a kit that hears the tempo (run_adapter's sdk).
+opxy::Transport fixture_transport();
 extern opxy::i32 captured[8];
 extern opxy::u32 captured_model;
 extern opxy::u32 fixture_pitch[opxy::block_frames], captured_pitch[opxy::block_frames];
@@ -21,13 +26,13 @@ extern opxy::i32 fixture_amplitude[opxy::block_frames];
 extern bool negative_output;
 extern unsigned destroyed[257], initialized[257], started[257];
 extern unsigned bench_rendered[12][128], clock_value;
-// Stock's track filter (drum_filter.hpp), as host doubles: M3's on/off and type
+// Stock's track filter (DrumFilter.hpp), as host doubles: M3's on/off and type
 // per track, the voice's filter envelope, and a factory building fake objects.
 opxy::u8 fixture_filter_on[16];
 opxy::u32 fixture_filter_type[16];
 opxy::i32 fixture_filter_envelope[64];
 // The filter doubles: a fake object per pool slot, its method table at +0x8
-// (process) and +0x14 (reset) as stock's (drum_filter.hpp).
+// (process) and +0x14 (reset) as stock's (DrumFilter.hpp).
 struct FakeFilter {
     const void* const* vtable;
     opxy::u32 type, index, track, resets, runs;
@@ -372,25 +377,30 @@ int main() {
     CHECK(frame(1, payload) == quiet);
     note(1, 53);
     CHECK(frame(1, payload) == unity);
-    // padMix's sends: the note keeps its first block's send codes too, as the
-    // mixer asks them after each block; a later payload is the next note's.
+    // padMix's sends: the note keeps its first block's send pair too (payload word
+    // 0's low bits), as the mixer asks them after each block; a later payload is
+    // the next note's.
+    namespace pf = opxy::platform;
+    const opxy::u32 first = pf::drum_send_pair(pf::drum_send_index_of_code(5), pf::drum_send_index_of_amount(42));
+    const opxy::u32 second = pf::drum_send_pair(pf::drum_send_index_of_amount(2), 0);
     payload[0] = kMarked;
-    payload[6] = static_cast<opxy::i32>((5u << 25) | (6u << 28) | opxy::platform::kDrumPadReady);
+    pf::drum_send_carry(payload, first);
+    payload[6] = static_cast<opxy::i32>(pf::kDrumPadReady);
     note(1, 53);
     frame(1, payload);
-    CHECK(probe_drum_send(objects[1]) == (5u | 6u << 3));
-    payload[6] = static_cast<opxy::i32>((2u << 25) | opxy::platform::kDrumPadReady);
+    CHECK(probe_drum_send(objects[1]) == first);
+    pf::drum_send_carry(payload, second);
     frame(1, payload);
-    CHECK(probe_drum_send(objects[1]) == (5u | 6u << 3));
+    CHECK(probe_drum_send(objects[1]) == first);
     note(1, 53);
     frame(1, payload);
-    CHECK(probe_drum_send(objects[1]) == 2u);
+    CHECK(probe_drum_send(objects[1]) == second);
     return 0;
 }
 """
 
 
-# The track filter (M3, drum_filter.hpp) on kit voices, against host doubles of stock's
+# The track filter (M3, DrumFilter.hpp) on kit voices, against host doubles of stock's
 # factory and objects: off leaves every sample as before; on, a note's first filtered
 # block builds and resets the object in its voice index's slot, each block runs it
 # between stock's 3-bit shift down and a saturating shift back up, with the track's
@@ -532,6 +542,78 @@ int main() {
 """
 
 
+# A kit that takes the tempo, with pad controls: each render's callbacks, in order,
+# leave a trail: s(elect), p(ad), t(ransport), r(ender).
+TRANSPORT_ENGINE = """#include "core.h"
+#include <cstring>
+extern opxy::Transport heard;
+extern unsigned heard_owner, transport_calls;
+extern char trail[8];
+namespace probe {
+inline void step(char c) { trail[std::strlen(trail)] = c; }
+inline void initialize(Voice& v, Shared&, opxy::u32 id) { v.owner = id; ++initialized[id]; }
+inline void start(Voice&, Shared&, opxy::u32 id) { ++started[id]; }
+inline void destroy(Voice&, Shared&, opxy::u32 id) { ++destroyed[id]; }
+inline void drum_defaults(opxy::u32 key, opxy::u8* model, opxy::u8* raw) {
+    *model = key % 12;
+    for (unsigned i = 0; i < 8; ++i) raw[i] = 64;
+}
+inline void drum_select(Voice&, Shared&, opxy::u32, opxy::u32 model) { captured_model = model; step('s'); }
+inline void drum_pad(Voice&, Shared&, opxy::u32, const opxy::i32*) { step('p'); }
+inline void drum_transport(Voice&, Shared&, opxy::u32 id, const opxy::Transport& transport) {
+    heard = transport;
+    heard_owner = id;
+    ++transport_calls;
+    step('t');
+}
+inline const char* parameter_name(opxy::u32, opxy::u32) { return "parameter"; }
+inline const char* model_name(opxy::u32) { return "model"; }
+inline opxy::u32 parameter_count(opxy::u32) { return 8; }
+inline void render(Voice& v, Shared&, opxy::u32 id, opxy::Output output, opxy::Parameters, opxy::Pitch) {
+    step('r');
+    for (unsigned i = 0; i < opxy::block_frames; ++i) output[i] = v.owner == id ? opxy::i32(id << 16) : -1;
+}
+}
+"""
+# HEARS: whether the adapter passes the tempo; TRAIL: each render's callbacks.
+TRANSPORT_DRIVER = DRIVER[:DRIVER.index('int main() {')] + r"""
+#include <cstring>
+opxy::Transport heard, clock_now;
+unsigned heard_owner, transport_calls, clock_reads;
+char trail[8];
+opxy::Transport fixture_transport() { ++clock_reads; return clock_now; }
+opxy::i32 traced(unsigned id) {
+    std::memset(trail, 0, sizeof trail);
+    return rendered(id);
+}
+int main() {
+    (void)kMarked;
+    const bool hears = HEARS;
+    for (unsigned i = 0; i < opxy::block_frames; ++i) fixture_amplitude[i] = 0x7fffffff;
+    for (unsigned i = 0; i < 8; ++i) offsets[i] = 0x40000000;
+    for (unsigned i = 0; i < 256; ++i) CHECK(objects[i] = probe_factory(i, i % 8));
+    note(1, 53);
+    clock_now = opxy::Transport{1234, 960, true};
+    CHECK(traced(1) == 2 && !std::strcmp(trail, TRAIL));
+    if (hears) {
+        // The clock as it is this block, before the render, for the voice's owner.
+        CHECK(transport_calls == 1 && heard_owner == 2);
+        CHECK(heard.bpm_x10 == 1234 && heard.ticks96 == 960 && heard.playing);
+        // No tempo is passed as it is: bpm 0, stopped.
+        clock_now = opxy::Transport{0, 0, false};
+        CHECK(traced(1) == 2 && transport_calls == 2 && !heard.bpm_x10 && !heard.ticks96 && !heard.playing);
+    } else {
+        // An older kit is never called and never reads the clock.
+        CHECK(traced(1) == 2 && !transport_calls && !clock_reads);
+    }
+    // A handle without a voice renders silence and calls nothing.
+    const unsigned calls = transport_calls;
+    CHECK(traced(0) == 0 && !trail[0] && transport_calls == calls);
+    return 0;
+}
+"""
+
+
 BENCH_ENGINE = """#include "core.h"
 namespace probe {
 inline void initialize(Voice& v, Shared&, opxy::u32 id) { v.owner = id; ++initialized[id]; }
@@ -572,7 +654,7 @@ extern "C" opxy::u32 sdk_benchmark_cycles() { return clock_value += 100; }
 namespace opxy { namespace benchmark { void* allocate(u32) { return nullptr; } void release(void*) {} }}
 #define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #condition); return 1; } } while (0)
 int main() {
-    // A run a report: the kit, 12 models at three levels, the choke, the ceiling.
+    // A run a report: the kit, 12 models at three levels, the choke, the ceiling, the filter.
     unsigned heaviest = 0;
     const opxy::benchmark::Stats kit = probe_benchmark(0);
     CHECK(kit.count == 1500 && kit.audible && kit.total_low > 0);
@@ -599,54 +681,200 @@ int main() {
     CHECK(captured_pitch[0] == (25480118u >> 16) << 16);
     // Every voice is back: a real note after the workload takes a free slot.
     for (const auto& slot : voices) CHECK(!slot.owner);
-    // Every voice ran the track filter at its costliest type, the ladder, in a
-    // pool slot of its own from 127 down, with M3's words from the record.
+    // Those runs play the kit as it starts, M3 off: no filter is built or run.
+    CHECK(fake_builds == 0 && fake_runs == 0);
+    // The filter run: the ceiling again, every voice through the track filter at its
+    // costliest type, the ladder, in a pool slot of its own from 127 down, with M3's
+    // words from the record; dearer than the ceiling by the filter's work.
+    const opxy::benchmark::Stats filtered = probe_benchmark(12 * 3 + 3);
+    CHECK(filtered.count == 1500 && captured_model == 7);
     CHECK(fake_runs > 1500 && fake_pool[127].type == 16 && fake_pool[124].type == 16 && fake_pool[124].runs > 0);
     CHECK(fake_pool[127].record && fake_pool[127].record[17] == 0x60000000 && fake_pool[127].envelope == 0x40000000);
+    CHECK(fake_pool[123].runs == 0);
+    for (const auto& slot : voices) CHECK(!slot.owner);
     return 0;
 }
 """
 
 
+# The profiling workload with a kit that takes the tempo: a running one, 120 BPM.
+BENCH_TRANSPORT_ENGINE = BENCH_ENGINE.replace('#include "core.h"', """#include "core.h"
+extern opxy::Transport heard;
+extern unsigned transport_calls;""", 1).replace('inline const char* parameter_name', """inline void drum_transport(Voice&, Shared&, opxy::u32, const opxy::Transport& transport) {
+    heard = transport;
+    ++transport_calls;
+}
+inline const char* parameter_name""", 1)
+BENCH_TRANSPORT_DRIVER = BENCH_DRIVER[:BENCH_DRIVER.index('int main() {')] + r"""
+opxy::Transport heard;
+unsigned transport_calls;
+opxy::Transport fixture_transport() { return opxy::Transport(); }
+int main() {
+    const opxy::benchmark::Stats kit = probe_benchmark(0);
+    CHECK(kit.count == 1500 && kit.audible && transport_calls > 1000);
+    // The last block's clock: 120 BPM, playing, 96 ticks a quarter note from the run's start.
+    CHECK(heard.bpm_x10 == 1200 && heard.playing && heard.ticks96 == 1499u * 64u * 192u / 44100u);
+    return 0;
+}
+"""
 FILTER_STOCK = {
-    'reinterpret_cast<const volatile opxy::u8*>(0x11b01dc8)': 'fixture_filter_on',
-    'reinterpret_cast<const volatile opxy::u32*>(0x84042700)': 'fixture_filter_type',
-    'reinterpret_cast<const volatile opxy::i32*>(0x11903500)': 'fixture_filter_envelope',
-    'reinterpret_cast<opxy::platform::DrumFilterFactory>(0x8d505220)': '&fixture_filter_factory',
+    'reinterpret_cast<const volatile opxy::u8*>(kStockFilterOn.pointer())': 'fixture_filter_on',
+    'reinterpret_cast<const volatile opxy::u32*>(kStockFilterType.pointer())': 'fixture_filter_type',
+    'reinterpret_cast<const volatile opxy::i32*>(kStockFilterEnvelope.pointer())': 'fixture_filter_envelope',
+    'reinterpret_cast<opxy::platform::DrumFilterFactory>(kStockFilterFactory.pointer())': '&fixture_filter_factory',
 }
 
 
+
+
+# An engine whose voices play a level the driver sets and that settle when the
+# driver says: the SDK's idle cut (IdleCut.hpp) through the drum adapter.
+SETTLE_ENGINE = ENGINE.replace('#include "core.h"', '#include "core.h"\nextern opxy::i32 level[257];\nextern bool calm[257];', 1).replace(
+    'inline const char* parameter_name', """inline bool settled(const Voice& v, const Shared&) { return calm[v.owner]; }
+inline const char* parameter_name""", 1).replace(
+    'output[i] = v.owner == id ? (negative_output ? -opxy::i32(id << 16) : opxy::i32(id << 16)) : -1;',
+    'output[i] = v.owner == id ? level[id] : -1;', 1)
+assert SETTLE_ENGINE.count('level[id]') == 1 and 'calm[v.owner]' in SETTLE_ENGINE
+SETTLE_DRIVER = DRIVER[:DRIVER.index('int main() {')].replace(
+    'unsigned destroyed[257]', 'opxy::i32 level[257];\nbool calm[257];\nopxy::i32 idle_floor;\nunsigned destroyed[257]') + r"""
+extern "C" opxy::i32 sdk_idle_floor() { return idle_floor; }
+const unsigned kFade = 64;
+const opxy::i32 kLoud = 1 << 28, kMinus30 = 67908514;  // -30 dB of 2^31
+// Renders a block of handle `id`; its first and last frames.
+void block(unsigned id, opxy::i32& first, opxy::i32& last) {
+    opxy::i32 output[opxy::block_frames];
+    reinterpret_cast<Render>(const_cast<void*>(table(id)[3]))(objects[id], output, nullptr, offsets);
+    first = output[0];
+    last = output[opxy::block_frames - 1];
+}
+int main() {
+    (void)kMarked;
+    for (unsigned i = 0; i < opxy::block_frames; ++i) fixture_amplitude[i] = 0x7fffffff;
+    for (unsigned i = 0; i < 8; ++i) offsets[i] = 0x40000000;
+    for (unsigned i = 0; i < 256; ++i) CHECK(objects[i] = probe_factory(i, i % 8));
+    opxy::i32 first, last;
+    // Without the threshold (the setting off) a settled, silent voice is never cut.
+    idle_floor = 0;
+    note(1, 53);
+    level[2] = kLoud;
+    calm[2] = true;
+    block(1, first, last);
+    level[2] = 1;
+    for (unsigned b = 0; b < 200; ++b) block(1, first, last);
+    CHECK(is_active(1));
+    end(1);
+    // With it: a quiet voice that has not settled stays (an LFO dip, a held drone).
+    idle_floor = kMinus30;
+    note(3, 55);
+    level[4] = kLoud;
+    calm[4] = false;
+    block(3, first, last);
+    level[4] = 1000;
+    for (unsigned b = 0; b < 200; ++b) block(3, first, last);
+    CHECK(is_active(3) && first == opxy::q31::multiply(1000, 0x7fffffff));
+    // Louder again: it was never cut, and plays on.
+    level[4] = kLoud;
+    block(3, first, last);
+    CHECK(is_active(3) && first == opxy::q31::multiply(kLoud, 0x7fffffff));
+    // Settled but above the threshold (-29 dB of its peak): stays.
+    calm[4] = true;
+    level[4] = opxy::q31::multiply(kLoud, kMinus30) + (kLoud >> 12);
+    for (unsigned b = 0; b < 50; ++b) block(3, first, last);
+    CHECK(is_active(3));
+    // Settled and below it: 7 blocks play whole, the 8th fades out over kFade frames.
+    level[4] = opxy::q31::multiply(kLoud, kMinus30) - 1;
+    for (unsigned b = 0; b < 7; ++b) {
+        block(3, first, last);
+        CHECK(is_active(3) && first == last && first > 0);
+    }
+    block(3, first, last);
+    CHECK(first > last && (kFade > opxy::block_frames ? last > 0 : last == 0));
+    if (kFade > opxy::block_frames) {
+        CHECK(is_active(3));
+        block(3, first, last);
+        CHECK(first > 0 && last == 0);
+    }
+    // Then it is freed: +24 reports it inactive and it renders silence.
+    CHECK(!is_active(3) && rendered(3) == 0);
+    end(3);
+    // A note again restarts the follower: its peak is the new hit's, and it needs
+    // eight blocks below it anew.
+    note(5, 57);
+    level[6] = kLoud;
+    calm[6] = true;
+    block(5, first, last);
+    level[6] = 1;
+    for (unsigned b = 0; b < 5; ++b) block(5, first, last);
+    note(5, 57);   // retriggered before the cut
+    level[6] = 1 << 20;
+    block(5, first, last);
+    for (unsigned b = 0; b < 7; ++b) block(5, first, last);
+    CHECK(is_active(5));   // 1 << 20 is its peak now: not below -30 dB of it
+    level[6] = 1;
+    for (unsigned b = 0; b < 7; ++b) block(5, first, last);
+    CHECK(is_active(5));
+    block(5, first, last);
+    if (kFade > opxy::block_frames) block(5, first, last);
+    CHECK(!is_active(5));
+    return 0;
+}
+"""
+
+
 class DrumVoices(unittest.TestCase):
-    def run_adapter(self, engine, driver, capacity, **resources):
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_parameter_editor_exports_the_declared_callback(self):
+        engine = ENGINE + '''namespace probe {
+inline opxy::u32 edit_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value, opxy::i32 delta, opxy::u32 speed) {
+    return model + slot + value + delta + 100 * speed;
+}
+}'''
+        driver = DRIVER.replace('int main() {', '''int main() {
+    CHECK(probe_drum_edit_value(3, 2, 20, -1, 0) == 24);
+    CHECK(probe_drum_edit_value(3, 2, 20, -1, 2) == 224);''', 1)
+        self.run_adapter(engine, driver, 2, parameterEdit=1)
+
+    def run_adapter(self, engine, driver, capacity, sdk=None, idle=False, **resources):
         definition = copy.deepcopy(fixture('probesynth').definition)
         definition['id'] = 'probe'
         definition['resources'].update(voiceBytes=4, voiceAlignment=4, voiceCapacity=capacity,
                                        sharedBytes=0, modelCount=12, **resources)
         machine = SimpleNamespace(kind='drum', definition=definition, prefix='probe', native_name='probe')
+        if sdk:
+            machine.sdk = sdk
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
-            source = generate_voice(folder, machine)
+            source = generate_voice(folder, machine, idle=idle)
             # The actual +12 ABI transports its payload directly; no global
             # payload-pointer substitution is needed to execute the adapter.
             generated = source.read_text(encoding='utf-8')
-            self.assertNotIn('0x0803b9c4', generated)
+            self.assertNotIn('0803b9c4', generated)
             self.assertIn('const bool kChoke = %s;' % ('true' if resources.get('chokeSameKey') else 'false'), generated)
-            native_pitch = 'reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements)'
+            # The fade's condition: the plain kit's text without idle, a settled voice's fade with it.
+            self.assertIn('if (kChoke | kSettles && slot->fade) {' if idle else 'if (kChoke && slot->fade) {', generated)
+            native_pitch = 'reinterpret_cast<const opxy::u32*>(opxy::platform::kPitchIncrements.pointer())'
             self.assertEqual(generated.count(native_pitch), 1)
-            native_amplitude = 'reinterpret_cast<const opxy::i32*>(0x11903400)'
+            native_amplitude = 'reinterpret_cast<const opxy::i32*>(kStockAmplitude.pointer())'
             self.assertEqual(generated.count(native_amplitude), 1)
             generated = generated.replace(native_pitch, 'fixture_pitch').replace(native_amplitude, 'fixture_amplitude')
-            # The track filter's stock state and factory (drum_filter.hpp), each read once.
+            # The track filter's stock state and factory (DrumFilter.hpp), each read once.
             for native, double in FILTER_STOCK.items():
                 self.assertEqual(generated.count(native), 1, native)
                 generated = generated.replace(native, double)
+            hears = bool(sdk) and sdk >= (1, 10)
+            self.assertIn('const bool kTransport = %s;' % ('true' if hears else 'false'), generated)
+            # The audio clock, read once per render and only for a kit that hears it.
+            native_clock = 'kTransport ? opxy::platform::audio_transport() : opxy::Transport()'
+            self.assertEqual(generated.count(native_clock), 1)
+            if sdk:
+                generated = generated.replace(native_clock, 'kTransport ? fixture_transport() : opxy::Transport()')
             source.write_text(generated, encoding='utf-8')
             for name, content in (('core.h', CORE), ('engine.cpp', engine), ('test.cpp', driver)):
                 (folder / name).write_text(content, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -697,6 +925,43 @@ class DrumVoices(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_same_key_choke_fades_the_old_voice_and_finished_frees_it(self):
         self.run_adapter(CHOKE_ENGINE, CHOKE_DRIVER, 4, chokeSameKey=1)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_a_kit_hears_the_tempo_before_each_render(self):
+        driver = TRANSPORT_DRIVER.replace('HEARS', 'true').replace('TRAIL', '"sptr"')
+        self.run_adapter(TRANSPORT_ENGINE, driver, 2, sdk=(1, 10), padMix=1, padControls=[dict(label='FILTER', bits=4)])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_a_kit_before_sdk_1_10_never_hears_the_tempo(self):
+        driver = TRANSPORT_DRIVER.replace('HEARS', 'false').replace('TRAIL', '"sr"')
+        self.run_adapter(TRANSPORT_ENGINE, driver, 2, sdk=(1, 9))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_a_kit_without_drum_transport_plays_as_before(self):
+        # SDK 1.10, no drum_transport: the fallback is chosen and the whole lifecycle holds.
+        self.run_adapter(ENGINE, DRIVER + 'opxy::Transport fixture_transport() { return opxy::Transport{1200, 0, true}; }\n',
+                         2, sdk=(1, 10))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_the_profiling_workload_gives_the_kit_a_running_tempo(self):
+        self.run_adapter(BENCH_TRANSPORT_ENGINE, BENCH_TRANSPORT_DRIVER, 4, sdk=(1, 10), chokeSameKey=1)
+
+    def test_machine_json_declares_the_sdk_the_adapter_gates_on(self):
+        from dataclasses import replace
+        from tooling.adapters import drum_transport
+        base = fixture('probesynth')
+        self.assertEqual(base.sdk, (1, 1))
+        self.assertFalse(drum_transport(base))   # a synth
+        drum = replace(base, kind='drum')
+        self.assertEqual([drum_transport(replace(drum, sdk=v)) for v in ((1, 8), (1, 9), (1, 10))],
+                         [False, False, True])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_a_settled_voice_below_the_idle_threshold_fades_out_and_is_freed(self):
+        # A kit without choke and one with chokeSameKey: the 128-frame fade.
+        fade = SETTLE_DRIVER.replace('const unsigned kFade = 64;', 'const unsigned kFade = 128;')
+        self.run_adapter(SETTLE_ENGINE, fade, 4, idle=True)
+        self.run_adapter(SETTLE_ENGINE, fade, 4, idle=True, chokeSameKey=1)
 
 
 if __name__ == '__main__':

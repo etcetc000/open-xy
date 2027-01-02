@@ -1,0 +1,30 @@
+{
+  "id": "hollow",
+  "kind": "synth",
+  "maintainer": "mmockett",
+  "status": "published",
+  "repository": "https://github.com/mmockett/OP-XY-Hexagon",
+  "tag": "v1.8.0",
+  "commit": "ce2a3dccdb20f34e1f08050d3efcd76af5164bc7",
+  "path": "hollow",
+  "keywords": [
+    "physical",
+    "vocal",
+    "pad"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "ce2a3dccdb20f34e1f08050d3efcd76af5164bc7",
+    "firmware_sha256": "bbe061b4525b36bbee79acd17b0e5bcd292a8fc6887093a6e89f84643ba477dd",
+    "runs": 3,
+    "block_percent": 4.130617,
+    "peak_percent": 5.17586,
+    "midpoint_percent": 3.816281,
+    "combined_percent": 3.817807,
+    "worst_setting": {
+      "control": 4,
+      "label": "Air",
+      "value": 268435455
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id": "splitter_player",
+  "kind": "player",
+  "maintainer": "sebastienbarre",
+  "status": "published",
+  "repository": "https://github.com/sebastienbarre/epoxy",
+  "tag": "splitter_player_0.1.5",
+  "commit": "d2b631b0ba5112460962023804b2b0adba3d5221",
+  "path": "deliverables/splitter/splitter_player",
+  "keywords": [
+    "experimental"
+  ]
+}

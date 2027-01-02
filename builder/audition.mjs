@@ -11,8 +11,24 @@ export class Audition {
   constructor(module, parameters, onState) {
     this.module = module; this.parameters = [...parameters]; this.onState = onState;
     this.volume = 0.5; this.revision = 0; this.disposed = false; this.playing = false;
-    // The note a key holds, from its press: a release during audio setup still ends it.
-    this.held = null;
+    // The notes keys hold, from their press: a release during audio setup still ends them.
+    this.held = new Set();
+    // A drum kit's model for the next note (engine.mjs setModel); null for other machines.
+    this.model = null;
+    // An audio display's snapshot requests (takeAudio), by id.
+    this.snapshotSerial = 0; this.snapshots = new Map();
+  }
+  // What a screen reads from the audio: {snapshot, levels}, its audio snapshot (audioWords) and
+  // the preview's output levels (outputLevels), or null while audio is not running; the worklet
+  // takes them between quanta, with the display's reset request (audioReset).
+  takeAudio(reset = false, resetTarget = 1) {
+    if (!this.processor || !this.audioReady || this.context?.state !== 'running') return Promise.resolve(null);
+    const id = ++this.snapshotSerial;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.snapshots.delete(id); reject(new Error('Audio snapshot timed out')); }, 1000);
+      this.snapshots.set(id, {resolve, timer});
+      this.processor.port.postMessage({type:'audioSnapshot', id, track:0, reset, resetTarget});
+    });
   }
   async start() {
     const context = this.context = new AudioContext({sampleRate:44100, latencyHint:'interactive'});
@@ -26,41 +42,49 @@ export class Audition {
     finally { if (!offline) URL.revokeObjectURL(url); }
     if (this.disposed) return;
     const processor = this.processor = new AudioWorkletNode(context, 'opxy-audition', {
-      numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1],
+      numberOfInputs:0, numberOfOutputs:1,
+      outputChannelCount:[new WebAssembly.Instance(this.module).exports.opxy_output_channels?.() ?? 1],
       processorOptions:{module:this.module, parameters:this.parameters},
     });
     const gain = this.gain = context.createGain(); gain.gain.value = 0;
     processor.connect(gain).connect(context.destination);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Audio preview did not start.')), 5000);
-      const fail = message => { clearTimeout(timer); this.stop(); reject(new Error(message)); this.onState(false, message); };
+      const fail = message => { clearTimeout(timer); this.endAudio(); this.stop(); reject(new Error(message)); this.onState(false, message); };
       processor.onprocessorerror = () => fail('Audio preview stopped. Select the machine again to retry.');
       processor.port.onmessage = ({data}) => {
-        if (data.ready) { clearTimeout(timer); resolve(); }
+        if (data.ready) { this.audioReady = true; clearTimeout(timer); resolve(); }
+        const pending = data.audioSnapshot !== undefined && this.snapshots.get(data.audioSnapshot);
+        if (pending) { clearTimeout(pending.timer); this.snapshots.delete(data.audioSnapshot); pending.resolve({snapshot: data.snapshot, levels: data.levels}); }
         if (data.error) fail(data.error);
       };
     });
     context.onstatechange = () => { if (context.state !== 'running' && this.playing) this.stop(); };
   }
-  async play(note) {
+  // A note replaces whatever sounds, unless {exclusive:false}: then it joins the
+  // notes already sounding (polyphony, up to the machine's voices), and only
+  // stop() cancels it before audio starts.
+  async play(note, {exclusive = true} = {}) {
     if (this.disposed) return;
-    const revision = ++this.revision;
-    this.held = note;
+    const revision = exclusive ? ++this.revision : this.revision;
+    if (exclusive) this.held.clear();
+    this.held.add(note);
     try {
       // Create/resume during the click gesture, before asynchronous worklet setup.
       this.starting ??= this.start();
       const resume = this.context?.resume() ?? Promise.resolve();
       await Promise.all([this.starting, resume]);
       if (this.disposed || revision !== this.revision) return;
-      this.processor.port.postMessage({type:'panic'});
+      if (exclusive) this.processor.port.postMessage({type:'panic'});
       this.processor.port.postMessage({type:'parameters', value:this.parameters});
+      if (this.model !== null) this.processor.port.postMessage({type:'model', value:this.model});
       this.gain.gain.value = this.volume;
       this.processor.port.postMessage({type:'on', note, velocity:0.8});
       this.playing = true; this.onState(true);
-      if (this.held !== note) this.processor.port.postMessage({type:'off', note});
+      if (!this.held.has(note)) this.processor.port.postMessage({type:'off', note});
     } catch (error) {
       if (this.disposed || revision !== this.revision) return;
-      this.stop();
+      this.endAudio(); this.stop();
       this.processor?.disconnect(); this.processor?.port.close();
       await this.context?.close().catch(() => {});
       this.context = this.processor = this.gain = this.starting = null;
@@ -69,25 +93,36 @@ export class Audition {
   }
   // A key let go: the note fades over the preview engine's short release.
   release(note) {
-    if (this.held === note) this.held = null;
+    this.held.delete(note);
     if (this.playing) this.processor?.port.postMessage({type:'off', note});
   }
   stop() {
-    this.revision++; this.playing = false;
+    this.revision++; this.playing = false; this.held.clear();
     if (this.gain && this.context.state !== 'closed') this.gain.gain.value = 0;
     this.processor?.port.postMessage({type:'panic'});
     this.onState(false);
   }
+  // The worklet is gone or failed: a screen's pending and later snapshot requests read null
+  // at once, rather than each waiting out its timeout.
+  endAudio() {
+    this.audioReady = false;
+    for (const request of this.snapshots.values()) { clearTimeout(request.timer); request.resolve(null); }
+    this.snapshots.clear();
+  }
   setParameters(values) {
     this.parameters = [...values];
     this.processor?.port.postMessage({type:'parameters', value:this.parameters});
+  }
+  setModel(model) {
+    this.model = model;
+    this.processor?.port.postMessage({type:'model', value:model});
   }
   setVolume(value) {
     this.volume = value;
     if (this.gain && this.playing) this.gain.gain.value = value;
   }
   destroy() {
-    this.disposed = true; this.stop();
+    this.disposed = true; this.stop(); this.endAudio();
     this.processor?.disconnect(); this.processor?.port.close();
     this.context?.close().catch(() => {});
   }

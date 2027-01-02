@@ -2,7 +2,7 @@
 import struct
 from .formats import header, ldr, mapped_offset, require, sha
 from .pipeline import check_patch_boundaries
-from . import startup_label
+from . import data_moves, startup_label
 
 
 def active_services(profile, uses):
@@ -10,6 +10,8 @@ def active_services(profile, uses):
     features machines declare (tooling.native.service_users), or 'extension' for selected
     extensions, that use it."""
     uses = set(uses)
+    if profile.get('full_memory'):
+        uses.add('full_memory')
     return {name for name, users in profile.get('services', {}).items() if uses & set(users)}
 
 
@@ -20,6 +22,16 @@ def patch_active(patch, services, profiling=True):
             'Invalid profiling hook')
     return (('service' not in patch or patch['service'] in services) and
             ('profiling' not in patch or patch['profiling'] is profiling))
+
+
+def hook_symbol(patch, services):
+    """The module symbol a hook enters. A stock site has one hook: when several services
+    need it, the record's `symbols` maps each of them to the handler a build with it
+    enters, and the first one active wins: a handler shared by several services runs
+    them all in a fixed order (builder/core.mjs hookSymbol). Otherwise the record's
+    `symbol`."""
+    return next((symbol for service, symbol in patch.get('symbols', {}).items() if service in services),
+                patch['symbol'])
 
 
 def hooks(profile):
@@ -79,6 +91,29 @@ def hook_target(patch, instruction):
     return decode_branch(int(patch['address'], 16), instruction[:4])
 
 
+def check_edit(patch, original, services, profiling, low, module_bytes):
+    """One built edit against the profile's: an inactive edit keeps stock, a hook or the
+    startup label targets the module, a capability setting holds one of its reviewed
+    choices, and every other edit holds its reviewed `after`."""
+    require(all(patch[k] == original[k] for k in ('kind', 'address', 'before', 'file_offset', 'length')),
+            'Changed patch boundary')
+    after = bytes.fromhex(patch['after'])
+    require(all(patch.get(k) == original.get(k) for k in ('service', 'profiling', 'symbol', 'symbols', 'call')),
+            'Changed patch policy')
+    if not patch_active(original, services, profiling):
+        require(patch['after'] == original['before'], 'An inactive hook changed stock')
+    elif original['kind'] == 'startup':
+        target = startup_label.destination(after)
+        require(low <= target < low + module_bytes, 'Startup hook does not target module')
+    elif original['kind'] == 'hook':
+        target, call = hook_target(original, after)
+        require(call == original['call'] and low <= target < low + module_bytes, 'Hook does not target module')
+    elif 'choices' in original:
+        require(patch['after'] in original['choices'].values(), 'Unreviewed capability setting bytes')
+    else:
+        require(patch['after'] == original['after'], 'Changed heap reservation or table edit')
+
+
 def assemble(stock, module, profile, original_profile, edits, services, profiling=True):
     require(type(profiling) is bool, 'Profiling must be a boolean')
     require(sha(stock) == original_profile['stock_sha256'] and len(stock) == original_profile['stock_bytes'],
@@ -87,33 +122,22 @@ def assemble(stock, module, profile, original_profile, edits, services, profilin
     require(len(profile['patches']) == len(original_profile['patches']) == edits, f'Expected {edits} edit intervals')
     low = original_profile['module_base']
     for patch, original in zip(profile['patches'], original_profile['patches']):
-        require(all(patch[k] == original[k] for k in ('kind', 'address', 'before', 'file_offset', 'length')),
-                'Changed patch boundary')
-        after = bytes.fromhex(patch['after'])
-        require(all(patch.get(k) == original.get(k) for k in ('service', 'profiling', 'symbol', 'call')),
-                'Changed patch policy')
-        if not patch_active(original, services, profiling):
-            require(patch['after'] == original['before'], 'An inactive hook changed stock')
-        elif original['kind'] == 'startup':
-            target = startup_label.destination(after)
-            require(low <= target < low + len(module), 'Startup hook does not target module')
-        elif original['kind'] == 'hook':
-            target, call = hook_target(original, after)
-            require(call == original['call'] and low <= target < low + len(module), 'Hook does not target module')
-        else:
-            require(patch['after'] == original['after'], 'Changed heap reservation or table edit')
+        check_edit(patch, original, services, profiling, low, len(module))
     check_patch_boundaries(profile, edits)
     blocks = ldr(stock)
     require(len(blocks) == original_profile['stock_records'], 'Unexpected stock records')
     first, final = blocks[0], blocks[-1]
     require(first['code'] & 0xffff == 0x5004 and first['count'] == 0 and
             final['code'] & 0xffff == 0x8004 and final['count'] == 0, 'Unsupported FIRST/FINAL')
-    low, high = original_profile['module_base'], original_profile['module_base'] + original_profile['reserved_bytes']
+    fm = original_profile.get('full_memory')
+    low = original_profile['module_base']
+    high = fm['pool_base'] if fm and 'pool_base' in fm else low + original_profile['reserved_bytes']
     overlapping = [b for b in blocks if b['target'] < high and low < b['target'] + b['count']]
     require(len(overlapping) == 1, 'Unexpected writes to shared reservation')
     fill = overlapping[0]
     require(fill['fill'] and fill['argument'] == 0 and fill['target'] == original_profile['heap_fill_base'] and
-            fill['count'] == original_profile['heap_fill_bytes'] and fill['target'] <= low and high <= fill['target'] + fill['count'],
+            fill['count'] == original_profile['heap_fill_bytes'] and fill['target'] <= low and
+            (fm is not None or high <= fill['target'] + fill['count']),
             'Shared state not zero-filled by unchanged stock loader record')
     patched = bytearray(stock)
     for patch in profile['patches']:
@@ -124,14 +148,22 @@ def assemble(stock, module, profile, original_profile, edits, services, profilin
                 'Patch preimage mismatch')
         patched[offset:offset + len(after)] = after
     at = final['offset']
-    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + bytes(patched[at:])
+    # Each data move zero-fills its new range (tooling/data_moves.py) after the module, before FINAL,
+    # in a build with the moves' service (the fast_memory capability).
+    moves = data_moves.build_fills(original_profile, services)
+    fills = b''.join(header(data_moves.FILL_FLAGS, target, count, 0) for target, count in moves)
+    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + fills + bytes(patched[at:])
     candidate = header(0x5004, first['target'], 0, len(candidate) - 16) + candidate[16:]
     result = ldr(candidate)
-    require(len(result) == len(blocks) + 1 and result[0]['target'] == first['target'], 'Entry/record count changed')
+    require(len(result) == len(blocks) + 1 + len(moves) and result[0]['target'] == first['target'],
+            'Entry/record count changed')
     require(candidate[-16:] == stock[-16:], 'FINAL entry changed')
+    for record, (target, count) in zip(result[len(blocks):-1], moves):
+        require(record['fill'] and record['argument'] == 0 and (record['target'], record['count']) == (target, count),
+                'Data-move zero fill changed')
     # Recover the original image from candidate using only the known edits,
-    # the new module record and FIRST length/checksum, then compare every byte.
-    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module):])
+    # the new module and fill records and FIRST length/checksum, then compare every byte.
+    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module) + len(fills):])
     restored[:16] = stock[:16]
     for patch in profile['patches']:
         offset = int(patch['file_offset'], 16)

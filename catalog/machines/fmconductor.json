@@ -1,0 +1,30 @@
+{
+  "id": "fmconductor",
+  "kind": "controller",
+  "maintainer": "FoundMotive",
+  "status": "draft",
+  "repository": "https://github.com/etcetc000/found-motive-opxy-sdk2",
+  "tag": "v0.56.0-sdk2.1",
+  "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+  "path": "machines/conductor",
+  "keywords": [
+    "lofi",
+    "experimental"
+  ],
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "9e630f5088e58b8a5d8d4233042f642589a84631",
+    "firmware_sha256": "375c2fa8d0568b667dd12607f9e4867316198b9704a704aaddf32a5376350ddd",
+    "runs": 1,
+    "block_percent": 0.784314,
+    "peak_percent": 4.277104,
+    "midpoint_percent": 0.773632,
+    "combined_percent": 0.784314,
+    "worst_setting": {
+      "control": 0,
+      "label": "Key",
+      "value": 412977624,
+      "option": "Db"
+    }
+  }
+}
