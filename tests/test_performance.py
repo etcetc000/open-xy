@@ -52,6 +52,10 @@ class Performance(unittest.TestCase):
                     flags = platform_defines(machines.extensions)
                     self.assertEqual('-DOPXY_PERFORMANCE=1' in flags, bool(mask & 7))
                     self.assertEqual('-DOPXY_BAR_EDITING=1' in flags, bool(mask & 8))
+                    for bit, name in enumerate(('ROUTE', 'MICROPHONE', 'EDITOR')):
+                        self.assertEqual(f'-DOPXY_{name}=1' in flags, bool(mask & (1 << bit)))
+                    for name in ('PANEL', 'PROJECTRECORD'):
+                        self.assertEqual(flags.count(f'-DOPXY_{name}=1'), int(bool(mask & 7)))
                     symbols = [p.get('symbol', '') for p in profile['patches']]
                     self.assertEqual(symbols.count('sdk_perf_attack'), int(bool(mask & 7)))
                     self.assertEqual(symbols.count('sdk_perf_render'), int(bool(mask & 1)))

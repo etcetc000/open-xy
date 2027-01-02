@@ -287,6 +287,53 @@ def extend_catalog(catalog, profile, machines):
     return result
 
 
+def performance_asset(extensions):
+    """Coalesce identical shared caption banks and at most one shape bank."""
+    bank, shapes = {}, {}
+    for ext in extensions:
+        if 'performancePanel' not in getattr(ext, 'performance', ()):
+            continue
+        path = ext.root / 'performance.svg'
+        if not path.is_file():
+            continue
+        with path.open('rb') as source:
+            data = source.read(ARTWORK_LIMIT + 1)
+        require(len(data) <= ARTWORK_LIMIT and b'<!' not in data, 'Invalid performance artwork')
+        validate_xml(data)
+        root = ET.fromstring(data)
+        require(root.tag == '{http://www.w3.org/2000/svg}svg' and root.get('viewBox') == '0 0 480 220',
+                'Invalid panel size')
+        for n in root.iter():
+            require(n.tag.startswith('{http://www.w3.org/2000/svg}'), 'Invalid panel namespace')
+            n.tag = n.tag.rsplit('}', 1)[-1]
+        validate_nodes(list(root.iter())[1:])
+        current = {n.get('id'): ET.tostring(n) for n in root}
+        captions = {f'panel_text_{i}' for i in range(48)} | {f'panel_palette_{i}' for i in range(8)}
+        require(captions <= current.keys() and len(current) == len(root), 'Incomplete panel bank')
+        # Group by purpose in authored order. The first shape is the opaque
+        # background. Placing text before shapes hides every control label.
+        ids = [f'panel_{group}_{i}' for group, n in (('palette', 8), ('text', 48)) for i in range(n)]
+        common = {k: current.pop(k) for k in ids}
+        require(not bank or bank == common, 'Incompatible panel captions')
+        bank = common
+        if current:
+            require(set(current) == {f'panel_node_{i}' for i in range(89)}, 'Incomplete shape bank')
+            require(not shapes or list(shapes.items()) == list(current.items()), 'Incompatible panel artwork')
+            shapes = current
+    if bank:
+        result = (b'<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220">'
+                  + b''.join(bank[f'panel_palette_{i}'] for i in range(8))
+                  + b''.join(shapes.values())
+                  + b''.join(bank[f'panel_text_{i}'] for i in range(48)) + b'</svg>')
+        require(len(result) <= ARTWORK_LIMIT, 'Combined performance artwork is too large')
+        validate_xml(result)
+        # A nested ID can also appear in a different contributor's group.
+        merged = list(ET.fromstring(result).iter())[1:]
+        ids = [node.get('id') for node in merged if node.get('id')]
+        require(len(ids) == len(set(ids)), 'Duplicate merged SVG ID')
+        return result
+
+
 def prepare_assets(catalog, profile, machines):
     """The files below content/ a build installs: stock's catalog with the built-in machines' entries, and their
     artwork and presets. A synth loaded from its own file adds none: its .xymod carries them (loadable_files), and the
@@ -312,6 +359,12 @@ def prepare_assets(catalog, profile, machines):
     for m in machines:
         outputs.update(aux_preset_files(m))
         owners.update({path: 'Machine ' + m.id for path in outputs if path not in owners})
+    panel = performance_asset(extensions_of(machines))
+    if panel:
+        name = 'content/display/performance.svg'
+        require(name not in outputs, 'Display asset collision: ' + name)
+        outputs[name] = panel
+        owners[name] = 'Performance panel'
     for e in extensions_of(machines):
         if e.master_processor is not None:
             path = e.root / e.master_processor['artwork']

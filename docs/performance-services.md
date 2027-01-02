@@ -41,6 +41,22 @@ Build with `--memory full --loader-base`. These callbacks are resident. Only the
 - Return `Pass` for unclaimed presses. `Consume` takes the pair, `Focus` also asks for turns and frames, and `Done` relinquishes focus. Cancel drops pending ownership and absorbs the outstanding key-up. Render only during `Draw`. The instrument page is one-based. The 480 × 220 surface has a budget of 4096 grayscale spans per frame. The [BAR service](../sdk/platform/opxy-1.2.1/bar/README.md) shares the frame boundary and protects the selected edit page without moving playback.
 - Callback arguments are borrowed. Provider tables must have static lifetime. Project data uses one `performance.<id>` section per owner with underscores mapped to hyphens. Encode a version in at most 256 bytes. Restore with a null buffer resets state. Matching companions retain well-formed absent-owner sections within the four-slot budget when record support is present. Reject oversized writes. Clients handle migrations from older private formats.
 
+## Shared panel artwork in the native builder
+
+An extension that requests `performancePanel` can place `performance.svg` next to
+`extension.json`. The native builder emits one `content/display/performance.svg`
+for the selected contributors. No contributor needs to include another extension.
+
+Use a 480 × 220 viewBox. Provide eight palette elements (`panel_palette_0` to
+`panel_palette_7`) and 48 labels (`panel_text_0` to `panel_text_47`). A contributor
+can also supply the complete set of 89 shapes (`panel_node_0` to `panel_node_88`).
+Use identical definitions for shared elements. The builder emits the palette,
+then the shapes in authored order, then the labels. This keeps opaque backgrounds
+behind the text. Incompatible banks or colliding output paths fail the build.
+
+Packaging the shared asset covers the host side. The retained display and input
+adapters are still under integration. The current public panel callback uses spans.
+
 ## Review and verification
 
 Run `python3 -B sdk.py check`. The [fixtures](../tests/test_performance.py) exercise the selection matrix, ownership conflicts, routing and held-input paths, release gain, panel cancellation and actual companion writes across processes. Test real clients separately, including combinations with controllers. A service fixture does not establish a catalog entry, a private format migration or a hardware pass.
