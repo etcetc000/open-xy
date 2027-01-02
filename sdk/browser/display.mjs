@@ -146,6 +146,22 @@ export class PreviewDisplay {
     this.reset();
   }
   reset() { this.api.opxy_display_reset(); }
+
+  // The same saved words and unshifted physical position as a device press.
+  // Validate the complete edit before handing any changes to the patch editor.
+  pressControl(position, saved, shifted = false) {
+    if (shifted) return null;
+    integer(position, 0, 3, 'encoder position');
+    if (!this.api.opxy_control_press || !this.api.opxy_press_words)
+      throw new Error('This preview does not support saved press actions');
+    if (saved.length < 8) throw new Error('Missing saved parameter words');
+    const words = new Int32Array(this.memory, this.api.opxy_press_words(), 8);
+    for (let i = 0; i < 8; ++i) words[i] = integer(saved[i], 0, 0x7fffffff, 'saved parameter');
+    this.api.opxy_control_press(position);
+    if (words.some((value, i) => value < 0 || (i >= 4 && value !== saved[i])))
+      throw new Error('Invalid saved press action');
+    return Array.from(words.subarray(0, 4));
+  }
   // A physical gesture on control position `physical` showing parameter `parameter`
   // (opxy/control_interaction.hpp): only a trusted pointer, range or key event counts.
   controlInteraction(track, physical, parameter, value, event) {

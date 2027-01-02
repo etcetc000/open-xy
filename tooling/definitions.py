@@ -526,7 +526,11 @@ def validate_legacy(value, kind, *, sdk=None):
             'Only a paged synth puts an absent slot on a position')
     # A note player of four parameters whose presses are only its own clicks (SDK 1.16):
     # encoder 4's press no longer runs stock's toggle of the fourth control.
-    if value.get('press') == 'click':
+    if value.get('press') == 'action':
+        require(kind == 'synth' and len(parameters) == SYNTH_POSITIONS and
+                not any(p.get('absent') for p in parameters),
+                '"press": "action" needs exactly four active synth controls')
+    elif value.get('press') == 'click':
         require(kind == 'player' and len(parameters) <= SYNTH_POSITIONS,
                 '"press": "click" is for a note player of up to four parameters')
     elif 'press' in value:

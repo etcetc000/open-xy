@@ -119,6 +119,8 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, root,
              *(root / extra for extra in includes), *([] if generated else [out])]
     exports = (VOICE_EXPORTS + DRUM_EXPORTS if kind == 'drum' else SYNTH_EXPORTS) + DISPLAY_EXPORTS
+    if kind == 'synth' and definition.get('press') == 'action':
+        exports += ('opxy_press_words', 'opxy_control_press')
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     if kind == 'synth' and synth_shift(definition):
         exports += ('opxy_display_shift',)

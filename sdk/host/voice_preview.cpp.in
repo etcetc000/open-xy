@@ -17,6 +17,18 @@ static Shared shared;
 // A drum kit's previewed model (the harness's Shift / Model control); unused by synths.
 static opxy::u32 drum_model;
 extern "C" {
+#if @SYNTH@ && defined(OPXY_SYNTH_PRESS)
+// Dedicated GUI scratch. Keep the preview's shared voice state and audio buffers separate.
+opxy::i32* opxy_press_words() {
+    static opxy::i32 words[opxy::parameter_slots];
+    return words;
+}
+void opxy_control_press(opxy::u32 encoder) {
+    using Press = void (*)(opxy::u32, opxy::i32*);
+    if (encoder < opxy::page_controls)
+        static_cast<Press>(&@NAMESPACE@::control_press)(encoder, opxy_press_words());
+}
+#endif
 opxy::u32 opxy_preview_abi() { return 1; }
 opxy::u32 opxy_state_bytes() { return sizeof(Voice); }
 opxy::u32 opxy_state_alignment() { return alignof(Voice); }

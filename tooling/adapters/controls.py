@@ -148,6 +148,13 @@ def synth_control_row(m):
         # Shift gives these encoders to the stock sampler page (DrumControlsStock.cpp).
         codes = ', '.join(map(str, stock_shift_codes(m.definition)))
         extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{{codes}}}'
+    if m.definition.get('press') == 'action':
+        press = m.prefix + '_control_press'
+        declarations.append(f'void {press}(opxy::u32, opxy::i32*) __asm__("{press}");')
+        # A synth with a Shift row already has all preceding fields.
+        if not synth_shift(m.definition):
+            extra = ', 0, {1, 1, 1, 1}, nullptr, {0, 0, 0, 0}, nullptr'
+        extra += ', ' + press
     return Row(tuple(declarations),
                f"{{{id_symbol}, {m.prefix}_ready, {{{', '.join(map(str, following))}}}, {continuous}, "
                f"{{{', '.join(map(str, steps))}}}, {m.prefix}_format, "

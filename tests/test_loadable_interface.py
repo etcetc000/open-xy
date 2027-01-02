@@ -74,6 +74,15 @@ class LowestVersion(unittest.TestCase):
             self.assertEqual(minor_of(data), 0)
             self.assertEqual([refusal(data, minor) for minor in range(NEXT + 1)], [0] * (NEXT + 1))
 
+    def test_only_saved_presses_need_the_new_synth_controls_tail(self):
+        self.assertEqual(minor_of(whole('synth')), 0)
+        sections = [(b'MACH', container.encode_part(synthetic_part()))]
+        manifest = dict(container.manifest('sift', 'Sift', 'synth'), needs=['synth.press'])
+        data = container.pack(interface.stated(manifest, sections), sections)
+        self.assertEqual(minor_of(data), 11)
+        self.assertEqual(refusal(data, 10), 7)
+        self.assertEqual(refusal(data, 11), 0)
+
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
         self.assertEqual(minor_of(sample), 5)

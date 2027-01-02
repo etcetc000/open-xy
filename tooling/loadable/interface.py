@@ -41,13 +41,16 @@ def table_lists(kind):
             for name in re.findall(r'placedTable\(r, (\w+),', re.search(rf'\b{function}\(TableRoom.*?\n}}', text, re.S)[0])]
 
 
-def tables_minor(kind):
-    """The last minor version that made one of those tables longer. Its file has the longer ones, used or not."""
+def tables_minor(kind, needs=()):
+    """The last minor version needed to read the required fields of these tables."""
     text = tables_source()
+    # The 1.11 tail is null unless synth.press is required. An older base
+    # copies the unchanged prefix. Later table growth still sets a minimum.
     return max(int(minor) for name in table_lists(kind)
                if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
-               for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1]))
+               for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1])
+               if not (name == 'kSynthControlsSizes' and minor == '11' and 'synth.press' not in needs))
 
 
 def fields(value, at=''):
@@ -73,8 +76,8 @@ def package_uses(manifest, sections):
 
 def lowest_minor(manifest, sections):
     """The lowest minor version whose base has all that the file can use. Not below one that added something a file does
-    not show (without `detectable`), and the packer's own when the file has something that no minor version lists. A
-    kind or a need is not looked at: a base that lacks it refuses the file whatever version it states."""
+    not show (without `detectable`), and the packer's own when the file has something that no minor version lists. The
+    kind and needs determine which table fields must be present. Bases also check capabilities separately."""
     if any(tag not in IMPORTS for tag, *_ in sections):
         return xymod.ABI_MINOR
     imports = {ordinal for tag, data, *_ in sections for ordinal in IMPORTS[tag](data)}
@@ -82,7 +85,7 @@ def lowest_minor(manifest, sections):
     served = {i: {xymod.EXPORT_NAMES.index(name) for name in minor.get('served', ())} for i, minor in enumerate(MINORS)}
     least = max(i for i, minor in enumerate(MINORS) if not i or not minor.get('detectable') or imports & served[i])
     if any(tag == b'MACH' for tag, *_ in sections):
-        least = max(least, tables_minor(manifest['kind']))
+        least = max(least, tables_minor(manifest['kind'], manifest.get('needs', ())))
     uses, listed = package_uses(manifest, sections), set()
     for i, minor in enumerate(MINORS):
         listed.update(minor.get('package', ()))

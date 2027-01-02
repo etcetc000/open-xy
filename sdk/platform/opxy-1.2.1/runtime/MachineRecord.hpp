@@ -103,11 +103,11 @@ struct MachineRecord {
 // The bytes of table rows the shared tables may copy for one record, at most: a
 // synth's or a kit's (MachineTables.cpp checks it). machine_records.o reserves
 // this much per selected machine, and once more for the companion table's end
-// (tooling/records.py and builder/core.mjs RECORD_TABLE_BYTES, 208 on the device). Rows
+// (tooling/records.py and builder/core.mjs RECORD_TABLE_BYTES, 212 on the device). Rows
 // hold words and pointers, so a host test's are larger.
 /// The bytes of table rows the shared tables may copy for one record, at most: a synth's or a kit's
 ///     (MachineTables.cpp checks it).
-const u32 kRecordTableBytes = 52 * sizeof(void*);
+const u32 kRecordTableBytes = 53 * sizeof(void*);
 /// The first word of a table row no machine has now, where a machine's row has its number or method table:
 ///     no engine or effect has this number, and no table this address. The loader hides a row with this one
 ///     write and never moves one, as readers on other tasks and in the audio interrupt keep no lock.

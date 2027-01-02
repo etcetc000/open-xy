@@ -34,6 +34,21 @@ u32 engines[8] = {73, 73, 73, 73, 73, 73, 73, 73}, engine_reads;
 u32 controller = 0x8400dff8u, page, project_pointer = kProjectBase, selected, role = 1;
 u32 press_calls, turn_calls, reads, last_slot, last_event;
 i32 value = 123;
+u32 loading, action_calls, writes;
+i32 saved[8] = {11, 12, 13, 14, 0, 0, 0, 0};
+u32 host_set(u32 project, u32 track, u32 slot, i32 next) {
+    CHECK(project == 0x86bd027cu && track == 0 && slot < 4);
+    ++writes;
+    saved[slot] = next;
+    return 1;
+}
+void saved_press(u32 position, i32* words) {
+    ++action_calls;
+    words[0] = 99;
+    if (position == 1) words[4] = 1;
+    if (position == 2) words[1] = -1;
+    if (position == 3) words[3] = 42;
+}
 bool clamp;
 // The project's pattern words the stock pattern getter requires (interaction_pattern_ready).
 u32 pattern_count[8] = {1, 1, 1, 1, 1, 1, 1, 1};
@@ -65,7 +80,11 @@ opxy::u32 sdk_synth_control_count = 1;
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+    if (address >= 0x86bd42fcu && address < 0x86bd42fcu + sizeof(saved))
+        return reinterpret_cast<Address>(&saved[(address - 0x86bd42fcu) / 4]);
     switch (address) {
+    case 0x840a0528: return reinterpret_cast<Address>(&loading);
+    case 0x8d5acf28: return reinterpret_cast<Address>(&host_set);
     case 0x8d58781c: return reinterpret_cast<Address>(&host_engine);
     case 0x8c0944b0: return reinterpret_cast<Address>(&host_top);
     case 0x8d51f184: return reinterpret_cast<Address>(&host_shift);
@@ -161,6 +180,20 @@ int main() {
     CHECK(native_latest(3).available == 1 && native_latest(3).serial == 0);
     sdk_synth_control_count = 1;
     CHECK(!native_latest(2).available);
+    selected = 0; controller = 0x8400dff8u; page = 0; role = 1; engines[0] = 73;
+    sdk_synth_controls_rows[0].press = saved_press;
+    shift_down = true; sdk_synth_press(0); shift_down = false;
+    loading = 1; sdk_synth_press(0); loading = 0;
+    role = 0; sdk_synth_press(0); role = 1;
+    page = 1; sdk_synth_press(0); page = 0;
+    sdk_synth_press(4);
+    CHECK(!action_calls && !writes);
+    sdk_synth_press(1); sdk_synth_press(2);
+    CHECK(action_calls == 2 && !writes && saved[0] == 11);
+    sdk_synth_press(3);
+    CHECK(action_calls == 3 && writes == 2 && saved[0] == 99 && saved[3] == 42);
+    sdk_synth_press(3);
+    CHECK(action_calls == 4 && writes == 2);
     std::puts("control interaction ok");
     return 0;
 }

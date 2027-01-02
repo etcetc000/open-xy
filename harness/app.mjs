@@ -88,10 +88,27 @@ function playbackStatus() {
     : 'Play a key or phrase to start audio';
 }
 
+const pressActions = [];
 function addControl(param, position, label, edited, slot = null) {
   const id = controlId(param.id);
   const item = knobControl(id, label);
   item.dataset.controlPosition = position + 1;
+  if (slot !== null && previewManifest.definition.press === 'action') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `Press ${param.label}`;
+    button.disabled = true;
+    button.addEventListener('click', event => {
+      if (!display || shiftHeld || event.shiftKey) return;
+      try {
+        const next = display.pressControl(position, parameterWords(), shiftHeld);
+        parameters.forEach((p, i) => { values[p.id] = next[i] / 0x7fffffff; });
+        update();
+      } catch (error) { status(error.message); }
+    });
+    item.append(button);
+    pressActions.push(button);
+  }
   $('controls').append(item);
   // A physical gesture on the control: the display's encoder activity and last control touched.
   const gesture = event => {
@@ -132,6 +149,7 @@ if (shiftControls.length) {
   encoders.innerHTML = '<button id="shift-hold" aria-pressed="false">Shift</button><button id="encoder-press">Press</button>';
   document.querySelector('.screen-toolbar').insertBefore(encoders, document.querySelector('.zoom-label'));
   $('shift-hold').addEventListener('click', () => { shiftHeld = !shiftHeld; update(); });
+  if (pressActions.length) $('encoder-press').hidden = true;
   $('encoder-press').addEventListener('click', () => {
     shown = pressedShown(shown, positions, 0, previewManifest.definition.press === 'page');
     update();
@@ -216,6 +234,7 @@ async function loadPreview() {
   artworkChoice = choice;
   if (page === 'synth') $('graphics').disabled = false;
   display = readyDisplay;
+  for (const button of pressActions) button.disabled = shiftHeld;
   scene = readyScene;
   displayBackend = { backend: 'cpp-wasm', stateBytes: display.stateBytes, frameBytes: readyDisplay.frame.byteLength, wasmSha256: digest };
   draw();
@@ -257,6 +276,7 @@ if (effect) {
 
 let preview;
 function update() {
+  for (const button of pressActions) button.disabled = !display || shiftHeld;
   for (const p of [...parameters, ...shiftControls.map(({ p }) => p)]) {
     const id = controlId(p.id);
     $(id).value = values[p.id];

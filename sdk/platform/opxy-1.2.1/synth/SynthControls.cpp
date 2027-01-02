@@ -256,7 +256,7 @@ OPXY_STOCK_AT(kProjectLoading, 840a0528);
 /// @param slot Slot within the owning table.
 /// @return Stored value in the representation used by the active synth control bank.
 opxy::i32 stored_value(u32 track, u32 slot) {
-    return *reinterpret_cast<const volatile opxy::i32*>(kProject + 0x4080 + track * 0xe8 + slot * 4);
+    return static_cast<opxy::i32>(word(kProject + 0x4080 + track * 0xe8 + slot * 4));
 }
 // What stock's pages show for a control: its displayed-value getter 8d5ac9dc,
 // which gives a held step's lock, the live value (locks and slides included)
@@ -466,6 +466,21 @@ void sdk_synth_press(u32 encoder) {
         return;
     }
     if (controller == kInstrumentController && word(kInstrumentPage) == 0 && (m = machine(byte(kSelectedTrack), t))) {
+        if (m->press) {
+            const u32 track = byte(kSelectedTrack);
+            if (track >= 8 || !gui_role() || shift_held() || word(kProjectLoading)) return;
+            opxy::i32 before[opxy::parameter_slots], edited[opxy::parameter_slots];
+            for (u32 i = 0; i < opxy::parameter_slots; ++i)
+                before[i] = edited[i] = stored_value(track, i);
+            m->press(encoder, edited);
+            // Check the entire edit before publishing even the first changed word.
+            for (u32 i = 0; i < opxy::parameter_slots; ++i)
+                if (edited[i] < 0 || (i >= opxy::page_controls && edited[i] != before[i])) return;
+            for (u32 i = 0; i < opxy::page_controls; ++i)
+                if (edited[i] != before[i])
+                    set_parameter(kProject, track, i, edited[i]);
+            return;
+        }
         // A paged synth's or a drum kit's press moves the whole row; a slot the
         // selected key's model leaves unnamed shows blank. A key whose model has
         // no second row stays on its first.

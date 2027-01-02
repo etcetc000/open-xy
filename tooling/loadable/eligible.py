@@ -19,6 +19,7 @@ def whole(m):
     # A split voice's start entry carries the owner and optional strike only.
     # Keep the key-aware adapter with its machine, including on older bases.
     return m.kind == 'synth' and ('synthNoteKey' in getattr(m, 'experimental', ()) or
+                                  m.definition.get('press') == 'action' or
                                   track_stage.track_stage(m) is not None or bool(audio_telemetry.users([m])) or
                                   bool(unsupported_display(m.definition['resources'].get('display') or {})))
 

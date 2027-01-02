@@ -1582,7 +1582,7 @@ export function selectRuntime(objects, candidates, definitions = {}) {
 // selected machines' records by kind, then ID, and reserves the space startup builds the
 // shared tables in, RECORD_TABLE_BYTES per machine and once more (MachineRecord.hpp
 // kRecordTableBytes). No other object depends on which machines a selection holds.
-export const RECORD_TABLE_BYTES = 208;
+export const RECORD_TABLE_BYTES = 212;
 export const RECORDS_OBJECT = 'sdk/machine_records.o';
 export const LOADER_RECORDS_OBJECT = 'sdk/loadable_records.o';
 // The loaded synths' shared voice pool, in kit.l2 by this ID (tooling/l2_loader.py POOL).
