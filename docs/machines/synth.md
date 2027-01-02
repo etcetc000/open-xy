@@ -27,6 +27,32 @@ A standalone XYMod reads the project clock even during a benchmark. Use a
 built-in build to measure a synth with simulated playback. Pass an explicit
 snapshot in sound tests.
 
+### Saved knob presses
+
+A synth with exactly four active controls can use a knob press to change
+saved settings, for example to reset a pair of controls together. Use
+`"sdk": "^2.1"` and add `"synthPress"` to `experimental` in `machine.json`.
+Set `"press": "action"` in `definition.json`. In the engine namespace, define
+
+```cpp
+inline void control_press(opxy::u32 encoder, opxy::i32* words) {
+    words[encoder] = 0;
+}
+```
+
+An unshifted press on the synth page supplies the knob position (0–3) and
+a temporary copy of the eight saved parameter words. Edit only words 0–3,
+using values from 0 through 0x7fffffff. The SDK discards the entire edit if
+any value is negative or words 4–7 change. It writes changed controls one at
+a time. Playback can observe intermediate values. The Shift row and step
+locks are separate from these saved controls.
+
+Keep the callback short and self-contained. It runs on the GUI processor.
+Do not keep the pointer or access voice state. In the browser preview use
+the Press button under a knob. A separately installed synth with this
+feature requires a [loader](../loadable.md#a-machines-part) with interface
+1.12 or later and the `synth.press` capability.
+
 ### A synth's Shift row
 
 A synth may declare a **Shift row**: up to eight more controls,

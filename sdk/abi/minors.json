@@ -222,5 +222,9 @@
         "uses extensionControls"
       ]
     }
+  },
+  {
+    "exports": 290,
+    "detectable": true
   }
 ]

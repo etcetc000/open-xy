@@ -36,6 +36,7 @@ Use distinct names and include only features the code actually needs.
 | `step` | Timed step callback |
 | `globalState` | Player storage shared across projects |
 | `synthNoteKey` | Original [key at voice start](machines/synth.md#original-note-key) |
+| `synthPress` | Edit [saved synth controls](machines/synth.md#saved-knob-presses) on a knob press |
 | `synthVelocity` | Per-note strike velocity for [synths](machines/synth.md#lifecycle) |
 | `heldRootUpdates` | Players can resume [held keys after rests](machines/player.md#held-keys-after-rests) |
 | `ampEnvelope` | Drum kit amplitude envelope resource |

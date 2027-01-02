@@ -9,7 +9,8 @@ the loader holds a synth's [voices](#voices), a pool larger than module memory i
 every loader base links. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
-A synth whose page uses another drawing option, or that has a track stage, its own audio on screen or [note keys](machines/synth.md#original-note-key), is
+A synth whose page uses another drawing option, or that has a track stage, its own audio on screen,
+[note keys](machines/synth.md#original-note-key) or [saved knob presses](machines/synth.md#saved-knob-presses), is
 packaged [whole](#a-machines-part). Every enabled file is registered at start, and is loaded into stock's heap when a
 project or a track names it ([loading](#loading)); with the `l2_loader` capability its hot code is copied
 to L2 as a built-in synth's is ([L2](#l2)).
@@ -596,9 +597,10 @@ ROM that holds them in the same way (`ROM_ROUTINES` in [`rom_float.py`](../tooli
 
 ### A machine's part
 
-A synth's file holds what the base's own adapter calls, so the base's fixes to voices and pages reach it. Two
-features don't fit that split: a [track stage](machines/synth.md#track-stage), and a page the base's renderer can't
-draw or that shows the synth's own audio. A synth that declares one is packaged whole (`tooling/loadable/eligible.py` `whole`),
+A synth's file holds what the base's own adapter calls, so the base's fixes to voices and pages reach it. A [track stage](machines/synth.md#track-stage),
+a custom renderer, on-screen audio, note keys and saved knob presses each require the machine's own adapter.
+Saved knob presses require `synth.press` and interface 1.12. The extra control callback is null for older files.
+A synth with any of these features is packaged whole (`tooling/loadable/eligible.py` `whole`),
 as every other kind is (those the loader loads are in `KINDS`), and its kind code is 16. Such a file holds the machine as a build links it in: its adapter, sources, page and
 `record.cpp`, in one part, `MACH` 1.0, whose one entry is its `MachineRecord`. Both processors place the whole part. They read a copy of the record and of the
 tables it points to, as long as this base's, with the fields zero that the file's minor version did not have yet

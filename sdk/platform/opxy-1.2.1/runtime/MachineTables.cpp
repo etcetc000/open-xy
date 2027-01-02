@@ -27,7 +27,7 @@
 #include "AudioOwner.hpp"
 #include "Barrier.hpp"
 
-static_assert(sizeof(void*) != 4 || opxy::platform::kRecordTableBytes == 208,
+static_assert(sizeof(void*) != 4 || opxy::platform::kRecordTableBytes == 212,
               "tooling/records.py RECORD_TABLE_BYTES differs");
 
 /// Local name for `__UINT8_TYPE__` in binding machine IDs to firmware layout slots.

@@ -12,6 +12,13 @@
 #include "VoicePool.hpp"
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
+#if defined(OPXY_SYNTH_PRESS)
+void @PREFIX@_control_press(opxy::u32, opxy::i32*) __asm__("@PREFIX@_control_press");
+void @PREFIX@_control_press(opxy::u32 encoder, opxy::i32* words) {
+    using Press = void (*)(opxy::u32, opxy::i32*);
+    static_cast<Press>(&@NAMESPACE@::control_press)(encoder, words);
+}
+#endif
 void* @PREFIX@_factory(opxy::u32) __asm__("@PREFIX@_factory");
 const char* @PREFIX@_parameter_name(opxy::u32) __asm__("@PREFIX@_parameter_name");
 extern const char @PREFIX@_name[] __asm__("@PREFIX@_name");

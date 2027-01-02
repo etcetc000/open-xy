@@ -1,5 +1,6 @@
 """Physical control events preserve callback order and post-edit snapshots."""
 from tooling import platform_files
+import json
 import os
 from pathlib import Path
 import shutil
@@ -87,3 +88,45 @@ class ControlInteraction(unittest.TestCase):
             p.write_text(s)
             preview.compile_preview('clang++',m.definition,out,m.root)
             self.run_command(['node',ROOT/'tools/check_control_interaction.mjs',out/'engine.wasm'])
+
+    @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM and Node required')
+    def test_saved_press_contract_and_browser(self):
+        from tooling import custom_preview
+        from tooling.machines import machine_at
+        from tooling.loadable.eligible import whole
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / 'presscheck'
+            out = Path(temp) / 'preview'
+            custom_preview.scaffold(folder, 'presscheck', 'Press Check', controls=4)
+            manifest = folder / 'machine.json'
+            record = json.loads(manifest.read_text())
+            record.update(sdk='^2.1', experimental=['synthPress'])
+            manifest.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, 'unused experimental'):
+                machine_at(folder)
+            definition = folder / 'definition.json'
+            data = json.loads(definition.read_text())
+            data['press'] = 'action'
+            definition.write_text(json.dumps(data))
+            manifest.write_text(json.dumps({**record, 'experimental': []}))
+            with self.assertRaisesRegex(ValueError, 'synthPress'):
+                machine_at(folder)
+            manifest.write_text(json.dumps(record))
+            definition.write_text(json.dumps({**data, 'parameters': data['parameters'][:3]}))
+            with self.assertRaises(ValueError):
+                machine_at(folder)
+            definition.write_text(json.dumps(data))
+            engine = folder / 'engine.cpp'
+            engine.write_text(engine.read_text() + """
+namespace presscheck {
+inline void control_press(opxy::u32 position, opxy::i32* words) {
+    words[0] = 99;
+    if (position == 1) words[4] = 1;
+    if (position == 2) words[1] = -1;
+    if (position == 3) words[3] = 42;
+}
+}
+""")
+            self.assertTrue(whole(machine_at(folder)))
+            custom_preview.build('clang++', folder, out)
+            self.run_command(['node', ROOT/'tests/fixtures/synth_press.mjs', out/'engine.wasm'])

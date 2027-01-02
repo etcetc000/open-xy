@@ -70,7 +70,11 @@ struct SynthControls {
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by the active synth control bank.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id)); }
+    /// Optional GUI edit of the four saved controls on an unshifted press.
+    void (*press)(u32 encoder, i32* parameters) = nullptr;
 };
+static_assert(sizeof(void*) != 4 || __builtin_offsetof(SynthControls, press) == 56,
+              "Keep the previous synth controls prefix intact");
 // The stock sampler page's own turns a stockShift entry names: the page's
 // encoder e (0..3) unshifted is 1 + e (start, loop start, loop end, end), with
 // Shift 5 + e (direction, tune, crossfade, gain). A window moves a pair of

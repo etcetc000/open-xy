@@ -9,6 +9,7 @@ LIFECYCLE = {
     'globalState': 'experimental',
     'synthVelocity': 'experimental',
     'synthNoteKey': 'experimental',
+    'synthPress': 'experimental',
     'heldRootUpdates': 'experimental',
     'ampEnvelope': 'experimental',
     'instrumentScreen': 'experimental',
@@ -33,13 +34,18 @@ def opt_ins(record, version, supported):
 
 def machine_features(record, version, definition, timed_step):
     names = opt_ins(record, version, EXPERIMENTAL - {'usbHost'})
+    press = definition.get('press') == 'action'
     if version[0] == 1:
+        require(not press, 'A saved press action requires SDK 2.1 and experimental synthPress')
         return names
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
     used = {key for key in ('romFloat', 'globalState', 'heldRootUpdates', 'ampEnvelope') if resources.get(key)}
     if definition.get('hidePages'):
         used.add('hidePages')
+    if press:
+        require(record.get('kind') == 'synth', 'Only synths can use synthPress')
+        used.add('synthPress')
     if timed_step:
         used.add('step')
     allowed = used | ({'settled'} if record.get('kind') in ('synth', 'drum') else set())

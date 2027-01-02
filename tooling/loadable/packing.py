@@ -215,6 +215,8 @@ def pack_mach(m, part, l2=None, memory=None, metadata=None):
         more = {**start_facts(m), **({} if preset_kind(m) else {'default_params': catalog_defaults(m.definition)}),
                 **({'player': room} if room else {}), **({'uses': uses} if uses else {})}
     required = needs(part)
+    if m.kind == 'synth' and m.definition.get('press') == 'action':
+        required.append('synth.press')
     if m.kind == 'player' and m.definition['resources'].get('heldRootUpdates'):
         # Older bases do not clear these keys when rebuilding a track.
         required.append('player.heldRoots')

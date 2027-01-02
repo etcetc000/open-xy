@@ -4,6 +4,8 @@
 
 - Machines and extensions can include a short How to use guide in the builder and their .xymod files.
 
+- SDK 2.1 synths can opt in to [saved knob presses](docs/machines/synth.md#saved-knob-presses).
+
 - SDK 2.1 synths can request the [original note key](docs/machines/synth.md#original-note-key) on each start.
 
 - SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
