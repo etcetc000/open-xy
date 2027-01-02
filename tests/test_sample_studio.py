@@ -50,6 +50,7 @@ def code(path):
 class Studio:
     sample_studio, master_processor, drumline_page, capabilities, linked = True, None, None, (), True
     actions, motion, live_input = (), False, False
+    settings_page = None
     id, root = 'studio_test', None
 
 

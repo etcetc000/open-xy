@@ -720,7 +720,7 @@ use, its `hooks`, and its motion callback, live input processor, master processo
   with the capability built in already holds the base's bytes and keeps them. A build with the loader refuses a
   [`hot_code`](cpu-capabilities.md#hot_code) plan that copies one of these sites, whose copy would keep stock's instruction.
 
-A file can't have other capabilities or the `checkpoint` action yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
+A COM settings page (`settings_page`) needs the built-in settings service. A file can't have other capabilities or the `checkpoint`, `loop_bars` or `play_from` actions yet: these are parts of the base (`eligible.EXTENSION_REFUSED`, `disqualified_extension`). Such an extension is built in, beside the files.
 
 ### Four LFOs
 

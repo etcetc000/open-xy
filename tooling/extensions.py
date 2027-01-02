@@ -31,6 +31,10 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
     while xor xor_eq'''.split()}
 # The site's row and details: one line saying what it does and how, and an
 # optional note for its one limit. Short on purpose: people scan, not read.
+# A settings page in stock's settings screen (COM, extension.json "settings_page"): a title and 1-12 rows, each
+# a label and 2-8 values, or a label and a text shown beside it (an info row). Stock's own text is short and lowercase.
+SETTING_TEXT = re.compile(r'[a-z0-9.+/-][a-z0-9 .+/-]*')
+SETTING_LIMITS = {'title': 12, 'label': 16, 'value': 8, 'text': 16, 'rows': 12, 'values': 8, 'pages': 4}
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 HEADER = 'sdk/include/opxy/extension/Extension.hpp'
 DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:(?:v1/)?device_identity|system/(?:DeviceSeed|DeviceIdentity|device_identity))\.hpp[>"]|\bopxy_device_identity\b', re.M)
@@ -48,21 +52,46 @@ DRUMLINE_CODE_BITS = 16
 
 def registry():
     """The claims and actions an extension may declare: SDK contracts. Claims are
-    data (a label and the key it governs); actions are one bit each in RUNTIME."""
+    data (a label, the key it governs and, optionally, the stock pages it applies
+    on, whether Shift, Record and BAR are held or released, and "withholds": true for a claim whose
+    owner may keep a press, and its release, from stock); actions are one bit each
+    in RUNTIME."""
     data = document(ROOT / PROFILE)
-    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 4, 'Invalid extension registry')
+    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 5, 'Invalid extension registry')
     claims, actions = data['claims'], data['actions']
     require(isinstance(claims, dict) and isinstance(actions, dict), 'Claims and actions are registries')
     require(len(claims) <= 32 and len(actions) <= 32, 'At most 32 claims and 32 actions')
     for name, claim in claims.items():
-        require(NAME.fullmatch(name) and isinstance(claim, dict) and {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords'} and
-                isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40 and
-                type(claim['key']) is int and 0 <= claim['key'] < 256, 'Invalid claim: ' + name)
+        require(NAME.fullmatch(name) and isinstance(claim, dict) and
+                {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords', 'pages', 'shift', 'record', 'bar', 'withholds'},
+                'Invalid claim: ' + name)
+        require(isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40,
+                'A claim\'s label is 1 to 40 characters: ' + name)
+        require(type(claim['key']) is int and 0 <= claim['key'] < 256, 'A claim\'s key is 0 to 255: ' + name)
         if 'chords' in claim:
             chords = claim['chords']
             require(claim['key'] < 56 and not 26 <= claim['key'] < 50 and isinstance(chords, list) and chords and
                     all(type(k) is int and 0 <= k < 56 and not 26 <= k < 50 and k != claim['key'] for k in chords) and
                     len(set(chords)) == len(chords), 'Invalid chord claim: ' + name)
+            # The router owns a chord's keys: no conditions, and nothing to withhold.
+            require(not {'pages', 'shift', 'record', 'bar', 'withholds'} & set(claim),
+                    'A chord claim takes no pages, shift, record, bar or withholds: ' + name)
+        pages = claim.get('pages', [0])
+        require(isinstance(pages, list) and 0 < len(pages) <= 4 and
+                all(type(p) is int and 0 <= p < 256 for p in pages) and len(set(pages)) == len(pages),
+                'A claim\'s pages are 1 to 4 distinct page numbers, 0 to 255: ' + name)
+        for condition in ('shift', 'record', 'bar'):
+            require(claim.get(condition, 'held') in ('held', 'released'),
+                    'A claim\'s %s is "held" or "released": %s' % (condition, name))
+        require('record' not in claim or claim['key'] != 50,
+                'A claim on Record cannot ask whether Record is held: ' + name)
+        require('bar' not in claim or claim['key'] != 25,
+                'A claim on BAR cannot ask whether BAR is held: ' + name)
+        # A withholding claim keeps a press, and so its release, from stock: not
+        # an encoder (stock's pending clicks) or Shift (whose release it tracks).
+        require('withholds' not in claim or (claim['withholds'] is True and
+                                             not 10 <= claim['key'] <= 13 and claim['key'] != 55),
+                'A withholding claim is not on an encoder or Shift: ' + name)
     for name, action in actions.items():
         require(NAME.fullmatch(name) and isinstance(action, dict) and set(action) <= {'requires', 'event', 'exclusive'} and
                 ('requires' not in action or action['requires'] in claims) and
@@ -254,6 +283,7 @@ class Extension:
     hooks: tuple = ()
     prototype: Path = None
     note_edit_claim: str = None
+    settings_page: dict = None  # Optional built-in COM page, separate from capability values.
     sdk: tuple = ()
     loadable: int = False  # its place in --loadable (tooling/loadable/eligible.py loaded), or built in
 
@@ -307,9 +337,9 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
+                                    'settings', 'settings_page', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, settings_page, live_input, motion, sdk, noteEditClaim and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -403,7 +433,7 @@ def extension_at(folder):
         sources = [p for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts and
                    p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE')]
         require(declared and not data['claims'] and not data['actions'] and master_filter is None and
-                drumline_page is None and input_spec is None and not sources,
+                drumline_page is None and input_spec is None and 'settings_page' not in data and not sources,
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
                 'and no other files than README.md and LICENSE')
     for path in root.rglob('*'):
@@ -422,10 +452,12 @@ def extension_at(folder):
             require(not DEVICE_IDENTITY_INCLUDE.search(text),
                     f'{name}/{path.relative_to(root).as_posix()}: an extension cannot read the device identity '
                     '(opxy/device_identity.hpp); only a machine declaring deviceIdentity can')
+    settings_page = check_settings_page(name, data['settings_page']) if 'settings_page' in data else None
+    require(not settings_page or linked, f'{name}: a settings_page needs extension.cpp')
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim,
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim, settings_page=settings_page,
                      sdk=version)
 
 
@@ -496,10 +528,60 @@ def generate_drumline_page(extension):
     return '\n'.join(lines)
 
 
+def check_settings_page(name, page):
+    """A settings page in COM (settings_page): {"title", "rows": [{"label", "values", "default"} or
+    {"label", "text"}]}, its text short lowercase (letters, digits, spaces,
+    . + / -, not starting with a space), the default one of the values. An info
+    row shows its text (empty for a separator or a heading) and is never edited;
+    it is kept as a row with that one value."""
+    def text(value, limit):
+        return isinstance(value, str) and len(value) <= limit and SETTING_TEXT.fullmatch(value) is not None
+    require(isinstance(page, dict) and set(page) == {'title', 'rows'} and
+            text(page['title'], SETTING_LIMITS['title']),
+            f'{name}: settings_page is a title (1-{SETTING_LIMITS["title"]} characters) and rows')
+    rows = page['rows']
+    require(isinstance(rows, list) and 0 < len(rows) <= SETTING_LIMITS['rows'],
+            f'{name}: settings_page has 1-{SETTING_LIMITS["rows"]} rows')
+    kept = []
+    for row in rows:
+        require(isinstance(row, dict) and set(row) in ({'label', 'values', 'default'}, {'label', 'text'}) and
+                text(row['label'], SETTING_LIMITS['label']),
+                f'{name}: a settings_page row is a label (1-{SETTING_LIMITS["label"]} characters) and values and a '
+                'default, or a text')
+        if 'text' in row:
+            require(row['text'] == '' or text(row['text'], SETTING_LIMITS['text']),
+                    f'{name}: {row["label"]} shows 0-{SETTING_LIMITS["text"]} characters')
+            kept.append({'label': row['label'], 'values': [row['text']], 'default': row['text']})
+            continue
+        values = row['values']
+        require(isinstance(values, list) and 2 <= len(values) <= SETTING_LIMITS['values'] and
+                len(set(values)) == len(values) and all(text(v, SETTING_LIMITS['value']) for v in values),
+                f'{name}: {row["label"]} has 2-{SETTING_LIMITS["values"]} distinct values of '
+                f'1-{SETTING_LIMITS["value"]} characters')
+        require(row['default'] in values, f'{name}: {row["label"]} defaults to one of its values')
+        require(all(setting_key(r['label']) != setting_key(row['label']) for r in kept if len(r['values']) > 1),
+                f'{name}: two rows save under {setting_key(row["label"])}; give them different labels')
+        kept.append(dict(row, values=list(values)))
+    return {'title': page['title'], 'rows': kept}
+
+
+def setting_key(label):
+    """The row suffix after the extension prefix: its label, other characters than
+    letters and digits as _, so reordering rows keeps their values."""
+    return re.sub(r'[^a-z0-9]', '_', label)
+
+
+def saved_setting_key(name, label):
+    """A length before the ID separates 'bar' + 'loop mode' from 'bar_loop' + 'mode'."""
+    return f'ext{len(name)}_{name}_{setting_key(label)}'
+
+
 def check_collection(extensions):
     """A build's extensions: distinct, within the limit, no claim held twice and no
     capability with a setting declared twice (both would write one site)."""
     require(len(extensions) <= MAX_EXTENSIONS, f'At most {MAX_EXTENSIONS} extensions')
+    require(sum(e.settings_page is not None for e in extensions) <= SETTING_LIMITS['pages'],
+            f'At most {SETTING_LIMITS["pages"]} extensions with a settings_page')
     ids, owners = set(), {}
     claims, actions = registry()
     action_owners = {}
@@ -548,7 +630,7 @@ def check_profile(profile):
     buttons also need) is theirs through its `symbols`."""
     known, fed = set(events()), set()
     for patch in profile['patches']:
-        if patch.get('service') == 'extensions' or 'extensions' in patch.get('symbols', {}):
+        if patch.get('service') in ('extensions', 'extension_settings') or 'extensions' in patch.get('symbols', {}):
             listed = patch.get('events')
             require(patch['kind'] == 'hook' and isinstance(listed, list) and listed and
                     len(set(listed)) == len(listed) and set(listed) <= known,
@@ -559,16 +641,37 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
+# The actions served by the bar_loop service: a build links it only for an extension declaring one.
+LOOP_ACTIONS = ('loop_bars', 'play_from')
+
+
+def claim_condition(claim):
+    """A claim's ClaimCondition (ExtensionRuntime.hpp)."""
+    hold = lambda value: {'held': 'ClaimHold::held', 'released': 'ClaimHold::released'}.get(value, 'ClaimHold::any')
+    pages = claim.get('pages', [])
+    return '{{%s}, %du, %s, %s, %s, %s}' % (', '.join('%du' % p for p in pages) or '0', len(pages),
+                                            hold(claim.get('shift')), hold(claim.get('record')),
+                                            'true' if claim.get('withholds') else 'false', hold(claim.get('bar')))
+
+
 def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
-    """The collection (its extensions' records) and the registry tables the runtime reads: each claim's
-    key, and the claims that grant each action (0: any claim its holder owns)."""
+    """The collection and the registry tables the runtime reads: each claim's
+    key and conditions, and the claims that grant each action (0: any claim its
+    holder owns)."""
     claims, actions = registry()
     # Action bits are registry IDs, including in a build without motion. Removing
     # an unused action would renumber later permissions such as checkpoint.
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
     table = lambda values: ', '.join(values) or '0'
     lines = ['#include "ExtensionRuntime.hpp"']
+    pages = any(e.settings_page for e in extensions)
+    if pages:
+        lines.append('extern "C" const opxy::platform::SettingsBackend* sdk_settings_backend() __asm__("sdk_settings_backend");')
     checkpoint = any('checkpoint' in e.actions for e in extensions)
+    # Bar loops and play-from: the bar_loop service's backend (ExtensionLoop.cpp).
+    loops = any(set(e.actions) & set(LOOP_ACTIONS) for e in extensions)
+    if loops:
+        lines.append('extern "C" const opxy::platform::LoopBackend* sdk_loop_backend() __asm__("sdk_loop_backend");')
     if checkpoint:
         lines += ['#include "Checkpoint.hpp"']
         if samples:
@@ -584,27 +687,54 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
         lines.append(f'extern "C" const opxy::platform::ExtensionRecord* {symbol}() __asm__("{symbol}");')
     lines += ['namespace opxy { namespace platform {', 'namespace {',
               'const ExtensionRecord* collection_records[' + str(max(1, len(extensions))) + '];',
-              '// ' + ', '.join(claims) if claims else '// no claims',
+              ]
+    if pages:
+        lines.append(f'const ExtensionSettings* collection_pages[{len(extensions)}];')
+    quote = lambda text: '"' + text + '"'
+    for e in extensions:
+        if e.settings_page is None: continue
+        rows = e.settings_page['rows']
+        for r, row in enumerate(rows):
+            lines.append('const char* const %s_values_%d[] = {%s};' % (e.id, r, ', '.join(map(quote, row['values']))))
+        lines += ['const SettingRow %s_rows[] = {' % e.id] + [
+            '    {%s, %s_values_%d, %d, %d, %s},' % (
+                quote(row['label']), e.id, r, len(row['values']), row['values'].index(row['default']),
+                quote(saved_setting_key(e.id, row['label'])) if len(row['values']) > 1 else 'nullptr')
+            for r, row in enumerate(rows)] + [
+            '};', 'const ExtensionSettings %s_settings = {%s, %s_rows, %d};' % (
+                e.id, quote(e.settings_page['title']), e.id, len(rows))]
+    lines += ['// ' + ', '.join(claims) if claims else '// no claims',
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
               'const __UINT64_TYPE__ claim_chords[] = {' + table([
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
+              'const ClaimCondition claim_conditions[] = {' + (', '.join(
+                  claim_condition(c) for c in claims.values()) or '{}') + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
                   ['0x%xu' % (claim_bit[rule['requires']] if 'requires' in rule else 0) for rule in actions.values()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),
-              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords%s};' % (
-                  len(claims), len(actions), ', action_scopes' if input_features else ''),
+              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords, claim_conditions%s%s};' % (
+                  len(claims), len(actions), ', action_scopes' if input_features else '',
+                  ', collection_pages, sdk_settings_backend' if pages else ''),
               '}',
               'const ExtensionRegistry& extension_registry() { return registry_tables; }',
               'const CheckpointBackend& extension_checkpoint_backend() {',
               '    static const CheckpointBackend absent = {};',
               *(['    if (const auto* b = sdk_checkpoint_backend()) return *b;'] if checkpoint else []),
               '    return absent;', '}',
+              'const LoopBackend& extension_loop_backend() {',
+              '    static const LoopBackend absent = {};',
+              *(['    if (const auto* b = sdk_loop_backend()) return *b;'] if loops else []),
+              '    return absent;', '}',
               'const ExtensionRecord* const* extension_collection(u32& count) {', '    count = 0;']
     for e in extensions:
-        lines += [f'    if (const auto* record = sdk_extension_{e.id}_entry())', '        collection_records[count++] = record;']
+        lines.append(f'    if (const auto* record = sdk_extension_{e.id}_entry()) {{')
+        if pages:
+            page = '&' + e.id + '_settings' if e.settings_page else 'nullptr'
+            lines.append(f'        collection_pages[count] = {page};')
+        lines += ['        collection_records[count++] = record;', '    }']
     lines += ['    return collection_records;', '}', '}}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
@@ -631,6 +761,9 @@ def generate_extension(folder, extension):
         extra = 'namespace { constexpr opxy::extensions::Hooks subscribed_hooks; }\n'
     table = 'subscribed_hooks' if extra else 'opxy::extensions::' + extension.id + '::hooks'
     namespace = 'opxy::extensions::' + extension.id
+    if extension.settings_page:
+        extra += ('namespace { constexpr bool has_setting(const opxy::extensions::Hooks& hooks) { return hooks.setting != nullptr; } }\n'
+                  f'static_assert(has_setting({table}), "A settings page requires a setting callback");\n')
     motion = ''
     if extension.motion:
         motion = ('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
@@ -694,6 +827,8 @@ def metadata(extensions, origins):
             row['live_input'] = True
         if e.motion:
             row['motion'] = True
+        if e.settings_page:
+            row['settingsPage'] = True
         if e.drumline_page is not None:
             # Exclusive, as a claim is: the builder lets one selected extension own it
             # (builder/core.mjs exclusiveUses).

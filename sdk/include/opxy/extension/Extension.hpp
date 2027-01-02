@@ -33,12 +33,43 @@ struct RecordingContext {
                recordable == other.recordable;
     }
 };
+/// The sequencer's tracks as they play, read-only. Bars are 16 steps; a track's
+/// last bar may be shorter. While stopped, `bar` is where the track stands.
+const u32 sequencer_tracks = 16;
+/// @brief Sentinel for a missing or unlooped bar.
+const u8 no_bar = 0xff;
+/// @brief Playback and edit positions for one track.
+struct SequencerTrack {
+    u8 bars;       ///< Bars in the playing pattern (1-4); 0: the track has none.
+    u8 bar;        ///< The bar the playhead is in.
+    u8 shown;      ///< The bar shown and edited on the bar menu.
+    u8 loop;       ///< The bar loop_bars holds the track in, or no_bar.
+    u32 bar_ticks; ///< One bar in scale-1 pattern ticks (7680 at scale 1): its length in song time.
+    u32 offset;    ///< How far the playhead is into its bar, in the same ticks.
+};
+/// @brief Snapshot of the sequencer at callback entry.
+struct Sequencer {
+    SequencerTrack track[sequencer_tracks]; ///< Tracks in stock order.
+};
+/// The bar each track repeats, or no_bar to leave it to stock.
+struct BarLoop {
+    u8 bar[sequencer_tracks]; ///< One zero-based bar per track or no_bar to release it.
+};
+
+namespace pages {
+/// Song page (Shift + Arrange).
+constexpr u32 song = 48;
+}
 /// Borrowed project and pattern identities plus the current edit bounds.
 struct Context {
     /// Current recording permissions and pattern bounds.
     RecordingContext recording;
     /// Whether the sequencer is advancing.
     bool playing;
+    /// Selected stock page.
+    u32 page;
+    /// Track positions and active loops when bar actions are available.
+    Sequencer sequencer;
 };
 /// Pattern edit in stock ticks, with pitch and velocity in note units.
 struct Note {
@@ -101,7 +132,13 @@ struct Control {
     /// controls
     ///     have keys::none here.
     u32 modifier;
+    /// True during the owner's opportunity to withhold a press from stock.
+    bool before_stock;
+    /// Shift state when the key arrived.
+    bool shift;
     /// @brief Capture one input transition and its modifier state.
+    /// @param b True during the decision before stock dispatch.
+    /// @param s Shift state when the key arrived.
     /// @param k Physical key code.
     /// @param p Down transition.
     /// @param a Whether stock accepted input.
@@ -109,8 +146,8 @@ struct Control {
     /// @param t Controller time in microseconds.
     /// @param m Deferred modifier or none.
     constexpr Control(u32 k = 0, bool p = false, bool a = false, bool u = false, Time t = 0,
-                      u32 m = keys::none)
-        : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m)
+                      u32 m = keys::none, bool b = false, bool s = false)
+        : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m), before_stock(b), shift(s)
     {
     }
 };
@@ -149,7 +186,50 @@ struct Actions {
     /// One temporary scene checkpoint, including active and sound-linked patterns. A successful
     ///     restore keeps one recovery state for undo. Needs checkpoint.
     CheckpointResult (*checkpoint)(const Context&, CheckpointCommand);
+    /// Keep this press from stock: stock never sees it, nor the release that
+    /// follows. Only in the queued_control call made before stock for a press
+    /// that fired a claim that "withholds"; ignored anywhere else. A claim's own,
+    /// so it needs no permission.
+    void (*withhold)();
+    /// notify with the time it stays up: `milliseconds`, clamped to 250..5000
+    /// (notify itself stays up 500). The same popup, permission (notify) and
+    /// one-per-callback rule as notify: whichever of the two comes first in a
+    /// callback shows, the other is ignored. The time is approximate (within
+    /// a few percent) and sets only how long stock's message lasts; a later
+    /// stock message replaces it.
+    void (*notify_for)(const char* text, u32 milliseconds);
+    /// Hold tracks in one bar each: every playhead move, step-component jumps
+    /// and play start included, stays in that bar, and each pass resets
+    /// parameter locks as a pattern loop does. Bars must exist in the playing
+    /// pattern. All no_bar ends looping, and needs no claim. Stock ends it
+    /// when a looped track's pattern, the scene or the project changes.
+    /// Needs loop_bars. Returns whether the loop was taken.
+    bool (*loop_bars)(const Context&, const BarLoop&);
+    /// Start playback from a point of the scene, in song ticks (scale 1: a bar
+    /// of a track is its bar_ticks), as if it had played from the start: every
+    /// track begins where stock's song clock puts it (bar N of the longest
+    /// pattern lines up with bar N mod its length of the others), and its step
+    /// keys show that bar. Playing, it restarts from there, as Play restarts
+    /// from the top. Counts in as Play would (recording armed), then starts
+    /// there; refused while playing with the count-in on. With Record held,
+    /// stopped, it arms recording as Record + Play does, and the start that
+    /// follows (Play with its count-in, or the first note) is from there.
+    /// Loops hold as usual. Needs play_from.
+    /// Returns whether playback was asked for.
+    bool (*play_from)(const Context&, u32 song_tick);
+    /// Playing: when the selected track's playing bar ends, play_from
+    /// `song_tick` with `loop` held, as both would do then, so a loop moves at
+    /// the bar line. A later loop change, start or stop drops it. Needs
+    /// loop_bars and play_from; counts as this callback's loop change and start.
+    /// Returns whether it was taken.
+    bool (*loop_at_bar_end)(const Context&, const BarLoop&, u32 song_tick);
+
     /// @brief Bind only the host services granted by the extension profile.
+    /// @param keep Suppress the current press and matching release.
+    /// @param popup_for Display a timed message.
+    /// @param loop Apply a loop selection.
+    /// @param start Start playback at a song tick.
+    /// @param loop_later Change loops at a bar boundary.
     /// @param insert Host action granted to the extension.
     /// @param popup Host action granted to the extension.
     /// @param replace Host action granted to the extension.
@@ -157,13 +237,17 @@ struct Actions {
     constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32) = nullptr,
                       void (*popup)(const char*) = nullptr,
                       u32 (*replace)(const Context&, u32, const Note*, u32) = nullptr,
-                      CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr)
-        : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state)
-    {
-    }
+                      CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr,
+                      void (*keep)() = nullptr,
+                      void (*popup_for)(const char*, u32) = nullptr,
+                      bool (*loop)(const Context&, const BarLoop&) = nullptr,
+                      bool (*start)(const Context&, u32) = nullptr,
+                      bool (*loop_later)(const Context&, const BarLoop&, u32) = nullptr)
+        : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state),
+          withhold(keep), notify_for(popup_for), loop_bars(loop), play_from(start), loop_at_bar_end(loop_later) {}
 };
 
-/// Synchronous context callback. Borrow arguments only until return.
+/// Called when the recording context changes.
 using OnContext = void (*)(const Context&);
 /// Synchronous recordable note on callback. Borrow arguments only until return.
 using OnRecordableNoteOn = void (*)(const Context&, const LiveNote&);
@@ -223,6 +307,10 @@ struct Hooks {
     // drivers' probe and remove run on the host stack's task.
     /// Register class drivers before enumeration begins.
     OnUsbHostReady usb_host_ready;
+    /// A looped track changed length or scale.
+    void (*sequencer_change)(const Context&, const Actions&);
+    /// Initial and edited COM values by zero-based row and value index.
+    void (*setting)(u32, u32);
 
     /// @brief Start with the supplied subscriptions and no implicit observers.
     constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr)
@@ -230,6 +318,8 @@ struct Hooks {
     }
     // Every callback in order; prefer the with_ builders below.
     /// @brief Start with the supplied subscriptions and no implicit observers.
+    /// @param edited Observer for restored and edited settings.
+    /// @param changed Observer for track length or scale changes.
     /// @param a Observer to bind for context.
     /// @param b Observer to bind for recordable note on.
     /// @param c Observer to bind for selected note off.
@@ -240,9 +330,10 @@ struct Hooks {
     /// @param h Observer to bind for input activity details.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
                     OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
-                    OnInputActivityDetails h = nullptr)
+                    OnInputActivityDetails h = nullptr, void (*changed)(const Context&, const Actions&) = nullptr,
+                    void (*edited)(u32, u32) = nullptr)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g)
+          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g), sequencer_change(changed), setting(edited)
     {
     }
 
@@ -252,7 +343,7 @@ struct Hooks {
     constexpr Hooks with_context(OnContext f) const
     {
         return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, input_activity_details);
+                     queued_control, usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the recordable note on event.
     /// @param f Observer to bind for recordable note on.
@@ -260,7 +351,7 @@ struct Hooks {
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const
     {
         return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details);
+                     usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the selected note off event.
     /// @param f Observer to bind for selected note off.
@@ -268,7 +359,7 @@ struct Hooks {
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const
     {
         return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control,
-                     usb_host_ready, input_activity_details);
+                     usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the recording tick event.
     /// @param f Observer to bind for recording tick.
@@ -276,7 +367,7 @@ struct Hooks {
     constexpr Hooks with_recording_tick(OnRecordingTick f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, f, input_activity,
-                     queued_control, usb_host_ready, input_activity_details);
+                     queued_control, usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity.
@@ -284,7 +375,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivity f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f,
-                     queued_control, usb_host_ready, input_activity_details);
+                     queued_control, usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the input activity event.
     /// @param f Observer to bind for input activity details.
@@ -292,7 +383,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, usb_host_ready, f);
+                     queued_control, usb_host_ready, f, sequencer_change, setting);
     }
     // Preserve clearing this event without choosing a callback signature.
     /// @brief Return a copy subscribed to the input activity event.
@@ -300,7 +391,7 @@ struct Hooks {
     constexpr Hooks with_input_activity(decltype(nullptr)) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr,
-                     queued_control, usb_host_ready, nullptr);
+                     queued_control, usb_host_ready, nullptr, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the queued control event.
     /// @param f Observer to bind for queued control.
@@ -308,7 +399,7 @@ struct Hooks {
     constexpr Hooks with_queued_control(OnQueuedControl f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     f, usb_host_ready, input_activity_details);
+                     f, usb_host_ready, input_activity_details, sequencer_change, setting);
     }
     /// @brief Return a copy subscribed to the usb host ready event.
     /// @param f Observer to bind for usb host ready.
@@ -316,7 +407,25 @@ struct Hooks {
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const
     {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, f, input_activity_details);
+                     queued_control, f, input_activity_details, sequencer_change, setting);
+    }
+    /// @brief Subscribe to a built-in settings page.
+    /// @param f Receives the row and selected value before the next context update.
+    /// @return Copy with this subscription.
+    constexpr Hooks with_setting(void (*f)(u32, u32)) const
+    {
+        Hooks result = *this;
+        result.setting = f;
+        return result;
+    }
+    /// @param f Callback that can realign the active loops.
+    /// @return A copy with the new observer.
+    /// Run f when the tracks of an active loop need realignment.
+    constexpr Hooks with_sequencer_change(void (*f)(const Context&, const Actions&)) const
+    {
+        Hooks result = *this;
+        result.sequencer_change = f;
+        return result;
     }
 };
 

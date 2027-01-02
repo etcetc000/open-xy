@@ -54,7 +54,7 @@ EXTENSION_RECORDS = {
     PUBLIC + 'sample_engine/SampleEngine.hpp': ('SampleRegion',),
     PUBLIC + 'sampling/SampleView.hpp': ('SampleView',),
     PUBLIC + 'extension/LiveInput.hpp': ('Row', 'Performance', 'Controls', 'Parameters'),
-    PUBLIC + 'extension/Extension.hpp': ('RecordingContext', 'Context', 'LiveNote', 'NoteOff', 'Tick', 'Note', 'Control', 'Actions',
+    PUBLIC + 'extension/Extension.hpp': ('RecordingContext', 'Context', 'SequencerTrack', 'Sequencer', 'BarLoop', 'LiveNote', 'NoteOff', 'Tick', 'Note', 'Control', 'Actions',
                                          'InputActivity', 'Hooks', 'Motion', 'InputMonitor', 'MotionActions', 'InputMonitorText',
                                          'MotionHooks'),
 }
@@ -92,6 +92,8 @@ BASE_FILLED = {
     'ui/ScreenInput.hpp Input': 'loadable/LoadPages.hpp display_input, display/ScreenDrawing.hpp display_input',
     'track_control/TrackControl.hpp Input': 'track/TrackControl.cpp input, filled before each call',
     'track_control/TrackControl.hpp Overlay': 'track/TrackControl.cpp overlay, whose outputs it clears before each call',
+    PUBLIC + 'extension/Extension.hpp Control': 'common/extension/ExtensionRuntime.cpp dispatch, supplied by ExtensionStock.cpp',
+    PUBLIC + 'extension/Extension.hpp Actions': 'common/extension/ExtensionRuntime.cpp actions',
     PUBLIC + 'extension/Extension.hpp Context': 'common/extension/ExtensionRuntime.cpp current',
 }
 ENTRY_TABLES = ('ENTRIES', 'GUI_ENTRIES', 'CONTROL_ENTRIES')
@@ -333,6 +335,23 @@ def snapshot():
     return layout
 
 
+def extension_growth(name, old, new):
+    """A constructor or a with_* helper may change when a field is appended.
+    Keep every storage declaration, including the names, order and function signatures.
+    Only remove inline constexpr constructors and copy helpers on these three records.
+    """
+    owner = name.split()[-1]
+    if owner not in ('Hooks', 'Actions', 'Control') or name != PUBLIC + 'extension/Extension.hpp ' + owner:
+        return False
+    helper = re.compile(rf'\bconstexpr {owner} (?:with_\w+ )?\( [^;{{}}]*?\) (?:const )?(?:: [^;{{}}]*? )?'
+                        r'\{ [^{}]*?\}')
+    # Methods follow the data. Only accept inline helpers after the first one.
+    before, after = (text.partition(' constexpr ') for text in (old, new))
+    return (all(sep and fields.endswith(' ;') and not helper.sub('', 'constexpr ' + methods).strip()
+                for fields, sep, methods in (before, after))
+            and after[0].startswith(before[0] + ' ') and 'virtual' not in after[0].split())
+
+
 def longer(old, new):
     """Whether `new` is `old` with more at its end, word by word: for an enumeration, more enumerators before its end."""
     if old.endswith('}') and new.endswith('}'):  # an enumeration's body
@@ -358,7 +377,8 @@ def compare(old_exports, exports, old, new):
         unnoted = name in HANDED_ENUMS and not unknown_noted(name)
         if name not in old:
             added.append(name)
-        elif name in GROWS and not unnoted and longer(old[name], text) and not (held := held_whole(name, new)):
+        elif (name in GROWS and not unnoted and (longer(old[name], text) or extension_growth(name, old[name], text))
+              and not (held := held_whole(name, new))):
             added.append(f'{name}, longer')
             grew.append(name)
         elif text != old[name]:
@@ -420,10 +440,14 @@ def verify_minors(document, minors, previous=None, added=(), users=None, refused
     if users is not None:
         verify_options(minors, users, refused)
     require(all(a['exports'] <= b['exports'] for a, b in zip(minors, minors[1:])), f'{file}: the exports of a minor version went down')
-    for before, entry in zip(minors, minors[1:]):
+    for index, (before, entry) in enumerate(zip(minors, minors[1:]), 1):
         unknown = [name for name in entry.get('served', ()) if name not in document['exports'][:before['exports']]]
         require(not unknown, f'{file}: "served" is for exports of an earlier version, not {", ".join(unknown)}')
         shows = {*entry.get('served', ()), *entry.get('package', ()), *document['exports'][before['exports']:entry['exports']]}
+        # All extension files carry Hooks, even if none of their callbacks subscribe.
+        # A larger table makes its version observable for the arguments the base supplies.
+        if index in interface.table_versions('kHooksSizes') and 'kHooksSizes' in interface.table_lists('extension'):
+            shows.add('extension hooks')
         for name, by in entry.get('shown', {}).items():
             require(by and shows.issuperset(by), f'{file}: "shown" must name what shows {name} in a file: a new export, or '
                                                  'something in "served" or "package" of the same entry')

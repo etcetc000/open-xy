@@ -93,8 +93,29 @@ class Runtime(unittest.TestCase):
         self.run_fixture('checkpoint', prepare)
         self.run_fixture('checkpoint_lfo', prepare)
 
+    def test_confirm_lets_a_second_press_through_within_its_window(self):
+        self.run_fixture('confirm')
+
     def test_extension_observers_order_and_write_ownership(self):
         self.run_fixture('extension_runtime')
+
+    def test_loop_bars_grant_validation_and_ending(self):
+        self.run_fixture('extension_loop_runtime')
+
+    def test_bar_loop_hooks_fold_split_and_end_with_stock_doubles(self):
+        def prepare(folder):
+            map_stock(folder)
+            copy_unit(folder, 'ExtensionLoop.cpp')
+        self.run_fixture('extension_loop', prepare)
+
+    def test_settings_rows_reach_their_extension_once_per_change(self):
+        self.run_fixture('extension_settings_runtime')
+
+    def test_settings_pages_follow_stocks_with_their_rows_and_saved_values(self):
+        def prepare(folder):
+            map_stock(folder)
+            copy_unit(folder, 'ExtensionSettings.cpp')
+        self.run_fixture('extension_settings', prepare)
 
     def test_input_monitor_envelope_and_audio_scratch(self):
         def prepare(folder):
@@ -153,7 +174,12 @@ class Runtime(unittest.TestCase):
                 '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
             (folder / 'ExtensionStock.cpp').write_text((PLATFORM / 'extension/ExtensionStock.cpp').read_text().replace(
                 '#include "../ExtensionRuntime.hpp"', '#include <ExtensionRuntime.hpp>'))
-            probe = replace(extension_at(PROBE), motion=True)
+            copy_unit(folder, 'ExtensionLoop.cpp')
+            # The probe also holds withholding claims here, to drive the key hook's
+            # skip, and loop_bars, which links the bar_loop service (the sequencer view).
+            probe = extension_at(PROBE)
+            probe = replace(probe, motion=True, actions=probe.actions + ('loop_bars',),
+                            claims=('record_double_tap', 'song_page_shift_m1', 'record_stop', 'bar_menu'))
             generate_collection(folder, [probe])
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)

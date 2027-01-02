@@ -92,6 +92,7 @@ class Services(unittest.TestCase):
         self.assertEqual(active_services(profile, ['drum']), {'samples', 'octaves', 'drums'})
         # control_keys: the queued key site the extensions share with players' Shift buttons (SDK 1.39).
         self.assertEqual(active_services(profile, ['synth', 'extension']), {'extensions', 'control_keys'})
+        self.assertEqual(active_services(profile, ['synth', 'extension', 'barLoop']), {'extensions', 'control_keys', 'bar_loop'})
         from tooling.extensions import extension_at
         from tooling.pipeline import ROOT
         probe = extension_at(ROOT / 'tests/fixtures/extension_probe')
@@ -104,7 +105,8 @@ class Services(unittest.TestCase):
         # The fixtures declare no track control, hidden pages, aux tracks, players, per-key
         # sends, a padMix kit's step locks, a synth's Shift row, track stage or audio transport,
         # no extension a Drumline page, Sample Studio or a master processor (nor the master bus's
-        # shared handler, only for a collection with both), no settings extension a CPU capability, and their kit declares
+        # shared handler, only for a collection with both), no settings extension a CPU capability, no extension
+        # loop_bars or play_from (the bar loop service), and their kit declares
         # an SDK before 1.21 (no played-pad snapshot) and none of the drum-kit controls:
         # those services stay off, a player's track instrument with them. None includes the
         # sample kernel's header, so no unit tied to a header is linked either.
@@ -115,7 +117,7 @@ class Services(unittest.TestCase):
                                           ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'mixer', 'drum_sends', 'track_stage', 'drum_locks',
                                            'drumline', 'synth_shift', 'played_pad', 'idle', 'block_trims',
                                            'output_slack', 'late_blocks', 'site_switch', 'dev_tools', 'multi_lfo', 'kit_controls', 'amp_envelope', 'track_envelope', 'device_identity',
-                                           'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory', 'full_memory', 'loadable', 'tape')])
+                                           'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory', 'full_memory', 'loadable', 'tape', 'bar_loop', 'extension_settings')])
         self.assertEqual(active_services(profile, ['drum', 'kitControls']), {'samples', 'octaves', 'drums', 'kit_controls'})
         self.assertEqual(active_services(profile, ['drum', 'kitControls', 'ampEnvelope']),
                          {'samples', 'octaves', 'drums', 'kit_controls', 'amp_envelope'})
@@ -142,8 +144,18 @@ class Services(unittest.TestCase):
         self.assertEqual(steps(paged), [u for u in units if native.UNIT_SERVICES.get(u) not in
                                         ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'track_stage', 'synth_shift', 'played_pad',
                                          'idle', 'block_trims', 'output_slack', 'late_blocks', 'site_switch', 'dev_tools', 'multi_lfo', 'kit_controls', 'amp_envelope', 'track_envelope',
-                                         'device_identity', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory', 'full_memory', 'loadable', 'tape')])
+                                         'device_identity', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'player_loops', 'player_global', 'player_source', 'tone_pitch', 'tone_voices', 'rom_float', 'l2_loader', 'fast_memory', 'full_memory', 'loadable', 'tape', 'bar_loop', 'extension_settings')])
         self.assertEqual(native.subset(paged, paged[:1]).extensions, (page,))
+        # An extension declaring loop_bars (or play_from) links the bar loop service.
+        looping = native.Collection(machines, [replace(probe, actions=probe.actions + ('loop_bars',))])
+        self.assertNotIn('barLoop', native.service_users(machines))
+        self.assertIn('barLoop', native.service_users(looping))
+        self.assertIn('extension_loop', steps(looping))
+        self.assertNotIn('extension_loop', steps(machines))
+        settings = native.Collection(machines, [replace(probe, settings_page={'title': 'Test', 'rows': []})])
+        self.assertIn('extensionSettings', native.service_users(settings))
+        self.assertIn('extension_settings', steps(settings))
+        self.assertNotIn('extension_settings', steps(machines))
         without = [m for m in machines if m.kind not in ('sample', 'drum')]  # nor any extension
         self.assertEqual(steps(without), [u for u in units if native.UNIT_SERVICES.get(u) in (None, 'effect_slot')])  # an effect is left
         self.assertEqual(set(native.object_services(machines).values()), {'samples', 'octaves', 'drums', 'extensions', 'effect_slot'})

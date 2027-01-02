@@ -1,14 +1,21 @@
 {
-  "schema": 4,
+  "schema": 5,
   "claims": {
     "record_double_tap": {"label": "Record double-tap", "key": 50},
-    "metronome_checkpoint": {"label": "Metronome + plus/minus/Record", "key": 1, "chords": [50, 53, 54]}
+    "metronome_checkpoint": {"label": "Metronome + plus/minus/Record", "key": 1, "chords": [50, 53, 54]},
+    "song_page_shift_m1": {"label": "Shift + M1 on the song page (clear all)", "key": 6, "pages": [48], "shift": "held", "withholds": true},
+    "song_page_shift_m4": {"label": "Shift + M4 on the song page (delete)", "key": 9, "pages": [48], "shift": "held", "withholds": true},
+    "record_stop": {"label": "Rec + Stop (hold to clear the pattern)", "key": 52, "shift": "released", "record": "held", "withholds": true},
+    "bar_menu": {"label": "BAR + Play", "key": 51, "bar": "held", "withholds": true},
+    "shift_play": {"label": "Shift + Play", "key": 51, "shift": "held", "bar": "released"}
   },
   "actions": {
     "edit_notes": {"requires": "record_double_tap"},
     "notify": {},
     "monitor_input": {"event": "motion", "exclusive": true},
-    "checkpoint": {}
+    "checkpoint": {},
+    "loop_bars": {},
+    "play_from": {}
   },
   "capabilities": {
     "long_samples": {},

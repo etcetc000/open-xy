@@ -776,6 +776,8 @@ class ExtensionPackages(unittest.TestCase):
         for field in eligible.EXTENSION_REFUSED:
             self.assertIn(f'({field})', refused(**{field: True}))
         self.assertIn('checkpoint (actions)', refused(actions=('checkpoint',)))
+        for action in ('loop_bars', 'play_from'):
+            self.assertIn('bar transport (actions)', refused(actions=(action,)))
         self.assertIsNone(refused(actions=('monitor_input',), motion=True, live_input=True, live_input_controls=True))
         self.assertIn('the release_floor capability (capabilities), which is part of the base',
                       refused(capabilities=('aux_brain', 'release_floor')))
@@ -999,12 +1001,12 @@ void display(DisplayState& s, const draw::Input&, Frame& f) { ++s.count; f = {};
             folder = Path(tools).parent
             index = native.package_machines(root / 'out', folder, folder.parent, list(made.values()))
             rows = {p['id']: p for p in index['packages']}
-            self.assertEqual(rows['lfos']['interface'], '1.7')
+            self.assertEqual(rows['lfos']['interface'], '1.12')  # every extension carries the longer Hooks table
             memory = rows['lfos']['memory']  # the GUI processor's loader takes it, and the audio processor needs none
             self.assertEqual([memory[role]['working'] for role in ('gui', 'audio')], [452 * 1024, 0])
             self.assertLess(memory['gui']['data'] + memory['gui']['page'], 4096)
             self.assertEqual(rows['longer']['memory']['gui']['working'], 0)
-            self.assertLess(int(rows['longer']['interface'].split('.')[1]), 7)
+            self.assertEqual(rows['longer']['interface'], '1.12')
             manifest = container.unpack((root / 'out/lfos.xymod').read_bytes())['manifest']
             self.assertEqual(manifest['uses'], ['multi_lfo'])
         base = native.service_users(native.Collection([], (), {native.LOADABLE_BASE: True}))

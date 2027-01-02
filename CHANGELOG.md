@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Built-in extensions can add [settings pages in COM](docs/extensions.md#settings-page-in-com) and receive saved preferences on load and edits.
+
+- Built-in extensions can loop a bar or start playback from a chosen position.
+  Extensions can reserve shortcuts for specific pages and held keys and ask
+  for a second press before passing a key to the device. See the
+  [extension guide](docs/extensions.md). New extension files require loader
+  interface 1.12. Older extension files still work on the new base.
+
 - SDK 2.1 effect pages can read separate [send and return meters](docs/display.md#send-meters).
 - SDK 2.1 screens can read the [project tempo](docs/display.md#project-tempo) while drawing.
 

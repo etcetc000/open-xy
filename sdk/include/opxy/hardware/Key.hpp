@@ -6,6 +6,14 @@ namespace opxy {
 namespace extensions {
 // Key numbers as stock reports them in queued controls.
 namespace keys {
+/// First module button.
+const u32 m1 = static_cast<u32>(hardware::Key::M1);
+/// Bar menu.
+const u32 bar = 25;
+/// Start playback.
+const u32 play = 51;
+/// Stop playback.
+const u32 stop = 52;
 /// Stock key code for metronome in controller events.
 const u32 metronome = static_cast<u32>(hardware::Key::Metronome);
 /// Stock key code for record in controller events.
