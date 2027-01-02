@@ -82,30 +82,30 @@ struct Gate {
 /// One serialized scheduler event. Slots reflect linked pattern overrides.
 struct Frame {
     /// Project incarnation used to invalidate stale gates.
-    u32 generation;
+    u32 generation{};
     /// Playback position at 96 ticks per quarter note.
-    u32 position96;
+    u32 position96{};
     /// Tempo in tenths of a beat per minute.
-    u32 bpm10;
+    u32 bpm10{};
     /// Scheduler delta in stock recorder ticks.
-    u32 delta1920;
+    u32 delta1920{};
     /// Low word of the microsecond clock. Compare by unsigned subtraction.
-    u32 micros;
+    u32 micros{};
     /// Current pattern slot of each instrument after resolving links.
-    u8 slots[8];
+    u8 slots[8]{};
     /// One mute bit per instrument, starting with track one in bit zero.
-    u8 muted;
+    u8 muted{};
     /// Zero-based track or a value outside the instrument range.
-    u8 selected;
+    u8 selected{};
     /// Whether the transport is running.
-    bool playing;
+    bool playing{};
     /// Release resources and stop generating notes.
-    bool stop;
+    bool stop{};
     /// True on the GUI update pass.
-    bool update;
-    u32 voiceTicks; ///< Release clock shared with the audio processor.
-    u8 printed;     ///< Pattern copies protected from automatic routing.
-    u8 moveTrack{}; ///< One-based track for a synchronous input pitch handoff, zero otherwise.
+    bool update{};
+    u32 voiceTicks{}; ///< Release clock shared with the audio processor.
+    u8 printed{};     ///< Pattern copies protected from automatic routing.
+    u8 moveTrack{};   ///< One-based track for a synchronous input pitch handoff, zero otherwise.
     u8 before{}, after{}; ///< Pitch pair valid only for that handoff.
 };
 /// Only a router gets an output. A successful send reserves its paired release.
@@ -134,13 +134,13 @@ struct Message {
 };
 /// Borrowed during input updates on the GUI. No file names or project pointers cross the boundary.
 struct Keys {
-    bool (*hold)(u32 track, u32 key, u32 velocity); ///< Zero releases an owned key.
-    bool (*available)(u32 track, u32 key);          ///< Preflight a new attack.
-    int (*lowest)(u32 track);                       ///< Lowest physical pitch or -1.
+    bool (*hold)(u32 track, u32 key, u32 velocity){}; ///< Zero releases an owned key.
+    bool (*available)(u32 track, u32 key){};          ///< Preflight a new attack.
+    int (*lowest)(u32 track){};                       ///< Lowest physical pitch or -1.
     bool (*preferences)(u32 slot, void* bytes, u32 count,
-                        bool write);                           ///< Two fixed settings slots.
-    bool instrument;                                           ///< Active instrument screen.
-    bool idle;                                                 ///< Storage may be used.
+                        bool write){};                         ///< Two fixed settings slots.
+    bool instrument{};                                         ///< Active instrument screen.
+    bool idle{};                                               ///< Storage may be used.
     bool (*move)(u32 track, u32 from, u32 to, u32 velocity){}; ///< Replace one latched input.
 };
 /// Exactly one 64-frame interleaved stereo Q31 block borrowed by the audio callback.
@@ -185,13 +185,13 @@ struct Lane {
 /// GUI-thread actions scoped to one callback. A null result means commit succeeded.
 struct Copies {
     /// Capture source identities and return the eligible track mask.
-    u32 (*pin)();
+    u32 (*pin)(){};
     /// Preflight the selected lanes and publish fresh copies, returning an error or null.
-    const char* (*commit)(const Lane (&)[8], u32 span96, u32 mask);
+    const char* (*commit)(const Lane (&)[8], u32 span96, u32 mask){};
     /// Restore the previous selection if the copies are still intact.
-    bool (*undo)();
+    bool (*undo)(){};
     /// Submit an isolated audition gate without recording it.
-    bool (*preview)(const Gate&);
+    bool (*preview)(const Gate&){};
     /// Return the slot appended by the last successful commit on this track, or 16.
     u32 (*appended)(u32 track){};
     /// Access one of two fixed six-byte preferences slots while stopped.
@@ -203,22 +203,28 @@ using Editor = void (*)(const Frame&, const Copies&);
 /// One fixed-size project section per extension id. The reader receives null for a new project.
 struct Project {
     /// Encode a bounded record and report its byte length, returning false on failure.
-    bool (*save)(u8* bytes, u32 capacity, u32& used);
+    bool (*save)(u8* bytes, u32 capacity, u32& used){};
     /// Apply a validated record or reset when given a null buffer.
-    void (*restore)(const u8* bytes, u32 used);
+    void (*restore)(const u8* bytes, u32 used){};
     /// Return protected destinations for the eight effective pattern indices.
     u8 (*protectedTracks)(const u8 (&slots)[8]){};
 };
 /// Supply callbacks with static lifetime. No file handles cross this boundary.
 using ProjectProvider = const Project& (*)();
+/// Shapes, text slots and palette entries in the shared performance panel.
+inline constexpr u32 kPanelShapes = 89;
+/// Number of retained label slots.
+inline constexpr u32 kPanelLabels = 48;
+/// Number of independently selectable inks.
+inline constexpr u32 kPanelInks = 8;
 /// A fixed retained page for foreground extensions.
-using Page = draw::ExtendedFrame<0, 1, 89, 48, 8, false>;
+using Page = draw::ExtendedFrame<0, 1, kPanelShapes, kPanelLabels, kPanelInks, false>;
 /// GUI-only raster surface. Spans are clipped to 480 by 220 pixels.
 struct Surface {
     /// Draw a grayscale horizontal span in screen coordinates.
-    void (*span)(i32 x, i32 y, u32 width, u8 shade);
+    void (*span)(i32 x, i32 y, u32 width, u8 shade){};
     /// Instrument page numbered from one to four.
-    u32 page;
+    u32 page{};
     bool (*present)(const Page&){}; ///< Commit a validated frame during Draw.
     /// Optional opaque foreground tile below text. One per frame, at most 9216 pixels.
     /// Packed greys, low nibble first, top to bottom then right to left.
