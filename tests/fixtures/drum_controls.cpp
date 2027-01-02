@@ -2,6 +2,10 @@
 #include <cstring>
 #include <initializer_list>
 static void host_barrier() {}
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+opxy::platform::PanelDispatch sdk_instrument_input{};
+#endif
 #include <DrumControlsStock.cpp>
 #include <SampleSliceEntry.cpp>
 #include <KeyboardOctaves.cpp>
@@ -586,6 +590,14 @@ int main() {
         page_calls = 0; page_flags = 0; editor_index = 99;
         return sdk_sample_page_turn(0, encoder, event);
     };
+#ifdef OPXY_INSTRUMENT_INPUT
+    sdk_instrument_input.turn = [](unsigned track, unsigned encoder, const opxy::i32* event, bool physical) {
+        return physical && !track && encoder == 3 && event[0] == -10 && !event[1];
+    };
+    check(turn(3, down) == 1 && !page_calls && editor_index == 99);
+    check(turn(3, up) == 1 && !page_calls && editor_index == 3);
+    sdk_instrument_input.turn = nullptr;
+#endif
     // Unshifted, every encoder edits the machine's own control.
     for (unsigned e = 0; e < 4; ++e) {
         check(turn(e, up) == 1 && !page_calls && editor_index == e);

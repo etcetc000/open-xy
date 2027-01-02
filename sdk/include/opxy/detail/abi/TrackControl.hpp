@@ -3,8 +3,20 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/track_control/InstrumentScreen.hpp>
+#include <opxy/track_control/GuardedEdits.hpp>
+#include <opxy/track_control/PerformanceSources.hpp>
+#include <opxy/track_control/PresetStorage.hpp>
 
-/// @brief Submit the callback pair for this GUI tick through the opted-in adapter.
+/// @return Preset access for the current opted-in GUI callback.
+opxy::track_control::PresetStorage sdk_control_presets();
+
+/// @return Access to the current GUI callback's AUX controls for an opted-in adapter.
+opxy::track_control::PerformanceSources sdk_control_performance();
+
+/// @return A callback-scoped editor for an opted-in SDK 2 adapter.
+opxy::track_control::GuardedEdits sdk_control_edits();
+
+/// @brief Submit the callback pair for the current GUI tick from an opted-in adapter.
 /// @param screen Borrowed for this call. The adapter copies the callbacks.
 extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen);
 

@@ -11,6 +11,9 @@ extern "C" {
 #ifdef OPXY_INSTRUMENT_SCREEN
 void (*sdk_instrument_screen)(opxy::u32, opxy::platform::InstrumentOffer&) = nullptr;
 bool sdk_drawing_instrument = false;
+#ifdef OPXY_INSTRUMENT_INPUT
+opxy::platform::PanelDispatch sdk_instrument_input{};
+#endif
 #endif
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
 opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
@@ -28,13 +31,20 @@ opxy::platform::ScreenActivation activation;
 #ifdef OPXY_INSTRUMENT_SCREEN
 // Zero never names a replaceable page.
 opxy::u32 instrumentSource;
+#ifdef OPXY_INSTRUMENT_INPUT
+bool skipTrackMenu;
+#endif
 #endif
 }
 
 // selected is the page stock selected for this frame.
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 selected) {
 @INPUT_FRAME_CALL@    if (cursor->page != 0) {
-        const bool more = order.nextSlot(*cursor);
+        bool more = order.nextSlot(*cursor);
+#ifdef OPXY_INSTRUMENT_INPUT
+        if (more && skipTrackMenu && cursor->page == opxy::platform::kTrackMenuPage)
+            more = order.nextSlot(*cursor);
+#endif
 #ifdef OPXY_INSTRUMENT_SCREEN
         sdk_drawing_instrument = cursor->page == instrumentSource;
 #endif
@@ -56,13 +66,18 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
         if (instrument) substitute = offer.page;
     }
 #endif
-    const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen, instrument);
+    opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen, instrument);
     activation.select(order.to ? order.to : order.promoted);
-    // Load artwork for the page that actually won this frame, including a promoted sample.
     if (sdk_screen_show) sdk_screen_show(activation.page ? activation.page : selected);
 #ifdef OPXY_INSTRUMENT_SCREEN
     instrumentSource = instrument && order.to == offer.page ? order.from : 0;
     if (offer.selected) offer.selected(offer.track, instrumentSource != 0);
+#ifdef OPXY_INSTRUMENT_INPUT
+    // When the menu is the source, the registered page already occupies its slot.
+    skipTrackMenu = instrumentSource && offer.hideTrackMenu && instrumentSource != opxy::platform::kTrackMenuPage;
+    if (more && skipTrackMenu && cursor->page == opxy::platform::kTrackMenuPage)
+        more = order.nextSlot(*cursor);
+#endif
     sdk_drawing_instrument = cursor->page == instrumentSource;
 #endif
     return more;

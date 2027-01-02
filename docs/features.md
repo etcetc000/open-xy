@@ -40,6 +40,11 @@ Use distinct names and include only features the code actually needs.
 | `heldRootUpdates` | Players can resume [held keys after rests](machines/player.md#held-keys-after-rests) |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `instrumentScreen` | [Offer a registered Aux controller display on an instrument](machines/track-control.md#instrument-screen) |
+| `instrumentInput` | [Receive paired panel gestures](machines/track-control.md#resident-controller-services) |
+| `instrumentMapping` | [Resolve the selected M1 controls](machines/track-control.md#resident-controller-services) |
+| `guardedEdits` | [Confirm or restore stored edits](machines/track-control.md#resident-controller-services) |
+| `performanceSources` | [Request Aux 4 gestures, MIDI CC and pitch pad contacts](machines/track-control.md#resident-controller-services) |
+| `presetStorage` | [Read and update controller-owned preset pairs](machines/track-control.md#resident-controller-services) |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
 

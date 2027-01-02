@@ -1117,6 +1117,19 @@ test('v2 roles must agree with the sealed implementation and Aux services', asyn
   await openKit(k);
 });
 
+test('a resident panel can take keys independently of Aux performance input', () => {
+  const profile = JSON.parse(profileBytes);
+  const uses = (...features) => activeServices(profile, [
+    {kind:'synth', role:'controller', features:['trackControl', 'auxTrack', ...features]},
+  ]);
+  assert.equal(uses().has('control_keys'), false);
+  assert.equal(uses('instrumentInput').has('control_keys'), true);
+  assert.equal(uses('instrumentInput').has('extensions'), true);
+  assert.equal(uses('instrumentInput').has('aux_performance'), false);
+  assert.equal(uses('performanceSources').has('aux_performance'), true);
+  assert.equal(uses('performanceSources').has('control_keys'), false);
+});
+
 test('each v2 role accepts only its own machine services', async () => {
   const k = await roleKit();
   k.fixed = {};
@@ -1127,7 +1140,7 @@ test('each v2 role accepts only its own machine services', async () => {
     effect: ['audioTransport'],
     player: ['trackInstrument', 'controlUpdates', 'lifecycle', 'saveShift', 'shiftButtons',
       'projectState', 'patternLoop', 'globalState', 'noteSource', 'tonePitch'],
-    controller: ['trackControl', 'auxTrack', 'controlNotes'],
+    controller: ['trackControl', 'auxTrack', 'controlNotes', 'instrumentInput', 'performanceSources'],
   };
   const common = ['deviceIdentity', 'romFloat'];
   const names = new Set([...Object.values(allowed).flat(), ...common, 'edit_notes', 'unknown']);

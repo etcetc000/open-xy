@@ -3,7 +3,9 @@
 #include <ExtensionRuntime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
+#define OPXY_INSTRUMENT_INPUT 1
 #include <ExtensionStock.cpp>
+opxy::platform::PanelDispatch sdk_instrument_input{};
 #include <InputMonitorStock.cpp>
 opxy::u32 sdk_live_input_option_bits() { return 0; }
 void sdk_live_input_publish() {}
@@ -283,7 +285,19 @@ int main() {
     // Queued keys: stock's own handling first, then the event with the clock's time.
     record(); CHECK(seen.control.key==50 && !seen.control.pressed && seen.control.accepted);
     CHECK(seen.control.unmodified && seen.control.time==clock_time && event_calls==4);
+    // A new press reaches the panel after chord arbitration. The matching
+    // release is consumed before that router, including after input is disabled.
+    sdk_instrument_input.key = [](u32 code, bool pressed, bool paired) {
+        return code == 13 && pressed != paired;
+    };
+    key(13, true);
+    input_enabled = 0;
+    key(13, false);
+    input_enabled = 1;
+    CHECK(event_calls == 4 && seen.control.key != 13);
     key(10,true); CHECK(seen.control.key==10 && seen.control.accepted);
+    CHECK(event_calls == 5);
+    sdk_instrument_input.key = nullptr;
     other_held=55; key(50,true); CHECK(!seen.control.unmodified); key(50,false); other_held=0;
     shift=1; key(50,true); CHECK(!seen.control.unmodified && !seen.control.accepted); key(50,false); shift=0;
     consume_record=true; key(50,true); CHECK(!seen.control.accepted); key(50,false); consume_record=false;

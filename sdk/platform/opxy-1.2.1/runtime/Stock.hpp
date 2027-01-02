@@ -187,6 +187,10 @@ inline bool shift_held() { return stock<u32()>(OPXY_STOCK(8d51f184))() != 0; }
 // word is 0 on the engine page and 1..3 on the other three pages.
 /// Its vtable.
 OPXY_STOCK_AT(kInstrumentController, 8400dff8);
+/// Vtable of the auxiliary-track controller, including the send FX page.
+OPXY_STOCK_AT(kAuxControllerVtable, 0803fb6c);
+/// Vtable of the controller showing the track's note-player page.
+OPXY_STOCK_AT(kPlayerController, 8400d320);
 /// Stock address for instrument page in this firmware profile.
 OPXY_STOCK_AT(kInstrumentPage, 080238bc);
 /// @brief Read the current GUI controller, including during screen changes.

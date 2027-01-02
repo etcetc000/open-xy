@@ -135,6 +135,82 @@ class TrackControl(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'instrumentScreen'):
                     machine_features(dict(record, kind=kind), machine.sdk, machine.definition, False)
 
+    def test_controller_service_permissions_and_names(self):
+        from dataclasses import replace
+        from tooling.adapters.controls import check_track_controls
+        from tooling.loadable import eligible
+        from tooling.machines.features import RESIDENT_SERVICES, machine_features, preset_namespace
+        from v2_fixtures import port
+
+        self.assertEqual(preset_namespace('morphcapture'), 'morph')
+        self.assertEqual(preset_namespace('morphcapture2'), 'morphcapture2')
+        for invalid in ('morph', 'UPPER', '', 'a/b', 'a.1', 'a' * 16):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                preset_namespace(invalid)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            other = port(root, 'probeaux')
+            definition = copy.deepcopy(other.definition)
+            control = definition['resources']['trackControl']
+
+            def opted(*features, kind='controller', version=other.sdk):
+                record = dict(kind=kind, experimental=[*other.experimental, *features])
+                names = machine_features(record, version, definition, False)
+                return replace(other, experimental=names, definition=definition)
+
+            for name, needs in [('instrumentInput', 'instrumentScreen'),
+                                ('instrumentMapping', 'instrumentInput'), ('guardedEdits', 'store')]:
+                with self.assertRaisesRegex(ValueError, needs):
+                    opted(name)
+            control.update(writes=['store'], aux=[11])
+            with self.assertRaisesRegex(ValueError, 'AUX 4'):
+                opted('performanceSources')
+            control.update(aux=[12], unique=False)
+            with self.assertRaisesRegex(ValueError, 'unique'):
+                opted('presetStorage')
+            control.update(unique=True)
+            for name in RESIDENT_SERVICES:
+                with self.subTest(service=name):
+                    with self.assertRaisesRegex(ValueError, 'SDK 2'):
+                        opted(name, version=(1, 46))
+                    with self.assertRaisesRegex(ValueError, 'built-in controller'):
+                        eligible.check_machine(replace(other, experimental=(name,)))
+            with self.assertRaisesRegex(ValueError, 'unused'):
+                opted(*RESIDENT_SERVICES, kind='synth')
+            machine = opted(*RESIDENT_SERVICES)
+            with self.assertRaisesRegex(ValueError, 'unique namespaces'):
+                check_track_controls([machine, machine])
+            with self.assertRaisesRegex(ValueError, 'built-in'):
+                native.sdk_unit_defines(config(), [replace(machine, loadable=1)])
+            only = opted('presetStorage')
+            line = 'nullptr, false, false, nullptr, nullptr, sdk_control_presets'
+            self.assertIn(line, generate_control(root, only).read_text())
+            self.assertNotIn('sdk_control_presets', generate_control(root, other).read_text())
+            legacy = replace(only, id='morphcapture')
+            self.assertIn('-DOPXY_RESIDENT_PRESETS(X)=X(morphcapture,5)', native.sdk_unit_defines(config(), [legacy]))
+            users = native.service_users([opted('instrumentScreen', 'instrumentInput')])
+            self.assertNotIn('controlNotes', users)
+            enabled = set(native.active_services(config(), users))
+            self.assertTrue({'extensions', 'control_keys'} <= enabled)
+            self.assertNotIn('aux_performance', enabled)
+            self.assertIn('aux_performance', native.active_services(config(), native.service_users([machine])))
+            partial = copy.deepcopy(config())
+            partial['patches'] = [p for p in partial['patches'] if p.get('symbol') != 'sdk_aux_pitch_contact']
+            with self.assertRaisesRegex(ValueError, 'dispatch pair'):
+                native.sdk_unit_defines(partial, [machine])
+
+    def test_performance_dispatch_in_both_memory_layouts(self):
+        from tooling import full_memory
+        from tooling.firmware import decode_branch
+        for profile in (config(), full_memory.full_profile(config())):
+            place = full_memory.place_for(profile)
+            calls = [p for p in profile['patches'] if p.get('service') == 'aux_performance']
+            self.assertEqual(len(calls), 2)
+            for p in calls:
+                address = int(p['address'], 16)
+                original = {'sdk_aux_midi_control': 0x8d58e5ce, 'sdk_aux_pitch_contact': 0x8d5974e0}[p['symbol']]
+                self.assertEqual(decode_branch(address, bytes.fromhex(p['before'])), (place(original), True))
+
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
         synth.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4, 'unique': True,
@@ -369,6 +445,20 @@ class TrackControl(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_platform_adapter_overlays_and_restores(self):
+        self.run_control_fixture(())
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_resident_controller_services(self):
+        for services in (('INSTRUMENT_INPUT',), ('INSTRUMENT_INPUT', 'INSTRUMENT_MAPPING'),
+                         ('GUARDED_EDITS',), ('PERFORMANCE_SOURCES', 'PERFORMANCE_MIDI', 'PERFORMANCE_PAD'),
+                         ('PRESET_STORAGE',), ('PRESET_STORAGE', 'TEST_PRESET_RECALL')):
+            with self.subTest(services=services):
+                self.run_control_fixture(services)
+
+    def run_control_fixture(self, services):
+        definitions = ['-DOPXY_' + name + '=1' for name in services]
+        if 'PRESET_STORAGE' in services:
+            definitions.append('-DOPXY_RESIDENT_PRESETS(X)=X(probesynth,5)X(probeother,5)')
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
@@ -381,11 +471,18 @@ class TrackControl(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
             (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
+            copy_unit(folder, 'InstrumentPanel.hpp')
+            support = []
+            if 'TEST_PRESET_RECALL' in services:
+                for name in ('TrackControlProject.cpp', 'ProjectFiles.hpp', 'ProjectCompanion.hpp'):
+                    copy_unit(folder, name)
+                support.append(str(folder / 'TrackControlProject.cpp'))
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                '-DOPXY_INSTRUMENT_SCREEN=1', str(ROOT / 'tests/fixtures/track_control.cpp'),
+                '-DOPXY_INSTRUMENT_SCREEN=1', *definitions,
+                str(ROOT / 'tests/fixtures/track_control.cpp'), *support,
                 str(generate_screen_order(folder, input_overlay=True)), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -395,8 +492,9 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_aux_and_instrument_page_dispatch(self):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
-        for unit in ('synth_pages', 'aux_tracks'):
-            with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
+        for unit, flags in [('synth_pages', []), ('aux_tracks', []), ('instrument_mapping', []),
+                            ('aux_tracks', ['-DOPXY_PERFORMANCE_SOURCES=1'])]:
+            with self.subTest(unit=unit, flags=flags), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
                 stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
@@ -405,13 +503,18 @@ class TrackControl(unittest.TestCase):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
                 (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (platform_files.cpp_stem(unit) + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
+                if unit == 'instrument_mapping':
+                    copy_unit(folder, 'SynthControls.cpp')
+                    copy_unit(folder, 'DrumLockStore.hpp')
+                    copy_unit(folder, 'InstrumentPanel.hpp')
+                else:
+                    copy_unit(folder, platform_files.cpp_stem(unit) + '.cpp')
                 copy_unit(folder, 'StockBrowser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                 result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                     '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                    str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
+                    *flags, str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -433,6 +536,10 @@ class TrackControl(unittest.TestCase):
         stock = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
         profile = config()
         self.assertEqual(sha(stock), profile['stock_sha256'])
+        for hook in (p for p in profile['patches'] if p.get('service') == 'aux_performance'):
+            offset = mapped_offset(ldr(stock), int(hook['address'], 16), hook['length'])
+            self.assertEqual(offset, int(hook['file_offset'], 16))
+            self.assertEqual(stock[offset:offset + 4].hex(), hook['before'])
         patch = next(p for p in profile['patches'] if p.get('symbol') == 'sdk_gui_tick')
         offset = mapped_offset(ldr(stock), int(patch['address'], 16), patch['length'])
         self.assertEqual(offset, int(patch['file_offset'], 16))

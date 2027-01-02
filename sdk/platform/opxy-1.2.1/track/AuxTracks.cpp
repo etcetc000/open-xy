@@ -192,7 +192,7 @@ bool takeable(u32 track) { return track < control::all_tracks && (kTakeable >> t
 /// @brief Resolve pattern block for auxiliary track selection and retained assignments.
 /// @param track Zero-based stock track index.
 /// @param pattern Pattern belonging to the selected project.
-/// @return The encoded result `word(0x840a0524) + 0xd7c + track * 0x53f44 + pattern * 0x53f4`.
+/// @return The encoded result `word(OPXY_STOCK(840a0524)) + 0xd7c + track * 0x53f44 + pattern * 0x53f4`.
 u32 pattern_block(u32 track, u32 pattern) {
     return word(OPXY_STOCK(840a0524)) + 0xd7c + track * 0x53f44 + pattern * 0x53f4;
 }
@@ -719,7 +719,7 @@ bool open_presets(u32 track) {
 
 /// @brief The audio side's copy of a track's words, as stock's audio loop reads them.
 /// @param track Zero-based stock track index.
-/// @return The encoded result `at<const volatile i32>(0x84eab39c + track * 0xe8)`.
+/// @return The encoded result `at<const volatile i32>(OPXY_STOCK(84eab39c) + track * 0xe8)`.
 const volatile i32* audio_words(u32 track) { return at<const volatile i32>(OPXY_STOCK(84eab39c) + track * 0xe8); }
 // Audio side: CV output calls (one per audio block) since the CV track's mark
 // was last seen, capped; it counts as held for kHeldCalls of them, far longer
@@ -844,6 +844,12 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
     if (!event) return 0;
     const u32 key = event[0];
     if (!m) return !waiting(track) ? 0 : key == 7 || key == 8 ? 1 : key >= 10 && key <= 13 ? 2 : 0;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    const u32 assignment = sdk_performance_key(track, key);
+    if (assignment == 2) return 0;
+    if (assignment == 1 && (key == 7 || key == 8))
+        stock<void(u32, u32)>(OPXY_STOCK(8c08f74c))(controller, 0);
+#endif
     if (key >= 6 && key <= 9) {
         if (key == 9 && m->shared_lfo) return 0;
         if (key == 6) stock<void(u32, u32)>(OPXY_STOCK(8c08f74c))(controller, 0);
@@ -862,6 +868,10 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
     if (!owns_page(track)) return waiting(track) && word(kAuxTab) != 3;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (encoder < 8 && sdk_performance_turn(track, encoder % 4, reinterpret_cast<const i32*>(event)))
+        return 1;
+#endif
     if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
     return 1;
 }

@@ -48,6 +48,28 @@ struct ControlMachine {
     /// @return Layout identifier for this selection.
     u32 page_id() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(page)); }
 };
+#if defined(OPXY_PRESET_STORAGE)
+// Registration is private to the resident base. A downloaded machine may not
+// extend ControlMachine, acquire a preset namespace or change the file ABI.
+/// @brief Length of the preset prefix registered for this complete controller ID.
+/// @param row Borrowed live control row.
+/// @return Zero for unregistered controllers and all unloaded rows.
+inline u32 residentPrefix(const ControlMachine& row) {
+    if (!row.name) return 0;
+#ifdef OPXY_RESIDENT_PRESETS
+    struct Entry { const char* name; u32 length; };
+#define OPXY_PRESET_ENTRY(id, length) {#id, length},
+    static constexpr Entry owners[] = {OPXY_RESIDENT_PRESETS(OPXY_PRESET_ENTRY)};
+#undef OPXY_PRESET_ENTRY
+    for (const auto& owner : owners) {
+        u32 i = 0;
+        while (owner.name[i] && owner.name[i] == row.name[i]) ++i;
+        if (!owner.name[i] && !row.name[i]) return owner.length;
+    }
+#endif
+    return 0;
+}
+#endif
 // The engine whose machine runs on a track: stock's engine on an instrument
 // track, the machine holding an aux track, else 0. GUI only (TrackControl.cpp).
 /// @brief The engine whose machine runs on a track: stock's engine on an instrument track, the machine
@@ -128,6 +150,19 @@ int sdk_control_page_keys() __asm__("sdk_control_page_keys");
 /// @param context Stock's argument, passed on.
 /// @param levels The 72 key levels.
 void sdk_step_lights(opxy::u32 context, opxy::u16* levels) __asm__("sdk_step_lights");
+#ifdef OPXY_PERFORMANCE_SOURCES
+/// @brief Route a physical key before stock page dispatch.
+/// @param track Zero-based AUX index.
+/// @param key Stock key code.
+/// @return 0 for ordinary SDK dispatch, 1 for machine, 2 for a stock chord.
+opxy::u32 sdk_performance_key(opxy::u32 track, opxy::u32 key);
+/// @brief Capture encoder movement before the ordinary parameter editor.
+/// @param track Zero-based AUX index.
+/// @param encoder Physical position, zero through three.
+/// @param event Borrowed movement data.
+/// @return True when the AUX machine owns this turn.
+bool sdk_performance_turn(opxy::u32 track, opxy::u32 encoder, const opxy::i32* event);
+#endif
 // A project replacement invalidates transient edits/overlays without touching stock's buffers.
 void sdk_control_forget() __asm__("sdk_control_forget");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
