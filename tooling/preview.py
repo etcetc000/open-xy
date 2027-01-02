@@ -172,6 +172,8 @@ def compile_player_preview(compiler, m, out):
     from .adapters import generate_player_preview
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
+    if m.definition['resources'].get('playerUiClock', 0):
+        exports += ('opxy_player_ui_frame',)
     from .parameters import paths as parameter_paths
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding',
              *parameter_paths(out, m.definition, m.kind), m.root]

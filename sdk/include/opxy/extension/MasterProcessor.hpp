@@ -2,10 +2,15 @@
 // One selectable stereo master processor; independent of its algorithm or UI.
 #pragma once
 #include <opxy/hardware/AudioFormat.hpp>
+#include <opxy/time/Transport.hpp>
 namespace opxy {
 namespace master {
 const u32 frames = block_frames,         ///< Frame count, independent of channel count.
     sample_rate = hardware::kSampleRate; ///< Sampling frequency in frames per second.
+/// Maximum number of Shift choices following the ordinary slots.
+const u32 shift_controls = 4;
+/// Number of Q31 words readable by prepare(), including the Shift choices.
+const u32 prepared_slots = parameter_slots + shift_controls;
 /// Extension callbacks for stereo master blocks. Audio callbacks must stay bounded.
 struct Processor {
     /// Name shown on the master processing page.

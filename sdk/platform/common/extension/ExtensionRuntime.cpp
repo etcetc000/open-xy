@@ -100,6 +100,15 @@ u32 needed(const ExtensionRecord& record, u32 action, u32 any) {
 /// @return Whether it can be chosen.
 bool valid(const master_processor::Registration& master) {
     const master::Processor* const p = master.processor;
+    if (master.shift_count > master::shift_controls || (master.shift_count && !master.shift)) return false;
+    u32 states = 1;
+    for (u32 i = 0; i < master.shift_count; ++i) {
+        const auto& control = master.shift[i];
+        if (!control.id || !control.title || !control.labels || control.choices < 2 || control.choices > 256)
+            return false;
+        states *= control.choices;
+        if (states > (1u << 21)) return false;
+    }
     if (!master.id || !*master.id || !p || !p->label || !*p->label || !p->reset || !p->prepare || !p->process ||
         master.parameterCount > parameter_slots || (master.parameterCount && !master.parameters) ||
         !master.display || !master.display->frame || !master.display->reset ||

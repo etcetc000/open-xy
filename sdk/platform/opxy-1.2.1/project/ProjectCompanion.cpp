@@ -1670,7 +1670,7 @@ bool master_section(Parser& p, bool& valid) {
             values_ok = p.peek() == '{';
             if (!values_ok) return p.skip();
             return p.object([&](const Text& id) {
-                if (master_saved.count == opxy::parameter_slots) return p.skip();
+                if (master_saved.count == master_processor::master_slots) return p.skip();
                 auto& to = master_saved.values[master_saved.count];
                 if (!saved_name(to.id, id)) return p.skip();
                 u32 value = 0;

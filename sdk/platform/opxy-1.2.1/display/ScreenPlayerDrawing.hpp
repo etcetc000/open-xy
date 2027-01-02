@@ -165,7 +165,7 @@ template <class Machine> struct PlayerDrawing {
                 for (u32 p = 0; p < Frame::path_count; ++p) o->keys[p] = 0;
                 shared.activation = activation;
             }
-            const player::Controls controls = Machine::controls(object);
+            const auto controls = Machine::controls(object);
             fill(shared.input, controls, track, elapsed);
             Machine::snapshot(shared.input);
             Machine::render(object, shared.state, controls, shared.input, shared.frame);
