@@ -89,6 +89,7 @@ extern "C" const opxy::DrumPanel* sdk_sample_drum_view(const void* raw, void* sh
     // Saved pad pitch is at most an octave either way, as the voice plays it.
     const i32 saved = region.pitch_cents;
     current_panel.pitch_cents += saved < -1200 ? -1200 : saved > 1200 ? 1200 : saved;
+    current_panel.main[15] = 0;
     current_panel.shifted[0][15] = current_panel.shifted[1][15] = 0;
     for (u32 i = 0; i < 8; ++i) static_cast<u32*>(shadow)[i] = static_cast<const u32*>(raw)[i];
     using namespace opxy::platform::pad_record;

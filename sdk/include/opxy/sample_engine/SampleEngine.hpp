@@ -94,6 +94,8 @@ struct DrumPanel {
     u32 level; // Q31 scale of the pad's saved volume; 0x7fffffff leaves it unchanged
     /// Two terminated captions, at most 15 visible characters each.
     char shifted[2][16]; // two NUL-terminated Shift captions of at most 15 characters
+    /// Optional status on the unshifted page. Empty preserves the stock row.
+    char main[16]; // up to 15 visible characters and a terminator
 };
 
 // Frozen controls for a forward, one-pass lazy-chop audition. The source range
