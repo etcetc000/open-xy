@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        loaded::bySlot[k] || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && loaded::byEngine[s.number]) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }
@@ -140,7 +140,8 @@ int sdkLoaderRegisterEffect(const Record* record)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderScreenReady(const Record* record, const opxy::platform::Screen* screen)
 {
-    return reinterpret_cast<const char*>(stock_screen_slots[value(record->page)]) == screen->state;
+    const u32 k = value(record->page) - opxy::platform::kFirstModPage;
+    return k < slot_count && page_objects[k] == screen->state;
 }
 /// Whether a machine's own screen has its place, asked where there are pages.
 /// @param record The machine's record.
@@ -168,12 +169,9 @@ int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* scr
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderOwned(u32 page)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].page == page && slots[k].pool != contract::Players && slots[k].registered) {
-            return readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
-        }
-    }
-    return 0;
+    const u32 k = page - opxy::platform::kFirstModPage;
+    return k < slot_count && slots[k].pool != contract::Players && slots[k].registered &&
+           readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
 }
 /// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
 /// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is

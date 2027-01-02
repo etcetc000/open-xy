@@ -37,7 +37,7 @@ void benchmark_one(void* controller, const Test* test, u32 index, u32 total) {
 // A voice of machine 0 (built in) or 1 (loaded): destroy, render and start, as stock calls them.
 struct Voice { const void* const* vtable; u32 machine; };
 int destroy(void*) { ++destroys; return 0; }
-int start(void*) { ++starts; return 0; }
+int start(void*, u32, u32) { ++starts; return 0; }
 int render(void* self, i32* output, const i32* parameters) {
     const u32 machine = static_cast<Voice*>(self)->machine;
     ++renders[machine];

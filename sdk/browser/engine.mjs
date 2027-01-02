@@ -114,7 +114,10 @@ export class PreviewEngine {
       this.api.opxy_destroy(voice.state);
       this.api.opxy_initialize(voice.state);
     }
-    this.api.opxy_start(voice.state);
+    // Older ABI-1 modules omit the hook. Quantize only the strike, not the audition gain.
+    this.api.opxy_note?.(voice.state, Math.max(1, Math.round(velocity * 127)));
+    // Old modules ignore extra arguments. Zero is reserved for an unknown key.
+    this.api.opxy_start(voice.state, note + 1);
     voice.pitch.fill(Math.round(440 * 2 ** ((note - 69) / 12) / this.sampleRate * 0x100000000));
     voice.active = true; voice.note = note; voice.age = ++this.clock;
     voice.velocity = velocity; voice.amplitude = 0; voice.releasing = false;

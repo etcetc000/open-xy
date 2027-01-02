@@ -148,12 +148,14 @@ void crashRegister()
     emit(put(put(put(0, "crash handler registered first=", static_cast<u32>(first)), " refused="),
              refused));
 }
+/// A GUI crash identified by ID until readContract finds its slot.
+const u32 kPendingCrash = ~1u;
 /// The GUI role's crash blamed on a mod, for the audio role to keep in state.json (sendResults).
 /// @var crash_blamed_slot
-/// Its slot; 255 without one, 254 until the plan has given it one (readContract).
+/// Its slot, ~0u without one, or kPendingCrash.
 /// @var crash_blamed_crc
 /// Its package's CRC-32.
-u32 crash_blamed_slot = 255, crash_blamed_crc;
+u32 crash_blamed_slot = ~0u, crash_blamed_crc;
 /// The ID of the mod a GUI crash is blamed on.
 char crash_blamed_id[contract::kIdBytes];
 /// On the audio processor: a crash was blamed on a mod at this start, so its skip is to be written
@@ -231,7 +233,7 @@ void crashPolicy(contract::Start& o, unsigned char* text, contract::Token* token
             if (!audio_role) {
                 contract::copyId(crash_blamed_id, r.id);
                 crash_blamed_crc = r.crc;
-                crash_blamed_slot = 254; // its slot once planned (readContract)
+                crash_blamed_slot = kPendingCrash; // its slot once planned (readContract)
             }
         } else if (r.mods) {
             o.noModules = true;

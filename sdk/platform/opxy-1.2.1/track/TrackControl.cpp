@@ -149,7 +149,7 @@ i32 stored_word(u32 block, u32 index) {
 /// @param index Zero-based position in the selected table.
 /// @return Base in the representation used by auxiliary controller overlays and note routing.
 i32 base(u32 track, u32 index) {
-    return stored_word(stock<u32(u32)>(OPXY_STOCK(8d587708))(track), index);
+    return stored_word(opxy::platform::track_block(track), index);
 }
 
 /// One overlaid parameter: the value written, stock's own value beneath it, and the track of the machine
@@ -319,10 +319,11 @@ u32 gui_ticks; ///< GUI ticks so far.
 // The audio-side voice table can still name the previous synth until the
 // first note. Tape routes keys elsewhere, so that note may never arrive.
 void publish_tape_host(u32 host) {
-    static u32 previous = 0xffffffffu;
-    if (host == previous && (gui_ticks & 31u)) return;
+    static u32 previous = 0xffffffffu, sent;
+    if (host == previous && gui_ticks - sent < 32) return;   // since the last: most ticks don't come here
     sdkTapeHost(host);
     previous = host;
+    sent = gui_ticks;
 }
 #endif
 u32 turned_track = kNoTrack, /**< Track associated with turned in this update. */
@@ -350,6 +351,7 @@ bool lock_holds(u32 track, u32 index) {
 }
 /// What each track's machine passed to its display last tick.
 i32 shown_words[control::all_tracks][control::display_words];
+u32 shown_tracks; ///< One bit per track whose shown_words a machine wrote and nothing has cleared since.
 
 /// The notes the SDK started and has yet to end: track, pitch, the track of the machine that played it and
 ///     the time it has left.
@@ -426,6 +428,11 @@ const u32 kAuxScreen = 1; ///< kScreen while the aux tracks show.
 u32 last_aux = control::tracks;
 u32 previous_aux = control::tracks; ///< The aux track before last_aux. Both Brain, the first, until others were.
 bool aux_taken; ///< The SDK took the aux key's press, so its release too.
+/// The player key. Its press shows screen 8 for the selected track, an aux track too (8c092628's case 0x16); with
+/// Shift it lists that track's players (8c092304's).
+const u32 kPlayerKey = 22;
+/// Stock's track selection without a screen change (8c091d6c), as its instrument and aux keys make it: the track, then 0.
+OPXY_STOCK_AT(kSelectTrack, 8c091d6c);
 /// @brief Follow the instrument track selected.
 /// @param track The track selected now.
 void remember_instrument(u32 track) {
@@ -535,6 +542,7 @@ void stock_key_unshifted(u32 key, bool pressed) {
     if (shifted) stock<void(u32)>(kShiftSet)(0);
     stock_key(key, pressed);
     if (shifted) stock<void(u32)>(kShiftSet)(1);
+    opxy::platform::control_ready_forget();   // a key can change a track's pattern
 }
 /// @brief Whether the sequencer plays or is about to.
 /// @return True while it does.
@@ -556,6 +564,19 @@ bool page_shown(u32 t) {
     if (t < control::tracks && return_on_instrument[t] && (word(kInstrumentPageWord) || leave_due == 1)) return false;
     return hosts[t] && owner(t) == hosts[t];
 }
+/// The player key on an aux page whose keyboard plays an instrument track (Overlay::play_keys_on): that track is
+/// selected first, so stock shows its player, not the aux track's, whose player plays nothing. With Shift its page
+/// opens under the list, so closing the list leaves an instrument's page showing. Stock still gets the key.
+/// @param event Its number, its value (0 on release) and its time.
+void player_key(const u32* event) {
+    const u32 selected = byte(kSelectedTrack);
+    if (!event[1] || selected < control::tracks || !page_shown(selected) ||
+        !play_on[selected] || owning_keys[selected]) return;
+    stock<void(u32, u32)>(kSelectTrack)(play_on[selected] - 1u, 0);
+    if (!shift_held()) return;
+    stock_key_unshifted(kPlayerKey, true);
+    stock_key_unshifted(kPlayerKey, false);
+}
 }
 
 /// Retained SDK aux for auxiliary controller overlays and note routing.
@@ -564,9 +585,57 @@ opxy::platform::AuxService sdk_aux;
 // A machine that takes over aux tracks runs there only: on tracks 1-8 (from a
 // project or preset that names its engine) it is not a control machine and does
 // not count as a copy.
+namespace {
+/// Whether control_ready may keep what it finds: only inside sdk_gui_tick.
+bool ready_kept;
+/// The machines (by row, the first 32) found in place since the last control_ready_forget().
+u32 ready_rows;
+/// Each track's engine as last looked up, kept as ready_rows is.
+u32 seen_engines[control::tracks];
+/// Each track's pattern, likewise.
+u32 seen_blocks[control::all_tracks];
+/// One bit per track whose engine was looked up.
+u32 engines_seen;
+/// One bit per track whose pattern was.
+u32 blocks_seen;
+/// @brief Keeps control_ready's findings until the end of the scope.
+struct ReadyScope {
+    /// @brief Start keeping findings, with none yet.
+    ReadyScope() { ready_kept = true; ready_rows = engines_seen = blocks_seen = 0; }
+    /// @brief Stop keeping them.
+    ~ReadyScope() { ready_kept = false; }
+};
+}
+// The check compares the whole registered record, and the tick asks for the same few machines many times over.
+bool opxy::platform::control_ready(const ControlMachine& m) {
+    const u32 row = static_cast<u32>(&m - sdk_control_machines);
+    if (!ready_kept || row >= 32) return m.ready() == 1;
+    if (ready_rows >> row & 1) return true;
+    if (m.ready() != 1) return false;
+    ready_rows |= 1u << row;
+    return true;
+}
+void opxy::platform::control_ready_forget() { ready_rows = engines_seen = blocks_seen = 0; }
+u32 opxy::platform::instrument_engine(u32 track) {
+    if (!ready_kept || track >= control::tracks) return track_engine(track);
+    if (!(engines_seen >> track & 1)) {
+        seen_engines[track] = track_engine(track);
+        engines_seen |= 1u << track;
+    }
+    return seen_engines[track];
+}
+u32 opxy::platform::track_block(u32 track) {
+    const auto look = stock<u32(u32)>(OPXY_STOCK(8d587708));
+    if (!ready_kept || track >= control::all_tracks) return look(track);
+    if (!(blocks_seen >> track & 1)) {
+        seen_blocks[track] = look(track);
+        blocks_seen |= 1u << track;
+    }
+    return seen_blocks[track];
+}
 u32 opxy::platform::control_engine(u32 track) {
     if (track >= control::tracks) return sdk_aux.engine ? sdk_aux.engine(track) : 0;
-    const u32 engine = track_engine(track);
+    const u32 engine = instrument_engine(track);
     for (u32 i = 0; engine && i < sdk_control_machine_count; ++i)
         if (sdk_control_machines[i].aux && sdk_control_machines[i].engine() == engine) return 0;
     return engine;
@@ -582,7 +651,7 @@ const ControlMachine* owner(u32 track) {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
         if (m.engine() == engine) {
-            if (m.ready() != 1 || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
+            if (!control_ready(m) || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
             return &m;
         }
     }
@@ -1077,6 +1146,7 @@ extern "C" __attribute__((optimize("Os"))) u32 sdk_control_record_key(const u32*
         aux_taken = true;
         return 1;
     }
+    if (event[0] == kPlayerKey) player_key(event);   // then stock's
     if (event[0] >= kPageKeyFirst && event[0] < kPageKeyFirst + kPageKeys) return page_key_event(event);
     if (event[0] >= kEncoderKeyFirst && event[0] < kEncoderKeyFirst + kEncoderKeys) return encoder_key(event);
     if (event[0] == kPlayKey) return play_key(event);
@@ -1344,11 +1414,49 @@ extern "C" void sdk_control_forget() {
 /// @param cycles Core cycles.
 /// @return Microseconds.
 __attribute__((noinline)) static u32 elapsed_us(u32 cycles) { return cycles / kCyclesPerMicrosecond; }
+/// Every track's live values are wanted at the next tick: the first after a load, or a machine's first.
+static bool copy_all = true;
+/// The selected track, as the last pass saw it.
+static u32 pass_selected = kNoTrack;
+/// Passes in which every track's live values are copied once, a share of the tracks in each.
+const u32 kCopyPasses = 4;
+/// Passes so far. Not the ticks: with a fixed number of those between two passes, some tracks' turn would never come.
+static u32 passes;
+/// @brief Copy tracks' live values into the input, runs of words in stock's memory and there.
+/// @param all Copy every track, not only those with a machine, the selected one and this pass's share of the others.
+__attribute__((noinline, optimize("O2"))) static void copy_live(bool all) {
+    for (u32 t = 0; t < control::all_tracks; ++t) {
+        if (!all && !hosts[t] && t != pass_selected && (t ^ passes) % kCopyPasses) continue;
+        const i32* from = &live(t, 0);
+        i32* to = input.values[t];
+        for (u32 n = control::track_parameters; n; --n) *to++ = *from++;
+        i32& last = input.values[t][control::track_parameters - 1];
+        if (last == kAuxMark || last == kAuxRelease) last = base(t, control::track_parameters - 1);
+    }
+}
+/// Microseconds between two passes over the machines with nothing waiting: stock's update runs more often than the audio
+/// side takes values, a block of 2.9 ms, and what a pass finds in between is what the one before did.
+const u32 kPassUs = 2900;
+/// Microseconds the last pass came late, taken off the wait for the next: passes keep their pace whatever stock's is.
+static u32 pass_late;
+/// @brief Whether something waits for the machines: a key, a turn, a note, a press of the SDK's own under way, another
+///     track selected, the sequencer started or stopped, or a value stock has set where a machine overlays one.
+/// @param playing Whether the sequencer plays.
+/// @return True when the pass can't wait.
+__attribute__((noinline)) static bool pass_due(bool playing) {
+    if (copy_all || turn_count || pending_note_count || pending_note_overflow || release_all || leave_due || play_due ||
+        playing != was_playing || byte(kSelectedTrack) != pass_selected) return true;
+    for (u32 t = 0; t < control::all_tracks; ++t) if (key_count[t] || step_cancel[t]) return true;
+    for (u32 i = 0; i < applied_count; ++i)
+        if (live(applied[i].track, applied[i].index) != applied[i].written) return true;
+    return false;
+}
 /// @brief Dispatch GUI-side work once per stock controller update.
 extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
+    const ReadyScope ready_scope;
 #ifdef OPXY_TAPE_HOST
     sdkTapeLiftTick();
 #endif
@@ -1373,8 +1481,17 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         publish_tape_host(0);
 #endif
         clear_input_notes();
+        copy_all = true;
         return;
     }
+
+    const u32 now = opxy::benchmark::cycles(), us = elapsed_us(now - last_cycles);
+    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
+    const u32 waited = us + pass_late;
+    if (waited < kPassUs && !pass_due(playing)) return;
+    pass_late = waited < kPassUs || waited >= 2 * kPassUs ? 0 : waited - kPassUs;   // a long gap is not made up for
+    pass_selected = byte(kSelectedTrack);
+    ++passes;
 
     // A value that differs from the one written is stock's: an edit, a lock or a step.
     // A track now on another pattern drops its overlays; one stock left playing
@@ -1383,7 +1500,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     u32 retained = 0;
     for (u32 i = 0; i < applied_count; ++i) {
         Applied a = applied[i];
-        if (a.block != stock<u32(u32)>(OPXY_STOCK(8d587708))(a.track)) {
+        if (a.block != opxy::platform::track_block(a.track)) {
             if (live(a.track, a.index) == a.written && !lock_holds(a.track, a.index))
                 live_set(a.track, a.index, base(a.track, a.index));
             continue;
@@ -1397,7 +1514,6 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
 
     // A lock ends once stock has set its parameter to something else, a step
     // after it was written when the track plays its own value, or on stop.
-    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
     const u32 position = word(kTicks96);
     for (u32 t = 0; t < control::tracks; ++t)
         if (locked[t][0] | locked[t][1])
@@ -1410,7 +1526,6 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     // Every track's ready control machine runs, in track order:
     // each copy of a machine with its own state, except a unique machine that
     // more than one track holds, which none runs.
-    const u32 now = opxy::benchmark::cycles(), us = elapsed_us(now - last_cycles);
     last_cycles = now;
     age_notes(us);
     if (release_all) while (held_count) release(held_count - 1);
@@ -1445,10 +1560,15 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             if (t < control::tracks) return_on_instrument[t] = false;
             own_steps[t] = step_cancel[t] = take_record_play[t] = false;
             hosts[t] = m;
+            copy_all = true;
+            loaded = false;
             timed[t] = false;
             const u32 index = m ? static_cast<u32>(m - sdk_control_machines) : 32;
             const bool started = m && m->load && index < 32 && (started_machines >> index & 1);
-            if (m && !started) m->reset(copy);
+            if (m && !started) {
+                m->reset(copy);
+                control_ready_forget();
+            }
             if (m && m->load && index < 32) started_machines |= 1u << index;
         }
 #ifdef OPXY_TAPE_HOST
@@ -1456,15 +1576,13 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         const bool tape_graph = t == 11 && (shown_words[t][3] & 0x70) == 0x50;
 #endif
         owning[t] = false;
-        for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
+        if (shown_tracks >> t & 1) for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = 0;
+        shown_tracks &= ~(1u << t);
         if (!m) { release_routed(t); input_routes[t] = 0; continue; }
         if (!loaded) {
-            for (u32 u = 0; u < control::all_tracks; ++u)
-                for (u32 p = 0; p < control::track_parameters; ++p) input.values[u][p] = live(u, p);
-            for (u32 u = 0; u < control::all_tracks; ++u) {
-                i32& last = input.values[u][control::track_parameters - 1];
-                if (last == kAuxMark || last == kAuxRelease) last = base(u, control::track_parameters - 1);
-            }
+            // A parameter a machine overlays is its underlying value, below, at every tick.
+            copy_live(copy_all);
+            copy_all = false;
             for (u32 i = 0; i < applied_count; ++i)
                 input.values[applied[i].track][applied[i].index] = applied[i].underlying;
             input.transport = opxy::Transport{project_bpm_x10(), word(kTicks96), playing};
@@ -1548,6 +1666,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         overlay.return_on_instrument = overlay.take_record_play = 0;
         overlay.own_steps = overlay.step_lights = overlay.step_focus = overlay.step_red = 0;
         m->control(copy, &input, &overlay);
+        control_ready_forget();
         input.read_stored = nullptr;
         if (t < control::tracks) return_on_instrument[t] = overlay.return_on_instrument != 0;
         take_record_play[t] = overlay.take_record_play != 0;
@@ -1575,6 +1694,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         if (t == 11 && (overlay.own_page_keys & 8) && m->engine() == sdkTapeNumber() &&
             byte(kSelectedTrack) == t && page_shown(t))
             show_filter_menu(overlay.own_page_keys >> 4);
+        control_ready_forget();
 #endif
         if (input.page_shown && t < control::tracks && (overlay.own_page_keys & 5) == 5 &&
             byte(kSelectedTrack) == t && !word(kProjectLoading) && !word(kScreen)) {
@@ -1629,6 +1749,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
         if (input.muted) overlay.count = overlay.stored_count = 0;
         store(t);
         for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = overlay.display[i];
+        shown_tracks |= 1u << t;
         merge(t);
     }
 #ifdef OPXY_TAPE_HOST
@@ -1716,7 +1837,7 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
             a = &applied[applied_count++];
             a->track = w.track;
             a->index = w.index;
-            a->block = stock<u32(u32)>(OPXY_STOCK(8d587708))(w.track);
+            a->block = opxy::platform::track_block(w.track);
             a->underlying = live(w.track, w.index);
         }
         a->wanted = 1;

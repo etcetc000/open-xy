@@ -31,6 +31,11 @@ u32 automatic_scale;
 bool initialized, /**< Tracks whether initialized applies during the external audio page. */
     extra_page; /**< Tracks whether extra page applies during the external audio page. */
 
+/// Transport state at the last live input publication.
+bool wasPlaying;
+/// Remaining controller updates to refresh the audio copy after a transport edge.
+u32 resends;
+
 /// @brief Resolve shift controls for the external audio page.
 /// @return Pointer into the storage used for the external audio page.
 const live_input::Controls* shift_controls() {
@@ -153,7 +158,19 @@ void sdk_live_input_publish() {
     const u32 options = sdk_live_input_option_bits();
     const u32 address = gui_parameters + 0x4080 + (track * words + slot) * 4;
     const u32 previous = word(address);
-    const u32 value = (monitoring(previous) ? previous & ~option_mask : tag) | options;
-    if (previous != value)
-        stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(gui_parameters, track, slot, static_cast<i32>(value));
+    const bool monitored = monitoring(previous) && extensions_monitor_available();
+    const u32 value = (monitored ? previous & ~option_mask : tag) | options;
+    // Stock may overwrite the audio copy during or just after a transport change.
+    const bool playing = byte(kPlaying) || byte(kPlaying + 1);
+    if (playing != wasPlaying) resends = 2;
+    wasPlaying = playing;
+    const auto publishWord = [](u32 next) {
+        stock<void(u32, u32, u32, i32)>(OPXY_STOCK(8d5acea8))(gui_parameters, track, slot, static_cast<i32>(next));
+    };
+    // The setter skips equal words. Preserve every control and the scale in both writes.
+    // The monitor envelope tolerates a brief unmarked word during a live-value reset.
+    if (previous == value && resends)
+        publishWord(monitored ? (value & ~input_monitor::mask) | tag : value ^ 1u);
+    if (previous != value || resends) publishWord(value);
+    if (resends) --resends;
 }

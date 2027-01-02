@@ -33,24 +33,17 @@
 .global extensions_drum_classify
 .type extensions_drum_classify, STT_FUNC
 extensions_drum_classify:
-    /* With no kit marked, no engine can need an alias. The next stock instruction replaces CC. */
-    [--SP] = P0;
-    P0.H = sdk_drum_mark_count; P0.L = sdk_drum_mark_count;
-    P0 = [P0];
-    CC = P0 == 0;
-    P0 = [SP++];
-    IF CC JUMP .Lclassify;
-    /* Most engines never need an alias, even with many installed kits. */
+    /* Most engines never need an alias, even with many installed kits: none without a mark
+     * (sdk_drum_possible). Stock asks on every pass, so this saves only what it uses; the next
+     * stock instruction replaces CC. */
     [--SP] = P0;
     [--SP] = P1;
     [--SP] = R1;
-    [--SP] = ASTAT;
     R1 = R0.B (Z);
     P1 = R1;
     P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
     P0 = P0 + P1;
     R1 = B[P0] (Z);
-    ASTAT = [SP++];
     CC = R1 == 0;
     R1 = [SP++];
     P1 = [SP++];

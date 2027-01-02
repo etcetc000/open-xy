@@ -9,6 +9,7 @@ import unittest
 from test_cpp_modules import HOST, PREVIEW
 from browser_kit_export_support import KitExport, needs_tools
 from tooling import native, preview
+from tooling.machines.versions import V2_VERSION
 from tooling.pipeline import ROOT
 from test_service_links import TOOLS, run
 from v2_fixtures import FOLDER, PORTS, port
@@ -46,7 +47,7 @@ class MachineViews(unittest.TestCase):
             for name in PORTS:
                 with self.subTest(machine=name):
                     machine = port(root, name)
-                    self.assertEqual(machine.sdk, (2, 0))
+                    self.assertEqual(machine.sdk, V2_VERSION[:2])
                     self.assertIn('-DOPXY_SDK_V2=1', native.own_unit_defines(machine))
                     out = root / ('out-' + name)
                     out.mkdir()
