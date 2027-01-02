@@ -88,16 +88,16 @@ template <u32 kMachine> void place() {
 }
 #define SYNTH(i) {{"synth" #i, engine(40 + i), synth_ready<i>, nullptr, 5, nullptr, 0}}
 const Run runs[kSynthCount][1] = {SYNTH(0), SYNTH(1), SYNTH(2), SYNTH(3), SYNTH(4), SYNTH(5)};
-MachineRecord synth_record(u32 i) {
-    MachineRecord m = {};
+NamedRecord synth_record(u32 i) {
+    NamedRecord m = {};
     m.kind = opxy::platform::machine_kind::kSynth;
     m.number = engine(40 + i);
     m.runs = runs[i];
     m.run_count = 1;
     return m;
 }
-MachineRecord machines[kSynthCount + 1] = {synth_record(0), synth_record(1), synth_record(2), synth_record(3),
-                                           synth_record(4), synth_record(5), MachineRecord{}};
+NamedRecord machines[kSynthCount + 1] = {synth_record(0), synth_record(1), synth_record(2), synth_record(3),
+                                           synth_record(4), synth_record(5), NamedRecord{}};
 // The groups the host lists for six synths, by place: each alone, then threes, then fives.
 const u32 groups[10][6] = {{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5},
                            {3, 0, 1, 2}, {3, 3, 4, 5}, {5, 0, 1, 2, 3, 4}, {5, 5, 0, 1, 2, 3}};
@@ -107,7 +107,7 @@ extern "C" {
 unsigned char stock_audio_engine[1] = {};
 u32 sdk_benchmark_cycles() { return clock_value; }
 }
-const MachineRecord* const sdk_machine_records[] = {&machines[0], &machines[1], &machines[2], &machines[3],
+const NamedRecord* const sdk_machine_records[] = {&machines[0], &machines[1], &machines[2], &machines[3],
                                                     &machines[4], &machines[5], &machines[6]};
 const u32 sdk_machine_record_count = kSynthCount + 1;
 

@@ -5,7 +5,7 @@ under /yaffs2/open-xy/ besides the packages, as the loader reads and writes them
     modules/<id>.xymod       packages (tooling/loadable/)
     settings.json            enabled mods and options       written by a manager, never the loader
     next-start.json          one-shot requests             written by a manager; consumed by the loader
-    state.json               held numbers, skipped mods    written by the loader (audio processor)
+    state.json               old projects' numbers, skips  written by the loader (audio processor)
     crash.json               the last crash                written by the loader at the start after it
     logs/status-audio.json, logs/status-gui.json, logs/audio.log, logs/gui.log
 
@@ -34,9 +34,8 @@ ID = re.compile(r'[a-z][a-z0-9_]{0,18}')  # a machine's is at most 15 characters
 SALVAGED = re.compile(rb'"([a-z][a-z0-9_]{0,18})"\s*:\s*(\{[^{}]*\})')
 MAX_HELD = 256  # numbers state.json may hold, held mods
 MAX_ENABLED = 256
-# One place for every saved machine, including disabled ones, plus all extension rows.
 MAX_EXTENSIONS = 16
-SLOTS = MAX_HELD + MAX_EXTENSIONS
+SLOTS = MAX_ENABLED  # the slots a start can have: one for each enabled mod (LoadSlots.hpp kSlots)
 MAX_SKIPPED = 32
 # The pools a mod's number can come from, as state.json names it. Stock reads a send track's effect number as
 # its engine, so an engine and an effect never share a number; players are numbered apart. PAGE is every mod's
@@ -62,8 +61,8 @@ class Numbers(NamedTuple):
 class Kept(NamedTuple):
     """What a state.json has that this version doesn't know, as a later one may write (docs/loadable-standard.md):
     write_state keeps it as it stands."""
-    ids: frozenset = frozenset()  # the mods whose entry in "numbers" has a form it doesn't know: they get no number
-    numbers: frozenset = frozenset()  # every number from 1 to 255 there: a mod may hold it, so none is given it
+    ids: frozenset = frozenset()  # the mods whose entry in "numbers" has a form it doesn't know: none is seeded
+    numbers: frozenset = frozenset()  # every number from 1 to 255 there: a mod may hold it, so none is seeded
 
     def slots(self):
         """Its numbers as Numbers.slots: which pool one is from isn't known."""
@@ -202,10 +201,8 @@ def whole_numbers(value):
 
 
 def state(data):
-    """(numbers {id: Numbers}, skipped {id: (crc32, reason)}, how). MISSING starts with
-    no holds and lets the loader assign fresh numbers and write state.json (unless an unrepaired
-    state.damaged.json awaits repair); INVALID hands out no new numbers (the loader keeps it as
-    state.damaged.json, and what salvage reads of it); TOO_NEW is read but never assigned or written. A value
+    """(numbers {id: Numbers}, skipped {id: (crc32, reason)}, how). The loader keeps an INVALID file as
+    state.damaged.json and goes by what salvage reads of it; it reads a TOO_NEW one and never writes it. A value
     that a field can't have, a number held twice or more than MAX_HELD numbers make it INVALID, unless a later version
     wrote it: then what can be read counts. What this version doesn't know is left out here (kept, write_state)."""
     held, skips, how, _kept = read_state(data)
@@ -244,8 +241,6 @@ def read_state(data):
         others |= whole_numbers(n)
         if ID.fullmatch(id):
             ids.add(id)
-            if len(ids) > MAX_HELD and not newer:
-                return invalid
     skips = {}
     for id, s in skipped.items() if isinstance(skipped, dict) else ():
         try:
@@ -263,8 +258,7 @@ def read_state(data):
 
 def salvage(data):
     """The numbers a damaged state.json still gives, {id: Numbers}: every `"id": {"engine": n, "page": n}` in
-    it, of any pool, in order. Of two that share an ID or a number the first counts. The loader keeps those mods registered with
-    their numbers and silent until a manager repairs the file."""
+    it, of any pool, in order. Of two that share an ID or a number the first counts."""
     held, at = {}, 0
     if data is None or len(data) > JSON_BYTES:
         return held
@@ -324,11 +318,6 @@ def pools(rules):
     return number_pools(rules), {ENGINE: set(rules['effects']), EFFECT: set(), PLAYER: set(), PAGE: {rules['pages'] - 1}}
 
 
-def can_assign(how):
-    """Whether a state.json read status permits assigning fresh numbers and writing state.json."""
-    return how in (OK, MISSING)
-
-
 def state_numbers(identity, rules):
     """The Numbers state.json holds for a machine with these layout numbers ({pool: number, 'page': page}). One on a
     stock page (a sampler's or the effects', by number: what builder/core.mjs packagedNumbers and XY Forever go by) has
@@ -344,79 +333,13 @@ def fixed_numbers(rules):
     return {id: state_numbers(n, rules) for id, n in FIXED_NUMBERS.items()}
 
 
-def assign(ids, held, pools, taken, kinds=None, fixed=None, reserved=None, kept=Kept()):
-    """New or repaired numbers {id: Numbers} in bytewise id order: first any held entry whose
-    number or page collides with taken (e.g. a built-in machine added to a new base) or with another
-    machine's `fixed` numbers, or whose number is from another pool than its installed package's kind
-    takes, moves to the first free number in that pool; then each fixed machine that holds others gets
-    its own; then each id in `ids` holding none gets its fixed numbers, or its first free number and page
-    from FNV-1a(id) modulo the pool's size, upward and wrapping (machines.preferred). Taken, fixed,
-    and held numbers are never given, one of `reserved` only when no other is free; an id for which
-    a pool has no free number keeps its old number (or gets none, and without a page it needs none). `pools`, `taken`: as contract.pools gives
-    them. `kinds`: {id: the pool its installed package's number is from}; an id not in it keeps its pool, and
-    a new one takes an engine number. An extension takes none, and gives back what its id holds: None in the
-    result. `fixed`: {id: Numbers} (fixed_numbers); `reserved`: numbers by pool.
-    `kept`: what this version doesn't know of state.json (kept): its ids get no numbers, and nobody gets its numbers but
-    a fixed machine its own, which no other is ever given."""
-    kinds, fixed, reserved = kinds or {}, fixed or {}, reserved or {}
-    dropped = {id: None for id in held if kinds.get(id) == EXTENSION}
-    now = {id: Numbers(*n) for id, n in held.items() if id not in dropped}
-    # The base has its own machine of that ID when its number is taken. (Engines: no engine is given an effect
-    # number, but the effects' taken ones are the base's machines' alone.)
-    fixed = {id: n for id, n in fixed.items() if n.number not in taken[EFFECT if n.pool == ENGINE else n.pool]}
-    owned = {slot for n in fixed.values() for slot in n.slots()}
-    space = lambda pool: ENGINE if pool == EFFECT else pool
-    order = lambda ids: sorted(ids, key=lambda i: i.encode('ascii'))
-
-    def own(id, pool):
-        return fixed[id] if id in fixed and fixed[id].pool == pool else None
-
-    def number(id, pool, mine, old):
-        """Its fixed number, else the one it has where that may stay, else the first free one, or None."""
-        used = {slot for other, n in now.items() if other != id for slot in n.slots()}
-        if mine is not None and (space(pool), mine) not in used:
-            return mine
-        if old is not None and (old == mine or old not in taken[pool] and (space(pool), old) not in owned):
-            return old
-        if id in now:
-            used |= now[id].slots()
-        start = fnv1a(id) % len(pools[pool])
-        free = [n for n in pools[pool][start:] + pools[pool][:start]
-                if n not in taken[pool] and n not in kept.numbers and (space(pool), n) not in owned | used]
-        return next((n for n in free if n not in reserved.get(pool, ())), free[0] if free else None)
-
-    given = dict(dropped)
-    pool_of = lambda id: kinds.get(id, now[id].pool if id in now else ENGINE)
-    for id in sorted(order(now), key=lambda i: own(i, pool_of(i)) is not None):
-        old, pool = now[id], pool_of(id)
-        mine = own(id, pool)
-        n = number(id, pool, mine and mine.number, old.number if old.pool == pool else None)
-        if n is not None:
-            now[id] = now[id]._replace(number=n, pool=pool)
-        page = number(id, PAGE, mine and mine.page, old.page)
-        if page is not None:
-            now[id] = now[id]._replace(page=page)
-        if now[id] != old:
-            given[id] = now[id]
-    for id in order(i for i in ids if i not in now and i not in kept.ids and kinds.get(i) != EXTENSION):
-        if len(now) == MAX_HELD:
-            break
-        pool = pool_of(id)
-        mine = own(id, pool)
-        n, page = number(id, pool, mine and mine.number, None), number(id, PAGE, mine and mine.page, None)
-        if n is None:  # it needs no page (sdk/platform/opxy-1.2.1/runtime/ModPages.hpp)
-            continue
-        now[id] = given[id] = Numbers(n, page, pool)
-    return given
-
-
 def own_pages():
     """The pages a seed may give: none a fixed machine's, the site's or the reserved last one."""
-    from .loadable.loader_source import reserved_numbers
+    from .machines import site_reserved
     from .pipeline import config
     rules = config()['identities']
     every, taken = pools(rules)
-    kept = taken[PAGE] | reserved_numbers(rules=rules)[PAGE] | {n.page for n in fixed_numbers(rules).values()}
+    kept = taken[PAGE] | {r['numbers'].get(PAGE) for r in site_reserved()} | {n.page for n in fixed_numbers(rules).values()}
     return [p for p in every[PAGE] if p not in kept]
 
 
@@ -424,8 +347,7 @@ def seed(state_data, numbers):
     """state.json bytes with `numbers` {id: Numbers} held as well (a manager's seed,
     such as sdk.py build's from its layout), or None when the device's state should not be
     touched: unreadable, too new, or already holding every given id. An id the device already
-    holds keeps its numbers, and a given number the device holds for another id is not seeded
-    (the loader numbers that mod itself), nor one that may be another's in what this version doesn't
+    holds keeps its numbers, and a given number the device holds for another id is not seeded, nor one that may be another's in what this version doesn't
     know (kept). A page of None (machines on a stock page have none of their own in a layout), or one
     not seeded, becomes a free one, or none when none is free: projects find a machine by its number."""
     held, skipped, how, other = read_state(state_data)
@@ -475,42 +397,3 @@ def merge_settings(settings_data, enable):
     result = (json.dumps(value, indent=1, sort_keys=False) + '\n').encode('utf-8')
     require(settings(result)[2] == OK, 'The merged settings exceed the contract limits')
     return result
-
-
-def plan(enabled, held, skipped, how, crcs, no_modules, slots=SLOTS, extensions=()):
-    """The start the loader makes, as [(id, number, page, outcome)] in slot order: the
-    enabled mods (bytewise; of these, the `extensions` hold no number and have 0 for each), then the held mods that
-    are not enabled. Outcome: 'load', 'off' (not enabled: registered silent with its numbers), 'not-installed' (that,
-    with no file), 'skipped' (state.json
-    skips this package: crcs[id] is the CRC it was skipped at), 'no-modules', 'damaged' (state.json is, and `held`
-    what salvage read of it: registered silent with its numbers), or 'no-number'
-    (state damaged, too-new or full). `crcs`: each installed package's CRC. New numbers come from assign (state OK or MISSING). `slots`: the most a
-    start plans (loadable.SLOTS)."""
-    out = []
-    excess = []
-    rows = 0
-    for id in enabled:
-        if id in held:
-            number, page = held[id][0], held[id][1] or 0
-        elif id in extensions:
-            if rows == MAX_EXTENSIONS:
-                excess.append((id, 0, 0, 'load'))
-                continue
-            rows += 1
-            number = page = 0
-        else:
-            out.append((id, 0, 0, 'no-number'))
-            continue
-        if no_modules:
-            outcome = 'no-modules'
-        elif how == INVALID and id in held:
-            outcome = 'damaged'
-        elif id in skipped and crcs.get(id) == skipped[id][0]:
-            outcome = 'skipped'
-        else:
-            outcome = 'load'
-        out.append((id, number, page, outcome))
-    for id in sorted((i for i in held if i not in enabled), key=lambda i: i.encode('ascii')):
-        out.append((id, held[id][0], held[id][1] or 0, 'off' if id in crcs else 'not-installed'))
-    numbered = [x for x in out if x[3] != 'no-number']
-    return numbered[:slots], [x for x in out if x[3] == 'no-number'] + numbered[slots:] + excess

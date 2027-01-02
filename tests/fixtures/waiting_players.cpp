@@ -1,8 +1,7 @@
-// Host boundary double for players' project bytes across builds that run them or not: the real companion
-// writer and reader (ProjectCompanion.cpp), the real player_project service (PlayerProject.cpp), the real
+// Players' project bytes across builds that run them or not: the real project units (project_stock.hpp), the real player_project service (PlayerProject.cpp), the real
 // lifecycle (PlayerLifecycle.cpp), the real ID lookup (PlayerMachines.cpp) and, in a loader base
 // (FIXTURE_LOADER), the loader's own stand-ins and rooms (LoadStandIns.hpp "waiting player", LoadRooms.hpp
-// "player rooms" and "player room answers", cut out by tests/test_projects.py). Stock's save, deserialize,
+// "player rooms" and "player room answers", LoadMissing.hpp "missing", cut out by tests/test_projects.py). Stock's save, deserialize,
 // check, publication, removal, track update and factory are doubles that keep each pattern's player type in
 // the .xy as stock does.
 //
@@ -12,19 +11,20 @@
 //
 // waiting_players <build> <steps...>, run in one session (one boot):
 //   build: `builtin` (every player linked in), or, compiled with FIXTURE_LOADER, `loader:<reason>:<first slot>`,
-//   each player a slot of a loader base from <first slot> on (the slots before it held, of no player):
+//   each player a slot of a loader base from <first slot> on (the slots before it of no player), its type the slot's
+//   number: absent (it has no slot: the project's loading gives it one, LoadMissing.hpp),
 //   running (its file loaded and running), nomodules (25, the start loads no mods), off (22, off in settings),
 //   missing (its file is not there), refused (refused after its manifest stated its room), crash (24, skipped
 //   after a crash), nomemory (its file states its room and the heap gives no block that large).
 //   steps: `edit` puts each player on its track 3.. with bytes of its room (seed = track) and makes track 0 keep
 //   a copy of every player and track 3 one of the last player (seed 100 + i); `open <song>` loads the project
 //   as stock does (deserialize, check, publication); `open-lazy <song>` the same with no player built before the
-//   publication, and `update` builds each track's player then; `pick <track> <i>` chooses player i on the track
+//   publication, and `update` builds each track's player then; `refuse <song>` opens one that can't be opened; `pick <track> <i>` chooses player i on the track
 //   in the player menu; `change <track> <seed>` edits the track's player (its bytes made anew); `save <song>` (with
-//   FIXTURE_BETWEEN=update or pick:<track>:<i>, that happens once between the save's size() and write()); `print` prints "<track>:<id>:<count>:<sum>" for each track's player's
+//   FIXTURE_BETWEEN=update or pick:<track>:<i>, that happens once between stock's copy of the project and the write of its players); `print` prints "<track>:<id>:<count>:<sum>" for each track's player's
 //   bytes and "kept<track>:<id>:<count>:<sum>" for each kept copy, as its own save would give them (a
 //   stand-in's: what it holds); `edit-all` as `edit`, every track 1..7 also keeping a copy of every player not its
-//   own (more than the companion holds: the players' part); `edit-tracks` as `edit` with no copy kept;
+//   own (more than an Open-XY up to 0.9 had room for in one file); `edit-tracks` as `edit` with no copy kept;
 //   `seqpick <track> <i>` (or FIXTURE_BETWEEN=seqpick:<track>:<i>) is the sequencer's pattern change to player i,
 //   during which the loader's heap double ends the run (exit 3) if a block is taken or given; `heap` prints
 //   "heap:<n>", the loader's blocks held; `leave <i>` (a loader base) gives player i's room back as the worker does
@@ -34,9 +34,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
-#include <ProjectCompanion.cpp>
-#include "project_master.hpp"
 #include <PlayerProject.cpp>
+#define PROJECT_PLAYERS
+#define PROJECT_PLAYERS_WRITE
+#define PROJECT_RECORDS
+#include "project_stock.hpp"
+#include "project_master.hpp"
 #include <PlayerMachines.cpp>
 #include <PlayerLifecycle.cpp>
 
@@ -46,31 +49,11 @@ using opxy::platform::PlayerEntry;
 using opxy::u32;
 using opxy::u8;
 
-extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
-extern "C" void sdk_project_loaded(const char*) {}
-extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
-extern "C" void sdk_project_locks_write(void*) {}
-extern "C" void sdk_project_locks_begin() {}
-extern "C" void sdk_project_locks_byte(opxy::u32) {}
-extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
-// What startup.cpp gives a build with players' project state.
-extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
-void between();  // FIXTURE_BETWEEN: what the track update does between the save's size() and write()
-extern "C" opxy::u32 sdk_project_players_write(void* f) {
+void between();  // FIXTURE_BETWEEN: what the track update does between stock's copy and the write
+extern "C" void sdkProjectPlayersWrite(void* part) {
     between();
-    return sdk_player_project_write(f);
+    sdk_player_project_write(part);
 }
-extern "C" void sdk_project_players_begin() { sdk_player_project_begin(); }
-extern "C" void sdk_project_players_entry(opxy::u32 t) { sdk_player_project_entry(t); }
-extern "C" void sdk_project_players_id(const char* i, opxy::u32 n) { sdk_player_project_id(i, n); }
-extern "C" void sdk_project_players_state() { sdk_player_project_state(); }
-extern "C" void sdk_project_players_byte(opxy::u32 b) { sdk_player_project_byte(b); }
-extern "C" void sdk_project_players_end(opxy::u32 ok) { sdk_player_project_end(ok); }
-extern "C" void sdk_project_players_loaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
-extern "C" opxy::u32 sdk_project_players_room(opxy::u32 r) { return sdk_player_project_room(r); }
-extern "C" void sdk_project_players_part(opxy::u32 n) { sdk_player_project_part(n); }
-extern "C" void sdk_project_players_kept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
-extern "C" void sdk_project_players_words() { sdk_player_project_words(); }
 extern "C" void sdk_project_players_publish(opxy::u32 p) { sdk_player_project_publish(p); }
 extern "C" void sdk_project_players_restore(opxy::u32 t, opxy::u32 type, void* o) { sdk_player_project_restore(t, type, o); }
 extern "C" void sdk_project_players_install() { sdk_player_project_install(); }
@@ -89,37 +72,24 @@ u8* project = nullptr;
 u32& pattern_count(u32 t) { return *reinterpret_cast<u32*>(project + 0xd7c + t * 0x53f44 + 0x53f40); }
 u32& pattern_type(u32 t, u32 k) { return *reinterpret_cast<u32*>(project + 0xd7c + t * 0x53f44 + k * 0x53f4 + 0x34); }
 
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
-u32 read_file(void* data, u32 size, u32 count, void* file) {
-    return static_cast<u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
-}
-u32 write_file(const void* data, u32 size, u32 count, void* file) {
-    return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
-}
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
-int popup_active() { return 0; }
-void popup(const char* text, u32, u32, u32) { std::printf("popup:%s\n", text); }
 // Stock keeps each pattern's player type in the .xy: the instrument tracks' counts and types, then filler.
-u32 stock_save(void*, const char* path) {
-    std::FILE* file = std::fopen(path, "wb");
-    if (!file) return 0;
+std::string project_bytes(void*) {
+    std::string bytes;
     for (u32 t = 0; t < 8; ++t) {
-        std::fwrite(&pattern_count(t), 4, 1, file);
-        for (u32 k = 0; k < 4; ++k) std::fwrite(&pattern_type(t, k), 4, 1, file);
+        bytes.append(reinterpret_cast<const char*>(&pattern_count(t)), 4);
+        for (u32 k = 0; k < 4; ++k) bytes.append(reinterpret_cast<const char*>(&pattern_type(t, k)), 4);
     }
-    for (unsigned i = 0; i < 1000; ++i) std::fputc(static_cast<int>(i * 13 % 251), file);
-    std::fclose(file);
-    return 1;
+    for (unsigned i = 0; i < 1000; ++i) bytes += static_cast<char>(i * 13 % 251);
+    return bytes;
 }
-u32 stock_deserialize(void*, const char* path) {
-    std::FILE* file = std::fopen(path, "rb");
-    if (!file) return 0;
+u32 read_project(void*, std::FILE* file) {
     for (u32 t = 0; t < 8; ++t) {
-        if (std::fread(&pattern_count(t), 4, 1, file) != 1) break;
+        u32 count;
+        if (std::fread(&count, 4, 1, file) != 1 || count > 16) return 0;  // no project of stock's
+        pattern_count(t) = count;
         for (u32 k = 0; k < 4; ++k)
             if (std::fread(&pattern_type(t, k), 4, 1, file) != 1) break;
     }
-    std::fclose(file);
     return 1;
 }
 void nothing(void*) {}
@@ -151,14 +121,6 @@ void maestro_all_off(void*) {}
 
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
-    case 0x8fed0348: return reinterpret_cast<Address>(&open_file);
-    case 0x8fed05bc: return reinterpret_cast<Address>(&read_file);
-    case 0x8fed0780: return reinterpret_cast<Address>(&write_file);
-    case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
-    case 0x8d599074: return reinterpret_cast<Address>(&stock_save);
-    case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
-    case 0x8d5492b0: return reinterpret_cast<Address>(&popup_active);
-    case 0x8d549168: return reinterpret_cast<Address>(&popup);
     case 0x8d57ed9a: return reinterpret_cast<Address>(&stock_remove);
     case 0x8d57f004: return reinterpret_cast<Address>(&stock_update);
     case 0x8d584210: return reinterpret_cast<Address>(&active_project);
@@ -167,6 +129,7 @@ Address opxy::platform::host_stock_address(Address address) {
     }
     if (address >= 0x84efc7a8 && address < 0x84efc7a8 + 16 * 0x10000)  // each track's slot
         return reinterpret_cast<Address>(track_slots[0] + (address - 0x84efc7a8));
+    if (const Address at = project_stock::at(address)) return at;
     // Stock Maestro's other methods: in a stand-in's table, never called here.
     return reinterpret_cast<Address>(&nothing);
 }
@@ -248,14 +211,12 @@ PlayerEntry player_rows[64];
 }  // namespace
 const PlayerEntry* sdk_players = player_rows;
 u32 sdk_player_count = 0;
-extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
-void sdk_machine_tables() {}
 static const opxy::platform::CompanionMachine companion_rows[] = {{nullptr, nullptr, nullptr, false}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = companion_rows;
 // Built-in players' records: kind and companion row (their ID and type), as startup's.
 opxy::platform::CompanionMachine record_rows[8];
-opxy::platform::MachineRecord records[8];
-const opxy::platform::MachineRecord* const sdk_machine_records[8] = {&records[0], &records[1], &records[2], &records[3],
+opxy::platform::NamedRecord records[8];
+const opxy::platform::NamedRecord* const sdk_machine_records[8] = {&records[0], &records[1], &records[2], &records[3],
                                                                     &records[4], &records[5], &records[6], &records[7]};
 const u32 sdk_machine_record_count = 8;  // a loader base's: none a player's (kind 0)
 
@@ -292,20 +253,21 @@ void sdkPlayerBecome(void* object, const Player* player) {
 
 #ifdef FIXTURE_LOADER
 // ---- The loader's slots, cut from its files ----
-namespace contract {
-const u32 kPlayerRoomMost = 4096, kPlayerRoomDefault = 1024;
-}
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "LoadManifest.hpp"
+namespace contract = opxy::platform::contract;
 namespace {
 using opxy::platform::MachineRecord;
+const u32 kSlots = 16;
 struct Slot {
-    char id[16], name[16];
-    u32 number, page, playerRoom, playerExtra;
-    bool running, placed, playerKnown;
+    char id[opxy::platform::kModIdBytes + 1], name[16];
+    u32 number, page, pool, off, reason, playerRoom, playerExtra;
+    bool running, placed, playerKnown, effect;
     const MachineRecord* made;
     const opxy::platform::Player* player;  // the placed file's own
 };
-Slot slots[48];
-u32 slot_count;
+Slot slots[kSlots];
+u32 slot_count, slot_room = kSlots;
 u32 alignUp(u32 n, u32 a) { return (n + a - 1) & ~(a - 1); }
 u32 heap_most = 0xffffffffu;  // nomemory: no block above a spilled entry's
 u32 player_rooms_apart;
@@ -349,34 +311,61 @@ void heapGiveKept(void* block) {
 }
 }
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
-#define OPXY_LOAD_PLAYER_COUNT 8
-#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}, {&f<3>}, {&f<4>}, {&f<5>}, {&f<6>}, {&f<7>}}
+#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>, &f<2>, &f<3>, &f<4>, &f<5>, &f<6>, &f<7>, \
+                           &f<8>, &f<9>, &f<10>, &f<11>, &f<12>, &f<13>, &f<14>, &f<15>}
 namespace opxy { namespace platform { inline void barrier() {} }}
-#pragma GCC diagnostic ignored "-Wunused-function"
 namespace {
 #include "loader_players.inc"
 }
 #include "loader_answers.inc"
 namespace {
-WaitingPlayer waiting_rows[8];
+WaitingPlayer waiting_rows[kSlots];
 MachineRecord made[8];
 u32 loader_first;
 int ready() { return 1; }
-// The slots of a loader base: <first> held ones of no player, then one per player, off for `reason`.
+void addPlayer(u32 k) {
+    waitForPlayer(k, &ready);
+    player_rows[sdk_player_count++] = {kPlayerRows[k]};
+}
+// What a slot added while a project loads takes from the loader's other files.
+struct Placed {};
+void prepareSlot(u32 k, Placed&, u32&) { slots[k].page = 200 + k; }
+void registerPage(u32) {}
+void addCompanion(const Slot&) {}
+struct { char name[32]; } mod_records[kSlots];
+bool packageInstalled(const char*, const void*) { return false; }
+const char* const kWhy[32] = {};
+u32 put(u32, const char*) { return 0; }
+u32 put(u32, u32) { return 0; }
+void emit(u32) {}
+const bool audio_role = false;
+bool status_due;
+u32 left_count, left_reason[1];
+char left_out[1][contract::kIdBytes];
+const u32 saved_count = 0;
+const contract::Held saved_numbers[1] = {};
+const contract::Fixed kFixedNumbers[1] = {{"", 9, 0}};
+const u32 kTakenNumbers[4][8] = {};
+#include "loader_missing.inc"
+namespace {
+// The slots of a loader base: <first> of no player, then one per player, off for `reason`.
 void start_loader(const char* reason, u32 first) {
     const bool runs = !std::strcmp(reason, "running");
     const bool known = runs || !std::strcmp(reason, "refused") || !std::strcmp(reason, "nomemory");
     if (!std::strcmp(reason, "nomemory")) heap_most = 8192;
     for (u32 k = 0; k < first; ++k) {
         std::snprintf(slots[k].id, sizeof slots[k].id, "held%02u", k);
-        slots[k].number = 100 + k;
+        slots[k].number = opxy::platform::kFirstModNumber + k;
     }
     waiting_players = waiting_rows;
+    slot_count = first;
+    if (!std::strcmp(reason, "absent")) return;
     for (u32 i = 0; i < spec_count; ++i) {
         Slot& s = slots[first + i];
-        std::memcpy(s.id, specs[i].id, sizeof s.id);
-        std::memcpy(s.name, specs[i].id, sizeof s.name);
+        std::strcpy(s.id, specs[i].id);
+        std::strcpy(s.name, specs[i].id);
         s.number = specs[i].type;
+        s.pool = contract::Players;
         s.page = 200 + i;
         s.playerKnown = known;
         s.playerRoom = specs[i].room;
@@ -386,10 +375,7 @@ void start_loader(const char* reason, u32 first) {
     }
     slot_count = first + spec_count;
     loader_first = first;
-    for (u32 i = 0; i < spec_count; ++i) {
-        waitForPlayer(waiting_rows[i], first + i, &ready);
-        player_rows[sdk_player_count++] = kPlayerRows[waiting_count++];
-    }
+    for (u32 i = 0; i < spec_count; ++i) addPlayer(first + i);
     for (u32 i = 0; runs && i < spec_count; ++i) {  // placed and running: its room's buffers, as placeSlot takes them
         Slot& s = slots[first + i];
         s.placed = true;
@@ -407,6 +393,8 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char*, u32, u32) 
 u32 sdk_loader_player_extra(const Player*, u32, const u8**, u8**) { return 0; }
 u8* sdk_loader_player_spill(const char*, u32, u8*, u32) { return nullptr; }
 const char* sdk_loader_player_id(u32) { return nullptr; }
+u32 sdkLoaderNumber(u32, const char*, const char*) { return 0; }
+u32 sdkLoaderUnlisted(u32, u32) { return 0; }
 #endif
 
 namespace {
@@ -426,7 +414,7 @@ void start_builtin() {
 // With `lazy`, stock builds no player before publishing (so the publication rebuilds none): each track's player is
 // built only at its next update (`update`), as when a save comes first.
 bool open(const char* path, bool lazy) {
-    if (!sdk_project_load(project, path)) return false;
+    if (!sdkProjectLoad(project, path)) return false;
     for (u32 t = 0; t < 8; ++t)
         for (u32 k = 0; k < pattern_count(t) && k < 4; ++k)
             if ((pattern_type(t, k) >= 5 || pattern_type(t, k) == 1) && !opxy::platform::player_owned(pattern_type(t, k)))
@@ -576,16 +564,20 @@ void during(const char* name) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+    project_stock::write = project_bytes;
+    project_stock::read = read_project;
     project = static_cast<u8*>(std::calloc(0x54076c, 1));
     read_specs();
-    make_players();
     if (!std::strcmp(argv[1], "builtin")) {
+        make_players();
         start_builtin();
     } else {
 #ifdef FIXTURE_LOADER
         char reason[16] = {};
         u32 first = 0;
         if (std::sscanf(argv[1], "loader:%15[a-z]:%u", reason, &first) != 2) return 2;
+        for (u32 i = 0; i < spec_count; ++i) specs[i].type = opxy::platform::kFirstModNumber + first + i;
+        make_players();
         start_loader(reason, first);
 #else
         return 2;
@@ -607,6 +599,8 @@ int main(int argc, char** argv) {
         else if ((!std::strcmp(argv[i], "open") || !std::strcmp(argv[i], "open-lazy")) && i + 1 < argc) {
             const bool lazy = !std::strcmp(argv[i], "open-lazy");
             if (!open(argv[++i], lazy)) return 1;
+        } else if (!std::strcmp(argv[i], "refuse") && i + 1 < argc) {
+            if (open(argv[++i], false)) return 1;
         } else if (!std::strcmp(argv[i], "update")) {
             for (u32 t = 0; t < 8; ++t) stock_update(t);
         } else if ((!std::strcmp(argv[i], "pick") || !std::strcmp(argv[i], "seqpick") || !std::strcmp(argv[i], "change")) &&
@@ -618,11 +612,11 @@ int main(int argc, char** argv) {
             else change(track, static_cast<u8>(n));
             i += 2;
         } else if (!std::strcmp(argv[i], "save") && i + 1 < argc) {
-            if (!sdk_project_save(project, argv[++i])) return 1;
+            if (!project_stock::save_open(project, argv[++i])) return 1;
         } else {
             return 2;
         }
     }
-    sdk_project_notice_frame();
+    sdkProjectNoticeFrame();
     return 0;
 }

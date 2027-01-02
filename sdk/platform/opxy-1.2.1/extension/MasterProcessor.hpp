@@ -36,6 +36,8 @@ State defaults(u32 type = 0);
 struct Saved {
     /// The most characters a name has (tooling/definitions.py identifier), with its NUL.
     static const u32 name_bytes = 33;
+    /// The most characters a mod's ID has (ProjectMods.hpp), with its NUL.
+    static const u32 mod_bytes = 64;
     char owner[name_bytes]; /**< The processor's name, "eq", or empty for no choice. */
     u32 count; /**< Values saved. */
     /// @var values
@@ -47,11 +49,12 @@ struct Saved {
     /// @struct Value
     /// One parameter's value.
     struct Value { char id[name_bytes]; i32 value; } values[parameter_slots];
+    char mod[mod_bytes]; /**< The ID of the extension whose values they are, or empty when the project didn't say. */
 };
 void loaded_state(u32 project, const Saved& saved);
 State restore_state(u32 project);
 bool adopt(State& state);
-bool save_state(Saved& saved);
+bool save_state(Saved& saved, bool& plays);
 /// Controller bindings for the current stock chooser.
 struct Menu {
     i32 values[parameter_slots], /**< Live values in declared slot order. */

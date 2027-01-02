@@ -227,20 +227,6 @@ public:
         }
         return bytes;
     }
-    /// @brief The bytes write() gives within limit.
-    /// @param limit Exclusive upper bound.
-    /// @return Byte count for the selected storage layout.
-    u32 saved_bytes(u32 limit) const {
-        u32 bytes = 0;
-        for (u32 h = 1; h < kHandles; ++h) {
-            if (!head_[h]) continue;
-            const u32 words = 2 * length(head_[h] - 1);
-            if (bytes + words > limit) break;
-            bytes += words;
-        }
-        return bytes;
-    }
-
     // Reading a saved form: begin, each byte, then finish, which checks every block
     // (handles ascending in 1..kHandles - 1, 1..kEntries entries, keys ascending and valid,
     // masks non-zero) and indexes them. Anything invalid leaves the pool empty.

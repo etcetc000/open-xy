@@ -15,7 +15,7 @@ typedef opxy::u32 u32;
 typedef __UINTPTR_TYPE__ Address;
 namespace contract = opxy::platform::contract;
 extern "C" {
-opxy::u8 sdk_drum_possible[256];
+opxy::u8 sdk_drum_possible[256], sdk_mod_marks[256];
 }
 namespace opxy {
 namespace platform {
@@ -28,7 +28,7 @@ const u32 kAlign = 16, kManifestLimit = 16384, kFileLimit = 4u << 20, kChanged =
 const u32 kHead = 32;
 bool audio_role = false;
 struct Slot {
-    char id[contract::kIdBytes], name[16];
+    char id[contract::kIdBytes], name[16], version[24];
     u32 reason, pool;
     const contract::Kind* kind;
     char need[32];
@@ -164,6 +164,8 @@ int main(int argc, char** argv)
     for (const char* at = s.paths; at && *at; at += std::strlen(at) + 1) std::printf(" %s", at);
     std::printf("\n");
     if (s.reason) return 0;
+    char version[sizeof s.version];  // as the start found it
+    std::memcpy(version, s.version, sizeof version);
     s.registered = true;
     installed = argv[4];
     part_marks = argc > 6 ? static_cast<u32>(std::atoi(argv[6])) : o.marks;
@@ -176,4 +178,5 @@ int main(int argc, char** argv)
     }
     const u32 reason = loadSlot(0);
     std::printf("%u stays=%u placed=%d label=%s held=%u\n", reason, s.reason, s.placed, labels[0][0], held);
+    std::printf("version %s\n", version);
 }

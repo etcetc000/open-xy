@@ -205,6 +205,9 @@ int state() {
     CHECK(ask(0xd2, second) && sent[4] == 15 && sent[20] == 4 && is(sent + 21, "hold"));
     store(objects + kObjectBytes + kTrackEngine, 45);
     CHECK(ask(0xd2, second) && sent[3] == 45 && sent[4] == 0);
+    // A loaded mod's number has more than a byte.
+    store(objects + kObjectBytes + kTrackEngine, 0x10005);
+    CHECK(ask(0xd2, second) && sent[3] == 255);
     // The sends name their effect.
     store(objects + 14 * kObjectBytes + kTrackEngine, 5);
     CHECK(ask(0xd2, send) && sent[2] == 1 && sent[3] == 5 && is(sent + 4, "reverb"));

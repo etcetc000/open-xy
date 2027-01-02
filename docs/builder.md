@@ -361,7 +361,7 @@ restores a missing or cut-off file from its copy. While `open-xy/state.damaged.j
 not used.
 
 A ZIP can't read the device. Its `open-xy/settings.json` replaces the device's, which turns off synths from
-anywhere else, and it has no `state.json`: the device numbers a synth it holds no numbers for.
+anywhere else, and it has no `state.json`.
 
 ### Dev menu
 
@@ -475,9 +475,9 @@ load that file under the machine list to build from another browser or
 computer. A layout from a build for OS 1.2.0 still loads. Numbers given to a machine you drop stay held, so its projects never
 open another machine. Earlier releases gave some synths, drum machines and sample engines effect numbers,
 which effects need: the first build from a layout that holds one gives that
-machine a new engine number once, keeping its screen. Projects saved on Open-XY
-firmware that writes [project companions](projects.md) reopen with the same
-machines. A project without its companion (saved on the first Open-XY release,
+machine a new engine number once, keeping its screen. [Projects](projects.md) saved on Open-XY
+reopen with the same
+machines. An `.xy` project without its companion (saved on the first Open-XY release,
 or saved again on stock firmware since) may open such a track with another
 machine or none. Adding a machine to the collection means adding it to
 the native build; the builder is not a plugin loader and does not raise the

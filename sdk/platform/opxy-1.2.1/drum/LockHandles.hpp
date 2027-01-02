@@ -11,9 +11,10 @@
 // - Sharing: after a copy two steps hold one handle. An edit through held_set first
 //   gives its step a handle of its own when any other step, a clipboard or the
 //   recorder's snapshot holds the same one (copy-on-write).
-// - Saving: garbage collection keeps only the handles the saved project, stock's two
-//   clipboards and the recorder's snapshot hold; the companion's open-xy.locks section
-//   keeps their values (ProjectCompanion.cpp).
+// - Saving: stock saves a copy of the project, and the values of the handles it holds are
+//   taken together with it. The project file's open-xy.locks keeps them (ProjectSave.cpp).
+// - Room: garbage collection keeps only the handles the open project, stock's two
+//   clipboards and the recorder's snapshot hold. It runs when an edit finds no room.
 // - Loading: a load stages the companion's pool beside the active one. When the
 //   companion matches the project and its open-xy.locks is a whole version 1 pool,
 //   every handle the loaded project holds that the pool lacks is cleared, so none
@@ -78,15 +79,16 @@ opxy::u32 sdk_lock_step(opxy::u32 project, opxy::u32 track, opxy::u32 position) 
 // The players' pattern loops at the same site (PlayerLoops.cpp, SDK 1.44): kit_absent in a
 // build without them (tooling/native.py service_fallbacks).
 void sdk_player_loop_note(opxy::u32 track, opxy::u32 position) __asm__("sdk_player_loop_note");
-// The companion's open-xy.locks (ProjectCompanion.cpp, through startup.cpp): its size
-// after a save's garbage collection, within `budget` bytes; then its text.
-opxy::u32 sdk_step_locks_size(void* project, opxy::u32 budget) __asm__("sdk_step_locks_size");
-void sdk_step_locks_write(void* file) __asm__("sdk_step_locks_write");
-// Reading: before a load, each byte of a section's pool, then whether the companion
-// held a valid section that matches the loaded project.
+// A project file's open-xy.locks (ProjectSave.cpp, through startup.cpp): around stock's copy of the project to save,
+// then written to a PartWriter for that copy.
+opxy::u32 sdk_step_locks_copying() __asm__("sdk_step_locks_copying");
+opxy::u32 sdk_step_locks_copied(void* project, opxy::u32 before) __asm__("sdk_step_locks_copied");
+void sdk_step_locks_write(void* project, void* part) __asm__("sdk_step_locks_write");
+// Reading: before a load, each byte of a section's pool, then whether a valid one was there for the
+// loaded project. The answer says whether its pool is taken.
 void sdk_step_locks_begin() __asm__("sdk_step_locks_begin");
 void sdk_step_locks_byte(opxy::u32 byte) __asm__("sdk_step_locks_byte");
-void sdk_step_locks_loaded(void* project, opxy::u32 valid) __asm__("sdk_step_locks_loaded");
+opxy::u32 sdk_step_locks_loaded(void* project, opxy::u32 valid) __asm__("sdk_step_locks_loaded");
 // held_value and held_set for units every build links (opxy::i32* for the reference),
 // and once a GUI frame (sdk_send_refresh): a step note's handle no note start took expires.
 opxy::u32 sdk_step_locks_held_value(opxy::u32 track, opxy::u32 key, opxy::u32 field, opxy::i32* value)

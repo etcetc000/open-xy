@@ -1335,7 +1335,8 @@ SAMPLE_SCREEN_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 typedef opxy::u32 u32;
 namespace contract { const u32 Engines = 0, Effects = 1; }
-struct Slot { bool running; u32 pool, number; const opxy::platform::MachineRecord* made; };
+#include "ModNumbers.hpp"
+struct Slot { bool running; u32 pool; const opxy::platform::MachineRecord* made; const char* id; };
 Slot slots[4];
 const u32 slot_count = 4;
 u32 value(const void* p) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(p)); }
@@ -1348,13 +1349,13 @@ int main() {
     own.ready = stock_page.ready = &ready;
     own.screen_ready = &screen_ready;
     own.screen_page = reinterpret_cast<decltype(own.screen_page)>(180);
-    slots[0] = {true, contract::Effects, 60, &own};  // another pool's number
-    slots[1] = {true, contract::Engines, 60, &own};
-    slots[2] = {true, contract::Engines, 61, &stock_page};
-    slots[3] = {false, contract::Engines, 62, nullptr};  // refused, or not agreed yet
-    for (u32 engine = 60; engine < 64; ++engine) std::printf("%u ", sdkLoaderSampleScreen(engine));
+    slots[0] = {true, contract::Engines, &own, ""};
+    slots[1] = {true, contract::Effects, &own, ""};
+    slots[2] = {true, contract::Engines, &stock_page, ""};
+    slots[3] = {false, contract::Engines, nullptr, ""};  // refused, or not agreed yet
+    for (u32 k = 0; k < 5; ++k) std::printf("%u ", sdkLoaderSampleScreen(0x10000 + k));
     is_ready = 0;
-    std::printf("%u", sdkLoaderSampleScreen(60));
+    std::printf("%u %u", sdkLoaderSampleScreen(0x10000), sdkLoaderSampleScreen(0));
 }
 '''
 
@@ -1470,11 +1471,12 @@ PLAYER_HARNESS = r'''#include <cstdio>
 #include "MachineRecord.hpp"
 using opxy::u32; using opxy::u8; using opxy::platform::Address;
 template <class F> F function(const void* p) { return reinterpret_cast<F>(const_cast<void*>(p)); }
+const u32 kSlots = 3;
 struct Slot {
     u32 number, page; const char* id; char name[16]; bool running; const opxy::platform::MachineRecord* made;
     const opxy::platform::Player* player;
 };
-Slot slots[3] = {{70, 180, "karplus", "karplus", false, nullptr, nullptr}, {7, 181, "chords", "chords", false, nullptr, nullptr},
+Slot slots[kSlots] = {{70, 180, "karplus", "karplus", false, nullptr, nullptr}, {7, 181, "chords", "chords", false, nullptr, nullptr},
                  {9, 182, "gone", "gone", false, nullptr, nullptr}};
 const u32 slot_count = 3;
 void sdkPlayerBecome(void* object, const opxy::platform::Player* player) {
@@ -1535,17 +1537,16 @@ int main() {
     const opxy::platform::PlayerEntry entry = {&own};
     opxy::platform::MachineRecord made = {};
     made.player = &entry;
-    WaitingPlayer rows[2] = {};
-    waiting_players = rows;
-    waitForPlayer(rows[0], 1, &ready);
-    waitForPlayer(rows[1], 2, &ready);
-    std::printf("%d", kPlayerRows[0].player() == nullptr);
-    waiting_count = 2;
-    for (u32 i = 0; i < 2; ++i) {
-        const opxy::platform::Player* const p = kPlayerRows[i].player();
-        std::printf(" %u %s %u %d", p->type(), p->name, static_cast<u32>(reinterpret_cast<Address>(p->page)), p->page_ready());
+    WaitingPlayer all[kSlots] = {};
+    WaitingPlayer* const rows = all + 1;  // the first slot is no player's
+    waiting_players = all;
+    waitForPlayer(1, &ready);
+    waitForPlayer(2, &ready);
+    for (u32 k = 1; k < kSlots; ++k) {
+        const opxy::platform::Player* const p = kPlayerRows[k]();
+        std::printf("%u %s %u %d ", p->type(), p->name, static_cast<u32>(reinterpret_cast<Address>(p->page)), p->page_ready());
     }
-    std::printf(" %d\n", kPlayerRows[2].player() == nullptr);
+    std::printf("\n");
     objects[0].vtable = rows[0].player.vtable, objects[1].vtable = rows[1].player.vtable;
     const auto entryOf = [&](int k, int i) { return objects[k].vtable[i]; };
     const auto line = [&](int k) {
@@ -1559,7 +1560,7 @@ int main() {
     slots[1].made = &made;
     slots[1].player = made.player->player();  // as placeMachine copies it (placedPlayer)
     slots[1].running = true;
-    std::printf("%d\n", kPlayerRows[0].player() == &own_player);
+    std::printf("%d\n", kPlayerRows[1]() == &own_player);
     line(0), line(1);
     for (u32 i = 0; i < 16; ++i) std::printf("%x ", static_cast<u32>(reinterpret_cast<Address>(rows[1].table[i])));
     // What a project saved for each player: kept as it is for one that is not there, and given to the other's load.
@@ -1578,8 +1579,6 @@ int main() {
     kept_type[1] = 7;
     std::memcpy(kept[1], objects[0].state, sizeof kept[1]);
     giveSavedStates(1);
-    std::printf("%u ", kept[1][0]);  // another's: left alone
-    giveSavedStates(0);
     std::printf("%u %u %u %u", kept[0][0], kept[0][4], kept[1][0], kept[1][4]);
     std::printf(" %u\n", saved->save(objects[1].state, out, sizeof out));
     kept_type[1] = 0;
@@ -1599,13 +1598,101 @@ int main() {
 '''
 
 
+MISSING_HARNESS = r'''#include <cstdio>
+#include <cstring>
+#include "LoadManifest.hpp"
+#include "ModNumbers.hpp"
+#include "ProjectCompanion.hpp"
+using opxy::u32;
+namespace contract = opxy::platform::contract;
+namespace opxy { namespace platform { inline void barrier() {} }}
+namespace {
+struct Slot { char id[opxy::platform::kModIdBytes + 1], name[16]; u32 number, page, pool, off, reason; bool effect; };
+Slot slots[10];
+u32 slot_count = 3, slot_room = 10, rows, left_count = 1, left_reason[2] = {19};
+char left_out[2][contract::kIdBytes] = {"late"};
+bool audio_role, status_due;
+struct Placed {};
+void prepareSlot(u32, Placed&, u32&) {}
+void registerPage(u32) {}
+void addCompanion(const Slot&) { ++rows; }
+void addPlayer(u32) {}
+struct { char name[32]; } mod_records[10];
+bool packageInstalled(const char* id, const void*) { return !std::strcmp(id, "here"); }
+const char* const kWhy[32] = {};
+u32 put(u32, const char*) { return 0; }
+u32 put(u32, u32) { return 0; }
+void emit(u32) {}
+contract::Held saved_numbers[2] = {};
+const u32 saved_count = 2;
+const contract::Fixed kFixedNumbers[] = {{"oldkit", contract::Engines, 45}};
+const u32 kTakenNumbers[4][8] = {{1u << 18}};
+#include "section.cpp"
+void ask(const char* what, u32 number) { std::printf("%s %#x\n", what, number); }
+u32 named(u32 pool, const char* id, const char* name = nullptr) {
+    return sdkLoaderNumber(pool, id, name);
+}
+void unlisted(const char* what, u32 number) {
+    const u32 here = sdkLoaderUnlisted(contract::Engines, number);
+    std::printf("%s %#x %s\n", what, here, slots[here - 0x10000].id);
+}
+int main() {
+    std::strcpy(slots[0].id, "first"), slots[0].number = 0x10000, slots[0].pool = contract::Engines;
+    slots[1].pool = slots[2].pool = contract::Players;
+    std::strcpy(saved_numbers[0].id, "karplus"), saved_numbers[0].pool = contract::Engines, saved_numbers[0].number = 36;
+    std::strcpy(saved_numbers[1].id, "wrong"), saved_numbers[1].pool = contract::Engines, saved_numbers[1].number = 18;  // stock's
+    ask("first", named(contract::Engines, "first"));
+    ask("gone", named(contract::Engines, "gone", "Long Gone"));
+    ask("gone", named(contract::Engines, "gone"));
+    ask("gone as an effect", named(contract::Effects, "gone"));
+    unlisted("state.json", 36);
+    unlisted("fixed", 45);
+    ask("taken", sdkLoaderUnlisted(contract::Engines, 18));
+    ask("not known", sdkLoaderUnlisted(contract::Engines, 77));
+    ask("another session's", sdkLoaderUnlisted(contract::Engines, 0x10000));
+    named(contract::Players, "here");
+    named(contract::Engines, "late");
+    const char* const longest = "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1";
+    ask("long", named(contract::Engines, longest, "A \"long\" name"));
+    ask("long", named(contract::Engines, longest));
+    ask("full", named(contract::Engines, "a-long.mod_id-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2"));
+    for (u32 k = 3; k < 10; ++k)
+        std::printf("%u %s, %s, %s\n", slots[k].off, slots[k].id, slots[k].name, mod_records[k].name);
+    std::printf("left out %u\n", left_count);
+    std::printf("rows %u\n", rows + 3);
+    audio_role = true;
+    ask("audio", named(contract::Engines, "first"));
+}
+'''
+
+OWNER_HARNESS = r'''#include <cstdio>
+#include "ModPages.hpp"
+using opxy::u32;
+namespace contract { enum { Engines, Effects, Players }; }
+int sdkLoaderOwned(u32 page);
+namespace {
+struct { u32 page; } part{1}, sampler{};
+struct { u32 pool; bool running, registered; decltype(part)* made; } slots[] = {
+    {contract::Engines, true, true, &part}, {contract::Engines, true, true, &sampler},
+    {contract::Effects, false, true, nullptr}, {contract::Engines, false, false, nullptr},
+    {contract::Players, false, true, nullptr}, {contract::Engines, false, false, nullptr}};
+const u32 slot_count = 6;
+const void* pageObject(u32 k) { return k == 5 ? nullptr : &slots[k]; }
+}
+#include "section.cpp"
+int main() {
+    for (u32 k = 0; k < 7; ++k) std::printf("%d ", sdkLoaderOwned(opxy::platform::kFirstModPage + k));
+}
+'''
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMachines(unittest.TestCase):
     """The device's own code, cut from its files (loadable_source.py) and run on the host."""
 
     def program(self, name, harness):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        text = '#define OPXY_LOAD_PLAYER_COUNT 3\n#define OPXY_LOAD_EACH_PLAYER(f) {{&f<0>}, {&f<1>}, {&f<2>}}\n' + section(name)
+        text = '#define OPXY_LOAD_EACH(f) {&f<0>, &f<1>, &f<2>}\n' + ''.join(map(section, name.split(', ')))
         (folder / 'section.cpp').write_text(text, encoding='utf-8')
         (folder / 'h.cpp').write_text(harness, encoding='utf-8')
         platform = xymod.ROOT / 'sdk/platform/opxy-1.2.1'
@@ -1678,16 +1765,36 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(self.program('waiting effect', WAITING_HARNESS)().splitlines(), ['1', '7 8 0', '115 8 1', '115 8 1'])
 
     def test_a_loaded_sample_engines_own_screen_is_known_by_its_number(self):
-        self.assertEqual(self.program('sample screen', SAMPLE_SCREEN_HARNESS)(), '180 0 0 0 0')
+        self.assertEqual(self.program('slot lookup, sample screen', SAMPLE_SCREEN_HARNESS)(), '180 0 0 0 0 0 0')
 
     def test_a_sample_in_a_package_is_read_from_where_it_starts(self):
         # A seek from the start counts from there, one from the current place doesn't; past 16 open at once, none opens.
         self.assertEqual(self.program('wav reader', WAV_HARNESS)(), '44 50 1044 1050 2044 2050 1 44 1 14 17')
 
+    def test_a_machine_that_is_not_here_gets_a_slot_until_the_restart(self):
+        run = self.program('slot lookup, missing', MISSING_HARNESS)
+        self.assertEqual(run().splitlines(), [
+            # Three slots of the start, then one for each ID and kind that is asked for, the same one every time.
+            'first 0x10000', 'gone 0x10003', 'gone 0x10003', 'gone as an effect 0x10004',
+            # A number nobody lists: one from state.json or of old; the firmware's and stock's own; nobody's.
+            'state.json 0x10005 karplus', 'fixed 0x10006 oldkit', 'taken 0', 'not known 0', "another session's 0",
+            'long 0x10009', 'long 0x10009', 'full 0',
+            # Off is why when its file is here; the start's own reason when it left it out. The project's name is shown when
+            # a display takes it. A preset's record holds an ID whole or not at all.
+            '1 gone, Long Gone, gone', '1 gone, gone, gone', '1 karplus, karplus, karplus', '1 oldkit, oldkit, oldkit',
+            '22 here, here, here', '19 late, late, late', f'1 a-long.mod_id-{"x" * 48}1, a-long.mod_id-x, ',
+            'left out 0', 'rows 10',
+            'audio 0'])
+
+    def test_the_page_of_a_machine_that_is_not_here_is_painted_under_stocks_popups(self):
+        # A part's page, a sampler's part on stock's page, one that is only off, one that isn't here; not a player's, a
+        # page without its object, or nobody's.
+        self.assertEqual(self.program('page owner', OWNER_HARNESS)(), '1 0 1 1 0 0 0 ')
+
     def test_a_track_waits_for_its_player(self):
         lines = self.program('waiting player', PLAYER_HARNESS)().splitlines()
         # Each player's slot has its row, with its type, name and page, whether or not its file is there.
-        self.assertEqual(lines[0], '1 7 chords 181 1 9 gone 182 1 1')
+        self.assertEqual(lines[0], '7 chords 181 1 9 gone 182 1 ')
         # Until it is activated an object is not stepped and tells stock it takes no notes, so that a key's release goes
         # to the instrument as its press did. Then its next call ends the held notes and makes it the player's.
         self.assertEqual(lines[1:3], ['7 0 0 0 0', '9 0 0 0 0'])
@@ -1704,7 +1811,7 @@ class RuntimeMachines(unittest.TestCase):
         self.assertEqual(lines[8], '7 0 0 0 0')
         # Only for the player that is there: its track's object is removed and built again, and a kept copy loaded.
         self.assertEqual(lines[9:13], ['stock 0', 'install 0 7', 'stock 0', 'install 1 7'])
-        self.assertEqual(lines[13:15], ['5 5 0 5 0 3', '9 5'])
+        self.assertEqual(lines[13:15], ['5 0 5 0 3', '9 5'])
         self.assertEqual(lines[15:], ['1 3000 0 0 0 0'])
         table = lines[6].split()
         for i, name in ((0, '00'), (1, '04'), (6, 'Release'), (8, '20'), (9, '24'),

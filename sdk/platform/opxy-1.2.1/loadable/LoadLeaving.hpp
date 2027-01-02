@@ -330,7 +330,7 @@ bool leave(Slot& s)
 void activate(Slot& s)
 {
     if (s.machine) {
-        loaded::byEngine[s.number] = s.machine;
+        loaded::bySlot[&s - slots] = s.machine;
     }
     if (s.made) {
         activateMachine(s);
@@ -355,7 +355,7 @@ void rest(Slot& s)
     if (s.extension) {
         return;
     }
-    s.running = s.active = false; // byEngine stays: the methods of its sounding voices go through it
+    s.running = s.active = false; // bySlot stays: the methods of its sounding voices go through it
 }
 /// One slot, wanted or not: its state then (LoadWanted.hpp work). One refused for now is tried
 /// again whenever it is asked for.

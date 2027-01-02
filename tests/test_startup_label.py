@@ -15,7 +15,8 @@ class StartupLabelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = label.generate(directory, '1.2.3').read_text(encoding='utf-8')
         self.assertIn('.asciz "OPEN 1.2.3-1.2.1"', source)
-        self.assertNotIn('@LABEL@', source)
+        self.assertIn('sdk_release_version:\n    .asciz "1.2.3"', source)
+        self.assertNotIn('@', source.replace('@progbits', ''))
         for bad in ('v0.0.2', '1.0', '', None):
             with self.subTest(version=bad), self.assertRaises(ValueError):
                 label.label(bad)

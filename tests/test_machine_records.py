@@ -106,9 +106,13 @@ static void table(const char* name, const Row* MachineRecord::*member, const Row
 }
 static void check() {
 @TABLES@
-    u8 kits[256] = {};
-    for (u32 i = 0; i < sdk_drum_machine_count; ++i) kits[sdk_drum_machines[i].engine() & 255] = 1;
-    EXPECT(std::memcmp(kits, sdk_drum_possible, sizeof kits) == 0);
+    u32 marked = 0;  // on the host a number is any address: either table's
+    for (u32 i = 0; i < 256; ++i) marked += (sdk_drum_possible[i] != 0) + (sdk_mod_marks[i] != 0);
+    for (u32 i = 0; i < sdk_drum_machine_count; ++i) {
+        const u32 engine = sdk_drum_machines[i].engine();
+        EXPECT((engine < kFirstModNumber ? sdk_drum_possible : sdk_mod_marks)[engine & 255] == 1);
+    }
+    EXPECT(marked <= sdk_drum_machine_count);
     // The companion table: every engine's and effect's row, by ID, then an empty one. A player's row (its ID and
     // type, PlayerMachines.cpp) stays out of it.
     u32 n = 0;
@@ -153,9 +157,9 @@ int main() {
 def records_source(machines):
     """The host's stand-in for machine_records.o (records.assembly): the same symbols."""
     ordered = record_order(machines)
-    return ('#include "MachineRecord.hpp"\nusing namespace opxy;\nusing opxy::platform::MachineRecord;\nextern "C" {\n' +
-            ''.join(f'extern const MachineRecord {records.symbol(m)} __asm__("{records.symbol(m)}");\n' for m in ordered) +
-            'const MachineRecord* const sdk_machine_records[] = {' + ', '.join('&' + records.symbol(m) for m in ordered) +
+    return ('#include "MachineRecord.hpp"\nusing namespace opxy;\nusing opxy::platform::NamedRecord;\nextern "C" {\n' +
+            ''.join(f'extern const NamedRecord {records.symbol(m)} __asm__("{records.symbol(m)}");\n' for m in ordered) +
+            'const NamedRecord* const sdk_machine_records[] = {' + ', '.join('&' + records.symbol(m) for m in ordered) +
             '};\n' + f'const u32 sdk_machine_record_count = {len(ordered)};\n'
             f'const u32 sdk_machine_record_space_bytes = {len(ordered) + 1} * opxy::platform::kRecordTableBytes;\n'
             f'alignas(8) u8 sdk_machine_record_space[{len(ordered) + 1} * opxy::platform::kRecordTableBytes];\n}}\n')
@@ -249,6 +253,11 @@ class RecordOrder(unittest.TestCase):
         for m in every_row():
             self.assertEqual(records.render(m), alone[m.id])
             self.assertNotIn('probe', alone[m.id].replace(m.id, '').replace(m.prefix, ''), m.id)
+
+    def test_a_record_has_the_name_and_release_for_project_files(self):
+        m = fixture('probesynth')
+        self.assertIn(f'}},\n    "{m.name}", nullptr\n}};', records.render(m))
+        self.assertIn(f'}},\n    "{m.name}", "v1.2.0"\n}};', records.render(dataclasses.replace(m, version='v1.2.0')))
 
     def test_a_synth_or_kit_without_its_own_page_has_no_record(self):
         m = dataclasses.replace(fixture('probesynth'), display='stock')

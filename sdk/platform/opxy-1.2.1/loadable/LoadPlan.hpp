@@ -98,30 +98,13 @@ bool packageInstalled(const char* id, void*)
     }
     return file != nullptr;
 }
-// Pools (tooling/loadable/loader_source.py base_numbers); each one's occupied numbers come from
-// sdk/loadable_records.o.
-/// The engine numbers a base may give a mod.
-const u32 kEnginePool[] = {OPXY_LOAD_ENGINE_POOL};
-/// The effect numbers a base may give a mod.
-const u32 kEffectPool[] = {OPXY_LOAD_EFFECT_POOL};
-/// The player numbers a base may give a mod.
-const u32 kPlayerPool[] = {OPXY_LOAD_PLAYER_POOL};
-/// The page numbers a base may give a mod.
-const u32 kPagePool[] = {OPXY_LOAD_PAGE_POOL};
-/// Each pool with the numbers this base's own machines hold, by contract::Pools.
-const contract::Pool kNumberPools[contract::Pools] = {
-    {kEnginePool, sizeof kEnginePool / 4, kTakenNumbers[contract::Engines],
-     kReservedNumbers[contract::Engines]},
-    {kEffectPool, sizeof kEffectPool / 4, kTakenNumbers[contract::Effects],
-     kReservedNumbers[contract::Effects]},
-    {kPlayerPool, sizeof kPlayerPool / 4, kTakenNumbers[contract::Players],
-     kReservedNumbers[contract::Players]},
-    {kPagePool, sizeof kPagePool / 4, kTakenNumbers[contract::Pages],
-     kReservedNumbers[contract::Pages]}};
-/// The machines with the same numbers in every firmware.
+/// The machines that had the same small number in every firmware.
 const contract::Fixed kFixedNumbers[] = {OPXY_LOAD_FIXED_NUMBERS};
-// What the start read, for the status files; enabled mods left out (no number, or past the
-// last slot: `left_reason`).
+/// The small numbers state.json has, in the slot block (GUI role).
+contract::Held* saved_numbers;
+/// How many there are.
+u32 saved_count;
+// What the start read, for the status files; enabled mods left out (`left_reason`).
 /// @var settings_how
 /// How settings.json read at this start, for the status file.
 /// @var next_start_how
@@ -133,14 +116,9 @@ contract::How settings_how = contract::Missing, next_start_how = contract::Missi
               state_how = contract::Missing;
 /// Whether this start loads no mods: asked for, after a crash, or after two unfinished starts.
 bool noModules;
-/// @var numbers_given
-/// How many mods got a new number at this start.
-/// @var numbers_moved
-/// How many of them held another before: projects that name it no longer find the mod.
-u32 numbers_given, numbers_moved;
 /// The IDs of the enabled mods left out, in the slot block, which has room for every enabled mod.
 char (*left_out)[contract::kIdBytes]; // in the slot block, room for every enabled mod
-/// For each of them, why (contract::leftReason).
+/// For each of them, why: contract::kNoSlot or 17 (no memory for the slots).
 u32* left_reason;
 /// How many were left out.
 u32 left_count;
@@ -287,14 +265,20 @@ void recordAttempt(u32 prior, contract::Start& start, contract::Planned* planned
 }
 
 /// Take the slot block (LoadPages.hpp).
-/// @param count The slots.
+/// @param count The slots it has room for.
 /// @param left Room for the enabled mods left out.
-/// @param machines The slots that aren't plain synths.
-/// @param players The slots with a player's number.
+/// @param saved Room for the small numbers state.json has.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left, u32 machines, u32 players);
-/// Give each player's slot its row in the player table (LoadRows.hpp).
-void addPlayers();
+bool slotsTake(u32 count, u32 left, u32 saved);
+/// Give a player's slot its row in the player table (LoadRows.hpp).
+/// @param k The slot.
+void addPlayer(u32 k);
+struct ModRecord;
+/// Fill in stock's record for each slot and for the numbers past them (LoadRows.hpp).
+/// @param rows Room for the slots' and one more.
+void startRecords(ModRecord* rows);
+/// The record of every number when there are no slots.
+extern ModRecord no_slot_record;
 /// Read the contract's files once, plan the start and fill in the slots. The audio role also writes
 /// state.json and the startup marker.
 /// @return False when there was no memory to read them.
@@ -304,6 +288,7 @@ bool readContract()
         return contract_ok;
     }
     contract_read = true;
+    startRecords(&no_slot_record);
     const Timer timer{plan_cycles};
     const u32 room = contract::kJsonBytes + 4;
     unsigned char* const scratch = static_cast<unsigned char*>(
@@ -338,23 +323,9 @@ bool readContract()
         startup_attempts = prior == contract::kInvalidStartup ? 0 : prior;
         emit(put(put(0, "startup marker: "), kStartupStates[startup_state]));
     }
-    contract::assign(o, {kNumberPools, kFixedNumbers, sizeof kFixedNumbers / sizeof *kFixedNumbers},
-                     &packageKind, nullptr);
-    if (o.salvaged) {
-        emit(put(0, "state.json damaged: no new numbers, its mods silent held=", o.heldCount));
-    }
-    for (u32 k = 0; k < o.heldCount; ++k) {
-        if (const contract::Held& h = o.held[k]; h.moved) {
-            const u32 at = put(put(0, "number moved: "), h.id);
-            emit(put(put(put(put(at, " "), contract::kPoolNames[h.pool]), "=", h.number),
-                     " page=", h.page));
-        }
-    }
-    numbers_moved = o.moved;
     settings_how = o.settings;
     next_start_how = o.nextStart;
     state_how = o.state;
-    numbers_given = o.given;
     bool skipsChanged = crash_skip_added;
     if (audio_role) { // a skipped package that changed loads again: its skip goes
         u32 kept = 0;
@@ -368,24 +339,21 @@ bool readContract()
         o.skippedCount = kept;
     }
     const u32 count =
-        contract::plan(o, planned, kSlots, &packageCrc, &packageKind, &packageInstalled, nullptr);
+        contract::plan(o, planned, kSlots, &packageCrc, &packageKind, nullptr);
     recordAttempt(prior, o, planned, count);
     noModules = o.noModules;
-    // Every planned slot and every enabled mod left out, else none: each left out with why.
-    u32 machines = 0;
-    u32 players = 0;
-    for (u32 k = 0; k < count; ++k) {
-        const bool player = planned[k].pool == contract::Players;
-        players += player;
-        machines += player || (planned[k].kind && planned[k].kind->code != contract::kSynth);
-    }
-    const bool taken = slotsTake(count, o.enabledCount, machines, players);
-    if (!taken && !slotsTake(0, o.enabledCount, 0, 0)) {
+    // Every planned slot and every enabled mod left out, else none: each left out with why. The GUI role, which opens
+    // the projects, has room for the machines they name that aren't here (LoadMissing.hpp).
+    const bool taken = slotsTake(audio_role ? count : kSlots, o.enabledCount, audio_role ? 0 : o.heldCount);
+    if (!taken && !slotsTake(0, o.enabledCount, 0)) {
         emit(put(0, "slots no-room"));
     }
+    if (taken && !audio_role) {
+        saved_count = o.heldCount;
+        __builtin_memcpy(saved_numbers, o.held, saved_count * sizeof *saved_numbers);
+    }
     slot_count = taken ? count : 0;
-    static_assert(contract::kExtensionRows == opxy::platform::extension_rows, "Extension rows");
-    static_assert(kSlots == contract::kMaxHeld + contract::kExtensionRows, "Plan capacity");
+    static_assert(kSlots <= contract::kMaxIds, "Every enabled mod has a slot");
     u32 row = sdkExtensionsBuiltIn();
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
@@ -393,23 +361,25 @@ bool readContract()
         for (u32 i = 0; i < 15; ++i) {
             s.name[i] = s.id[i];
         }
-        s.number = planned[k].number;
+        s.number = opxy::platform::kFirstModNumber + k;
         s.pool = planned[k].pool;
         s.effect = s.pool == contract::Effects;
         s.kind = planned[k].kind;
-        s.page = s.pool == contract::Extensions ? 0 : opxy::platform::kFirstModPage + k;
         s.off = planned[k].outcome;
         if (s.pool == contract::Extensions) {
             s.number = row++;
+            s.page = 0;
             if (!s.off && s.number >= opxy::platform::extension_rows) {
                 s.off = contract::kNoSlot;
             }
+        }
+        if (s.pool == contract::Players) {
+            addPlayer(k);
         }
         if (crash_blamed_slot == kPendingCrash && !contract::compare(s.id, crash_blamed_id)) {
             crash_blamed_slot = k;
         }
     }
-    addPlayers();
     left_count = 0;
     for (u32 e = 0; left_out && e < o.enabledCount; ++e) {
         u32 k = 0;
@@ -420,28 +390,26 @@ bool readContract()
             continue;
         }
         contract::copyId(left_out[left_count], o.enabled[e]);
-        left_reason[left_count++] =
-            contract::leftReason(o, o.enabled[e], taken, &packageKind, nullptr);
+        left_reason[left_count++] = taken ? contract::kNoSlot : 17;
     }
     u32 at =
         put(put(put(put(put(0, "contract settings="), contract::kHows[o.settings]), " next-start="),
                 contract::kHows[o.nextStart]),
             " state=");
-    at = put(put(put(put(put(at, contract::kHows[o.state]), " enabled=", o.enabledCount),
-                     " held=", o.heldCount),
-                 " given=", o.given),
+    at = put(put(put(put(at, contract::kHows[o.state]), " enabled=", o.enabledCount),
+                 " held=", o.heldCount),
              " skipped=", o.skippedCount);
     emit(put(put(put(at, noModules ? " no-modules" : ""), " slots=", slot_count),
              " left-out=", left_count));
     if (audio_role &&
         (o.state == contract::Ok || (o.state == contract::Missing && !damagedWaiting)) &&
-        (o.given || skipsChanged || restored)) {
+        (skipsChanged || restored)) {
         const u32 bytes =
             contract::writeState(o, reinterpret_cast<char*>(text), room, saved, tokens);
         emit(put(put(0, "state.json written bytes=", bytes),
                  bytes && writeWhole(kState, text, bytes) ? " ok" : " failed"));
     } else if (audio_role &&
-               o.state == contract::Invalid) { // kept for a manager to repair; no new numbers
+               o.state == contract::Invalid) { // kept for a manager to repair
         fileUnlink(kStateDamaged);
         emit(put(0, fileRename(kState, kStateDamaged)
                         ? "state.json damaged: kept as state.damaged.json"

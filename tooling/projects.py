@@ -37,8 +37,7 @@ PLAYERS_VERSION = 1
 PLAYER_KEYS = {str(i) for i in range(8)}
 # A player's bytes: at most 1024, or the more it declares (resources.projectStateBytes, SDK 1.44).
 PLAYER_STATE_BYTES = 1024
-# What each player type number of the saving firmware meant, by machine ID (ProjectCompanion.cpp
-# write_player_types). A section of its own: a row with "player" in open-xy.machines voids that section,
+# What each player type number of the saving firmware meant, by machine ID (CompanionReader.hpp). A section of its own: a row with "player" in open-xy.machines voids that section,
 # and with it the whole companion, for a reader before it.
 PLAYER_TYPES = 'open-xy.player-types'
 PLAYER_TYPES_VERSION = 1
@@ -53,14 +52,14 @@ PLAYER_LIMIT = 32
 AUX_KEYS = {str(i) for i in range(16)}
 # owner.name: the owner is a GitHub user or organisation, lowercased; `open-xy` is the SDK's.
 SECTION_NAME = re.compile(r'[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+')
-# The machine IDs a companion may list, the firmware reader's rule (ProjectCompanion.cpp
-# machine_name): a lowercase letter, then lowercase letters, digits or _, at most 15.
-MACHINE_ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
+# The machine IDs a companion may list, the firmware reader's rule: a lowercase letter, then digits, _, - or .,
+# at most 63 in all, as in a project file.
+MACHINE_ID = re.compile(r'[a-z][a-z0-9_.-]{0,62}')
 # Distinct machines one section may list, as many as the firmware reader holds: more
 # than one firmware numbers (test_stock_tables), so it reads every companion it writes.
 MACHINE_LIMIT = 256
 # Engine and effect numbers a pattern can hold registered, the relocated tables' counts
-# (ProjectCompanion.cpp kNumbers and kEffectNumbers); others are never mapped.
+# (ProjectLoad.cpp kNumbers and kEffectNumbers); others are never mapped.
 NUMBERS, EFFECT_NUMBERS = ENGINE_COUNT, EFFECT_COUNT
 # What a listed machine missing here, or a number two listed machines claim, becomes:
 # Prism on an instrument track, no effect on a send.
@@ -80,7 +79,7 @@ def companion_path(project):
 
 # A companion whose players did not fit beside its step locks names its players' part
 # (song@players.oxy: the same envelope, binding the same project, holding open-xy.players) by the
-# part's size and CRC-32 (ProjectCompanion.cpp write_part), so a part from another save is never
+# part's size and CRC-32, so a part from another save is never
 # read with it; or says "unwritten" when the save could not write it.
 PARTS = 'open-xy.parts'
 PART_NAME = '@players.oxy'
@@ -96,7 +95,7 @@ def part_status(document, project):
     """None for a companion without a players' part (none named, open-xy.parts not version 1, or
     its own open-xy.players, which the firmware reads instead); else 'ok', 'missing', 'stale'
     (another save's part, another project's, or not a valid part) or 'unwritten' (the save could
-    not write it), as the firmware reader decides (apply_companion, parts_section, read_part)."""
+    not write it), as the firmware reader decides (CompanionReader.hpp)."""
     section = document['sections'].get(PARTS)
     if not isinstance(section, dict) or type(section.get('version')) is not int or section['version'] != 1:
         return None
@@ -230,13 +229,13 @@ def aux_kept(document, data):
     return result
 
 
-# Whole groups of four, '=' only to pad the last (ProjectCompanion.cpp Parser::base64).
+# Whole groups of four, '=' only to pad the last (ProjectLoad.cpp Parser::base64).
 PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
 
 
 def player_states(document, data, rooms=None, project=None):
     """What each instrument track's note player kept with these project bytes, by track
-    index: (player ID, bytes). As the firmware reads it (ProjectCompanion.cpp,
+    index: (player ID, bytes). As the firmware reads it (ProjectLoad.cpp,
     PlayerProject.cpp), an entry is kept whole or not at all: a track key "0".."7", a
     valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64, or up to the room `rooms`
     gives that ID (a player declaring projectStateBytes, SDK 1.44); anything else is skipped,
@@ -271,7 +270,7 @@ def saved_player_types(document, data, profile=None):
     """The saving firmware's player types by machine ID (open-xy.player-types), or None when the
     companion does not describe these bytes or has no such section that applies: one of another version
     or profile, or whose players are not each a valid ID with a non-negative integer, at most
-    PLAYER_LIMIT, translates nothing (ProjectCompanion.cpp player_types_section)."""
+    PLAYER_LIMIT, translates nothing (ProjectLoad.cpp player_types_section)."""
     section = document['sections'].get(PLAYER_TYPES)
     if not describes(document, data) or not isinstance(section, dict) or not version_is(section, PLAYER_TYPES_VERSION):
         return None
@@ -283,57 +282,20 @@ def saved_player_types(document, data, profile=None):
     return players
 
 
-def named_players(document, data, project=None):
-    """The player ID open-xy.players gives each instrument track's entry the firmware takes whole (a valid
-    ID and at least one byte of valid base64, whatever that player's room), by track index; from the
-    players' part too when given the project's path, as player_states reads it."""
-    section = document['sections'].get(PLAYERS)
-    if section is None and project is not None and part_status(document, project) == 'ok':
-        section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
-    if not describes(document, data) or not isinstance(section, dict) or not version_is(section, PLAYERS_VERSION):
-        return {}
-    tracks = section.get('tracks')
-    if not isinstance(tracks, dict):
-        return {}
-    named = {}
-    for track, entry in tracks.items():
-        if track not in PLAYER_KEYS or not isinstance(entry, dict):
-            continue
-        player, state = entry.get('player'), entry.get('state')
-        if isinstance(player, str) and MACHINE_ID.fullmatch(player) and isinstance(state, str) and \
-                PLAYER_STATE_BASE64.fullmatch(state) and base64.b64decode(state):
-            named[int(track)] = player
-    return named
-
-
-def player_translation(document, data, layout, current=None, project=None, profile=None):
+def player_translation(document, data, layout, profile=None):
     """Each saved player type and this firmware's for it, as the firmware reader translates a project's
-    player types (ProjectCompanion.cpp fill_player_map), for a companion whose machines apply: by
-    open-xy.player-types; or, without that section, by what open-xy.players names, where `current` gives the
-    type each track's current pattern holds: that type meant the track's player, where no other track gives
-    the type another ID and the ID no other type. A player missing from `layout`, or a type two listed
-    players claim, becomes PLAYER_FALLBACK. Types not given, and stock's, are read as saved."""
+    player types (ProjectLoad.cpp), for a companion whose machines apply: by open-xy.player-types. A player
+    missing from `layout`, or a type two listed players claim, becomes PLAYER_FALLBACK. Types not given, and
+    stock's, are read as saved."""
     if saved_numbers(document, data, profile) is None:
         return {}
     here = {name: row['player'] for name, row in layout.items() if 'player' in row}
-    if PLAYER_TYPES in document['sections']:
-        saved = saved_player_types(document, data, profile) or {}
-        claims, result = {}, {}
-        for name, old in saved.items():
-            if old in OWN_PLAYER_TYPES:
-                claims[old] = claims.get(old, 0) + 1
-                result[old] = here.get(name, PLAYER_FALLBACK)
-        return {old: PLAYER_FALLBACK if claims[old] > 1 else n for old, n in result.items()}
-    owners = {}
-    for track, player in named_players(document, data, project).items():
-        if (current or {}).get(track) in OWN_PLAYER_TYPES:
-            owners.setdefault(current[track], set()).add(player)
-    types_of = {}
-    for old, players in owners.items():
-        for player in players:
-            types_of.setdefault(player, set()).add(old)
-    return {old: here.get(next(iter(players)), PLAYER_FALLBACK) for old, players in owners.items()
-            if len(players) == 1 and len(types_of[next(iter(players))]) == 1}
+    claims, result = {}, {}
+    for name, old in (saved_player_types(document, data, profile) or {}).items():
+        if old in OWN_PLAYER_TYPES:
+            claims[old] = claims.get(old, 0) + 1
+            result[old] = here.get(name, PLAYER_FALLBACK)
+    return {old: PLAYER_FALLBACK if claims[old] > 1 else n for old, n in result.items()}
 
 
 def translation(saved, layout):
@@ -359,7 +321,7 @@ def translation(saved, layout):
 def companion(data, layout, previous=None, profile=None, kept=None, aux=None, home=None, copies=None):
     """The companion for project bytes `data` saved with `layout`, what track control
     machines `kept` (bytes by machine ID) and the role's eight controls kept for `aux`
-    track patterns machines held (by track and pattern index), as the firmware writes
+    track patterns machines held (by track and pattern index), as Open-XY up to 0.9 wrote
     it. `home` is the project's path on the device and its stamp, `copies` the numbers of the
     machines yet to hear that it is a copy. Other sections are kept from `previous` only while it
     still describes the same bytes."""
@@ -391,9 +353,14 @@ def companion(data, layout, previous=None, profile=None, kept=None, aux=None, ho
     return canonical({'format': FORMAT, 'version': VERSION, 'project': binding(data), 'sections': sections})
 
 
+def canonical_json(document):
+    """The one form writers emit, so equal documents are equal bytes and diff line by line."""
+    return (json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8')
+
+
 def canonical(document):
-    """The one form writers emit, so equal companions are equal bytes and diff line by line."""
-    raw = (json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8')
+    """A companion's bytes."""
+    raw = canonical_json(document)
     require(len(raw) <= LIMIT, f'the companion would exceed {LIMIT} bytes')
     return raw
 

@@ -1,4 +1,5 @@
 """Open-XY native / settings."""
+from dataclasses import replace
 import sys
 from pathlib import Path
 from .. import (
@@ -127,7 +128,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     from .. import local_platform
     machines = Collection(collection(entries, layout, allow_empty=loader_base, loadable=loadable), extensions.check_collection(
-        [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
+        [replace(extensions.extension_at(e['extension']), version=e.get('version')) for e in entries or () if 'extension' in e] + local_platform.subscribers()),
         {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
          **({LATE_BLOCKS: True} if late else {}),
          **({LOADABLE_BASE: True} if loader_base else {})})

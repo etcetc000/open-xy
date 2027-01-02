@@ -199,8 +199,9 @@ class Lists(unittest.TestCase):
         read = {path for name in ('LoadManifest.hpp', 'LoadPackage.hpp')
                 for path in self.paths((loadable_source.FOLDER / name).read_text(encoding='utf-8'))}
         self.assertLessEqual({'content.path', 'player.extra_bytes', 'imports.open-xy'}, read)
-        self.assertLessEqual({f'field {path}' for path in read}, listed)
-        self.assertFalse(read & interface.FOR_PEOPLE)
+        # A project file states a mod's version for people too, so a base that doesn't read it lacks nothing.
+        self.assertEqual(read & interface.FOR_PEOPLE, {'version'})
+        self.assertLessEqual({f'field {path}' for path in read - interface.FOR_PEOPLE}, listed)
 
     def paths(self, source):
         """The whole path of every manifest field that a loader source reads, by the variable that holds what it is in."""

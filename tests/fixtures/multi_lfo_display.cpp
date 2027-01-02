@@ -35,6 +35,8 @@ u32 selected;
 u32 word(u32) { return selected; }
 wire::Bank* resolve_bank(void*, wire::u16, wire::u8) { return nullptr; }
 bool audio_owner(u32, u32) { return false; }
+wire::u16 packet_key(u32 engine) { return static_cast<wire::u16>(engine); }
+u32 full_key(wire::u16 key) { return key; }
 u32 wire_track(u32, u32 track) { return track; }
 bool configuration(u32 key, u32& words, u32& mode, bool& reset, u32& prefix) {
     words = 3; mode = prefix = 0; reset = false;

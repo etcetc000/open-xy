@@ -644,40 +644,40 @@
       "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505292",
       "file_offset": "0x13c4ee",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_page",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d50533e",
       "file_offset": "0x13c59a",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_name",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505366",
       "file_offset": "0x13c5c2",
       "length": 8,
       "before": "02da0308fc940000",
-      "after": "02da4c8d50cf0000"
+      "symbol": "sdk_engine_valid",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d50652a",
       "file_offset": "0x13d786",
       "length": 8,
       "before": "08da0308fc940000",
-      "after": "08da4c8d50cf0000"
+      "symbol": "sdk_engine_add",
+      "call": true
     },
     {
       "kind": "table",
@@ -689,22 +689,22 @@
       "after": "00da4c8d50cf0000"
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506c74",
       "file_offset": "0x13ded0",
       "length": 8,
       "before": "01da0308fc940000",
-      "after": "01da4c8d50cf0000"
+      "symbol": "sdk_engine_parameter",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY engine record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506e9e",
       "file_offset": "0x13e0fa",
       "length": 8,
       "before": "08da0308fc940000",
-      "after": "08da4c8d50cf0000"
+      "symbol": "sdk_engine_factory",
+      "call": true
     },
     {
       "kind": "hook",
@@ -761,58 +761,58 @@
       "after": "27e10001"
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505276",
       "file_offset": "0x13c4d2",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_page",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d5052b6",
       "file_offset": "0x13c512",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_name",
+      "call": false
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d505314",
       "file_offset": "0x13c570",
       "length": 8,
       "before": "02da03086c910000",
-      "after": "02da4c8d80c30000"
+      "symbol": "sdk_effect_valid",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d5066ba",
       "file_offset": "0x13d916",
       "length": 8,
       "before": "08da03086c910000",
-      "after": "08da4c8d80c30000"
+      "symbol": "sdk_effect_add",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506cb8",
       "file_offset": "0x13df14",
       "length": 8,
       "before": "01da03086c910000",
-      "after": "01da4c8d80c30000"
+      "symbol": "sdk_effect_parameter",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record base -> relocated table",
+      "kind": "hook",
       "address": "0x8d506f28",
       "file_offset": "0x13e184",
       "length": 8,
       "before": "08da03086c910000",
-      "after": "08da4c8d80c30000"
+      "symbol": "sdk_effect_factory",
+      "call": true
     },
     {
       "kind": "hook",
@@ -826,31 +826,31 @@
       "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d505304",
       "file_offset": "0x13c560",
-      "length": 2,
-      "before": "9960",
-      "after": "f961"
+      "length": 4,
+      "before": "99608808",
+      "symbol": "sdk_effect_bound",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d506f20",
       "file_offset": "0x13e17c",
-      "length": 2,
-      "before": "9960",
-      "after": "f961"
+      "length": 4,
+      "before": "99600109",
+      "symbol": "sdk_effect_factory_bound",
+      "call": true
     },
     {
-      "kind": "table",
-      "name": "IN-MEMORY effect record bound -> relocated table",
+      "kind": "hook",
       "address": "0x8d50e768",
       "file_offset": "0x1459c4",
-      "length": 2,
-      "before": "9860",
-      "after": "f861"
+      "length": 4,
+      "before": "9860380a",
+      "symbol": "sdk_effect_set_bound",
+      "call": true
     },
     {
       "kind": "hook",
@@ -1687,6 +1687,15 @@
     },
     {
       "kind": "hook",
+      "address": "0x8d585ebc",
+      "file_offset": "0x1bd118",
+      "length": 8,
+      "before": "00de0204c4010000",
+      "symbol": "sdk_project_copy",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8d585eda",
       "file_offset": "0x1bd136",
       "length": 4,
@@ -1705,20 +1714,232 @@
     },
     {
       "kind": "hook",
-      "address": "0x8d56e4a6",
-      "file_offset": "0x1a5702",
+      "name": "A project file is written from the start by us",
+      "address": "0x8d5911c0",
+      "file_offset": "0x1c841c",
       "length": 8,
-      "before": "00de048c6c0a0000",
-      "symbol": "sdk_project_copy",
+      "before": "00deed8f48030000",
+      "symbol": "sdk_project_create",
       "call": true
     },
     {
       "kind": "hook",
-      "address": "0x8d572966",
-      "file_offset": "0x1a9bc2",
+      "name": "Stock writes its project into our file",
+      "address": "0x8d591304",
+      "file_offset": "0x1c8560",
       "length": 8,
-      "before": "00de048c780c0000",
+      "before": "00deed8f80070000",
+      "symbol": "sdk_project_write",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The project file stays open behind stock's project",
+      "address": "0x8d59155a",
+      "file_offset": "0x1c87b6",
+      "length": 8,
+      "before": "00deed8fae000000",
+      "symbol": "sdk_project_close",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A finished project file takes the old one's place",
+      "address": "0x8d59159e",
+      "file_offset": "0x1c87fa",
+      "length": 8,
+      "before": "00deed8f08090000",
       "symbol": "sdk_project_rename",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Stock reads its project from our file",
+      "address": "0x8d590d7c",
+      "file_offset": "0x1c7fd8",
+      "length": 8,
+      "before": "00deed8f48030000",
+      "symbol": "sdk_project_open",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A save of the open project ends in a tick or a notice",
+      "address": "0x8d572546",
+      "file_offset": "0x1a97a2",
+      "length": 4,
+      "before": "fbe3f158",
+      "symbol": "sdk_project_queue",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "\"Rename\" never replaces a project",
+      "address": "0x8d572878",
+      "file_offset": "0x1a9ad4",
+      "length": 4,
+      "before": "00e83900",
+      "symbol": "sdk_project_rename_open",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "A save of the open project ends in a tick or a notice: \"save as\"",
+      "address": "0x8d572ce0",
+      "file_offset": "0x1a9f3c",
+      "length": 4,
+      "before": "00e3920d",
+      "symbol": "sdk_project_save_open",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "No tick for a save that failed",
+      "address": "0x8d571f10",
+      "file_offset": "0x1a916c",
+      "length": 4,
+      "before": "fee38ac1",
+      "symbol": "sdk_project_tick",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A project saved under a new name ends in .openxy",
+      "address": "0x8d572c26",
+      "file_offset": "0x1a9e82",
+      "length": 8,
+      "before": "00de048c1c1b0000",
+      "symbol": "sdk_project_name",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A typed name is compared with its .openxy",
+      "address": "0x8d572190",
+      "file_offset": "0x1a93ec",
+      "length": 8,
+      "before": "00de048c1c1b0000",
+      "symbol": "sdk_project_name",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A typed name is compared with .xy projects too",
+      "address": "0x8d5721c0",
+      "file_offset": "0x1a941c",
+      "length": 8,
+      "before": "00de0b8ca4e60000",
+      "symbol": "sdk_project_next",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A new project ends in .openxy",
+      "address": "0x8d573bf6",
+      "file_offset": "0x1aae52",
+      "length": 8,
+      "before": "00de048c1c1b0000",
+      "symbol": "sdk_project_name",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A new project whose name is taken ends in .openxy",
+      "address": "0x8d573caa",
+      "file_offset": "0x1aaf06",
+      "length": 8,
+      "before": "00de058cbe0b0000",
+      "symbol": "sdk_project_number",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A name is taken if a project has it with either ending",
+      "address": "0x8d573c30",
+      "file_offset": "0x1aae8c",
+      "length": 8,
+      "before": "00de048c240c0000",
+      "symbol": "sdk_project_taken",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A numbered name is taken if a project has it with either ending",
+      "address": "0x8d573cc2",
+      "file_offset": "0x1aaf1e",
+      "length": 8,
+      "before": "00de048c240c0000",
+      "symbol": "sdk_project_taken",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "An autosave ends in .openxy",
+      "address": "0x8d5752be",
+      "file_offset": "0x1ac51a",
+      "length": 8,
+      "before": "00de048c88170000",
+      "symbol": "sdk_project_ending",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A version in a history ends in .openxy",
+      "address": "0x8d5731b6",
+      "file_offset": "0x1aa412",
+      "length": 8,
+      "before": "00de048c88170000",
+      "symbol": "sdk_project_ending",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The oldest version goes, whichever ending it has",
+      "address": "0x8d574048",
+      "file_offset": "0x1ab2a4",
+      "length": 8,
+      "before": "00de048cc4090000",
+      "symbol": "sdk_project_forget",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The version a save adds goes again if the save fails",
+      "address": "0x8d574bc8",
+      "file_offset": "0x1abe24",
+      "length": 8,
+      "before": "00de048c6c0a0000",
+      "symbol": "sdk_project_remember",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "A duplicate of a project that is not open keeps its ending",
+      "address": "0x8d56e4a6",
+      "file_offset": "0x1a5702",
+      "length": 8,
+      "before": "00de048c6c0a0000",
+      "symbol": "sdk_project_duplicate",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The project list shows both endings",
+      "address": "0x8d57017a",
+      "file_offset": "0x1a73d6",
+      "length": 8,
+      "before": "00de098c80f60000",
+      "symbol": "sdk_project_listed",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "The project list shows both endings: its groups",
+      "address": "0x8d57077e",
+      "file_offset": "0x1a79da",
+      "length": 8,
+      "before": "00de098c80f60000",
+      "symbol": "sdk_project_listed",
       "call": true
     },
     {
@@ -1751,7 +1972,7 @@
     },
     {
       "kind": "text",
-      "name": "MTP path allowlist: project companion (.oxy) beside each project (.xy)",
+      "name": "MTP path allowlist (files): projects (.openxy, .xy) and what Open-XY up to 0.9 kept beside them (.oxy)",
       "address": "0x840ae494",
       "file_offset": "0x5ca04",
       "length": 28,
@@ -1760,21 +1981,66 @@
     },
     {
       "kind": "text",
-      "name": "MTP path allowlist: project companion (.oxy) beside each project (.xy)",
+      "name": "MTP path allowlist (files): projects (.openxy, .xy) and what Open-XY up to 0.9 kept beside them (.oxy)",
       "address": "0x840ae4b0",
       "file_offset": "0x5ca20",
       "length": 64,
       "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792400",
-      "after": "5e2f70726f6a656374732f5b5c775c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e6f3f78792400"
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a78792400000000"
     },
     {
       "kind": "text",
-      "name": "MTP path allowlist: project companion (.oxy) beside each project (.xy)",
+      "name": "MTP path allowlist (files): projects (.openxy, .xy) and what Open-XY up to 0.9 kept beside them (.oxy)",
       "address": "0x840ae4f0",
       "file_offset": "0x5ca60",
       "length": 88,
       "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792400",
-      "after": "5e2f70726f6a656374732f5b5c775c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e6f3f78792400"
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f5b5c77212b5c2d405c5b5c5d20232d295d2b2f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a787924000000000000000000"
+    },
+    {
+      "kind": "text",
+      "name": "MTP path allowlist (files): a song's history, with either ending",
+      "address": "0x840ae548",
+      "file_offset": "0x5cab8",
+      "length": 88,
+      "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f6261636b7570732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792f5c645c645c645c645c2e78792400000000",
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f6261636b7570732f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a78792f5c642b5c2e5b6f70656e5d2a7879240000000000"
+    },
+    {
+      "kind": "text",
+      "name": "MTP path allowlist (files): a song's history, with either ending",
+      "address": "0x840ae5a0",
+      "file_offset": "0x5cb10",
+      "length": 112,
+      "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f6261636b7570732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792f5c645c645c645c645c2e78792400000000",
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f5b5c77212b5c2d405c5b5c5d20232d295d2b2f6261636b7570732f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a78792f5c642b5c2e5b6f70656e5d2a78792400000000000000000000"
+    },
+    {
+      "kind": "text",
+      "name": "MTP path allowlist (folders): a song's history, with either ending",
+      "address": "0x840ae2c0",
+      "file_offset": "0x5c830",
+      "length": 72,
+      "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f6261636b7570732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792400",
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f6261636b7570732f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a78792400000000"
+    },
+    {
+      "kind": "text",
+      "name": "MTP path allowlist (folders): a song's history, with either ending",
+      "address": "0x840ae234",
+      "file_offset": "0x5c7a4",
+      "length": 96,
+      "before": "5e2f70726f6a656374732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b2f6261636b7570732f5b5c775c645c215c2b5c2d5c405c5b5c5d20232d295d2b5c2e78792400",
+      "after": "5e2f70726f6a656374732f5b5c77212b5c2d405c5b5c5d20232d295d2b2f5b5c77212b5c2d405c5b5c5d20232d295d2b2f6261636b7570732f5b5c77212b5c2d405c5b5c5d20232d295d2b5c2e5b6f70656e5d2a787924000000000000000000"
+    },
+    {
+      "kind": "text",
+      "name": "The open project has an entry of its own in op1.json: stock keeps its own",
+      "address": "0x8403a1ac",
+      "file_offset": "0x23524",
+      "length": 20,
+      "before": "6163746976655f70726f6a6563745f7061746800",
+      "after": "6f70656e78795f70726f6a6563745f7061746800"
     },
     {
       "kind": "text",
@@ -2229,6 +2495,16 @@
       "length": 4,
       "before": "88a10808",
       "symbol": "extensions_drum_load_parameters",
+      "service": "drums",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d599bde",
+      "file_offset": "0x1d0e3a",
+      "length": 4,
+      "before": "00e309ef",
+      "symbol": "extensions_drum_classify_file",
       "service": "drums",
       "call": true
     },

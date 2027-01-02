@@ -446,8 +446,8 @@ def machine_at(root, identity=None):
 
 def read_collection(path=None, extra=(), extensions=()):
     """A collection file's entries, resolved: each machine's absolute folder
-    ({"path": ...}) and each extension's ({"extension": ...}), relative to the
-    file. Machine folders in `extra` and extension folders in `extensions` follow.
+    ({"path": ...}) and each extension's ({"extension": ...}), relative to the file, with a "version" where the file
+    has one. Machine folders in `extra` and extension folders in `extensions` follow.
 
     A collection may also name a file a build capability reads (COLLECTION_INPUTS,
     docs/cpu-capabilities.md): {"hot_code": "<plan>"}, relative to it, which the build
@@ -462,9 +462,12 @@ def read_collection(path=None, extra=(), extensions=()):
                 isinstance(value.get('extensions', []), list), 'Unsupported collection file: ' + str(path))
         for kind, key in (('machines', 'path'), ('extensions', 'extension')):
             for entry in value.get(kind, []):
-                require(isinstance(entry, dict) and set(entry) == {'path'} and isinstance(entry['path'], str),
-                        'Collection entries are {"path": ...}, the SDK\'s own extensions (extensions/cpu) included')
-                entries.append({key: str((path.parent / entry['path']).resolve())})
+                require(isinstance(entry, dict) and {'path'} <= set(entry) <= {'path', 'version'}
+                        and all(isinstance(text, str) for text in entry.values()),
+                        'Collection entries are {"path": ...}, also with "version", the SDK\'s own extensions '
+                        '(extensions/cpu) included')
+                entries.append({key: str((path.parent / entry['path']).resolve()),
+                                **({'version': entry['version']} if 'version' in entry else {})})
         for key in COLLECTION_INPUTS:
             if key in value:
                 require(isinstance(value[key], str) and (path.parent / value[key]).is_file(),
@@ -483,12 +486,12 @@ def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection.
     `loadable`: the IDs the build loads from files, whose voices never take the stock heap."""
-    from . import assign_numbers, check_kept_room, check_players_part
+    from . import assign_numbers, check_kept_room
     entries = entries or []
     require(allow_empty or any('path' in e or 'extension' in e for e in entries),
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
-    machines = [machine_at(e['path']) for e in entries if 'path' in e]
+    machines = [replace(machine_at(e['path']), version=e.get('version')) for e in entries if 'path' in e]
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
     machines, _numbers = assign_numbers(machines, layout)
@@ -501,5 +504,4 @@ def collection(entries=None, layout=None, *, allow_empty=False, loadable=()):
     # come and go: the device shares one allowance among them (SampleCache.cpp).
     voice_heap.check_budget([m for m in machines if m.id not in loadable])
     check_kept_room(machines)
-    check_players_part(machines)
     return machines

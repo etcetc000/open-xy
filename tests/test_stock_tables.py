@@ -42,7 +42,7 @@ class Profile(unittest.TestCase):
             self.assertNotIn(site, hooks(self.profile))
 
     def test_altered_edit_or_bound_is_rejected(self):
-        for index, value in ((0, '02da4c8d64ff0000'), (7, '22e1d00b'), (len(self.table) - 1, '20e18100')):
+        for index, value in ((0, '00da4c8d64ff0000'), (len(self.table) - 1, '20e18100')):
             altered = copy.deepcopy(self.table)
             altered[index]['after'] = value
             with self.subTest(index=index), self.assertRaises(ValueError):
@@ -68,18 +68,18 @@ class Profile(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 tables.check_compositor(altered)
 
-    def test_engine_bound_must_be_hooked(self):
-        # imm7 cannot hold the relocated engine count: the validity check's bound is a call.
+    def test_every_site_that_finds_a_record_by_number_must_be_hooked(self):
         hooked = [p for p in self.profile['patches'] if p['kind'] == 'hook']
-        tables.check_engine_bound(hooked)
-        self.assertNotIn(tables.ENGINE_BOUND, [site for site, _, _, _ in tables.EDITS])
-        site = '%#x' % tables.ENGINE_BOUND
-        for change in (dict(symbol='sdk_other'), dict(before='f9618808'), dict(length=8), dict(call=False),
-                       dict(service='samples'), dict(profiling=False)):
-            altered = copy.deepcopy(hooked)
-            next(p for p in altered if p['address'] == site).update(change)
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                tables.check_engine_bound(altered)
+        tables.check_number_sites(hooked)
+        for number_site in tables.NUMBER_SITES:
+            site = '%#x' % number_site.address
+            self.assertNotIn(number_site.address, [edit for edit, _, _, _ in tables.EDITS])
+            for change in (dict(symbol='sdk_other'), dict(before='f9618808'), dict(length=6), dict(call=not number_site.call),
+                           dict(service='samples'), dict(profiling=False)):
+                altered = copy.deepcopy(hooked)
+                next(p for p in altered if p['address'] == site).update(change)
+                with self.subTest(site=site, change=change), self.assertRaises(ValueError):
+                    tables.check_number_sites(altered)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
     def test_engine_bound_hook_sits_inside_a_framed_check(self):
@@ -97,12 +97,10 @@ class Profile(unittest.TestCase):
         size = len(expected) // 2
         offset = mapped_offset(ldr(stock), start, size)
         self.assertEqual(stock[offset:offset + size].hex(), expected)
-        self.assertEqual(tables.ENGINE_BOUND, start + 8)
+        self.assertEqual([s.address for s in tables.NUMBER_SITES if s.symbol in ('sdk_engine_bound', 'sdk_engine_valid')],
+                         [start + 8, start + 24])
 
-    def test_effect_edits_cover_every_audited_reader(self):
-        effects = [p for p in self.table if p['name'].startswith('IN-MEMORY effect')]
-        self.assertEqual([int(p['address'], 16) for p in effects],
-                         [*tables.EFFECTS.bases, *(site for site, _, _ in tables.EFFECTS.bounds)])
+    def test_effect_numbers_avoid_stocks_engines(self):
         # Stock reads a send track's effect ID as an engine: no stock engine ID or "none".
         self.assertEqual(tables.free_effects(), [1, 8, 11, 21, *range(23, 29), *range(34, 63)])
         self.assertEqual(sorted(tables.ENGINE_LOOKALIKES),
@@ -139,17 +137,15 @@ class Registration(unittest.TestCase):
     def test_stock_side_names_only_relocated_tables(self):
         with tempfile.TemporaryDirectory() as directory:
             text = generate_registration_stock(directory).read_text(encoding='utf-8')
-        self.assertIn('const Registry kEngines = {reinterpret_cast<Address>(__stock_engine_records), %d, %d,' %
-                      (tables.ENGINE_COUNT, tables.ENGINE_SENTINEL), text)
-        self.assertIn('const Registry kEffects = {reinterpret_cast<Address>(__stock_effect_records), %d, %d,' %
-                      (tables.EFFECT_COUNT, tables.EFFECT_SENTINEL), text)
+        self.assertIn('const Registry kEngines = {sdk_engine_base, sdk_engine_limit, %d,' % tables.ENGINE_SENTINEL, text)
+        self.assertIn('const Registry kEffects = {sdk_effect_base, sdk_effect_limit, %d,' % tables.EFFECT_SENTINEL, text)
         self.assertIn('const Pages kPages = {%d,' % tables.SCREEN_COUNT, text)
         self.assertIn('reinterpret_cast<Address>(__stock_screen_slots)', text)
         self.assertNotIn('%#x' % tables.STOCK_ENGINE_RECORDS, text)
         self.assertNotIn('%#x' % tables.STOCK_SCREEN_SLOTS, text)
         self.assertNotIn('%#x' % tables.STOCK_EFFECT_RECORDS, text)
-        # The engine validity hook compares against the relocated count.
-        self.assertIn('R1 = %d (X);' % tables.ENGINE_COUNT, text)
+        for kind, table in (('engine', tables.ENGINES), ('effect', tables.EFFECTS)):
+            self.assertIn('sdk_%s_limit(u32 number) { return recordLimit(number, %d); }' % (kind, table.count), text)
 
     def test_a_companion_lists_every_machine_one_firmware_numbers(self):
         # Effects above 33 hold engine numbers too, so engines and effects together never
@@ -161,11 +157,8 @@ class Registration(unittest.TestCase):
         self.assertLessEqual(len(pools['engine']) + len(low_effects) + len(fixed_engines), projects.MACHINE_LIMIT)
 
     def test_project_companions_map_every_engine_number(self):
-        # Both companion readers hold a map entry for every engine record.
+        # The companion reader holds a map entry for every engine record.
         self.assertEqual((projects.NUMBERS, projects.EFFECT_NUMBERS), (tables.ENGINE_COUNT, tables.EFFECT_COUNT))
-        source = read_text('sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp')
-        self.assertIn('const u32 kNumbers = %d;' % tables.ENGINE_COUNT, source)
-        self.assertIn('const u32 kEffectNumbers = %d;' % tables.EFFECT_COUNT, source)
 
 
 if __name__ == '__main__':

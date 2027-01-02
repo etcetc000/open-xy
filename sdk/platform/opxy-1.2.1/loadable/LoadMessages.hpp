@@ -108,7 +108,7 @@ u32 verdict(u32 k, u32 count)
     }
     const unsigned char* g = received + static_cast<Address>(k * kResultBytes);
     const bool same =
-        !g[0] && g[1] == (s.number & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
+        !g[0] && g[1] == s.pool && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
     if (g[0] == 24 || g[0] == 25) {
         return g[0]; // the GUI role skipped it, or has no modules (its crash)
     }
@@ -146,7 +146,9 @@ void compare()
 #endif
     const unsigned char* c = assembly.tail;
     const u32 blamed = assembly.tailBytes == kCrashBytes ? get16(c) : 0;
-    if (blamed && blamed <= slot_count && assembly.total == slot_count) {
+    // Results sent again may have more slots, behind the start's: machines a project names that aren't here
+    // (LoadMissing.hpp).
+    if (blamed && blamed <= slot_count && assembly.total >= slot_count) {
         persistSkip(slots[blamed - 1].id, get32(c + 2));
     }
     // The GUI role read the files before it sent its results: a one-shot request is consumed.
@@ -259,7 +261,7 @@ void sendResults()
         }
         const u32 crc = s.crc ^ (forced ? 1 : 0);
         g[0] = static_cast<unsigned char>(s.reason);
-        g[1] = static_cast<unsigned char>(s.number);
+        g[1] = static_cast<unsigned char>(s.pool);
         g[2] = static_cast<unsigned char>(s.page);
         for (u32 i = 0; i < 4; ++i) {
             g[3 + i] = static_cast<unsigned char>(crc >> (8 * i));

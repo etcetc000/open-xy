@@ -1,6 +1,7 @@
 // Stock OS 1.2.1 side of checked registration: record tables, name maps,
 // resolvers, registrars and screen page slots. Engine and effect records and
 // page slots are the relocated tables (tooling/stock_tables.py).
+#include "ModNumbers.hpp"
 #include "Registration.hpp"
 #include "Stock.hpp"
 
@@ -8,23 +9,106 @@ using opxy::u32;
 using opxy::platform::Address;
 using opxy::platform::Record;
 using opxy::platform::Screen;
+using opxy::platform::recordBase;
+using opxy::platform::recordLimit;
 using namespace opxy::platform::registry;
 using opxy::platform::stock;
 
-// The engine validity check every engine lookup calls (stock_tables.ENGINE_BOUND)
-// loads R1 = 33 and sets CC = R0 < R1; imm7 cannot hold the relocated count, so a
-// call replaces both and does the same against it. The check's UNLINK restores the
-// RETS the call replaces; nothing else is touched.
+// Stock finds a machine's record at a table's base plus 48 times its number, with the base and the bound in its code.
+// Each of those sites calls here instead, for the base or the bound of the number at hand (stock_tables.NUMBER_SITES),
+// and goes on with its own arithmetic. Every register the site did not set is kept. The two getters load the base
+// before their LINK, so theirs are jumps that end the getter.
 asm(R"(
     .pushsection .text
     .align 2
-    .global sdk_engine_bound
-    .type sdk_engine_bound, STT_FUNC
-sdk_engine_bound:
-    R1 = @ENGINE_LIMIT@ (X);
-    CC = R0 < R1;
+    .macro NUMBER_HOOK name
+    .global \name
+    .type \name, STT_FUNC
+\name:
+    LINK 0;
+    CALL sdk_hook_save;
+    .endm
+    .macro NUMBER_RESULT place
+    [SP + (\place)] = R0;
+    CALL sdk_hook_restore;
+    UNLINK;
+    .endm
+    .macro NUMBER_END name
     RTS;
-    .size sdk_engine_bound, .-sdk_engine_bound
+    .size \name, .-\name
+    .endm
+
+    /* A saved register's place (hook.s): R0 12, R1 16, R2 20, P0 28. */
+    .macro NUMBER_HOOKS kind
+    /* R1 = 48; R2 = base; R0 = [R2 + R0 * R1 + 12] */
+    NUMBER_HOOK sdk_\kind\()_page
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 20
+    R0 *= R1;
+    R0 = R2 + R0;
+    P1 = R0;
+    R0 = [P1 + 12];
+    NUMBER_END sdk_\kind\()_page
+
+    /* R1 = 48; R2 = base; R0 = R2 + R0 * R1 + 16 */
+    NUMBER_HOOK sdk_\kind\()_name
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 20
+    R0 *= R1;
+    R0 = R2 + R0;
+    R0 += 16;
+    NUMBER_END sdk_\kind\()_name
+
+    /* R2 = base, for the number in R0 */
+    NUMBER_HOOK sdk_\kind\()_valid
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 20
+    NUMBER_END sdk_\kind\()_valid
+
+    /* P0 = base, for the number in R7 */
+    NUMBER_HOOK sdk_\kind\()_add
+    R0 = R7;
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 28
+    NUMBER_END sdk_\kind\()_add
+
+    /* R1 = base, for the number in R7 */
+    NUMBER_HOOK sdk_\kind\()_parameter
+    R0 = R7;
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 16
+    NUMBER_END sdk_\kind\()_parameter
+
+    /* P0 = base, for the number in R0 */
+    NUMBER_HOOK sdk_\kind\()_factory
+    CALL sdk_\kind\()_base;
+    NUMBER_RESULT 28
+    NUMBER_END sdk_\kind\()_factory
+
+    /* R1 = bound; CC = R0 < R1 */
+    NUMBER_HOOK sdk_\kind\()_bound
+    CALL sdk_\kind\()_limit;
+    NUMBER_RESULT 16
+    CC = R0 < R1;
+    NUMBER_END sdk_\kind\()_bound
+    .endm
+    NUMBER_HOOKS engine
+    NUMBER_HOOKS effect
+
+    /* The effect dispatch: R1 = bound; CC = R1 <= R0 */
+    NUMBER_HOOK sdk_effect_factory_bound
+    CALL sdk_effect_limit;
+    NUMBER_RESULT 16
+    CC = R1 <= R0;
+    NUMBER_END sdk_effect_factory_bound
+
+    /* The sends' setter: R0 = bound; CC = R0 <= R7 (IU) */
+    NUMBER_HOOK sdk_effect_set_bound
+    R0 = R7;
+    CALL sdk_effect_limit;
+    NUMBER_RESULT 12
+    CC = R0 <= R7 (IU);
+    NUMBER_END sdk_effect_set_bound
     .popsection
 )");
 
@@ -32,10 +116,21 @@ extern "C" {
 extern const char __stock_engine_records[] __asm__("__stock_engine_records");
 extern const char __stock_effect_records[] __asm__("__stock_effect_records");
 extern const char __stock_screen_slots[] __asm__("__stock_screen_slots");
+Address sdk_engine_base(u32 number) __asm__("sdk_engine_base");
+Address sdk_effect_base(u32 number) __asm__("sdk_effect_base");
+u32 sdk_engine_limit(u32 number) __asm__("sdk_engine_limit");
+u32 sdk_effect_limit(u32 number) __asm__("sdk_effect_limit");
 }
 
+const char* sdk_mod_records = nullptr;
+u32 sdk_mod_record_count = 0;
 char** sdk_mod_pages = nullptr;
 u32 sdk_mod_page_count = 0;
+
+Address sdk_engine_base(u32 number) { return recordBase(number, __stock_engine_records); }
+Address sdk_effect_base(u32 number) { return recordBase(number, __stock_effect_records); }
+u32 sdk_engine_limit(u32 number) { return recordLimit(number, @ENGINE_LIMIT@); }
+u32 sdk_effect_limit(u32 number) { return recordLimit(number, @EFFECT_LIMIT@); }
 
 namespace {
 
@@ -48,13 +143,13 @@ void add_effect(const Record& r, u32 id, u32 page) {
         id, r.name, r.factory, r.parameter_name, page);
 }
 
-// Records, limit, resolver miss, name map, name resolver, registrar.
+// Records' base and limit by number, resolver miss, name map, name resolver, registrar.
 OPXY_STOCK_AT(kEngineResolver, 8d506cd8);
 OPXY_STOCK_AT(kEffectResolver, 8d506db4);
 OPXY_STOCK_AT(kPageGetter, 8d52077c);
-const Registry kEngines = {reinterpret_cast<Address>(__stock_engine_records), @ENGINE_LIMIT@, @ENGINE_SENTINEL@,
+const Registry kEngines = {sdk_engine_base, sdk_engine_limit, @ENGINE_SENTINEL@,
                            0x08039160, reinterpret_cast<Address>(kEngineResolver.pointer()), add_engine};
-const Registry kEffects = {reinterpret_cast<Address>(__stock_effect_records), @EFFECT_LIMIT@, @EFFECT_SENTINEL@,
+const Registry kEffects = {sdk_effect_base, sdk_effect_limit, @EFFECT_SENTINEL@,
                            0x08039148, reinterpret_cast<Address>(kEffectResolver.pointer()), add_effect};
 // Page limit, slot getter (initializes), slot table, its initialized byte.
 const Pages kPages = {@PAGE_LIMIT@, reinterpret_cast<Address>(kPageGetter.pointer()),

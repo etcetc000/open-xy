@@ -26,8 +26,12 @@ class CardDelete(unittest.TestCase):
             if path.suffix in ('.cpp', '.hpp', '.s', '.in', '.inc') and path.name != 'FileDelete.hpp':
                 with self.subTest(path=path.name):
                     text = path.read_text(encoding='utf-8', errors='replace')
-                    if path.name == 'Presets.cpp':  # asks whether a preset folder has its patch.json, and only that
-                        use = 'const bool found = stock<u32(const char*)>(OPXY_STOCK(8c040c24))(text) != 0;'
+                    # Asked whether a preset folder has its patch.json, whether a project is there, and named where
+                    # a new project's name is chosen.
+                    use = {'Presets.cpp': 'const bool found = stock<u32(const char*)>(OPXY_STOCK(8c040c24))(text) != 0;',
+                           'ProjectPaths.hpp': 'return stock<u32(const char*)>(OPXY_STOCK(8c040c24))(path) != 0;',
+                           'ProjectNames.cpp': "/// Stock asks whether a new project's path is free (8c040c24)."}.get(path.name)
+                    if use:
                         self.assertEqual(text.count(use), 1)
                         text = text.replace(use, '')
                     self.assertNotIn('8c040c24', text)

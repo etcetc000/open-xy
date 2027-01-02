@@ -5,10 +5,11 @@ reader of the three tables: each loads its table's base as a 32-bit immediate,
 and a few compare an ID or loop index with the stock count, or clear the stock
 table length. Table edits rewrite only those immediates, except the
 compositor's screen bound, whose loop advance is hooked instead
-(ScreenOrder.hpp), and the engine validity bound, which imm7 cannot raise
-past 63 and is hooked too (registration_stock.cpp.in). Each table is declared once below; the edits, layout and
-template values derive from the declarations, and this module decodes the
-profile's bytes independently of them.
+(ScreenOrder.hpp), and the sites that find a machine's record by its number:
+those are hooked, as a loadable machine's record is in another table
+(registration_stock.cpp.in, ModNumbers.hpp). Each table and hooked site is
+declared once below; the edits, layout and template values derive from the
+declarations, and this module decodes the profile's bytes independently of them.
 """
 import struct
 from typing import NamedTuple
@@ -40,23 +41,49 @@ class Table(NamedTuple):
 
 
 RECORD_BYTES = 48
-# 63 is the largest bound imm7 encodes, which caps the effect table. The engine
-# table's imm7 bound, in the validity check every engine lookup calls, is hooked
-# instead (ENGINE_BOUND), so engines and pages run to 256: the effect records,
-# then the engine records, then the screen slots fill the last 16 KiB.
+# The effect records, then the engine records, then the screen slots fill the last
+# 16 KiB. What is left to edit of the records is the loop that clears the engines'.
 ENGINES = Table('engine records', 0x080394fc, 33, 0x8d4ccf50, 256, RECORD_BYTES,
-                (0x8d505292, 0x8d50533e, 0x8d505366, 0x8d50652a, 0x8d5067e2, 0x8d506c74, 0x8d506e9e),
+                (0x8d5067e2,),
                 ((0x8d5067dc, 'imm16', RECORD_BYTES),))
 SCREENS = Table('screen slots', 0x84eb3228, 81, 0x8d4cff50, 256, 4,
                 (0x8d520792, 0x8d5207c8),
                 ((0x8d5208be, 'imm16', 1), (0x8d520d3e, 'imm16', 1)))
-# Bounds: the validity check, the factory dispatch and the send-track (14/15)
-# type setter. The per-track filter setter keeps stock's bound, so filter
-# types stay below the effect sentinel.
-EFFECTS = Table('effect records', 0x0803916c, 19, 0x8d4cc380, 63, RECORD_BYTES,
-                (0x8d505276, 0x8d5052b6, 0x8d505314, 0x8d5066ba, 0x8d506cb8, 0x8d506f28),
-                ((0x8d505304, 'imm7', 1), (0x8d506f20, 'imm7', 1), (0x8d50e768, 'imm7', 1)))
+EFFECTS = Table('effect records', 0x0803916c, 19, 0x8d4cc380, 63, RECORD_BYTES, (), ())
 TABLES = (ENGINES, SCREENS, EFFECTS)  # the profile's order
+
+
+class NumberSite(NamedTuple):
+    """A site of stock's that loads a record table's base, or its count, for the machine number at hand: its hook, a call
+    unless the site has no frame yet."""
+    address: int
+    table: Table
+    symbol: str
+    kind: str = 'imm32'  # its first instruction: the base, or the count (imm7), then the comparison
+    call: bool = True
+
+
+# The getters of a machine's page and name, the validity check, the registrar, the parameter name and the factory
+# dispatch. The effects' last two bounds are the factory dispatch's and the send-track (14/15) type setter's. The
+# per-track filter setter keeps stock's bound, so filter types stay below the effect sentinel.
+NUMBER_SITES = (
+    NumberSite(0x8d505292, ENGINES, 'sdk_engine_page', call=False),
+    NumberSite(0x8d50533e, ENGINES, 'sdk_engine_name', call=False),
+    NumberSite(0x8d505356, ENGINES, 'sdk_engine_bound', 'imm7'),
+    NumberSite(0x8d505366, ENGINES, 'sdk_engine_valid'),
+    NumberSite(0x8d50652a, ENGINES, 'sdk_engine_add'),
+    NumberSite(0x8d506c74, ENGINES, 'sdk_engine_parameter'),
+    NumberSite(0x8d506e9e, ENGINES, 'sdk_engine_factory'),
+    NumberSite(0x8d505276, EFFECTS, 'sdk_effect_page', call=False),
+    NumberSite(0x8d5052b6, EFFECTS, 'sdk_effect_name', call=False),
+    NumberSite(0x8d505304, EFFECTS, 'sdk_effect_bound', 'imm7'),
+    NumberSite(0x8d505314, EFFECTS, 'sdk_effect_valid'),
+    NumberSite(0x8d5066ba, EFFECTS, 'sdk_effect_add'),
+    NumberSite(0x8d506cb8, EFFECTS, 'sdk_effect_parameter'),
+    NumberSite(0x8d506f20, EFFECTS, 'sdk_effect_factory_bound', 'imm7'),
+    NumberSite(0x8d506f28, EFFECTS, 'sdk_effect_factory'),
+    NumberSite(0x8d50e768, EFFECTS, 'sdk_effect_set_bound', 'imm7'),
+)
 
 STOCK_ENGINE_RECORDS, STOCK_ENGINE_COUNT = ENGINES.stock, ENGINES.stock_count
 STOCK_SCREEN_SLOTS, STOCK_SCREEN_COUNT = SCREENS.stock, SCREENS.stock_count
@@ -81,10 +108,6 @@ EDITS = tuple(edit for table in TABLES for edit in table.edits())
 SIZES = dict(imm32=8, imm16=4, imm7=2)
 # The compositor's loop advance: R7 += 1; R0 = 81 (imm16); CC = R7 < R0.
 COMPOSITOR_ADVANCE, COMPOSITOR_BOUND = 0x8d5214c2, 0x8d5214c4
-# The engine validity check (0x8d50534e), between its LINK and UNLINK: R1 = 33;
-# CC = R0 < R1. A call there sets R1 to the relocated count and CC alike; the
-# function's UNLINK restores the RETS the call replaces.
-ENGINE_BOUND = 0x8d505356
 
 
 # Template values for the stock side of registration and the page renderers.
@@ -118,7 +141,7 @@ def check_profile(profile):
     require(end == RESERVATION_END and end - profile['table_bytes'] == TABLES_START, 'Table bytes differ from the tables')
     check_edits([p for p in profile['patches'] if p['kind'] == 'table'])
     check_compositor([p for p in profile['patches'] if p['kind'] == 'hook'])
-    check_engine_bound([p for p in profile['patches'] if p['kind'] == 'hook'])
+    check_number_sites([p for p in profile['patches'] if p['kind'] == 'hook'])
 
 
 def decode(kind, raw):
@@ -161,13 +184,18 @@ def check_compositor(hooks):
     require(decode('imm16', bound)[1] == STOCK_SCREEN_COUNT, 'Compositor hook preimage differs from the audited bound')
 
 
-def check_engine_bound(hooks):
-    """The engine validity check's stock-count bound is replaced by its hook."""
-    bound = [p for p in hooks if int(p['address'], 16) == ENGINE_BOUND]
-    # Never gated: the relocated engine table is always in place, so its bound must be too.
-    require(len(bound) == 1 and bound[0]['symbol'] == 'sdk_engine_bound' and bound[0]['length'] == 4 and
-            bound[0]['call'] is True and 'service' not in bound[0] and 'profiling' not in bound[0],
-            'The engine validity bound must be hooked in every build')
-    before = bytes.fromhex(bound[0]['before'])
-    require(decode('imm7', before[:2])[1] == STOCK_ENGINE_COUNT and before[2:] == bytes.fromhex('8808'),
-            'Engine bound hook preimage differs from the audited R1 = 33; CC = R0 < R1')
+def check_number_sites(hooks):
+    """Every site that takes a machine number to its record is hooked, in every build: the relocated tables are always
+    in place."""
+    for site in NUMBER_SITES:
+        found = [p for p in hooks if int(p['address'], 16) == site.address]
+        require(len(found) == 1 and found[0]['symbol'] == site.symbol and found[0]['call'] is site.call and
+                'service' not in found[0] and 'profiling' not in found[0],
+                f'The record lookup at {site.address:#x} must be hooked in every build')
+        before = bytes.fromhex(found[0]['before'])
+        size = SIZES[site.kind]
+        value = site.table.stock if site.kind == 'imm32' else site.table.stock_count
+        # A bound's hook takes the comparison after it too.
+        require(len(before) == found[0]['length'] == (size if site.kind == 'imm32' else size + 2) and
+                decode(site.kind, before[:size])[1] == value,
+                f'The hook preimage at {site.address:#x} differs from the audited one')

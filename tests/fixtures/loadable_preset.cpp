@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <initializer_list>
 
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "ModNumbers.hpp"
 typedef unsigned u32;
 typedef u32 Address;
 #define CHECK(x) ((x) ? void() : (std::printf("line %d: %s\n", __LINE__, #x), std::exit(1)))
@@ -12,9 +14,9 @@ const u32 kWorkerJob = 0x8403984c;
 #define OPXY_STOCK_AT(name, hex) const u32 name = 0x##hex##u
 
 namespace contract { enum { Engines, Players }; }
-struct Slot { u32 number, pool, reason, refused; bool active, away, asked; };
-Slot slots[4] = {{200, contract::Engines, 0, 0, false, false, false}, {201, contract::Engines, 0, 0, false, false, false},
-                 {202, contract::Engines, 22, 0, false, false, false}, {200, contract::Players, 0, 0, false, false, false}};
+struct Slot { u32 number, pool, reason, refused; bool active, away, asked; const char* id = ""; };
+Slot slots[4] = {{0x10000, contract::Engines, 0, 0, false, false, false}, {0x10001, contract::Engines, 0, 0, false, false, false},
+                 {0x10002, contract::Engines, 22, 0, false, false, false}, {0x10003, contract::Players, 0, 0, false, false, false}};
 const u32 slot_count = 4, kTicksPerSecond = 3052;
 bool frame_noted = true;
 u32 why(const Slot& s) { return s.reason ? s.reason : s.refused; }
@@ -80,32 +82,33 @@ int main()
     for (u32 type : {kEngine, kMessage, kFile}) {
         reset();
         tick = [] { static u32 n; if (++n % 10 == 0) slots[1].active = true; };
-        CHECK(choose(type, 201) == 30 && loads == 1);
+        CHECK(choose(type, 0x10001) == 30 && loads == 1);
         asks = 0;
-        CHECK(choose(type, 201) == 0 && loads == 1 && asks == 1);  // loaded by now, and kept for this choice
+        CHECK(choose(type, 0x10001) == 0 && loads == 1 && asks == 1);  // loaded by now, and kept for this choice
         slots[1].away = true;                                      // the audio processor may have let it go
         tick = [] { static u32 n; if (++n % 10 == 0) slots[1].away = false; };
-        CHECK(choose(type, 201) == 30 && loads == 1);
+        CHECK(choose(type, 0x10001) == 30 && loads == 1);
         CHECK(choose(type, 18) == 0 && loads == 1);   // stock's own
-        CHECK(choose(type, 202) == 0 && loads == 1);  // off
+        CHECK(choose(type, 0x10002) == 0 && loads == 1);  // off
+        CHECK(choose(type, 0x10003) == 0 && loads == 1);  // a player's
         refusal = 20;
-        CHECK(choose(type, 200) == 0 && loads == 2);  // refused here
+        CHECK(choose(type, 0x10000) == 0 && loads == 2);  // refused here
         reset();
         stays = true;
         tick = [] { if (loads) slots[0].active = true; else stays = false; };
-        CHECK(choose(type, 200) == 6 && loads == 1);  // chosen again just as it left
+        CHECK(choose(type, 0x10000) == 6 && loads == 1);  // chosen again just as it left
         reset();
         tick = [] { slots[0].refused = 20; };
-        CHECK(choose(type, 200) == 3);                // refused by the audio processor
+        CHECK(choose(type, 0x10000) == 3);                // refused by the audio processor
         reset();
-        CHECK(choose(type, 200) >= 5 * kTicksPerSecond && now % 3 == 0);  // no answer
+        CHECK(choose(type, 0x10000) >= 5 * kTicksPerSecond && now % 3 == 0);  // no answer
         reset();
         read_result = 0;
-        CHECK(choose(type, 200) == 0 && !loads);      // a preset stock can't read
+        CHECK(choose(type, 0x10000) == 0 && !loads);      // a preset stock can't read
         read_result = 1;
         reset();
         frame_noted = false;
-        CHECK(choose(type, 200) == 0 && loads == 1);  // before the first frame
+        CHECK(choose(type, 0x10000) == 0 && loads == 1);  // before the first frame
         frame_noted = true;
     }
     unsigned char& applied = reinterpret_cast<unsigned char*>(jobs[0])[0xdcc];
@@ -115,15 +118,15 @@ int main()
         job(1, type, 2), job(2, type == kFile ? kEngine : kFile, 3), job(3, type, 3);
         enqueue(1), enqueue(2);
         tick = [] { slots[0].active = true; };
-        CHECK(choose(type, 200) == 3 && loads == 1);
+        CHECK(choose(type, 0x10000) == 3 && loads == 1);
         applied = 1;
         sdkLoaderPresetEnd(nullptr);
         CHECK(applied == 1);
         // A newer one for this track ends the wait, and its elders load nothing.
         slots[0].active = false;
         tick = [] { if (queue[129] == 0) enqueue(3); };
-        CHECK(choose(type, 200) == 3 && loads == 2);
-        CHECK(choose(type, 201) == 0 && loads == 2);
+        CHECK(choose(type, 0x10000) == 3 && loads == 2);
+        CHECK(choose(type, 0x10001) == 0 && loads == 2);
         applied = 1;
         sdkLoaderPresetEnd(nullptr);
         CHECK(applied == 0);
@@ -132,6 +135,6 @@ int main()
     reset();
     job(1, kMessage, 3), enqueue(1);
     tick = [] { slots[0].active = true; };
-    CHECK(choose(kMessage, 200) == 3 && loads == 1);
+    CHECK(choose(kMessage, 0x10000) == 3 && loads == 1);
     std::puts("ok");
 }

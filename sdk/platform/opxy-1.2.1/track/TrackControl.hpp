@@ -17,7 +17,7 @@ struct ControlMachine {
     void (*reset)(u32 copy);
     /// Control values captured for this callback.
     void (*control)(u32 copy, const control::Input*, control::Overlay*);
-    /// What it keeps with each project (ProjectCompanion.cpp): its machine ID, at most saved_bytes, and
+    /// What it keeps with each project (ProjectLoad.cpp): its machine ID, at most saved_bytes, and
     ///     save/load, or 0 and null when it keeps nothing.
     const char* name;
     /// Extent of saved in bytes.

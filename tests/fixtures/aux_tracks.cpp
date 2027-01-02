@@ -28,6 +28,7 @@ void host_tab_set(u32 controller, u32 tab) { require(controller == kAuxControlle
 bool host_off;
 int host_ready() { return !host_off; }
 void host_lfo_publish(u32, u32, i32, i32) { ++host_publishes; }
+i32 host_page(u32 engine) { return engine == 0x10004 ? 77 : -1; }
 u32 host_telemetry_set(u32 id, u32 value) {
     require(id == 25, "Wrong aux telemetry id"); host_telemetry = value; return 1;
 }
@@ -51,7 +52,7 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     return 1;
 }
 int kit_absent() { return 0; }
-int sdk_engine_waiting(u32 engine) { return host_off && (engine == 40 || engine == 41); }
+int sdk_engine_waiting(u32 engine) { return (host_off && (engine == 40 || engine == 41)) || engine == 0x10004; }
 void* sdk_loader_dir_open(const char*) { return nullptr; }
 const char* sdk_loader_dir_next(void*) { return nullptr; }
 int sdk_loader_dir_close(void*) { return 0; }
@@ -80,6 +81,7 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d5acf28) return reinterpret_cast<Address>(&host_set);
     if (address == 0x8d5acea8) return reinterpret_cast<Address>(&host_live_set);
     if (address == 0x8c08f74c) return reinterpret_cast<Address>(&host_tab_set);
+    if (address == 0x8d505290) return reinterpret_cast<Address>(&host_page);
     if (address == 0x8d4d68b8) return reinterpret_cast<Address>(&host_lfo_publish);
     if (address == 0x8d4d666a) return reinterpret_cast<Address>(&host_telemetry_set);
     std::fprintf(stderr, "Unmapped stock address\n"); std::abort();
@@ -149,6 +151,9 @@ int main() {
     event = 8;
     require(sdk_aux_page() == 120 && sdk_aux_machine_turn(0, 0, 123) && sdk_aux_key(kAuxController, &event) == 1,
             "CV edited a waiting machine's values, or its page does not show");
+    host_engine(11) = 0x10004;  // one that isn't installed has no row here: its page is its number's
+    require(sdk_aux_page() == 77 && sdk_aux_machine_turn(0, 0, 123), "CV shows for a machine that isn't installed");
+    host_engine(11) = 40;
     take(11, 0);
     require(host_engine(11) == 18 && host_base(11, 0) == 100 && !aux_kept(11, 0), "CV did not get its controls back");
     host_off = false;

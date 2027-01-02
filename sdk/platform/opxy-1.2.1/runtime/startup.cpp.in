@@ -18,13 +18,14 @@ int kit_absent() __asm__("kit_absent");
 u32 stock_catalog_insert(void*, const void*, u32) __asm__("stock_catalog_insert");
 u32 stock_gui_role() __asm__("stock_gui_role");
 int sdk_screen_owned(u32) __asm__("sdk_screen_owned");
-u32 sdk_project_kept(void*) __asm__("sdk_project_kept");
-void sdk_project_loaded(const char*) __asm__("sdk_project_loaded");
-u32 sdk_project_locks_size(void*, u32) __asm__("sdk_project_locks_size");
-void sdk_project_locks_write(void*) __asm__("sdk_project_locks_write");
+void sdk_project_kept(void*, const char*) __asm__("sdk_project_kept");
+u32 sdk_project_loaded(void*, const char*) __asm__("sdk_project_loaded");
+u32 sdk_project_locks_copying() __asm__("sdk_project_locks_copying");
+u32 sdk_project_locks_copied(void*, u32) __asm__("sdk_project_locks_copied");
+void sdk_project_locks_write(void*, void*) __asm__("sdk_project_locks_write");
 void sdk_project_locks_begin() __asm__("sdk_project_locks_begin");
 void sdk_project_locks_byte(u32) __asm__("sdk_project_locks_byte");
-void sdk_project_locks_loaded(void*, u32) __asm__("sdk_project_locks_loaded");
+u32 sdk_project_locks_loaded(void*, u32) __asm__("sdk_project_locks_loaded");
 u32 sdk_project_locks_held_value(u32, u32, u32, i32*) __asm__("sdk_project_locks_held_value");
 u32 sdk_project_locks_held_set(u32, u32, u32, u32, i32) __asm__("sdk_project_locks_held_set");
 void sdk_project_locks_frame() __asm__("sdk_project_locks_frame");
@@ -47,7 +48,7 @@ bool is_engine(const MachineRecord& m) { return m.kind == kind::kSynth || m.kind
 
 int kit_absent() { return 0; }
 
-// What track control machines keep, written into a project's open companion, and
+// What track control machines keep, written with a project, and
 // given back after a project loads: the control service's, when this collection links it.
 // Likewise the step-lock handles' calls (open-xy.locks, the held step, the frame): the
 // drum_locks service's, or 0.

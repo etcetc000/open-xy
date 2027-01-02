@@ -140,7 +140,7 @@ class ServiceLinks(unittest.TestCase):
                     self.assertEqual(needed - set(fallbacks.get(service, {})), set())
             self.assertEqual(shared_imports & provided['drum_locks'],
                              {'sdk_step_locks_' + name for name in
-                              ('size', 'write', 'begin', 'byte', 'loaded', 'held_value', 'held_set', 'frame')})
+                              ('copying', 'copied', 'write', 'begin', 'byte', 'loaded', 'held_value', 'held_set', 'frame')})
 
 
     def test_a_tone_pitch_kit_alone_links_the_stub_not_the_tone_services(self):

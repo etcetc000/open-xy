@@ -177,6 +177,8 @@ extern "C" u32 sdk_project_locks_held_value(u32 selected, u32 note, u32 field, i
 }
 u32 frames;
 extern "C" void sdk_project_locks_frame() { ++frames; }
+extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
+void sdk_project_notice_frame() {}
 extern "C" u32 sdk_project_locks_held_set(u32 selected, u32 note, u32 field, u32 present, i32 value) {
     require(selected == track && held);
     u32& h = step_handle[held_at()];
@@ -252,7 +254,7 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
 };
 const opxy::platform::DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 opxy::u32 sdk_drum_machine_count = sizeof(sdk_drum_machines_rows) / sizeof(sdk_drum_machines_rows[0]);
-opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8 sdk_drum_possible[256] = {}, sdk_mod_marks[256] = {};
 #if OPXY_MODEL_EDIT
 static const opxy::platform::DrumModelEdit sdk_drum_model_edits_rows[] = {
     {reinterpret_cast<const char*>(45), dial_edit},

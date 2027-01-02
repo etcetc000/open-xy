@@ -49,12 +49,7 @@ u32 roomBlock(u32 bytes, u32& tail)
 /// @return It.
 WaitingPlayer* waitingOf(u32 k)
 {
-    for (u32 i = 0; i < waiting_count; ++i) {
-        if (waiting_players[i].k == k) {
-            return &waiting_players[i];
-        }
-    }
-    return nullptr;
+    return slots[k].pool == contract::Players ? &waiting_players[k] : nullptr;
 }
 /// The stand-in of the slot with this ID, or null.
 /// @param id The ID, not necessarily ended by a NUL.
@@ -62,17 +57,8 @@ WaitingPlayer* waitingOf(u32 k)
 /// @return It.
 WaitingPlayer* waitingNamed(const char* id, u32 length)
 {
-    for (u32 i = 0; i < waiting_count; ++i) {
-        const char* const own = slots[waiting_players[i].k].id;
-        u32 n = 0;
-        while (n < length && own[n] && own[n] == id[n]) {
-            ++n;
-        }
-        if (n == length && !own[n]) {
-            return &waiting_players[i];
-        }
-    }
-    return nullptr;
+    const u32 k = slotNamed(contract::Players, id, length);
+    return k < slot_count ? &waiting_players[k] : nullptr;
 }
 /// What stock's popup says when a project's bytes for a loaded player could not be kept.
 const char kRoomsLost[] = "players not kept";
@@ -217,13 +203,8 @@ const opxy::platform::PlayerRoom* sdk_loader_player_room(const char* id, opxy::u
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 const char* sdk_loader_player_id(opxy::u32 type)
 {
-    for (u32 i = 0; i < waiting_count; ++i) {
-        const Slot& s = slots[waiting_players[i].k];
-        if (s.number == type) {
-            return s.id;
-        }
-    }
-    return nullptr;
+    const u32 k = slotNumbered(contract::Players, type);
+    return k < slot_count ? slots[k].id : nullptr;
 }
 
 // The project service's question: the bytes copied beside a copy of a player's State (documented in
@@ -232,9 +213,9 @@ const char* sdk_loader_player_id(opxy::u32 type)
 opxy::u32 sdk_loader_player_extra(const opxy::platform::Player* p, opxy::u32 track,
                                   const opxy::u8** from, opxy::u8** to)
 {
-    for (u32 i = 0; i < waiting_count; ++i) {
-        const WaitingPlayer& w = waiting_players[i];
-        const Slot& s = slots[w.k];
+    for (u32 k = 0; k < slot_count; ++k) {
+        const WaitingPlayer& w = waiting_players[k];
+        const Slot& s = slots[k];
         if (p == &w.player) { // the stand-in: what it keeps past its State
             if (!w.banks || !w.tail) {
                 return 0;
@@ -294,7 +275,7 @@ opxy::u8* sdk_loader_player_spill(const char* id, opxy::u32 length, opxy::u8* ol
 
 namespace {
 /// GUI frames: stock's popup says a project's bytes for a loaded player could not be kept, for two
-/// seconds, as ProjectCompanion.cpp's notice does, once stock's own popup has gone.
+/// seconds, as ProjectLoad.cpp's notice does, once stock's own popup has gone.
 void noteRoomsLost()
 {
     if (!rooms_lost || stock<int()>(OPXY_STOCK(8d5492b0))()) {

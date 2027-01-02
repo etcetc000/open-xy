@@ -19,7 +19,7 @@ static const opxy::platform::DrumMachine sdk_drum_machines_rows[] = {
 };
 const opxy::platform::DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 opxy::u32 sdk_drum_machine_count = 3;
-opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8 sdk_drum_possible[256] = {}, sdk_mod_marks[256] = {};
 }
 
 int main() {

@@ -39,9 +39,15 @@ extensions_drum_classify:
     [--SP] = P0;
     [--SP] = P1;
     [--SP] = R1;
+    /* The low byte's mark: a mod's number (ModNumbers.hpp) has its own table. */
+    P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
+    R1 = R0 >> 16;
+    CC = R1 == 0;
+    IF CC JUMP .Lmarks;
+    P0.H = sdk_mod_marks; P0.L = sdk_mod_marks;
+.Lmarks:
     R1 = R0.B (Z);
     P1 = R1;
-    P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
     P0 = P0 + P1;
     R1 = B[P0] (Z);
     CC = R1 == 0;
@@ -50,10 +56,18 @@ extensions_drum_classify:
     P0 = [SP++];
     IF CC JUMP .Lclassify;
     DRUM_ALIAS_R0
+/* 8d599bde: the project reader's own question, about a number as the file has it.
+ * It means another machine here until the companion translates it, so only
+ * stock's kits are kits: stock zeroes a kit's eight parameters. A mod's kit gets
+ * its neutral ones after the translation (8d588ec8). */
+.global extensions_drum_classify_file
+.type extensions_drum_classify_file, STT_FUNC
+extensions_drum_classify_file:
 .Lclassify:
     CC = R0 < 3 (IU);
     LINK 0;
     JUMP.L stock_drum_classify_tail;
+.size extensions_drum_classify_file, .-extensions_drum_classify_file
 .size extensions_drum_classify, .-extensions_drum_classify
 
 /* 8d4e36a8: preset region import, R3 is the constant 4. */

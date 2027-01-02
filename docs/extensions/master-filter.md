@@ -37,7 +37,7 @@ Audio callbacks never allocate, block, perform I/O, draw or register anything.
 Complete parameter sets cross the stock B3 transport and become visible to audio
 only after a matching commit. The SDK owns the 20 ms stock/extension crossfade.
 No sweep, neutral position, filter algorithm or control count is built into the
-processor interface. The old sweep encoding is accepted only for `.oxy` migration.
+processor interface. The old sweep encoding is accepted only from older projects.
 
 A switch fades the current processor to stock EQ over 20 ms, discards its state
 with `reset()`, then starts the selected processor with a fresh `reset()` and a
@@ -83,8 +83,7 @@ and the parameter index shown at each encoder position.
 ## Projects and packaging
 
 The SDK saves processor identity and parameters in
-[`open-xy.master-filter`](../projects.md#open-xymaster-filter), retaining the shared
-streaming companion reader and machine remapping. State becomes active only at
+[`open-xy.master-filter`](../projects.md#open-xymaster-filter), as part of the project. State becomes active only at
 project publication. Missing/unusable state selects stock EQ and declared
 parameter defaults, preserving stock EQ's own values. Identity is resolved by
 `state_id`, never a saved menu index, so changing collection order does not change
@@ -101,6 +100,5 @@ retain their existing firmware identifiers.
 
 Native builds install the authored SVG; an extension's `.xymod` file carries it. Kits include its source hash and install
 it only when its owner is selected. Without an owner, capability hooks remain
-stock, service objects and artwork are omitted, and the shared companion support
-remains available. Addresses and native adapters belong to the SDK; audio,
+stock, service objects and artwork are omitted, and saving projects works as before. Addresses and native adapters belong to the SDK; audio,
 geometry, artwork generators and sound tests belong to the extension.

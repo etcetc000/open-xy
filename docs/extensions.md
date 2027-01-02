@@ -398,7 +398,7 @@ eight instrument tracks and on every Aux track with the stock LFO page,
 including FX I and FX II. The site offers it as a file, which a base of
 interface 1.7 or later loads ([how](loadable.md#four-lfos)). While it is off the
 LFO page is stock's, and a project keeps its other three LFOs unchanged
-([companions](projects.md#sections)). Hold Shift and turn encoder 1 on that page to
+([its part](projects.md#open-xylfo-copies)). Hold Shift and turn encoder 1 on that page to
 choose one. A popup identifies the number. Stock controls edit the selected
 LFO. A new slot starts switched off with a copy of the previous settings.
 Enabled background slots also animate their destination knobs on the selected
@@ -461,9 +461,8 @@ The destination locks stay on their original LFO numbers.
 Scene checkpoint recall and undo include the
 background slots and locks when a checkpoint controller is enabled.
 
-Stock saves the selected oscillator and its locks. Keep the matching
-`.oxy` project companion for the selection, background settings and locks
-([format](projects.md#sections)). Back up both files before downgrading.
+A [project](projects.md#open-xylfo-copies) keeps the selection, background
+settings and locks.
 New and randomized projects clear the extra slots.
 
 See the [hardware test collection](multi-lfo-hardware.json) and the test
@@ -508,7 +507,7 @@ are linked only in a build with the startup loader. The sites, and why each is w
 
 A [master-processor extension](extensions/master-filter.md) supplies a stereo audio transform
 and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
-It uses the stock selector and the project companion service; it does not
+It uses the stock selector and the service that [saves projects](projects.md); it does not
 intercept the controller recording events listed above.
 
 ## Live input processor

@@ -78,16 +78,16 @@ u32 sdk_benchmark_cycles() { return clock_value; }
 
 // The built-in synth's record (engine 40) and its standard run.
 static const Run unfamiliar_runs[] = {{"unfamiliar", engine_number(40), unfamiliar_ready, nullptr, 5, nullptr, 0}};
-static MachineRecord unfamiliar_record() {
-    MachineRecord m = {};
+static NamedRecord unfamiliar_record() {
+    NamedRecord m = {};
     m.kind = opxy::platform::machine_kind::kSynth;
     m.number = engine_number(40);
     m.runs = unfamiliar_runs;
     m.run_count = 1;
     return m;
 }
-static const MachineRecord unfamiliar = unfamiliar_record();
-const MachineRecord* const sdk_machine_records[] = {&unfamiliar};
+static const NamedRecord unfamiliar = unfamiliar_record();
+const NamedRecord* const sdk_machine_records[] = {&unfamiliar};
 const u32 sdk_machine_record_count = 1;
 
 namespace opxy { namespace platform {

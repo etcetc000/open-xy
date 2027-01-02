@@ -12,4 +12,4 @@
 | PlayerStateBytes | 2048 | verified | Live state bytes per player. | [evidence](../../docs/abi-1.2.1.md#note-players) |
 | ProjectStateBytes | 1024 | verified | Default saved bytes per player and project. | [evidence](../../docs/abi-1.2.1.md#players-project-state) |
 | GlobalStateBytes | 2048 | verified | Bytes of global player state. | [evidence](../../docs/abi-1.2.1.md#players-global-state) |
-| TrackSavedBytes | 8192 | observed | Maximum project bytes per track controller. | [evidence](../../docs/abi-1.2.1.md#project-companions) |
+| TrackSavedBytes | 8192 | observed | Maximum project bytes per track controller. | [evidence](../../docs/abi-1.2.1.md#projects) |

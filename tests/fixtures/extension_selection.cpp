@@ -1,3 +1,4 @@
+#include <cstring>
 #include <ExtensionRuntime.hpp>
 #include <extension_collection.cpp>
 using namespace opxy;
@@ -22,5 +23,8 @@ int main() {
     capture_enabled = true;
     records = extension_collection(count);
     CHECK(count == 1 && records[0] == &capture);
+    const ExtensionMod* const mods = sdkExtensionsMods();
+    CHECK(!std::strcmp(mods[0].id, "capture") && mods[0].name && !std::strcmp(mods[0].version, "v1.2.0"));
+    CHECK(!std::strcmp(mods[1].id, "observer") && !mods[1].version && !mods[2].id);
     return 0;
 }

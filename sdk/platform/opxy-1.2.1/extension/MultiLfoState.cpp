@@ -789,7 +789,8 @@ static u32 wholeVersion(const unsigned char* data, u32 version)
 /// @param version Format number, or zero for a missing section.
 /// @param loaded Whether stock completed the project load.
 /// @param project Buffer that stock will publish after deserialization.
-void loadEnd(u32 version, bool loaded, const void* project)
+/// @return Whether the section is taken.
+bool loadEnd(u32 version, bool loaded, const void* project)
 {
     const Turn turn(Turn::Always); // the main loop may be adopting the load before this one, or clearing
 #ifndef OPXY_MULTI_LFO_ROOM
@@ -815,21 +816,22 @@ void loadEnd(u32 version, bool loaded, const void* project)
             }
         }
         drop(reading);
-        return;
+        return loaded && kept;
     }
 #endif
     if (!loading) {
-        return;
+        return false;
     }
     loading = false;
     if (!loaded) {
-        return;
+        return false;
     }
     loaded_project = project;
     loaded_version = wholeVersion(room->sections[1 - completed], version);
     completed_count = loaded_count;
     completed = 1 - completed;
     ++loads;
+    return loaded_version != 0;
 }
 
 

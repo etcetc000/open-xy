@@ -41,10 +41,10 @@ u32 slotOf(const char* id, u32 n)
 {
     for (u32 k = 0; k < slot_count; ++k) {
         u32 i = 0;
-        while (i < n && i < contract::kIdBytes && slots[k].id[i] == id[i]) {
+        while (i < n && slots[k].id[i] && slots[k].id[i] == id[i]) {
             ++i;
         }
-        if (i == n && (n == contract::kIdBytes || !slots[k].id[n])) {
+        if (i == n && !slots[k].id[n]) {
             return k;
         }
     }
@@ -197,6 +197,7 @@ void readManifest(u32 k)
         const contract::Json j{text, bytes, 0, 0, tokens, true}; // the values checkManifest found
         if (reason != 12) {
             readContent(k, j); // 12: there may be none
+            contract::modVersion(j, s.version);
         }
         // A player's room: what the slot's waiting player keeps for a project, and its buffers (LoadRooms.hpp).
         s.playerKnown = !reason && !contract::playerRoom(j, s.playerRoom, s.playerExtra);

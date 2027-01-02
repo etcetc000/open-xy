@@ -6,7 +6,7 @@ finished module's symbols, into the audio part of a self-describing machine file
 `<id>.xymod`, and its display unit into the file's GUI part. The base has no per-machine
 code or data for them on either role: at its synth init the audio role reads
 `settings.json` and `state.json`, loads each enabled file into a slot and registers the
-engine with the held numbers. The GUI role prepares the same slots, registers each from
+engine with its slot's number. The GUI role prepares the same slots, registers each from
 the file's descriptor and draws its page through the GUI part (LoadGui.hpp).
 
 A part is linked twice, DELTA apart, keeping the link's relocations (`ld -q`). Every

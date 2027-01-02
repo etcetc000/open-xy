@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from ..definitions import (OUTPUT_GAIN_SDK, KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PLAYERS_PART_LIMIT, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, NOTE_SOURCE_SDK, TONE_PITCH_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from ..definitions import (OUTPUT_GAIN_SDK, KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, NOTE_SOURCE_SDK, TONE_PITCH_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from ..contributors import validate_native_assembly
 from ..formats import require
@@ -43,8 +43,8 @@ from .discovery import (
 from .validation import (
     COMMENTS, DEVICE_IDENTITY_READER, LITERALS, NAMESPACE_BLOCK, PREPROCESSOR, RUNNING, STEP_NAME,
     TIMED_STEP, TRACK_INSTRUMENT, UNNAMED, check_identity, check_kept_room, check_player_steps,
-    check_players_part, check_preset, check_region, check_request, defines_running,
-    drum_preset_regions, fits, kept_room, namespace_steps, player_steps, players_part_bytes,
+    check_preset, check_region, check_request, defines_running,
+    drum_preset_regions, fits, kept_room, namespace_steps, player_steps,
     project_room, read_native, read_presets, read_samples, reads_device_identity,
     reads_sample_overview, reads_track_instrument, reject_constant, requested_numbers, sample_path,
     wav_format

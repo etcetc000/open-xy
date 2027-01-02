@@ -303,6 +303,12 @@ class DrumNoteStart(unittest.TestCase):
         stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         self.assertIn('extensions_drum_note_region:', stub)
 
+    def test_the_project_reader_asks_stocks_own_predicate(self):
+        # It zeroes the parameters of what it is told is a kit, before the file's numbers are this session's.
+        hook = next(p for p in config()['patches'] if p.get('address') == '0x8d599bde')
+        self.assertEqual((hook['symbol'], hook['service'], hook['call']), ('extensions_drum_classify_file', 'drums', True))
+        self.assertEqual(hook['before'], '00e309ef')  # CALL 8d5b79f0
+
     def test_project_load_gives_owned_kits_neutral_track_offsets(self):
         # Stock neutralizes a loaded Drumline track's parameters; a kit that
         # skips it keeps zero, and every note decodes 64 below its values.

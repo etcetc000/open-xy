@@ -196,8 +196,15 @@ LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_lo
                         'sdk_loader_content_read')
 # And what the players' machine IDs ask it in every build with players (PlayerMachines.cpp): a loaded player's ID.
 LOADER_PLAYER_ID = 'sdk_loader_player_id'
-# What the project companion asks the players service in every build (ProjectCompanion.cpp): each player's ID and type.
+# What a saved project says of each mod in it (ProjectSave.cpp): a running mod's name and version.
+LOADER_MOD = 'sdk_loader_mod'
+# What the project reader asks it in every build: a mod's number this session (ProjectCompanion.hpp).
+LOADER_NUMBERS = ('sdk_loader_number', 'sdk_loader_unlisted')
+# What the project companion asks the players service in every build (ProjectLoad.cpp): each player's ID and type.
 PLAYER_MACHINE = 'sdk_player_machine'
+
+# What a saved project asks of the extensions in every build: the master processor, its extension's ID, and the names.
+EXTENSION_CALLS = ('sdk_extensions_master', 'sdk_extensions_master_mod', 'sdk_extensions_mods')
 
 # What the machine loader calls for a player's slot (Players.cpp register_player_page, sdk_player_become).
 LOADER_PLAYER_CALLS = ('__ZN4opxy8platform20register_player_pageEPKNS0_6RecordEPKNS0_6ScreenE', 'sdk_player_become',
@@ -227,8 +234,9 @@ def service_fallbacks(services, shared=False):
     handler's calls into each (MasterBus.cpp), which then runs stock's own code in its place.
     In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
     startup.cpp calls whether or not a machine declares projectState, so it is one object, and
-    the players' IDs and types the companion lists (PLAYER_MACHINE, ProjectCompanion.cpp): none
-    without the players service. Without the loader, its players' IDs (LOADER_PLAYER_ID)."""
+    the players' IDs and types the companion lists (PLAYER_MACHINE, ProjectLoad.cpp): none
+    without the players service. Without the loader, its players' IDs (LOADER_PLAYER_ID)
+    and its mods' names (LOADER_MOD)."""
     fallbacks = {}
     if 'multi_lfo' in services:
         # Shared companion, controller and CPU units can outlive the selection.
@@ -270,13 +278,14 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: project companions ask for the current master processor (MasterFilterState.cpp), an extension's.
     # A build with extensions: startup.cpp has the runtime take the built-in ones, which a selection may leave out.
-    fallbacks['extensions'] = dict.fromkeys(('sdk_extensions_master', *(('sdk_extensions_built_in',) if 'extensions' in services
+    # And for the names of its extensions (ProjectSave.cpp).
+    fallbacks['extensions'] = dict.fromkeys((*EXTENSION_CALLS, *(('sdk_extensions_built_in',) if 'extensions' in services
                                                                         else ())), 'kit_absent')
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     # Every build: the preset scan (Presets.cpp) and the aux track browser (AuxTracks.cpp) ask the machine loader for
     # the content a loaded synth's .xymod carries; a build without it answers 0 (AuxTracks.cpp checks which).
-    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID), 'kit_absent')
+    fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID, LOADER_MOD, *LOADER_NUMBERS), 'kit_absent')
     # Every build: the project companion lists the players' types by ID (open-xy.player-types); none without players.
     fallbacks['players'] = {PLAYER_MACHINE: 'kit_absent'}
     if 'checkpoint' in services:
@@ -384,36 +393,6 @@ def absent_numbers(absent):
     selection links names them."""
     return {m.prefix + suffix: 0 for m in absent
             for suffix in number_suffixes(m.kind, m.kind == 'sample' and m.display != 'stock')}
-
-
-# What a project companion holds besides open-xy.control, open-xy.locks and open-xy.players
-# (ProjectCompanion.cpp locks_budget): its envelope and sections, and each machine it lists.
-COMPANION_FIXED_BYTES = 2048
-COMPANION_MACHINE_BYTES = 128
-# open-xy.locks at its most (LockHandles.cpp): the step-lock pool's whole saved form
-# (LockPool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
-LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
-# open-xy.parts, naming the players' part or saying it went unwritten, with a margin
-# (ProjectCompanion.cpp kPartsRoom): taken from the locks' room too.
-COMPANION_PARTS_BYTES = 200
-# Charge up to the v3 size. Additional v4 rows have a separate 80 KiB allowance.
-LFO_SECTION_MOST = ((16 * 106 + 2) // 3) * 4 + 96
-
-
-def check_companion_room(machines, services):
-    """A save keeps every step lock in the companion, which every reader takes up to
-    definitions.COMPANION_LIMIT, beside its machines (its players can go to their part). A
-    collection with the step-lock service whose machines would leave the locks less than their
-    most is refused rather than have a save leave locks out."""
-    from ..definitions import COMPANION_LIMIT
-    if 'drum_locks' not in services:
-        return
-    need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
-    if 'multi_lfo' in services:
-        need += LFO_SECTION_MOST
-    require(need <= COMPANION_LIMIT,
-            f'{len(machines)} machines leave a project companion less room than its step locks can take: '
-            f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')
 
 
 def selected_services(profile, machines):

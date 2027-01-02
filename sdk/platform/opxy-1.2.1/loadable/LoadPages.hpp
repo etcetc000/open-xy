@@ -247,12 +247,11 @@ template <class T> T* carve(u32& at, u32 count)
 /// The slot block's bytes, for the status file.
 u32 slot_block_bytes;
 /// Take the slot block and point every table into it.
-/// @param count The slots.
+/// @param count The slots it has room for.
 /// @param left Room for the enabled mods left out.
-/// @param machines The slots that aren't plain synths.
-/// @param players The slots with a player's number.
+/// @param saved Room for the small numbers state.json has.
 /// @return False when the heap refuses it.
-bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
+bool slotsTake(u32 count, u32 left, u32 saved)
 {
     const u32 rows = count ? tableRows(count) : 0;
     sdk_machine_tables(); // startup's, whose rows are counted here
@@ -271,16 +270,18 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
         const u32 first = at;
         slots = carve<Slot>(at, count);
         labels = carve<char[8][16]>(at, count);
-        waiting_players = carve<WaitingPlayer>(at, players);
+        waiting_players = carve<WaitingPlayer>(at, count);
         left_out = carve<char[contract::kIdBytes]>(at, left);
         left_reason = carve<u32>(at, left);
+        saved_numbers = carve<contract::Held>(at, saved);
+        ModRecord* const records = carve<ModRecord>(at, count + 1);
         if (!audio_role) {
             loaded_controls = carve<LoadedControl>(at, count);
         }
         u8* const tables =
             carve<u8>(at, static_cast<Address>(rows) * kRowBytes + sizeof(CompanionMachine) +
                               kSynthTables * (rows * sizeof(RowOwner) + 8));
-        u8* const moreTables = carve<u8>(at, machineTableBytes(machines));
+        u8* const moreTables = carve<u8>(at, machineTableBytes(count));
         if (!audio_role) {
             shift_rows = carve<SynthShift>(at, count);
             shift_titles = carve<char[8][16]>(at, count);
@@ -299,9 +300,14 @@ bool slotsTake(u32 count, u32 left, u32 machines, u32 players)
             if (rows) {
                 tablesStart(tables, rows);
             }
-            machineTablesStart(moreTables, machines);
+            machineTablesStart(moreTables, count);
             sdk_mod_pages = page_objects;
             sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
+            slot_room = count;
+            for (u32 k = 0; k < count; ++k) {
+                slots[k].page = opxy::platform::kFirstModPage + k;
+            }
+            startRecords(records);
         }
     }
     emit(

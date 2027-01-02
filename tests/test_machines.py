@@ -400,6 +400,8 @@ class OutsideMachines(unittest.TestCase):
         entries = machines.read_collection(collection)
         self.assertEqual(entries, [{'path': str(probefx)}, {'path': str(self.folder)}])
         self.assertEqual([m.id for m in machines.collection(entries)], ['probefx', 'fmcopy'])
+        self.assertIsNone(machines.collection(entries)[0].version)
+        self.assertEqual(machines.collection([dict(entries[0], version='v1.2.0')])[0].version, 'v1.2.0')
         extra = machines.read_collection(collection, [FOLDER / 'probesynth'])
         self.assertEqual([m.id for m in machines.collection(extra)], ['probefx', 'fmcopy', 'probesynth'])
         self.assertEqual(machines.read_collection(None, [self.folder]), [{'path': str(self.folder)}])

@@ -1355,7 +1355,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         for step, made in without.items():
             self.assertEqual(with_[step], made, step)
         self.assertEqual(with_fallbacks, without_fallbacks)
-        self.assertIn('sdk_player_project_size()', without['startup'][1])
+        self.assertIn('sdk_player_project_write(', without['startup'][1])
 
     def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
         # resources.projectStateBytes (SDK 1.44): 1 to 4096, with projectState.
@@ -1494,26 +1494,6 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         quiet = build('wholebig', None, ('--profiling', 'off'))
         self.assertEqual(quiet['wholebig'], big['wholebig'])
 
-    def test_a_collection_whose_players_could_outgrow_their_part_is_refused(self):
-        # A save writes every track's bytes and every kept copy, in the companion or all in its
-        # players' part (256 KiB); a collection that could need more is refused, never cut short.
-        from tooling.definitions import PLAYERS_PART_LIMIT
-        from tooling.machines import check_players_part, players_part_bytes
-        self.assertEqual(PLAYERS_PART_LIMIT, 256 * 1024)
-        def roomed(name, room):
-            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
-            return self.player(name=name, sdk='1.44', values=values)
-        # One player at 3728, two at 1024 and two at 64 (the shape of a real five-player collection).
-        five = [roomed('partbig', 3728), roomed('partone', 1024), roomed('parttwo', 1024),
-                roomed('partsmall', 64), roomed('partless', 64)]
-        check_players_part(five)
-        self.assertEqual(players_part_bytes(five), 512 + 8 * (96 + 4972 + (192 + 4972) + 2 * (192 + 1368) + 2 * (192 + 88)))
-        # Six players at 4096: each track could keep all six, more than the part takes.
-        six = [roomed('partmax%d' % i, 4096) for i in range(6)]
-        with self.assertRaisesRegex(Exception, 'could keep more with a project than its companion holds: .* need up to'):
-            check_players_part(six)
-        self.assertEqual(players_part_bytes([self.player(name='partlife', values=dict(lifecycle=1), source=LIFE_PLAYER)]), 0)
-
     def test_extra_state_is_refused_with_global_state(self):
         # save_global runs on a State outside any track, where state_extra would give another
         # State's bytes: the two are not declared together.
@@ -1521,19 +1501,6 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             self.player(name='extraglobal', sdk='1.44',
                         values=dict(lifecycle=1, projectState=1, globalState=1, stateExtraBytes=16))
         self.player(name='extraalone', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
-
-    def test_step_locks_always_fit_in_the_companion(self):
-        # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
-        # base64) beside its machines; a collection whose machines would leave less is refused.
-        saved = self.player()
-        # With open-xy.parts beside them (tests/test_projects.py PlayerProjectWorstCase saves at 237).
-        native.check_companion_room([saved] * 237, {'drum_locks'})
-        with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
-            native.check_companion_room([saved] * 238, {'drum_locks'})
-        native.check_companion_room([saved] * 219, {'drum_locks', 'multi_lfo'})
-        with self.assertRaisesRegex(Exception, '220 machines leave a project companion less room'):
-            native.check_companion_room([saved] * 220, {'drum_locks', 'multi_lfo'})
-        native.check_companion_room([saved] * 256, set())  # no step locks to keep
 
     def test_a_big_rooms_memory_is_its_own_machines(self):
         # The site and the builder count each machine's memory by the objects it owns
@@ -1647,7 +1614,7 @@ int main() {
         folder.mkdir()
         source = native.adapter_source(folder, replace(saved, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(saved), native.own_unit_defines(saved))
-        for unit in ('player_project', 'player_lifecycle', 'project_companion'):
+        for unit in ('player_project', 'player_lifecycle', 'project_load'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
                                native.includes())
         # With a player declaring more room (projectStateBytes, SDK 1.44).
@@ -1669,7 +1636,7 @@ int main() {
                            native.own_unit_defines(extra))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/lifecycle/PlayerProject.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
-        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
+        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_load.o',
                      'adapter_extra.o', 'player_extra.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
@@ -2058,7 +2025,7 @@ class PlayerShiftButtons(unittest.TestCase):
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions', 'player_buttons'}), 'sdk_buttons_key_queue')
         # Its next step: the extensions' router, or kit_absent (stock's dispatcher) without them.
         self.assertEqual(native.service_fallbacks(services)['extensions'],
-                         {'sdk_extensions_master': 'kit_absent', 'sdk_extensions_key': 'kit_absent'})
+                         dict.fromkeys((*native.EXTENSION_CALLS, 'sdk_extensions_key'), 'kit_absent'))
         self.assertNotIn('sdk_extensions_key', native.service_fallbacks(plain_services)['extensions'])
         # The extensions still feed queued_control from that site.
         from tooling.extensions import check_profile
@@ -2471,8 +2438,10 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual([(p['address'], p['before'], p['service']) for p in hook],
                          [('0x8d5b79f0', '980d00e80000', 'drums')])
         asm = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
-        self.assertIn('    IF CC JUMP .Lclassify;\n    DRUM_ALIAS_R0\n.Lclassify:\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
-                      '    JUMP.L stock_drum_classify_tail;', asm)
+        # The project reader's own question (extensions_drum_classify_file) starts at stock's instructions.
+        self.assertRegex(asm, r'    IF CC JUMP \.Lclassify;\n    DRUM_ALIAS_R0\n(?:/\*(?:.|\n)*?\*/\n)?(?:\..*\n)*'
+                         r'extensions_drum_classify_file:\n\.Lclassify:\n    CC = R0 < 3 \(IU\);\n    LINK 0;\n'
+                         r'    JUMP\.L stock_drum_classify_tail;')
 
     def test_enum_turn_hook_matches_stock_frame_and_continuations(self):
         from tooling.formats import sha

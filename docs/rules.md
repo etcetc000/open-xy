@@ -266,8 +266,9 @@ ships. Catalog review checks it.
 
 A machine is identified by its `definition.json` `id`. Presets save that name,
 so it never changes once published. `machine.json` holds no numbers: each
-build gives every machine the stock numbers projects save, an engine number
-(an effect number for an effect) and a screen number, and keeps them.
+build gives every machine compiled into it the stock numbers projects save, an engine number
+(an effect number for an effect) and a screen number, and keeps them. A machine loaded from a file gets its
+number [at each start](loadable.md#numbers).
 
 | Kind | Engine or effect number | Screen |
 | --- | --- | --- |
@@ -305,7 +306,7 @@ collides with its own: then the first by ID keeps it. Only a layout guarantees
 numbers.
 A sample engine's own screen takes a page as a synth's does, and one that
 gains a screen keeps its engine number and is given a page.
-A [project companion](projects.md) records what a project's numbers meant by
+A [project](projects.md) records what a project's numbers meant by
 machine ID, so Open-XY firmware with another layout opens the project with the
 same machines.
 

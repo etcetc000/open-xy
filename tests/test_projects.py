@@ -1,20 +1,22 @@
 """Project companions: what each saved machine number meant, by machine ID."""
-from tooling import platform_files
 import base64
 import json
-import zlib
 import os
 import re
 import shutil
 import struct
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from platform_fixture import copy_unit
+import zlib
+from pathlib import Path
+from unittest import mock
+
+from platform_fixture import PROJECT_UNITS, copy_unit
+from project_fixture import as_pair, opened, states, stored, told
 
 from tooling.machines import LAYOUT_FORMAT
-from tooling import native, projects
+from tooling import native, platform_files, project_file, projects
 from tooling.adapters import generate_project_companion_table
 from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
@@ -53,7 +55,6 @@ class Companions(unittest.TestCase):
         document = parse(companion(PROJECT, SAVED))
         document['sections'][projects.PLAYERS] = {'version': True, 'tracks': {'0': {'player': 'sequencer', 'state': 'AQID'}}}
         self.assertEqual(projects.player_states(document, PROJECT), {})
-        self.assertEqual(projects.named_players(document, PROJECT), {})
         document['sections'][projects.PLAYER_TYPES] = {'version': True, 'profile': config()['id'], 'players': {'sequencer': 21}}
         self.assertIsNone(projects.saved_player_types(document, PROJECT))
         document['sections'][projects.PLAYER_TYPES]['version'] = 1
@@ -121,15 +122,8 @@ class Companions(unittest.TestCase):
 
 
 
-def own_home(raw, project):
-    """What companion() takes as home for one the firmware wrote: this project's path, and the stamp it drew."""
-    section = parse(raw)['sections']['open-xy.control']
-    assert base64.b64decode(section['home']).decode() == str(project)
-    return str(project), int(section['home-stamp'], 16)
-
-
 def host_writer(folder, fixture='project_companion.cpp', flags=()):
-    """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
+    """A fixture of the firmware's real project units, built for the host."""
     from test_sample_services import HOST_CXX
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
     stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
@@ -138,8 +132,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('ProjectCompanion.cpp', 'TrackControlProject.cpp', 'ProjectFiles.hpp', 'FileDelete.hpp', 'PlayerProject.cpp',
-                 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
+    for name in (*PROJECT_UNITS, 'TrackControlProject.cpp', 'PlayerProject.cpp', 'PlayerLoops.cpp', 'PlayerGlobal.cpp'):
         copy_unit(folder, name)
     # Use the SDK's host implementation of InterruptsMasked in all included units.
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
@@ -166,8 +159,8 @@ def player_sum(data):
 
 
 class PlayerProjectState(unittest.TestCase):
-    """Players' project state (SDK 1.41): the real companion writer and reader with the real
-    player_project service (tests/fixtures/player_project.cpp)."""
+    """Players' project state (SDK 1.41): the real project units with the real player_project service
+    (tests/fixtures/player_project.cpp)."""
 
     @classmethod
     def setUpClass(cls):
@@ -184,35 +177,27 @@ class PlayerProjectState(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='players-song-')
         self.addCleanup(self.temp.cleanup)
-        self.song = Path(self.temp.name) / 'song.xy'
+        self.song = Path(self.temp.name) / 'song.openxy'
 
     def save(self):
         self.assertEqual(subprocess.run([str(self.binary), 'save', str(self.song)], timeout=30).returncode, 0)
-        return json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
+        return opened(self.song)
 
-    def load(self, *extra):
-        result = subprocess.run([str(self.binary), 'load', str(self.song), *extra], capture_output=True, text=True,
-                                timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout.splitlines()
-
-    def rewrite(self, document):
-        self.song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    def load(self, *extra, left_out=False):
+        lines, notice = told(self.run_fixture('load', str(self.song), *extra))
+        self.assertEqual(notice, left_out)
+        return lines
 
     NONE = ['0:none', '1:none', '2:none', '3:none', '5:none', 'again:none']
 
     def test_each_track_saves_its_players_bytes_whole_or_not_at_all(self):
-        document = self.save()
-        raw = self.song.with_suffix('.oxy').read_bytes()
-        parsed = projects.parse(raw)
+        project = self.save()
         # Track 0's 300 bytes and track 5's full 1024; track 1's answer of 2000 is too large and
         # track 3's 0 is nothing: neither is listed, nor beta's track, which keeps none.
-        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
-                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
-        self.assertEqual(sorted(document['sections']), ['open-xy.machines', 'open-xy.players'])
-        self.assertEqual(document['sections']['open-xy.players']['version'], 1)
-        # The canonical form: sorted keys, two-space indentation, a final newline.
-        self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
+        self.assertEqual(states(project), {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(list(project.parts), [projects.PLAYERS])
+        # The list of mods has them, though no pattern does.
+        self.assertEqual(project.mods, [{'id': 'alpha'}, {'id': 'gamma'}])
 
     def run_fixture(self, *args):
         result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=30)
@@ -224,13 +209,10 @@ class PlayerProjectState(unittest.TestCase):
         # change the GUI waits on in vain) after its State changed: the first save's bytes
         # stay, never a half-changed copy; gamma's are saved again.
         self.run_fixture('save', str(self.song), 'busy')
-        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
-        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
-                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(states(opened(self.song)), {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
         # With nothing saved before, the track is left out.
         self.run_fixture('save', str(self.song), 'busy-first')
-        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
-        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(states(opened(self.song)), {5: ('gamma', player_bytes(5, 1024))})
 
     def test_the_copy_is_whole_whatever_the_sequencer_does_in_its_middle(self):
         # One core, as on the device: the sequencer runs whole at a chosen point of the copy.
@@ -244,16 +226,6 @@ class PlayerProjectState(unittest.TestCase):
             'rebuild:kept:8', 'rebuild0:kept:8', 'rebuilt:kept:8',
             'swap:refused', 'swapped:refused',
         ])
-
-    def test_size_covers_the_longest_section(self):
-        # Eight tracks, the longest ID, the full size: size() is exactly what is written.
-        out = Path(self.temp.name) / 'section.txt'
-        line, = self.run_fixture('full', str(out))
-        written, size = (int(part.split(':')[1]) for part in line.split())
-        self.assertEqual(written, out.stat().st_size)
-        self.assertLessEqual(written, size)
-        self.assertEqual(size, 77 + 8 * 1455)
-        self.assertEqual(written, size)
 
     def test_a_refused_load_does_not_reach_the_next_project_in_its_buffer(self):
         # Stock refused the load after reading it, and the buffer holds another project when
@@ -270,34 +242,37 @@ class PlayerProjectState(unittest.TestCase):
         self.save()
         self.assertEqual(self.load('other'), self.NONE)
 
-    def test_a_project_without_the_section_or_whose_companion_does_not_match_gets_nothing(self):
-        document = self.save()
-        del document['sections']['open-xy.players']
-        self.rewrite(document)
-        self.assertEqual(self.load(), self.NONE)
-        document = self.save()
-        with self.song.open('ab') as f:
-            f.write(b'\0')  # saved since by stock: the companion no longer describes it
+    def test_a_project_without_the_part_gets_nothing(self):
+        project = self.save()
+        del project.parts[projects.PLAYERS]
+        stored(self.song, project)
         self.assertEqual(self.load(), self.NONE)
 
+    def test_a_song_of_an_earlier_version_loads_its_players_unless_it_was_saved_since(self):
+        project, whole = self.save(), self.load()
+        song = self.song.with_suffix('.xy')
+        for part in (False, True):
+            as_pair(song, project, part)
+            self.assertEqual(self.run_fixture('load', str(song)), whole)
+        with song.open('ab') as f:
+            f.write(b'\0')  # by stock, which doesn't touch the companion
+        self.assertEqual(self.run_fixture('load', str(song)), self.NONE)
+
     def test_entries_beyond_the_limit_or_invalid_are_dropped_and_the_rest_kept(self):
-        document = self.save()
-        tracks = document['sections']['open-xy.players']['tracks']
+        project = self.save()
+        tracks = project.parts[projects.PLAYERS]['tracks']
         full = tracks['5']
         tracks['0'] = {'player': 'alpha', 'state': base64.b64encode(bytes(1025)).decode()}  # one byte over
         tracks['1'] = {'player': 'alpha', 'state': 'not base64!'}
         tracks['2'] = {'player': 'unknown', 'state': base64.b64encode(b'x').decode()}
         tracks['3'] = {'player': 'alpha', 'state': ''}
         tracks['9'] = full
-        self.rewrite(document)
-        self.assertEqual(self.load(), ['0:none', '1:none', '2:none', '3:none',
+        stored(self.song, project)
+        self.assertEqual(self.load(left_out=True), ['0:none', '1:none', '2:none', '3:none',
                                        '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
-        self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
-                                                self.song.read_bytes()),
-                         {2: ('unknown', b'x'), 5: ('gamma', player_bytes(5, 1024))})
-        document['sections']['open-xy.players']['version'] = 2  # a newer version: nothing
-        self.rewrite(document)
-        self.assertEqual(self.load(), self.NONE)
+        project.parts[projects.PLAYERS]['version'] = 2  # a newer version: nothing
+        stored(self.song, project)
+        self.assertEqual(self.load(left_out=True), self.NONE)
 
     def kept_words(self):
         return ':'.join(str((k + 1) << 16) for k in range(8))
@@ -306,10 +281,8 @@ class PlayerProjectState(unittest.TestCase):
         # Kept copies: track 0 keeps gamma (state and words) and delta (words); track 4, alpha
         # (state at full size) and gamma (an answer too large: only its words).
         self.run_fixture('kept', 'save', str(self.song))
-        raw = self.song.with_suffix('.oxy').read_bytes()
-        document = json.loads(raw)
-        self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
-        section = document['sections']['open-xy.players']
+        project = opened(self.song)
+        section = project.parts[projects.PLAYERS]
         words = base64.b64encode(b''.join(((k + 1) << 16).to_bytes(4, 'little') for k in range(8))).decode()
         self.assertEqual(section['kept'], {
             '0': {'gamma': {'state': base64.b64encode(player_bytes(9, 40)).decode(), 'words': words},
@@ -321,7 +294,7 @@ class PlayerProjectState(unittest.TestCase):
         self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), [
             '0:gamma:state:40:%d' % player_sum(player_bytes(9, 40)),
             '0:gamma:words:' + self.kept_words(),
-            # delta's ID has a hyphen, which no machine ID has: the reader leaves it out.
+            '0:longest-machine:words:' + self.kept_words(),
             '4:alpha:state:1024:%d' % player_sum(player_bytes(11, 1024)),
             '4:gamma:words:' + self.kept_words(),
         ])
@@ -334,63 +307,36 @@ class PlayerProjectState(unittest.TestCase):
         kept['4']['unknown'] = {'words': words}
         kept['9'] = {'gamma': {'words': words}}
         kept['0']['longest-machine'] = {}
-        self.rewrite(document)
+        stored(self.song, project)
         # An ID given twice counts once, its last value deciding (as Python's json reads it).
-        text = self.song.with_suffix('.oxy').read_text(encoding='utf-8')
-        twice = text.replace('"4": {', '"4": {"gamma": {"state": "%s"},' % base64.b64encode(b'old').decode(), 1)
-        self.assertNotEqual(twice, text)
-        self.song.with_suffix('.oxy').write_text(twice, encoding='utf-8')
+        words = '"4": {'
+        twice = json.dumps(section).replace(words, words + '"gamma": {"state": "%s"}, ' % base64.b64encode(b'old').decode(), 1)
+        project.parts[projects.PLAYERS] = twice
+        stored(self.song, project)
         self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), ['4:gamma:words:' + self.kept_words()])
-        # The reference reader still reads the tracks' entries beside the kept object.
-        self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
-                                                self.song.read_bytes()), {0: ('alpha', player_bytes(1, 300))})
 
-    def test_kept_copies_take_only_the_room_given(self):
-        # room() measures exactly what write() then puts; a copy that does not fit is left out
-        # whole, and with no room none is written, the section then the tracks' alone.
-        cwd = self.temp.name
-        def run(room):
-            result = subprocess.run([str(self.binary), 'kept', 'room', str(room)], capture_output=True, text=True,
-                                    timeout=30, cwd=cwd)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            parts = dict(part.split(':') for part in result.stdout.split())
-            return int(parts['room']), int(parts['written']), int(parts['size'])
-        room, written, size = run(100000)
-        whole = room
-        self.assertGreater(room, 1500)
-        self.assertLessEqual(written, size + room)
-        self.assertEqual(json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']['kept'].keys(), {'0', '4'})
-        room, written, size = run(whole - 1)  # track 4's gamma, the last, no longer fits
-        self.assertLess(room, whole - 1)
-        self.assertLessEqual(written, size + room)
-        section = json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']
-        self.assertEqual(sorted(section['kept']['4']), ['alpha'])
-        self.assertEqual(sorted(section['kept']['0']), ['gamma', 'longest-machine'])
-        room, written, size = run(0)
-        self.assertEqual(room, 0)
-        section = json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']
-        self.assertNotIn('kept', section)
-        self.assertLessEqual(written, size)
-
-    def test_the_reader_takes_what_the_firmware_takes(self):
-        # Data after '=' padding is refused by both; a section without a version gives nothing.
-        document = self.save()
-        tracks = document['sections']['open-xy.players']['tracks']
+    def test_what_is_no_whole_base64_is_left_out(self):
+        # Data after '=' padding; a part without a version gives nothing.
+        project = self.save()
+        tracks = project.parts[projects.PLAYERS]['tracks']
         tracks['0'] = {'player': 'alpha', 'state': 'AA==AAAA'}
         tracks['1'] = {'player': 'alpha', 'state': 'AAA='}
-        self.rewrite(document)
-        self.assertEqual(self.load()[:2], ['0:none', '1:alpha:2:0'])
-        states = projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()), self.song.read_bytes())
-        self.assertNotIn(0, states)
-        self.assertEqual(states[1], ('alpha', bytes(2)))
-        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
-        del document['sections']['open-xy.players']['version']
-        self.rewrite(document)
-        self.assertEqual(self.load(), self.NONE)
-        # parse() refuses such a section; given one anyway, the reader keeps nothing.
-        del parsed['sections']['open-xy.players']['version']
-        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {})
+        stored(self.song, project)
+        self.assertEqual(self.load(left_out=True)[:2], ['0:none', '1:alpha:2:0'])
+        del project.parts[projects.PLAYERS]['version']
+        stored(self.song, project)
+        self.assertEqual(self.load(left_out=True), self.NONE)
 
+    def test_a_state_before_its_player_is_left_out(self):
+        # Sorted keys put the ID first, which says where the bytes go.
+        project = self.save()
+        tracks = project.parts[projects.PLAYERS]['tracks']
+        tracks['0'] = {'state': 'AQI=', 'player': 'alpha'}
+        tracks['1'] = {'player': 'alpha', 'state': 'AQI='}
+        stored(self.song, project)
+        lines = self.load(left_out=True)
+        self.assertEqual(lines[0], '0:none')
+        self.assertTrue(lines[1].startswith('1:alpha:2:'), lines[1])
 
 
 # alpha declares 2000 bytes of room (resources.projectStateBytes, SDK 1.44); gamma and the others keep 1024.
@@ -419,7 +365,7 @@ class PlayerProjectRoom(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='players-room-song-')
         self.addCleanup(self.temp.cleanup)
-        self.song = Path(self.temp.name) / 'song.xy'
+        self.song = Path(self.temp.name) / 'song.openxy'
 
     def run_fixture(self, *args):
         result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=30,
@@ -427,21 +373,11 @@ class PlayerProjectRoom(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout.splitlines()
 
-    def states(self):
-        return projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
-                                      self.song.read_bytes(), ROOMS)
-
-    def rewrite(self, document):
-        self.song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-
     def test_the_declaring_player_saves_and_loads_up_to_its_room(self):
         # Track 1's alpha answers 2000: within its room now, saved whole and given back.
         self.run_fixture('save', str(self.song))
-        self.assertEqual(self.states(), {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
-                                         5: ('gamma', player_bytes(5, 1024))})
-        # A reader without alpha's room takes what a build without the option takes.
-        self.assertNotIn(1, projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
-                                                   self.song.read_bytes()))
+        self.assertEqual(states(opened(self.song)), {
+            0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)), 5: ('gamma', player_bytes(5, 1024))})
         self.assertEqual(self.run_fixture('load', str(self.song)), [
             '0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:alpha:2000:%d' % player_sum(player_bytes(2, 2000)),
             '2:none', '3:none', '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
@@ -449,39 +385,27 @@ class PlayerProjectRoom(unittest.TestCase):
     def test_every_other_player_keeps_the_default_room(self):
         # gamma is given 1024 in the same build: more is refused on save and on load.
         self.run_fixture('save', str(self.song))
-        document = json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
-        tracks = document['sections']['open-xy.players']['tracks']
+        project = opened(self.song)
+        tracks = project.parts[projects.PLAYERS]['tracks']
         tracks['0'] = {'player': 'alpha', 'state': base64.b64encode(bytes(2001)).decode()}  # one byte over its room
         tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(bytes(1025)).decode()}  # over the default
-        self.rewrite(document)
-        self.assertEqual(self.run_fixture('load', str(self.song)), [
-            '0:none', '1:alpha:2000:%d' % player_sum(player_bytes(2, 2000)), '2:none', '3:none', '5:none', 'again:none'])
-        self.assertEqual(self.states(), {1: ('alpha', player_bytes(2, 2000))})
+        stored(self.song, project)
+        self.assertEqual(told(self.run_fixture('load', str(self.song))), ([
+            '0:none', '1:alpha:2000:%d' % player_sum(player_bytes(2, 2000)), '2:none', '3:none', '5:none',
+            'again:none'], True))
         # Kept copies: gamma's answer of 2000 is still too large (its words alone go), alpha's 1024 goes whole.
         self.run_fixture('kept', 'save', str(self.song))
-        document = json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
-        kept = document['sections']['open-xy.players']['kept']
+        project = opened(self.song)
+        kept = project.parts[projects.PLAYERS]['kept']
         self.assertEqual(sorted(kept['4']['gamma']), ['words'])
         self.assertEqual(base64.b64decode(kept['4']['alpha']['state']), player_bytes(11, 1024))
         # A kept alpha of its full room comes back; a kept gamma over the default is left out whole.
         kept['4']['alpha']['state'] = base64.b64encode(player_bytes(11, 2000)).decode()
         kept['4']['gamma']['state'] = base64.b64encode(bytes(1025)).decode()
-        self.rewrite(document)
+        stored(self.song, project)
         lines = self.run_fixture('kept', 'load', str(self.song))
         self.assertIn('4:alpha:state:2000:%d' % player_sum(player_bytes(11, 2000)), lines)
         self.assertEqual([line for line in lines if line.startswith('4:gamma')], [])
-
-    def test_size_covers_each_tracks_room(self):
-        # Two tracks of alpha at its full room and six of the longest ID at 1024: size() counts each
-        # track's saved bytes and ID, exactly what the section writes.
-        out = Path(self.temp.name) / 'section.txt'
-        line, = self.run_fixture('full', str(out), '2', '2000')
-        written, size = (int(part.split(':')[1]) for part in line.split())
-        self.assertEqual(written, out.stat().st_size)
-        self.assertEqual(size, 77 + 2 * (1455 - 1368 + 2668 - (15 - len('alpha'))) + 6 * 1455)
-        self.assertEqual(written, size)
-        line, = self.run_fixture('full', str(out))
-        self.assertEqual(line, 'written:%d size:%d' % (77 + 8 * 1455, 77 + 8 * 1455))
 
 
 class PlayerProjectLoadedRoom(unittest.TestCase):
@@ -511,7 +435,7 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='players-loaded-song-')
         self.addCleanup(self.temp.cleanup)
-        self.song = self.path('song.xy')
+        self.song = self.path('song.openxy')
         self.run_fixture(self.built, 'big', 'save', str(self.song))
 
     def path(self, name):
@@ -524,11 +448,7 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
 
     def players(self, song):
         """Track 0's entry and the kept alpha copies on tracks 4 and 5 (state and words), as saved (base64)."""
-        document = projects.parse(song.with_suffix('.oxy').read_bytes())
-        section = document['sections'].get(projects.PLAYERS)
-        if section is None and projects.part_status(document, song) == 'ok':
-            section = json.loads(projects.part_path(song).read_bytes())['sections'][projects.PLAYERS]
-        section = section or {}
+        section = opened(song).parts.get(projects.PLAYERS, {})
         entry = section.get('tracks', {}).get('0', {})
         kept = {track: section.get('kept', {}).get(track, {}).get('alpha') for track in ('4', '5')}
         return (entry.get('player'), entry.get('state')), kept
@@ -539,17 +459,17 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
         self.assertEqual([line.split(':')[:2] for line in built[1:]], [['kept4', '2500'], ['kept5', '3000']])
         # Its room grows from the service's buffers as the entry and the kept copies pass 1024 bytes, and the staged
         # copies are installed from the room.
-        loaded = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'room', str(self.path('again.xy')))
+        loaded = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'room', str(self.path('again.openxy')))
         self.assertEqual(loaded[:3], built)
         self.assertEqual(loaded[3], 'refused:0 spills:0 blocks:0')
-        self.assertEqual(self.players(self.path('again.xy')), self.players(self.song))
+        self.assertEqual(self.players(self.path('again.openxy')), self.players(self.song))
 
     def test_without_a_room_the_bytes_are_kept_as_they_came(self):
         # No room for it (the heap refused it, or its file is missing): the entry and each kept copy are spilled, given
         # to no load (the stand-in cannot hold them; a kept copy keeps its words) and saved again whole, twice over.
         for case, refused in (('nomem', 3), ('unknown', 0)):  # the room asked for once by the entry and each copy
             with self.subTest(case):
-                first, second = self.path(case + '1.xy'), self.path(case + '2.xy')
+                first, second = self.path(case + '1.openxy'), self.path(case + '2.openxy')
                 lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), case, str(first))
                 self.assertEqual(lines[:3], ['0:none', 'kept4:0:0:-1', 'kept5:0:0:524288'])
                 self.assertEqual(lines[3], f'refused:{refused} spills:6 blocks:3')  # 2048 bytes then 3072, each
@@ -563,17 +483,17 @@ class PlayerProjectLoadedRoom(unittest.TestCase):
     def test_a_project_switch_gives_the_blocks_back(self):
         # Spilled for a project stock then refused, they are given back at its publication; installed for the open
         # project, they go with it when another opens, which saves none of them.
-        other = self.path('other.xy')
+        other = self.path('other.openxy')
         self.run_fixture(self.loaded, 'save', str(other))  # nothing of alpha's above 1024 bytes
-        lines = self.run_fixture(self.loaded, 'big', 'switch', str(self.song), str(other), str(self.path('again.xy')))
+        lines = self.run_fixture(self.loaded, 'big', 'switch', str(self.song), str(other), str(self.path('again.openxy')))
         self.assertEqual(lines, ['blocks:0', 'blocks:3', 'blocks:0'])
         # (The fixture forgets no old kept copy at a publication, as the device does: their words stay, never the bytes.)
-        self.assertFalse([copy for copy in self.players(self.path('again.xy'))[1].values() if copy and 'state' in copy])
+        self.assertFalse([copy for copy in self.players(self.path('again.openxy'))[1].values() if copy and 'state' in copy])
 
     def test_with_no_memory_at_all_the_bytes_are_lost_and_counted(self):
-        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.path('again.xy')))
+        lines = self.run_fixture(self.loaded, 'big', 'load', str(self.song), 'nospill', str(self.path('again.openxy')))
         self.assertEqual(lines, ['0:none', 'kept4:none', 'kept5:none', 'refused:6 spills:0 blocks:0'])
-        self.assertEqual(self.players(self.path('again.xy')), ((None, None), {'4': None, '5': None}))
+        self.assertEqual(self.players(self.path('again.openxy')), ((None, None), {'4': None, '5': None}))
 
     def test_a_room_given_back_while_it_is_read_drops_what_was_in_it(self):
         lines = self.run_fixture(self.loaded, 'big', 'forget', str(self.song), 'room')
@@ -592,26 +512,24 @@ class PlayerProjectSmallRoom(unittest.TestCase):
             folder = Path(directory)
             binary = host_writer(folder, 'player_project.cpp',
                                  ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)',))
-            song = folder / 'song.xy'
+            song = folder / 'song.openxy'
             run = lambda *args: subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=directory)
             self.assertEqual(run('save', str(song)).returncode, 0)
             # gamma's 1024 bytes pass its room: not saved; alpha's 300 are.
-            parsed = projects.parse(song.with_suffix('.oxy').read_bytes())
-            self.assertEqual(projects.player_states(parsed, song.read_bytes(), {'gamma': 100}),
-                             {0: ('alpha', player_bytes(1, 300))})
+            project = opened(song)
+            self.assertEqual(states(project), {0: ('alpha', player_bytes(1, 300))})
             # An entry over its room is refused on load; one within it comes back.
-            document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
-            tracks = document['sections']['open-xy.players']['tracks']
+            tracks = project.parts[projects.PLAYERS]['tracks']
             tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(player_bytes(5, 101)).decode()}
             tracks['3'] = {'player': 'alpha', 'state': base64.b64encode(player_bytes(4, 1024)).decode()}
-            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+            stored(song, project)
             out = run('load', str(song))
             self.assertEqual(out.returncode, 0, out.stderr)
-            self.assertEqual(out.stdout.splitlines(), [
+            self.assertEqual(told(out.stdout.splitlines()), ([
                 '0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',
-                '3:alpha:1024:%d' % player_sum(player_bytes(4, 1024)), '5:none', 'again:none'])
+                '3:alpha:1024:%d' % player_sum(player_bytes(4, 1024)), '5:none', 'again:none'], True))
             tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(player_bytes(5, 100)).decode()}
-            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+            stored(song, project)
             self.assertIn('5:gamma:100:%d' % player_sum(player_bytes(5, 100)), run('load', str(song)).stdout.splitlines())
 
 class PlayerProjectExtras(unittest.TestCase):
@@ -639,29 +557,27 @@ class PlayerProjectExtras(unittest.TestCase):
 
     def test_each_save_sees_its_tracks_extra_bytes(self):
         folder, binary = self.build('extras', ROOM_FLAGS + ('-DOPXY_PLAYER_PROJECT_EXTRAS=OPXY_PROJECT_EXTRA(alpha,16)',))
-        # size() saves tracks 0 and 3, room() and write() track 4's kept copy: every one with its own
-        # track's bytes; with tracks 0's and 3's bytes swapped, their saves see the other's.
-        self.assertEqual(self.run_in(folder, binary, 'extras'), ['saves:4 mismatched:0'])
-        self.assertEqual(self.run_in(folder, binary, 'extras', 'swapped'), ['saves:4 mismatched:2'])
+        # A save writes tracks 0 and 3 and track 4's kept copy, each with its own track's bytes. With tracks 0's and 3's swapped, they see the other's.
+        self.assertEqual(self.run_in(folder, binary, 'extras'), ['saves:3 mismatched:0'])
+        self.assertEqual(self.run_in(folder, binary, 'extras', 'swapped'), ['saves:3 mismatched:2'])
         # The rest of the service is as without the extras.
-        song = folder / 'song.xy'
+        song = folder / 'song.openxy'
         self.run_in(folder, binary, 'save', str(song))
-        self.assertEqual(projects.player_states(projects.parse(song.with_suffix('.oxy').read_bytes()), song.read_bytes(), ROOMS),
-                         {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
-                          5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(states(opened(song)), {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
+                                                5: ('gamma', player_bytes(5, 1024))})
 
     def test_a_big_rooms_kept_copies_wait_in_its_own_buffers(self):
         # alpha declares 4000 bytes: its kept copy (4044 bytes staged) waits in alpha's own buffers,
         # so the slot's 5024 still hold gamma's (1068): both come back, gamma's words too.
         flags = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,4000)', '-DFIXTURE_ALPHA_ROOM=4000')
         folder, binary = self.build('big', flags)
-        song = folder / 'song.xy'
+        song = folder / 'song.openxy'
         self.run_in(folder, binary, 'kept', 'save', str(song))
-        document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
-        copies = document['sections']['open-xy.players']['kept']['4']
+        project = opened(song)
+        copies = project.parts[projects.PLAYERS]['kept']['4']
         copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4000)).decode()
         copies['gamma']['state'] = base64.b64encode(player_bytes(12, 1024)).decode()
-        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        stored(song, project)
         lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
         # The fixture prints the sum of the bytes a State holds (2044 at most).
         self.assertEqual(lines, ['4:alpha:state:4000:%d' % player_sum(player_bytes(11, 4000)[:2044]),
@@ -669,329 +585,51 @@ class PlayerProjectExtras(unittest.TestCase):
                                  '4:gamma:words:' + PlayerProjectState.kept_words(None)])
         # Over its room it is left out whole; published for another project, nothing is installed.
         copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4001)).decode()
-        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        stored(song, project)
         lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
         self.assertEqual([line for line in lines if line.startswith('4:alpha')], [])
         self.assertEqual(self.run_in(folder, binary, 'kept', 'load', str(song), 'other'), [])
 
 
-class PlayerProjectWorstCase(unittest.TestCase):
-    """The companion's worst case for a build with a big-room player (the reviews of #758 and the
-    follow-up): alpha at 3728 bytes on all eight tracks, each keeping gamma (1024 bytes and its
-    words), open-xy.locks at its most (24 KiB of pool) and 237 machines listed, the most a build
-    with step locks takes (native.check_companion_room). Each player's entry takes its saved bytes;
-    what does not fit beside the locks goes, all of it, to the players' part (song@players.oxy),
-    which the companion names by size and CRC-32; nothing is lost and the companion stays within
-    the original 64 KiB write budget."""
+class PlayerProjectFull(unittest.TestCase):
+    """Everything a project can hold at once: alpha at 3728 bytes on all eight tracks, each keeping gamma (1024 bytes
+    and its words), the step locks at their most (24 KiB), and 176 of 300 installed machines in its patterns."""
 
     FLAGS = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,3728)', '-DFIXTURE_ALPHA_ROOM=3728', '-DFIXTURE_LOCKS',
-             '-DFIXTURE_MACHINES=237')
-    LOCKS = 'locks:%d:1' % (24 * 1024)
+             '-DFIXTURE_MACHINES=300')
 
-    @classmethod
-    def setUpClass(cls):
+    def test_all_of_it_comes_back(self):
         from test_sample_services import HOST_CXX
         if not HOST_CXX:
-            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
-        cls.folder = tempfile.TemporaryDirectory(prefix='players-worst-')
-        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', cls.FLAGS)
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        with tempfile.TemporaryDirectory(prefix='players-full-') as directory:
+            folder = Path(directory)
+            binary = host_writer(folder, 'player_project.cpp', self.FLAGS)
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.folder.cleanup()
-
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='players-worst-song-')
-        self.addCleanup(self.temp.cleanup)
-        self.song = Path(self.temp.name) / 'song.xy'
-        self.companion, self.part = self.song.with_suffix('.oxy'), self.song.with_name('song@players.oxy')
-
-    def run_fixture(self, *args, env=None):
-        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=60, cwd=self.temp.name,
-                                env={**os.environ, **(env or {})})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return result.stdout.splitlines()
-
-    def save(self, shape='worst', song=None, env=None):
-        lines = self.run_fixture('worst', 'save', str(song or self.song), shape, env=env)
-        # What the screen showed in the four GUI frames after the save: stock's own popup is up for the
-        # first two, so a notice shows in the third, for two seconds (binary32 2.0).
-        self.popups = [line for line in lines if line.startswith('popup:')]
-        self.gamma_saves = [line for line in lines if line.startswith('gamma-saves:')]
-        return projects.parse((song or self.song).with_suffix('.oxy').read_bytes())  # the tooling's bounded reader
-
-    NOT_SAVED = ['popup:players not saved:2:1:40000000']
-    # gamma's save after which track 2's copy grows: after the second write measured it, before it is
-    # written (gamma saves twice in each measuring and once in each write: 6 a write).
-    RACE_AT = 10
-
-    def load(self):
-        return self.run_fixture('worst', 'load', str(self.song))
-
-    def none(self):
-        return ['%d:none' % t for t in range(8)] + [self.LOCKS]
-
-    def expected(self):
-        tracks = ['%d:3728:%d' % (t, player_sum(player_bytes((17 * t + 1) & 255, 3728))) for t in range(8)]
-        return tracks + ['%d:gamma:1024:%d' % (t, 8 << 16) for t in range(8)] + [self.LOCKS]
-
-    def rewrite(self, path, document):
-        path.write_bytes((json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8'))
-
-    def test_eight_worst_tracks_kept_copies_and_full_locks_come_back(self):
-        document = self.save()
-        self.assertLessEqual(len(self.companion.read_bytes()), 64 * 1024)
-        self.assertEqual(len(document['sections']['open-xy.machines']['machines']), 237)
-        # The companion names its part by the part's size and CRC-32; its own readers skip the section.
-        data = self.part.read_bytes()
-        self.assertNotIn('open-xy.players', document['sections'])
-        self.assertEqual(document['sections']['open-xy.parts'],
-                         {'players': {'bytes': len(data), 'crc32': '%08x' % zlib.crc32(data)}, 'version': 1})
-        part = json.loads(data)
-        self.assertEqual(part['project'], document['project'])
-        players = part['sections']['open-xy.players']
-        self.assertEqual(sorted(players['tracks']), [str(t) for t in range(8)])
-        self.assertEqual(sorted(players['kept']), [str(t) for t in range(8)])
-        self.assertLess(len(data), 256 * 1024)
-        self.assertEqual(self.load(), self.expected())
-        self.assertEqual(self.popups, [])
-        self.assertEqual(projects.part_status(document, self.song), 'ok')  # sdk.py project check
-        # The tooling reads the players from the part, as the firmware does.
-        states = projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}, project=self.song)
-        self.assertEqual(sorted(states), list(range(8)))
-        self.assertEqual(states[3], ('alpha', player_bytes((17 * 3 + 1) & 255, 3728)))
-        self.assertEqual(projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}), {})
-        # The part is an .oxy beside the project, which the MTP view shows in a project folder (the
-        # profile's allowlist patches, as patched), and no project's companion: song@players.xy does not exist.
-        self.assertEqual(projects.part_path(self.song), self.part)
-        self.assertFalse(self.song.with_name('song@players.xy').exists())
-        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
-        allowed = [re.compile(bytes.fromhex(patch['after']).split(b'\0')[0].decode('ascii'))
-                   for patch in profile['patches'] if patch.get('name', '').startswith('MTP path allowlist')]
-        self.assertTrue(any(a.match('/projects/live set/' + self.part.name) for a in allowed))
-        self.assertTrue(any(a.match('/projects/workspace@players.oxy') for a in allowed))
-        self.assertTrue(any(a.match('/projects/live set/song.oxy') for a in allowed))
-        self.assertFalse(any(a.match('/projects/live set/song.players.oxy') for a in allowed))  # why "@"
-        # Without its part: the locks and machines still load, the players nothing.
-        self.part.unlink()
-        self.assertEqual(projects.part_status(document, self.song), 'missing')
-        self.assertEqual(projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}, project=self.song), {})
-        self.assertEqual(self.load(), self.none())
-
-    def test_a_part_another_save_or_project_wrote_is_not_read(self):
-        self.save()
-        saved, companion = self.part.read_bytes(), self.companion.read_bytes()
-        # Another save's part of the same project: valid, binding the same project, not the one named.
-        document = json.loads(saved)
-        state = document['sections']['open-xy.players']['tracks']['3']['state']
-        document['sections']['open-xy.players']['tracks']['3']['state'] = ('B' if state[0] == 'A' else 'A') + state[1:]
-        self.rewrite(self.part, document)
-        self.assertEqual(self.load(), self.none())
-        self.assertEqual(projects.part_status(projects.parse(companion), self.song), 'stale')
-        # Another project's part, named by this companion (its digest rewritten to the part's): the
-        # part's own binding refuses it (read_part).
-        document = json.loads(saved)
-        document['project']['crc32'] = '00000000'
-        self.rewrite(self.part, document)
-        named = json.loads(companion)
-        data = self.part.read_bytes()
-        named['sections']['open-xy.parts']['players'] = {'bytes': len(data), 'crc32': '%08x' % zlib.crc32(data)}
-        self.rewrite(self.companion, named)
-        self.assertEqual(self.load(), self.none())
-        self.assertEqual(projects.part_status(named, self.song), 'stale')
-        # Not JSON, or not an object: nothing, no crash, in the firmware and the tooling.
-        for raw in (b'{"format": ', b'[1, 2]'):
-            self.part.write_bytes(raw)
-            named['sections']['open-xy.parts']['players'] = {'bytes': len(raw), 'crc32': '%08x' % zlib.crc32(raw)}
-            self.rewrite(self.companion, named)
-            self.assertEqual(self.load(), self.none())
-            self.assertEqual(projects.part_status(named, self.song), 'stale')
-        # The pair as saved loads again.
-        self.part.write_bytes(saved)
-        self.companion.write_bytes(companion)
-        self.assertEqual(self.load(), self.expected())
-
-    def test_saves_switch_between_the_companion_and_the_part(self):
-        # small: track 0 alone and no step locks, so its players fit in the companion.
-        small = ['0:300:%d' % player_sum(player_bytes(1, 300))] + ['%d:none' % t for t in range(1, 8)] + ['locks:0:0']
-        # Part, then companion: the later save's players are in its companion; the earlier part is
-        # emptied, and in any case not named.
-        self.save()
-        self.assertTrue(self.part.read_bytes())
-        document = self.save('small')
-        self.assertIn('open-xy.players', document['sections'])
-        self.assertNotIn('open-xy.parts', document['sections'])
-        self.assertEqual(self.part.read_bytes(), b'')
-        self.assertIsNone(projects.part_status(document, self.song))
-        self.assertEqual(self.load(), small)
-        # Companion, then part.
-        document = self.save()
-        self.assertIn('open-xy.parts', document['sections'])
-        self.assertEqual(self.load(), self.expected())
-
-    def test_kept_copies_alone_go_to_the_part(self):
-        # Every track's player keeps nothing with the project; each keeps alpha (3728 bytes) and gamma.
-        document = self.save('kept')
-        self.assertIn('open-xy.parts', document['sections'])
-        players = json.loads(self.part.read_bytes())['sections']['open-xy.players']
-        self.assertEqual(players['tracks'], {})
-        self.assertEqual([sorted(players['kept'][str(t)]) for t in range(8)], [['alpha', 'gamma']] * 8)
-        lines = self.load()
-        self.assertEqual(lines[:8], ['%d:none' % t for t in range(8)])
-        self.assertEqual(lines[8:-1], [line for t in range(8) for line in
-                                       ('%d:alpha:3728:%d' % (t, 8 << 16), '%d:gamma:1024:%d' % (t, 8 << 16))])
-
-    def test_a_kept_copy_that_grew_after_measuring_goes_to_the_part(self):
-        # A project whose players fit in the companion (no step locks), until track 1's kept gamma
-        # grows from 40 to 1024 bytes between the companion measuring its kept copies and writing
-        # them: rather than leave it out, the save writes them all to the part.
-        document = self.save('grow')
-        self.assertIn('open-xy.parts', document['sections'])
-        kept = json.loads(self.part.read_bytes())['sections']['open-xy.players']['kept']
-        self.assertEqual(len(base64.b64decode(kept['1']['gamma']['state'])), 1024)
-        self.assertIn('1:gamma:1024:%d' % (8 << 16), self.load())
-
-    def test_a_part_that_cannot_be_written_is_said_and_never_named(self):
-        # The part's name is taken (a folder there): the companion names no part, says the part went
-        # unwritten, and keeps its locks; the players start fresh, as the tooling reports.
-        self.part.mkdir()
-        document = self.save()
-        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
-        self.assertNotIn('open-xy.players', document['sections'])
-        self.assertEqual(projects.part_status(document, self.song), 'unwritten')
-        self.assertEqual(self.popups, self.NOT_SAVED)  # on screen, after stock's own popup
-        self.assertEqual(self.load(), self.none())
-        self.part.rmdir()
-        # The grown copy with no part to go to: the companion keeps what fits whole, here all of it,
-        # and then has nothing to say about a part.
-        self.part.mkdir()
-        document = self.save('grow')
-        self.assertNotIn('open-xy.parts', document['sections'])
-        kept = document['sections']['open-xy.players']['kept']
-        self.assertEqual(len(base64.b64decode(kept['1']['gamma']['state'])), 1024)
-        self.assertEqual(self.popups, [])  # nothing was left out
-        self.part.rmdir()
-        # song@players.xy, a project of that name: its companion is never taken for a part, nor
-        # overwritten or emptied by song.xy's saves.
-        other = self.song.with_name('song@players.xy')
-        other.write_bytes(b'other project')
-        self.part.write_bytes(b'{"other": "companion"}\n')
-        document = self.save()
-        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
-        self.assertEqual(self.part.read_bytes(), b'{"other": "companion"}\n')
-        self.assertEqual(self.popups, self.NOT_SAVED)
-        self.save('small')
-        self.assertEqual(self.part.read_bytes(), b'{"other": "companion"}\n')
-
-    def test_a_part_left_unwritten_keeps_the_tracks_and_the_kept_copies_that_fit(self):
-        # Six tracks of alpha at its room and every track keeping gamma, no step locks: more than the
-        # companion holds, so a part; its name taken, the companion keeps all six tracks and as many
-        # kept copies as fit after them, each whole, and says the rest went unwritten.
-        self.part.mkdir()
-        document = self.save('middle')
-        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
-        players = document['sections']['open-xy.players']
-        self.assertEqual(sorted(players['tracks']), [str(t) for t in range(6)])
-        kept = sorted(players['kept'])
-        self.assertTrue(0 < len(kept) < 8, kept)
-        for track in kept:
-            self.assertEqual(len(base64.b64decode(players['kept'][track]['gamma']['state'])), 1024)
-        self.assertEqual(self.popups, self.NOT_SAVED)
-        self.assertEqual(projects.part_status(document, self.song), 'unwritten')
-        lines = self.load()
-        self.assertEqual(lines[:8], ['%d:3728:%d' % (t, player_sum(player_bytes((17 * t + 1) & 255, 3728)))
-                                     for t in range(6)] + ['6:none', '7:none'])
-        self.assertEqual(lines[8:-1], ['%s:gamma:1024:%d' % (t, 8 << 16) for t in kept])
-
-    def test_a_part_cut_short_is_never_named(self):
-        # The card fills part way through the part: the companion names none and says so, the players
-        # start fresh, and the screen says so; a later save with room writes and names the part.
-        document = self.save(env={'FIXTURE_SHORT_PART': '5000'})
-        self.assertEqual(len(self.part.read_bytes()), 5000)
-        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
-        self.assertNotIn('open-xy.players', document['sections'])
-        self.assertEqual(self.popups, self.NOT_SAVED)
-        self.assertEqual(self.load(), self.none())
-        document = self.save()
-        self.assertEqual(projects.part_status(document, self.song), 'ok')
-        self.assertEqual(self.load(), self.expected())
-
-    def test_a_companion_the_card_has_no_room_for_is_said(self):
-        # The card fills at any point of it: the project would open without it, and the screen says so while everything
-        # is still there to save again; a later save with room is whole and says nothing.
-        self.save('small')
-        size = self.companion.stat().st_size
-        for room in (0, 1, 700, 1024, size // 2, size - 2):
-            with self.assertRaises(ValueError):
-                self.save('small', env={'FIXTURE_SHORT_COMPANION': str(room)})
-            self.assertEqual(self.popups, ['popup:disk full, save again:2:1:40000000'], room)
-        self.save('small')
-        self.assertEqual(self.popups, [])
-
-    def test_a_copy_that_grows_while_the_part_is_unwritten_is_said(self):
-        # Track 1's kept gamma grows after measuring, so the save goes again for the part; the part's
-        # name taken, all of it now fits in the companion, until track 2's grows between measuring
-        # and writing too: that copy is left out, and the companion, written again, says so.
-        self.part.mkdir()
-        document = self.save('race', env={'FIXTURE_GROW_AGAIN': str(self.RACE_AT)})
-        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
-        kept = document['sections']['open-xy.players']['kept']
-        self.assertEqual(len(base64.b64decode(kept['1']['gamma']['state'])), 1024)
-        self.assertNotIn('2', kept)
-        self.assertEqual(self.popups, self.NOT_SAVED)
-        self.assertEqual(self.gamma_saves, ['gamma-saves:18'])  # three writes
-        # Without track 2's growth the same save keeps everything and says nothing.
-        document = self.save('race')
-        self.assertNotIn('open-xy.parts', document['sections'])
-        self.assertEqual(sorted(document['sections']['open-xy.players']['kept']), ['1', '2'])
-        self.assertEqual(self.popups, [])
-        self.assertEqual(self.gamma_saves, ['gamma-saves:12'])
-
-    def test_a_project_named_for_anothers_part_says_it_replaced_it(self):
-        # song.xy saves its part; then a project is saved as song@players.xy, whose companion has the
-        # part's name. Its companion is written; the screen says song's players went, and song loads
-        # with its machines and locks and its players fresh.
-        self.save()
-        other = self.song.with_name('song@players.xy')
-        document = self.save('small', song=other)
-        self.assertIn('open-xy.players', document['sections'])
-        self.assertEqual(self.popups, ['popup:players overwritten:2:1:40000000'])
-        self.assertEqual(projects.part_status(projects.parse(self.companion.read_bytes()), self.song), 'stale')
-        self.assertEqual(self.load(), self.none())
-        # Saved again, its own companion was no part: nothing to say.
-        self.save('small', song=other)
-        self.assertEqual(self.popups, [])
-        # A part song no longer binds (song.xy saved since, here by another tool): nothing it held
-        # would load, so replacing it is no loss to tell.
-        other.unlink()
-        self.save()
-        self.assertTrue(json.loads(self.part.read_bytes())['sections']['open-xy.part'])
-        self.song.write_bytes(self.song.read_bytes() + b'changed')
-        self.save('small', song=other)
-        self.assertEqual(self.popups, [])
-
-    def test_a_notice_an_earlier_save_left_unshown_goes_with_a_good_save(self):
-        # The part's name taken by a 5000-byte card: the first save's players went unsaved; the
-        # second, before any GUI frame, saved them all: nothing on screen.
-        document = self.save(env={'FIXTURE_SHORT_PART': '5000', 'FIXTURE_SAVE_TWICE': '1'})
-        self.assertEqual(projects.part_status(document, self.song), 'ok')
-        self.assertEqual(self.popups, [])
-
-    def test_a_notice_waits_for_stocks_popup_at_most_300_frames(self):
-        # Stock's popup up far longer: the notice shows at the 300th frame anyway (frame 299).
-        self.part.mkdir()
-        self.save(env={'FIXTURE_POPUP_BUSY': '1000'})
-        self.assertEqual(self.popups, ['popup:players not saved:299:1:40000000'])
-        self.save(env={'FIXTURE_POPUP_BUSY': '298'})
-        self.assertEqual(self.popups, ['popup:players not saved:298:1:40000000'])
-
-    def test_notices_fit_the_screen(self):
-        # Each notice no longer than the longest text stock's popup shows (21 characters).
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/project/ProjectCompanion.cpp').read_text(encoding='utf-8')
-        texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost|DiskFull|DiskFullCopy)\[\] = "([^"]*)";', source)
-        self.assertEqual(texts, ['players not saved', 'players overwritten', 'disk full, save again', 'no room, copy failed'])
-        for text in texts:
-            self.assertLessEqual(len(text), 21, text)
+            def run(how, song):
+                result = subprocess.run([str(binary), 'full', how, str(song)], capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout.splitlines()
+            song, old = folder / 'song.openxy', folder / 'old.xy'
+            run('save', song)
+            project = opened(song)
+            self.assertEqual([mod['id'] for mod in project.mods],
+                             sorted(['alpha', 'gamma', *('m%03d' % i for i in (*range(144), *range(200, 232)))]))
+            tracks = ['%d:3728:%d' % (t, player_sum(player_bytes((17 * t + 1) & 255, 3728))) for t in range(8)]
+            locks = 'locks:%d:1' % (24 * 1024)
+            whole = tracks + ['%d:gamma:1024:%d' % (t, 8 << 16) for t in range(8)] + [locks]
+            self.assertEqual(run('load', song), whole)
+            # Open-XY up to 0.9 put what its companion had no room for in a file of its own.
+            document = as_pair(old, project, part=True)
+            self.assertEqual(projects.part_status(document, old), 'ok')
+            self.assertEqual(run('load', old), whole)
+            none = ['%d:none' % t for t in range(8)] + [locks]
+            # Another save's part, one that is no JSON, and none.
+            part = projects.part_path(old)
+            for raw in (part.read_bytes().replace(b'"A', b'"B', 1), b'{"format": ', None):
+                part.unlink() if raw is None else part.write_bytes(raw)
+                self.assertEqual(run('load', old), none)
+                self.assertNotEqual(projects.part_status(document, old), 'ok')
 
 
 class FirmwareWriter(unittest.TestCase):
@@ -1000,207 +638,250 @@ class FirmwareWriter(unittest.TestCase):
         if not HOST_CXX:
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 
-    def test_writes_the_companion_the_reference_writes_after_a_save(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer, project = host_writer(folder), folder / 'song.xy'
-            self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
-            # The fixture's table: what its numbers mean, a kit machine left out omitted, and
-            # what its track control machine keeps.
-            raw = (folder / 'song.oxy').read_bytes()
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
+    # The fixture's numbers as the file lists them, a kit machine left out of the selection omitted.
+    LISTED = [{'id': 'karplus', 'engine': 36}, {'id': 'pingpong', 'effect': 40}, {'id': 'timestretch', 'engine': 35}]
+    MINE = base64.b64encode(b'stat\xff').decode()
+
+    def control(self, machines=None, aux=None):
+        """What track control and the aux tracks keep, as `kept` finds it."""
+        part = {'version': 1}
+        if machines:
+            part['machines'] = machines
+        if aux:
+            part['aux'] = {str(track): {str(pattern): base64.b64encode(struct.pack('<8i', *controls)).decode()
+                                        for pattern, controls in patterns.items()} for track, patterns in aux.items()}
+        return part
+
+    def kept(self, song):
+        """The same of a file, without which project it is."""
+        return {key: value for key, value in opened(song).parts['open-xy.control'].items() if not key.startswith('home')}
+
+    def song(self, fixture='project_companion.cpp'):
+        """A fixture, the song it saves, and a function that runs it on that song and gives what it prints."""
+        folder = tempfile.TemporaryDirectory(prefix='project-')
+        self.addCleanup(folder.cleanup)
+        writer, song = host_writer(Path(folder.name), fixture), Path(folder.name) / 'song.openxy'
+
+        def run(*args, path=song, **env):
+            result = subprocess.run([str(writer), str(path), *args], capture_output=True, text=True, timeout=30,
+                                    env=dict(os.environ, **env))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+        return song, run
+
+    def test_writes_the_file_the_reference_writes(self):
+        song, run = self.song()
+        run('1')
+        project = opened(song)
+        self.assertEqual(project.mods, sorted(self.LISTED + [{'id': 'morph'}], key=lambda mod: mod['id']))
+        self.assertEqual(list(project.parts), ['open-xy.control'])
+        self.assertEqual(self.kept(song), self.control({'morph': self.MINE}))
+        self.assertEqual(len(project.data), 5000)
+        self.assertEqual(song.read_bytes(), project_file.write(project.data, project.mods, project.parts, '0.9.9'))
 
     def test_track_control_keeps_its_bytes_with_the_project(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer, project = host_writer(folder), folder / 'song.xy'
-            run = lambda *args: subprocess.run([str(writer), str(project), *args], capture_output=True, text=True,
-                                               timeout=30)
-            # Without a companion, a load gives the machine nothing.
-            project.write_bytes(b'xy')
-            self.assertEqual(run('1', 'read').stdout, '/0\n')
-            self.assertEqual(run('1').returncode, 0)
-            raw = (folder / 'song.oxy').read_bytes()
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
-            self.assertEqual(kept_data(parse(raw), project.read_bytes()), {'morph': b'stat\xff'})
-            self.assertEqual(run('1', 'read').stdout, '73746174ff/5\n')
-            # A new project, clean or random, gives the machine nothing; nor does a new
-            # project stock refuses while one is loading, which leaves the machine alone.
-            self.assertEqual(run('1', 'clear').stdout, '/0\n')
-            self.assertEqual(run('1', 'random').stdout, '/0\n')
-            self.assertEqual(run('1', 'busy').stdout, 'none\n')
-            # Any writer's spacing reads the same; a failed load gives nothing either way.
-            (folder / 'song.oxy').write_bytes(json.dumps(json.loads(raw)).encode())
-            self.assertEqual(run('1', 'read').stdout, '73746174ff/5\n')
-            self.assertEqual(run('0', 'read').stdout, 'none\n')
-            # A project saved since, or a section version this firmware does not know, gives nothing.
-            project.write_bytes(project.read_bytes() + b'!')
-            self.assertEqual(run('1', 'read').stdout, '/0\n')
-            document = json.loads(raw)
-            document['sections']['open-xy.control']['version'] = 2
-            project.write_bytes(project.read_bytes()[:-1])
-            (folder / 'song.oxy').write_bytes(json.dumps(document).encode())
-            self.assertEqual(run('1', 'read').stdout, '/0\n')
+        song, run = self.song()
+        run('1')
+        self.assertEqual(run('1', 'read'), '73746174ff/5\n')
+        # A new project, clean or random, gives the machine nothing; nor does a new
+        # project stock refuses while one is loading, which leaves the machine alone.
+        self.assertEqual(run('1', 'clear'), '/0\n')
+        self.assertEqual(run('1', 'random'), '/0\n')
+        self.assertEqual(run('1', 'busy'), 'none\n')
+        self.assertEqual(run('0', 'read'), 'none\n')  # a failed load
+        project = opened(song)
+        old = song.with_suffix('.xy')
+        as_pair(old, project)
+        self.assertEqual(run('1', 'read', path=old), '73746174ff/5\n')
+        old.write_bytes(project.data + b'!')  # saved since by stock
+        self.assertEqual(run('1', 'read', path=old), '/0\n')
+        old.with_suffix('.oxy').unlink()
+        self.assertEqual(run('1', 'read', path=old), '/0\n')
+        project.parts['open-xy.control']['version'] = 2  # from a newer Open-XY
+        stored(song, project)
+        self.assertEqual(run('1', 'read'), '/0\n')
 
     def test_a_save_keeps_the_data_of_machines_that_are_not_running(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer, project = host_writer(folder), folder / 'song.xy'
-            self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
-            data = project.read_bytes()
+        song, run = self.song()
+        run('1')
+        project = opened(song)
 
-            def again(machines, mode='again', **env):
-                """The control section's machines after a load and a save, and what was held between them."""
-                document = json.loads(companion(data, SAVED, kept={'morph': b'k'}))
-                document['sections']['open-xy.control']['machines'] = machines
-                (folder / 'song.oxy').write_bytes(json.dumps(document).encode())
-                run = subprocess.run([str(writer), str(project), '1', mode], capture_output=True, text=True,
-                                     timeout=30, env=dict(os.environ, **env))
-                self.assertEqual(run.returncode, 0, run.stdout)
-                raw = (folder / 'song.oxy').read_bytes()
-                section = parse(raw)['sections'].get('open-xy.control', {}).get('machines', {})
-                return int(run.stdout.split()[1]), section
+        def again(machines, mode='again', **env):
+            """What track control machines have after a load and a save, and how many were held between them."""
+            project.parts['open-xy.control'] = self.control(machines)
+            stored(song, project)
+            _, held, *self.left_out = run('1', mode, **env).split()
+            return int(held), opened(song).parts.get('open-xy.control', {}).get('machines', {})
 
-            mine = base64.b64encode(b'stat\xff').decode()
-            # Off: its bytes come back as they were, among machines this firmware lacks, in ID order.
-            others = {'absent': 'QUJD', 'morph': 'eHl6', 'zebra': 'QQ=='}
-            self.assertEqual(again(others, OFF='1'), (3, others))
-            # On: it keeps its own, and the others' stay.
-            self.assertEqual(again(others), (2, dict(others, morph=mine)))
-            self.assertEqual(again({'morph': 'eHl6'}), (0, {'morph': mine}))
-            # What it holds need not decode, nor fit the machine.
-            odd = {'morph': '%not base64', 'zebra': 'QUJD' * 1000}
-            self.assertEqual(again(odd, OFF='1'), (2, odd))
-            # What could spoil the companion, or is no machine's data, is left out.
-            self.assertEqual(again({'Bad': 'QQ==', 'x' * 16: 'QQ==', '1st': 'QQ==', 'num': 5, 'esc': 'a"b', 'ok': 'QQ=='},
-                                   OFF='1'), (1, {'ok': 'QQ=='}))
-            # A new project has nothing of the last one's; without room, the project still opens and saves.
-            self.assertEqual(again(others, 'next', OFF='1'), (3, {}))
-            self.assertEqual(again(others, OFF='1', FULL='1'), (0, {}))
+        # Off: its bytes come back as they were, among machines this firmware lacks, in ID order.
+        others = {'absent': 'QUJD', 'a-long.name_' + 'x' * 51: 'QQ==', 'morph': 'eHl6', 'zebra': 'QQ=='}
+        self.assertEqual(again(others, OFF='1'), (4, others))
+        # They are in the list of mods, so that a computer can say what the project needs.
+        self.assertLessEqual({'absent', 'zebra'}, {mod['id'] for mod in opened(song).mods})
+        # On: it keeps its own, and the others' stay.
+        self.assertEqual(again(others), (3, dict(others, morph=self.MINE)))
+        self.assertEqual(again({'morph': 'eHl6'}), (0, {'morph': self.MINE}))
+        self.assertFalse(self.left_out)
+        # What it holds need not fit the machine.
+        long = {'morph': 'QUJD' * 1000}
+        self.assertEqual(again(long, OFF='1'), (1, long))
+        # What is no machine's data is left out.
+        self.assertEqual(again({'Bad': 'QQ==', 'x' * 64: 'QQ==', '1st': 'QQ==', 'num': 5, 'esc': 'a"b', 'odd': '%not base64', 'ok': 'QQ=='},
+                               OFF='1'), (1, {'ok': 'QQ=='}))
+        self.assertTrue(self.left_out)
+        # A new project has nothing of the last one's; without room, the project still opens and saves.
+        self.assertEqual(again(others, 'next', OFF='1'), (4, {}))
+        self.assertEqual(again(others, OFF='1', FULL='1'), (0, {}))
+        self.assertTrue(self.left_out)
+        # A machine here that has no room for its bytes doesn't take them.
+        self.assertEqual(again(long), (0, {'morph': self.MINE}))
+        self.assertTrue(self.left_out)
+        # Nor does the aux service take controls it can't place.
+        project.parts['open-xy.control'] = {'version': 1, 'aux': {'11': {'16': 'AAAA'}}}
+        stored(song, project)
+        self.assertIn('left-out', run('1', 'again'))
 
     def test_a_machine_hears_that_its_project_is_a_copy(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory).resolve()
-            writer = host_writer(folder)
-            name = lambda stem: (folder / f'{stem}.xy').as_posix()
+        song, run = self.song()
+        folder = song.parent
+        name = lambda stem, ending='.openxy': (folder / (stem + ending)).as_posix()
+        part = lambda stem: opened(folder / f'{stem}.openxy').parts['open-xy.control']
+        home = lambda stem: base64.b64decode(part(stem)['home']).decode()
+        copy = lambda stem, to: shutil.copyfile(name(stem), name(to))
+        duplicate = lambda stem, to, ending='.openxy', **env: run('1', 'copy', path=name(stem, ending), TO=name(to), **env).strip()
+        heard = lambda stem, open=None, **env: run('1', 'heard', path=name(stem), OPEN=name(open or stem), **env).strip()
+        save_as = lambda stem, to, **env: run('1', 'as', path=name(stem), OPEN=name(stem), TO=name(to), **env).strip()
+        none, new = '00000000/5', '^(?!0{8})[0-9a-f]{8}/5$'
+        run('1')
+        self.assertEqual(home('song'), name('song'))
+        self.assertEqual(heard('song'), none)
 
-            def run(stem, mode, ok=True, opened=None, **env):
-                """OPEN is the open project, as stock's settings name it: the one given, but for a test that says."""
-                env = {k: str(v) for k, v in env.items()}
-                done = subprocess.run([str(writer), name(stem), '1', *([mode] if mode else [])], capture_output=True, text=True,
-                                      timeout=30, env=dict(os.environ, OPEN=name(opened or stem), **env))
-                self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
-                return done.stdout.strip()
+        # Duplicated on the OP-XY: the same file under another name, with a number of its own.
+        self.assertEqual(duplicate('song', 'two', TIME='5'), '1')
+        self.assertEqual(duplicate('song', 'three', TIME='5'), '1')
+        first, second = opened(song), opened(folder / 'two.openxy')
+        self.assertNotEqual(part('two')['home-stamp'], part('song')['home-stamp'])
+        second.parts['open-xy.control']['home-stamp'] = part('song')['home-stamp']
+        self.assertEqual((second.data, second.mods, second.parts), (first.data, first.mods, first.parts))
+        self.assertEqual(subprocess.run(['unzip', '-tqq', name('two')]).returncode if shutil.which('unzip') else 0, 0)
+        two = heard('two')
+        self.assertRegex(two, new)
+        self.assertEqual(heard('two'), two)  # the same until it is saved
+        self.assertRegex(heard('three'), new)
+        self.assertNotEqual(heard('three'), two)
+        # Another copy under a name used before, after the first was saved and renamed.
+        self.assertEqual(duplicate('song', 'four', TIME='5'), '1')
+        four = heard('four', SAVE='1')
+        (folder / 'four.openxy').rename(name('tune'))
+        self.assertEqual(duplicate('song', 'four', TIME='6'), '1')
+        self.assertRegex(heard('four'), new)
+        self.assertNotEqual(heard('four'), four)
+        # A card that fails at any call leaves no copy that can't be opened.
+        for call in range(1, 200):
+            said = duplicate('song', 'five', FAIL=str(call)).split()[0]
+            if (folder / 'five.openxy').exists():
+                opened(folder / 'five.openxy')
+                (folder / 'five.openxy').unlink()
+            if said == '1' and call > 1:
+                break
+        self.assertGreater(call, 5)
+        self.assertLess(call, 199)
+        # Copied on a computer.
+        copy('song', 'five')
+        self.assertRegex(heard('five'), new)
+        # Another program's shorter number stays, wherever it is: 8 digits would run into what follows.
+        control = part('song')
+        for stamp in ('ab', 'abc', '1234567'):
+            for order in (sorted(control), [*sorted(set(control) - {'home-stamp'}), 'home-stamp']):
+                project = opened(song)
+                text = json.dumps({key: control[key] for key in order}, indent=2).replace(control['home-stamp'], stamp)
+                project.parts['open-xy.control'] = text
+                stored(folder / 'short.openxy', project)
+                self.assertEqual(duplicate('short', 'six'), '1')
+                self.assertEqual((folder / 'six.openxy').read_bytes(), (folder / 'short.openxy').read_bytes())
+        # Opened from stock's working copy, or as a backup of its own, it is what the settings say is open.
+        self.assertEqual(run('1', 'heard', path=name('song'), OPEN='/fat32/projects/workspace.openxy').strip(), none)
+        (folder / 'backups').mkdir()
+        copy('song', 'backups/song')
+        self.assertEqual(heard('backups/song', open='song'), none)
+        # Saved, it is itself.
+        self.assertEqual(heard('two', SAVE='1'), two)
+        self.assertEqual(home('two'), name('two'))
+        self.assertEqual(heard('two'), none)
+        self.assertEqual(heard('song'), none)
 
-            section = lambda stem: parse((folder / f'{stem}.oxy').read_bytes())['sections']['open-xy.control']
-            heard = lambda stem, **env: run(stem, 'heard', **env)
-            none = '00000000/5'
-            run('song', None)
-            first = section('song')
-            self.assertEqual(base64.b64decode(first['home']).decode(), name('song'))
-            data = (folder / 'song.xy').read_bytes()
-            self.assertEqual((folder / 'song.oxy').read_bytes(),
-                             companion(data, SAVED, kept={'morph': b'stat\xff'}, home=(name('song'), int(first['home-stamp'], 16))))
-            self.assertEqual(heard('song'), none)
+        # A machine that is off hears it when it is on, however often the copy is saved before that.
+        self.assertEqual(heard('three', OFF='1', SAVE='1'), '00000000/0')
+        held = part('three')['copies']
+        self.assertEqual(list(held), ['morph'])
+        heard('three', OFF='1', SAVE='1')
+        self.assertEqual(part('three')['copies'], held)
+        self.assertEqual(heard('three', OFF='1', LATE='1'), held['morph'] + '/5')
+        self.assertEqual(heard('three', SAVE='1'), held['morph'] + '/5')
+        # Whichever of its number and its bytes the file has first.
+        project = opened(folder / 'three.openxy')
+        control = project.parts['open-xy.control']
+        for order in (('copies', 'machines'), ('machines', 'copies')):
+            project.parts['open-xy.control'] = {**{key: value for key, value in control.items() if key not in order},
+                                                **{key: {**control, 'copies': held}[key] for key in order}}
+            stored(folder / 'three.openxy', project)
+            self.assertEqual(heard('three', OFF='1', SAVE='1'), '00000000/0')
+            self.assertEqual((part('three')['copies'], part('three')['machines']), (held, control['machines']))
+            stored(folder / 'three.openxy', project)
+            self.assertEqual(heard('three', SAVE='1'), held['morph'] + '/5')
+        self.assertNotIn('copies', part('three'))
+        self.assertEqual(heard('three'), none)
 
-            # Duplicated while another is open: the file and the companion go, with a stamp of its own.
-            self.assertEqual(run('song', 'copy', TO=name('two'), TIME=5), '-1')
-            self.assertEqual(section('two')['home'], first['home'])
-            self.assertNotEqual(section('two')['home-stamp'], first['home-stamp'])
-            two = heard('two')
-            self.assertRegex(two, '^(?!0{8})[0-9a-f]{8}/5$')
-            self.assertEqual(heard('two'), two)  # the same until it is saved
-            run('song', 'copy', TO=name('three'), TIME=5)
-            self.assertNotIn(heard('three'), (two, none))
-            (folder / 'two.xy').unlink()
-            run('song', 'copy', TO=name('two'), TIME=6)
-            self.assertNotEqual(heard('two'), two)  # another copy under a name used before
-            # Opened from stock's working copy, or as a backup of its own, it is what the settings say is open.
-            self.assertEqual(heard('song', opened='two'), none)
-            (folder / 'backups').mkdir()
-            run('song', 'copy', TO=name('backups/song'))
-            self.assertEqual(heard('backups/song', opened='song'), none)
-            # Saved, it is itself.
-            self.assertNotEqual(heard('two', SAVE=1), none)
-            self.assertEqual(base64.b64decode(section('two')['home']).decode(), name('two'))
-            self.assertEqual(heard('two'), none)
-            self.assertEqual(heard('song'), none)
+        # Renamed or moved: the old one is gone, so it is no copy.
+        song.rename(name('moved'))
+        self.assertEqual(heard('moved', SAVE='1'), none)
+        self.assertEqual(home('moved'), name('moved'))
 
-            # A machine that is off hears it when it is on, however often the copy is saved before that.
-            number = heard('three', OFF=1, SAVE=1)
-            self.assertEqual(number, '00000000/0')
-            held = section('three')['copies']['morph']
-            self.assertEqual((folder / 'three.oxy').read_bytes(),
-                             companion(data, SAVED, kept={'morph': b'stat\xff'}, copies={'morph': int(held, 16)},
-                                       home=(name('three'), int(section('three')['home-stamp'], 16))))
-            heard('three', OFF=1, SAVE=1)
-            self.assertEqual(section('three')['copies'], {'morph': held})
-            self.assertEqual(heard('three', OFF=1, LATE=1), held + '/5')
-            self.assertEqual(heard('three', SAVE=1), held + '/5')
-            self.assertNotIn('copies', section('three'))
-            self.assertEqual(heard('three'), none)
+        # The device's rename names it anew, so a new project under the old name changes nothing.
+        self.assertEqual(run('1', 'rename', path=name('moved'), TO='a longer name for it').strip(), '00000000')
+        self.assertEqual(home('a longer name for it'), name('a longer name for it'))
+        run('1', path=name('moved'))
+        self.assertEqual(heard('a longer name for it'), none)
 
-            # Renamed: its companion follows and names it, so a new project under the old name changes nothing.
-            stamp = section('song')['home-stamp']
-            run('song', 'rename', TO=name('a longer name for it'))
-            self.assertFalse((folder / 'song.oxy').exists())
-            self.assertEqual((folder / 'a longer name for it.oxy').read_bytes(),
-                             companion(data, SAVED, kept={'morph': b'stat\xff'},
-                                       home=(name('a longer name for it'), int(stamp, 16))))
-            run('song', None)
-            self.assertEqual(heard('a longer name for it'), none)
-            # Renamed or moved on a computer, where only its files change: the old one is gone, so it is no copy.
-            for suffix in ('.xy', '.oxy'):
-                (folder / f'song{suffix}').rename(folder / f'moved{suffix}')
-            self.assertEqual(heard('moved'), none)
+        # Saved under another name while it is open: the machine hears it then, and the new one is itself.
+        self.assertRegex(save_as('moved', 'later'), new)
+        self.assertEqual(home('later'), name('later'))
+        self.assertEqual(heard('later'), none)
+        # A new project made while this one was open is no copy of it; neither is this one's backup.
+        self.assertRegex(save_as('moved', 'new', CLEAR='1'), '^00000000/')
+        self.assertEqual(heard('new'), none)
+        self.assertRegex(save_as('moved', 'backups/moved'), '^00000000/')
+        self.assertEqual(home('backups/moved'), name('moved'))
+        # A backup opened, then saved: as the project it is of, or under a name of its own as a copy.
+        self.assertRegex(save_as('backups/moved', 'moved'), '^00000000/')
+        self.assertRegex(save_as('backups/moved', 'from a backup'), new)
+        # A machine that is off then hears it later.
+        self.assertRegex(save_as('moved', 'off', OFF='1'), '^00000000/')
+        self.assertRegex(heard('off'), new)
 
-            # Saved under another name while it is open: the machine hears it then, and the new one is itself.
-            self.assertEqual(run('moved', 'as', TO=name('later')), '1')
-            self.assertEqual(base64.b64decode(section('later')['home']).decode(), name('later'))
-            self.assertEqual(heard('later'), none)
-            self.assertEqual(run('gone', 'as', TO=name('fresh')), '-1')
-            # A new project made while this one was open is no copy of it; neither is this one's backup or working copy.
-            self.assertEqual(run('moved', 'as', CLEAR=1, TO=name('new')), '-1')
-            self.assertEqual(heard('new'), none)
-            self.assertEqual(run('moved', 'as', TO=name('backups/moved')), '-1')
-            self.assertEqual(base64.b64decode(section('backups/moved')['home']).decode(), name('moved'))
-            # A backup opened, then saved: as the project it is of, or under a name of its own as a copy.
-            self.assertEqual(run('backups/moved', 'as', TO=name('moved')), '-1')
-            self.assertEqual(run('backups/moved', 'as', TO=name('from a backup')), '1')
-            # A machine that is off then hears it later.
-            self.assertEqual(run('moved', 'as', OFF=1, TO=name('off')), '-1')
-            self.assertNotEqual(heard('off'), none)
-
-            # On a full card the copy says so, and a rename keeps the companion there is.
-            size = (folder / 'later.oxy').stat().st_size
-            for room in (0, 9, size - 1):
-                self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=room), '-1\nno room, copy failed')
-            self.assertEqual(run('later', 'copy', TO=name('full'), ROOM=size), '-1')
-            before = (folder / 'later.oxy').read_bytes()
-            run('later', 'rename', TO=name('cramped'), ROOM=9)
-            self.assertEqual((folder / 'cramped.oxy').read_bytes(), before)
-            self.assertFalse((folder / 'later.oxy').exists())
-            self.assertEqual(heard('cramped'), none)
-
-            # A project an earlier Open-XY saved doesn't say which one it is: its copy does.
-            for kept in ({'morph': b'stat\xff'}, {}):
-                (folder / 'early.xy').write_bytes(data)
-                (folder / 'early.oxy').write_bytes(companion(data, SAVED, kept=kept))
-                run('early', 'copy', TO=name('early 1'), TIME=7)
-                copy = (folder / 'early 1.oxy').read_bytes()
-                if not kept:
-                    self.assertEqual(copy, (folder / 'early.oxy').read_bytes())
-                    continue
-                self.assertEqual(copy, companion(data, SAVED, kept=kept, home=(name('early'), int(section('early 1')['home-stamp'], 16))))
-                self.assertRegex(heard('early 1'), '^(?!0{8})[0-9a-f]{8}/5$')
-                self.assertEqual(heard('early'), none)
-
-            # A project without a companion copies and renames as before.
-            (folder / 'bare.xy').write_bytes(b'xy')
-            run('bare', 'copy', TO=name('bare 1'))
-            run('bare', 'rename', TO=name('bare 2'))
-            self.assertEqual({p.name for p in folder.glob('bare*')}, {'bare 1.xy', 'bare 2.xy'})
-            run('bare', 'copy', ok=False, TO=name('none'))
+        # An .xy with its companion saved as one file, both there: the same project.
+        old = folder / 'early.xy'
+        project = opened(folder / 'moved.openxy')
+        project.parts['open-xy.control']['home'] = base64.b64encode(name('early', '.xy').encode()).decode()
+        as_pair(old, project)
+        self.assertRegex(run('1', 'as', path=old, OPEN=old.as_posix(), TO=name('early')).strip(), '^00000000/')
+        self.assertEqual(heard('early'), none)
+        # One of them duplicated twice under one name.
+        numbers = []
+        for time in ('5', '6'):
+            self.assertEqual(duplicate('early', 'early 2', '.xy', TIME=time), '1')
+            numbers.append(run('1', 'heard', path=folder / 'early 2.xy', OPEN=name('early 2', '.xy')).strip())
+            self.assertRegex(numbers[-1], new)
+        self.assertNotEqual(*numbers)
+        # And copied on a computer, companion and all.
+        for ending in ('.xy', '.oxy'):
+            shutil.copyfile(old.with_suffix(ending), folder / ('early 1' + ending))
+        self.assertRegex(run('1', 'heard', path=folder / 'early 1.xy', OPEN=name('early 1', '.xy')).strip(), new)
+        # A copy that a machine had not heard of when it was saved as two files.
+        project.parts['open-xy.control'].update(home=base64.b64encode(old.as_posix().encode()).decode(), copies={'morph': '00000abc'})
+        as_pair(old, project)
+        self.assertEqual(run('1', 'as', path=old, OPEN=old.as_posix(), TO=name('early'), OFF='1').strip(), '00000000/0')
+        self.assertEqual(part('early')['copies'], {'morph': '00000abc'})
 
     def test_aux_entries_the_firmware_skips_are_skipped(self):
         data = b'xy'
@@ -1218,66 +899,40 @@ class FirmwareWriter(unittest.TestCase):
         self.assertEqual(saved_numbers(parse(raw), data), SAVED)
 
     def test_the_role_controls_of_aux_patterns_a_machine_holds_are_kept_with_the_project(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer, project = host_writer(folder), folder / 'song.xy'
-            held = dict(os.environ, HOLD='1')
-            run = lambda *args, env=None: subprocess.run([str(writer), str(project), *args], capture_output=True,
-                                                         text=True, timeout=30, env=env)
-            self.assertEqual(run('1', env=held).returncode, 0)
-            raw = (folder / 'song.oxy').read_bytes()
-            kept = {11: {0: [1, 2, 3, -4, 0x7fffffff, 6, 7, 8], 10: [9, 0, 0, 0, 0, 0, 0, -1]}}
-            # The reference writer's bytes: aux patterns sort as strings, before what machines keep.
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, aux=kept,
-                                            home=own_home(raw, project)))
-            self.assertEqual(aux_kept(parse(raw), project.read_bytes()), kept)
-            # Loading gives back each pattern's role controls, after what the machine
-            # kept; with no pattern held, nothing is restored.
-            self.assertEqual(run('1', 'read').stdout, 'aux 11 0 1 2 3 -4 2147483647 6 7 8\n'
-                                                      'aux 11 10 9 0 0 0 0 0 0 -1\n73746174ff/5\n')
-            self.assertEqual(run('1').returncode, 0)
-            self.assertEqual(run('1', 'read').stdout, '73746174ff/5\n')
-            self.assertEqual(aux_kept(parse((folder / 'song.oxy').read_bytes()), project.read_bytes()), {})
-            # A build without the aux service keeps no aux track, and loading restores none.
-            noaux = dict(os.environ, HOLD='1', NOAUX='1')
-            self.assertEqual(run('1', env=noaux).returncode, 0)
-            self.assertEqual(aux_kept(parse((folder / 'song.oxy').read_bytes()), project.read_bytes()), {})
+        song, run = self.song()
+        run('1', HOLD='1')
+        # Aux patterns sort as text.
+        kept = {11: {0: [1, 2, 3, -4, 0x7fffffff, 6, 7, 8], 10: [9, 0, 0, 0, 0, 0, 0, -1]}}
+        self.assertEqual(self.kept(song), self.control({'morph': self.MINE}, kept))
+        # Loading gives back each pattern's role controls, after what the machine
+        # kept; with no pattern held, nothing is restored.
+        self.assertEqual(run('1', 'read'), 'aux 11 0 1 2 3 -4 2147483647 6 7 8\naux 11 10 9 0 0 0 0 0 0 -1\n73746174ff/5\n')
+        without = self.control({'morph': self.MINE})
+        run('1')
+        self.assertEqual(run('1', 'read'), '73746174ff/5\n')
+        self.assertEqual(self.kept(song), without)
+        # A build without the aux service keeps no aux track.
+        run('1', HOLD='1', NOAUX='1')
+        self.assertEqual(self.kept(song), without)
 
-    def test_a_companion_larger_than_the_write_buffer_is_written_whole(self):
-        # 220 machines numbered past the stock imm7 bound: the writer streams through its
-        # 8 KiB buffer, and a reader takes every machine.
-        layout = {f'm{i:03d}': {'engine': 34 + i, 'page': 100} for i in range(220)}
-        table = ''.join(f'    {{"{name}", number({n["engine"]}), number({n["page"]}), false}},\n'
-                        for name, n in layout.items())
+    def test_a_project_can_use_an_engine_in_every_pattern(self):
+        layout = {f'm{i:03d}': 34 + i for i in range(9 * 16)}
         source = (ROOT / 'tests/fixtures/project_companion.cpp').read_text(encoding='utf-8')
-        start = source.index('static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {\n')
+        rows = 'static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {\n'
+        start = source.index(rows)
         end = source.index('    {nullptr, nullptr, nullptr, false}', start)
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            many = folder / 'project_companion_many.cpp'
-            many.write_text(source[:start] + 'static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {\n' +
-                            table + source[end:], encoding='utf-8')
-            writer, project = host_writer(folder, many), folder / 'song.xy'
-            self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
-            written = (folder / 'song.oxy').read_bytes()
-            self.assertGreater(len(written), 8 * 1024)  # several writer buffers
-            # With what the fixture's track control machine keeps, written between them.
-            self.assertEqual(written, companion(project.read_bytes(), layout, kept={'morph': b'stat\xff'}, home=own_home(written, project)))
+        with tempfile.TemporaryDirectory(prefix='project-') as directory:
+            many = Path(directory) / 'project_companion_many.cpp'
+            many.write_text(source[:start] + rows + ''.join(f'    {{"{name}", number({number}), number(100), false}},\n'
+                                                           for name, number in layout.items()) + source[end:], encoding='utf-8')
+            song, run = self.song(many)
+            run('1')
+        self.assertEqual({mod['id']: mod['engine'] for mod in opened(song).mods if 'engine' in mod}, layout)
 
-    def test_a_failed_save_or_other_name_writes_nothing(self):
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer = host_writer(folder)
-            self.assertEqual(subprocess.run([str(writer), str(folder / 'song.xy'), '0'], timeout=30).returncode, 0)
-            self.assertEqual(subprocess.run([str(writer), str(folder / 'song.bin'), '1'], timeout=30).returncode, 0)
-            self.assertEqual(sorted(p.name for p in folder.glob('song*')), ['song.bin'])
-
-    def test_a_copy_and_a_rename_reach_the_companion_through_reviewed_calls(self):
-        # Stock's file copy in its duplicate and its rename of the open project.
-        hooks = {p['symbol']: (p['address'], p['file_offset'], p['before'], p['call'], p.get('service'))
-                 for p in config()['patches'] if p.get('symbol') in ('sdk_project_copy', 'sdk_project_rename')}
-        self.assertEqual(hooks, {'sdk_project_copy': ('0x8d56e4a6', '0x1a5702', '00de048c6c0a0000', True, None),
-                                 'sdk_project_rename': ('0x8d572966', '0x1a9bc2', '00de048c780c0000', True, None)})
+    def test_a_failed_save_leaves_nothing(self):
+        song, run = self.song()
+        run('0')
+        self.assertFalse(list(song.parent.glob('song*')))
 
     def test_every_save_reaches_the_writer_through_one_reviewed_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_project_save']
@@ -1299,44 +954,33 @@ class FirmwareWriter(unittest.TestCase):
         self.assertEqual(hooks, [('0x8d572f70', '00e3d2a8', 'sdk_project_clear', True, 'control_or_lfo'),
                                  ('0x8d572ff8', '00e3c8ac', 'sdk_project_clear_random', True, 'control_or_lfo')])
 
-    def test_mtp_shows_companions_beside_projects(self):
-        import re
-        edits = [p for p in config()['patches'] if p['kind'] == 'text' and 'service' not in p]
-        self.assertEqual(len(edits), 3)
-        for edit in edits:
-            before = bytes.fromhex(edit['before']).rstrip(b'\0').decode()
-            after = bytes.fromhex(edit['after']).rstrip(b'\0').decode()
-            # The patched bytes: the pattern, NUL-terminated, in the stock string's own slot.
-            raw = bytes.fromhex(edit['after'])
-            self.assertEqual(len(raw), edit['length'])
-            self.assertEqual(len(bytes.fromhex(edit['before'])), edit['length'])
-            self.assertIn(b'\0', raw)
-            for name in ('/projects/workspace', '/projects/a b/song', '/projects/x/y 2/song'):
-                for suffix, stock, ours in (('.xy', True, True), ('.oxy', False, True), ('.txt', False, False),
-                                            ('@players.oxy', False, True), ('@players.txt', False, False)):
-                    if re.fullmatch(before, name + '.xy'):
-                        self.assertEqual(bool(re.fullmatch(before, name + suffix)), stock)
-                        self.assertEqual(bool(re.fullmatch(after, name + suffix)), ours, (after, name + suffix))
-        # The workspace's pattern, wider than the workspace's own files: any path under /projects
-        # starting "workspace" and ending "xy". What it adds to the view, besides workspace.oxy and
-        # workspace@players.oxy: other top-level files so named (workspace2.xy, workspace-old.oxy,
-        # workspace.foxy, workspacexy), and files at any depth under a top-level folder so named. The
-        # firmware itself writes there only projects and their backups (.xy, NNNN.xy), which stock's
-        # own patterns show already; a deeper file sits in a folder the folder patterns do not list,
-        # so it is matched but never reached. Nothing stock writes and hides matches.
-        workspace = next(bytes.fromhex(e['after']).split(b'\0')[0].decode() for e in edits
-                         if bytes.fromhex(e['before']).startswith(b'^/projects/workspace'))
-        self.assertEqual(workspace, '^/projects/workspace.*xy$')
-        for path, shown in (('/projects/workspace.xy', True), ('/projects/workspace.oxy', True),
-                            ('/projects/workspace@players.oxy', True), ('/projects/song.xy', False),
-                            ('/projects/song@players.oxy', False), ('/projects/workspace.txt', False),
-                            ('/samples/workspace.xy', False), ('/projects/workspace.xy.wav', False),
-                            ('/projects/workspace2.xy', True), ('/projects/workspace-old.oxy', True),
-                            ('/projects/workspace.foxy', True), ('/projects/workspacexy', True),
-                            ('/projects/workspace set/song.xy', True), ('/projects/workspace/a/b/c.xy', True),
-                            ('/projects/workspace set/backups/song.xy/0001.xy', True),
-                            ('/projects/workspace set/song.wav', False), ('/projects/workspace', False)):
-            self.assertEqual(bool(re.fullmatch(workspace, path)), shown, path)
+    def test_a_computer_sees_project_files(self):
+        edits = [p for p in config()['patches'] if p['kind'] == 'text' and 'service' not in p and
+                 bytes.fromhex(p['before']).startswith(b'^/projects/')]
+        # The workspace; a song and its companion, in a folder or one in it; a history's files; and its folders.
+        self.assertEqual(len(edits), 7)
+        text = lambda edit, key: bytes.fromhex(edit[key]).split(b'\0')[0].decode()
+        shown = lambda path, key: any(re.fullmatch(text(edit, key), path) for edit in edits)
+        for edit in edits:  # each in the stock string's own place, with an end
+            for key in ('before', 'after'):
+                self.assertEqual(len(bytes.fromhex(edit[key])), edit['length'])
+                self.assertIn(b'\0', bytes.fromhex(edit[key]))
+        songs = ('/projects/workspace', '/projects/a b/song', "/projects/x+y/z!/so-ng [1] #2 (3) 'a' @")
+        for name in songs:
+            self.assertTrue(shown(name + '.xy', 'before'), name)
+            for ending in ('.xy', '.oxy', '.openxy', '@players.oxy'):
+                self.assertTrue(shown(name + ending, 'after'), name + ending)
+        for folder in ('/projects/x/backups/song', '/projects/x/y/backups/song'):
+            for ending in ('.xy', '.openxy'):
+                self.assertEqual(shown(folder + ending, 'before'), ending == '.xy')
+                self.assertTrue(shown(folder + ending, 'after'), folder + ending)
+                self.assertEqual(shown(f'{folder}{ending}/0012{ending}', 'before'), ending == '.xy')
+                self.assertTrue(shown(f'{folder}{ending}/0012{ending}', 'after'), folder + ending)
+        for name in (*songs, '/projects/x/backups/song.openxy/0012', '/projects/x/backups/song.openxy/12'):
+            for ending in ('.txt', '.xy.wav', '.openxy.tmp', '@players.txt', ''):
+                self.assertFalse(shown(name + ending, 'after'), name + ending)
+        for path in ('/projects/song.xy', '/projects/song.openxy', '/samples/workspace.xy'):
+            self.assertFalse(shown(path, 'after'), path)
 
     def test_table_lists_each_machine_by_id_with_its_number_symbols(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1403,8 +1047,8 @@ class FirmwareReader(unittest.TestCase):
     def tearDownClass(cls):
         cls.folder.cleanup()
 
-    def load(self, raw, data=PROJECT, tracks=TRACKS, result=1, project=PROJECT):
-        """The tracks after the firmware loads `project` beside companion bytes `raw`."""
+    def load(self, raw, data=PROJECT, tracks=TRACKS, result=1, project=PROJECT, loader=False):
+        """The tracks after the firmware loads `project` beside companion bytes `raw`, with a `loader` or without."""
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             song = Path(directory) / 'song.xy'
             song.write_bytes(project)
@@ -1412,7 +1056,7 @@ class FirmwareReader(unittest.TestCase):
                 (Path(directory) / 'song.oxy').write_bytes(raw)
             specs = [f"{t}:{','.join(map(str, n))}" for t, n in tracks.items()]
             run = subprocess.run([str(self.reader), str(song), str(result), *specs], capture_output=True, text=True,
-                                 timeout=30)
+                                 timeout=30, env={**os.environ, **({'LOADER': '32'} if loader else {})})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {int(t): [int(n) for n in numbers.split(',')]
                 for t, numbers in (line.split(':') for line in run.stdout.split())}
@@ -1431,6 +1075,19 @@ class FirmwareReader(unittest.TestCase):
             14: [40, 36, 5],                    # pingpong kept; effect 36 is not karplus's engine 36
             15: [36]})
 
+    def test_a_project_file_opens_with_the_same_machines(self):
+        mods = [{'id': name, kind: numbers[kind]} for name, numbers in SAVED.items()
+                for kind in ('engine', 'effect') if kind in numbers]
+        with tempfile.TemporaryDirectory(prefix='project-file-') as directory:
+            song = Path(directory) / 'song.openxy'
+            song.write_bytes(project_file.write(PROJECT, mods))
+            specs = [f"{t}:{','.join(map(str, n))}" for t, n in TRACKS.items()]
+            run = subprocess.run([str(self.reader), str(song), '1', *specs], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        expected = reference(companion(PROJECT, SAVED), PROJECT, TRACKS)
+        self.assertEqual(run.stdout.split(), [f"{t}:{','.join(map(str, n))}" for t, n in expected.items()])
+        self.assertEqual(run.stderr.split(), ['companion=2', 'left-out'], 'timestretch is not in this firmware')
+
     def test_numbers_trade_places_at_once(self):
         saved = {'fm2op': {'engine': 41, 'page': 60}, 'karplus': {'engine': 35, 'page': 90},
                  'pingpong': {'effect': 36, 'page': 21}, 'ringmod': {'effect': 40, 'page': 21}}
@@ -1445,6 +1102,25 @@ class FirmwareReader(unittest.TestCase):
         self.check(companion(PROJECT, saved), {0: [PRISM, 36, PRISM, PRISM], 14: [36]},
                    tracks={0: [50, 37, 38, 39], 14: [40]})
 
+    def test_the_loader_numbers_what_is_missing(self):
+        # Each missing ID and kind gets a number of its own (player_machines.hpp: 0x10020 on, as they are asked for),
+        # wherever the project uses it; a machine that is here keeps its own, whatever the project's was.
+        saved = {'gone': {'engine': 0x10007, 'page': 99}, 'karplus': {'engine': 0x10008, 'page': 84},
+                 'lost': {'engine': 50, 'page': 98}, 'pingpong': {'engine': 39, 'page': 21},
+                 'gonefx': {'effect': 0x10007, 'page': 21}}
+        self.assertEqual(self.load(companion(PROJECT, saved), loader=True, tracks={
+            0: [0x10007, 0x10008, 50, 0x10007], 5: [50, 39], 11: [0x10007], 14: [0x10007], 15: [0x10007, 40]}), {
+                0: [0x10020, 41, 0x10021, 0x10020], 5: [0x10021, 0x10022], 11: [0x10020], 14: [0x10023], 15: [0x10023, 40]})
+
+    def test_the_loader_says_what_an_unlisted_number_means(self):
+        # Without a companion, with another project's, and beside one that doesn't list the number. Stock's stay. One from
+        # 0x10000 up never opens as the mod that has that slot now.
+        tracks = {0: [200, 0x10003, 18, 36], 14: [200, 0x10003]}
+        expected = {0: [0x10020, PRISM, 18, 36], 14: [200, 0]}
+        for raw, project in ((None, PROJECT), (companion(PROJECT, SAVED), PROJECT + b'!'), (companion(PROJECT, {}), PROJECT)):
+            self.assertEqual(self.load(raw, tracks=tracks, project=project, loader=True), expected)
+        self.assertEqual(self.load(None, tracks=tracks), {0: [200, PRISM, 18, 36], 14: [200, 0]})
+
     def test_two_machines_at_one_number_trust_neither(self):
         raw = companion(PROJECT, SAVED).replace(b'"engine": 35', b'"engine": 36')
         self.check(raw, {0: [PRISM, 35], 14: [40]}, tracks={0: [36, 35], 14: [40]})
@@ -1453,59 +1129,24 @@ class FirmwareReader(unittest.TestCase):
                  'pingpong': {'effect': 40, 'page': 21}, 'ringmod': {'effect': 40, 'page': 21}}
         self.check(companion(PROJECT, saved), {0: [PRISM], 14: [NO_EFFECT]}, tracks={0: [36], 14: [40]})
 
-    def test_a_repeated_key_counts_once_its_last_value_deciding(self):
-        engine = lambda n, page=84: '{"engine": %s, "page": %s}' % (n, page)
-        cases = {
-            'a machine listed again': ([('karplus', engine(36)), ('karplus', engine(37))], None),
-            'an invalid entry replaced': ([('karplus', '5'), ('karplus', engine(37))], None),
-            'a valid entry replaced by an invalid one': ([('karplus', engine(37)), ('karplus', engine(1.5))], None),
-            'a field given twice': ([('karplus', '{"engine": 1.5, "engine": 37, "page": 84}')], None),
-            'a claim withdrawn': ([('karplus', engine(36)), ('twin', engine(36)), ('twin', engine(37))], None),
-            'a claim added': ([('karplus', engine(37)), ('twin', engine(38)), ('twin', engine(37))], None),
-            'an invalid section replaced': ([('karplus', engine(37))], [('a.b', '{}'), ('a.b', '{"version": 1}')]),
-            'a valid section replaced by an invalid one': ([('karplus', engine(37))],
-                                                         [('a.b', '{"version": 1}'), ('a.b', '[]')]),
-            'the machines section given twice': ([('karplus', engine(36))],
-                                                 [(MACHINES, machines_section([('karplus', engine(37))]))]),
-        }
-        tracks = {0: [36, 37, 38]}
-        expected = {'a machine listed again': {0: [36, 41, 38]},
-                    'an invalid entry replaced': {0: [36, 41, 38]},
-                    'a valid entry replaced by an invalid one': tracks,
-                    'a field given twice': {0: [36, 41, 38]},
-                    'a claim withdrawn': {0: [41, PRISM, 38]},
-                    'a claim added': {0: [36, PRISM, 38]},
-                    'an invalid section replaced': {0: [36, 41, 38]},
-                    'a valid section replaced by an invalid one': tracks,
-                    'the machines section given twice': {0: [36, 41, 38]}}
-        for name, (machines, sections) in cases.items():
-            with self.subTest(name):
-                self.check(raw_companion(machines, sections), expected[name], tracks=tracks)
-        # Only the last sections object counts, and the last binding.
-        raw = raw_companion([('karplus', engine(37))]).decode()
-        self.check(('{"sections": {}, ' + raw[1:]).encode(), {0: [36, 41, 38]}, tracks=tracks)
-        self.check((raw[:-1] + ', "sections": {}}').encode(), tracks, tracks=tracks)
-        self.check((raw[:-1] + ', "project": {"bytes": 1, "crc32": "00000000"}}').encode(), tracks, tracks=tracks)
-
     def test_both_readers_use_one_machine_id_rule_and_limit(self):
         tracks = {0: [36, 50]}
         listed = lambda *names: [(name, '{"engine": 50, "page": 99}') for name in names]
         for names, expected in (((), {0: [36, 50]}),
-                                (('int', 'prism', 'sdk_x', 'a', 'a_2345678901234'), {0: [36, PRISM]}),
-                                (('Karplus',), tracks), (('a23456789012345x',), tracks), (('_a',), tracks),
+                                (('int', 'prism', 'sdk_x', 'a', 'a-b.c', 'a' * 63), {0: [36, PRISM]}),
+                                (('Karplus',), tracks), (('a' * 64,), tracks), (('_a',), tracks),
                                 (('caf\\u00e9',), tracks), (('9lives',), tracks), (('',), tracks)):
             with self.subTest(names=names):
                 self.check(raw_companion(listed(*names)), expected, tracks=tracks)
         many = [(f'm{i}', '{"engine": 99, "page": 99}') for i in range(MACHINE_LIMIT - 1)]
         karplus = ('karplus', '{"engine": 36, "page": 84}')
-        self.check(raw_companion(many + [karplus, ('m0', '{"engine": 98, "page": 1}')]), {0: [41, 50]}, tracks=tracks)
-        self.check(raw_companion(many + [karplus, ('m', '{"engine": 99, "page": 1}')]), tracks, tracks=tracks)
+        self.check(raw_companion(many + [karplus]), {0: [41, 50]}, tracks=tracks)
 
     def test_numbers_beyond_the_records_are_never_mapped(self):
-        tracks = {0: [36, 0, 62]}
-        machines = [('karplus', '{"engine": -36, "page": 84}'), ('fm2op', '{"engine": -0, "page": 60}'),
-                    ('macroosc', '{"engine": 256, "page": 61}'), ('gone', '{"engine": 62, "page": 61}')]
-        self.check(raw_companion(machines), {0: [36, 35, PRISM]}, tracks=tracks)
+        tracks = {0: [36, 62]}
+        machines = [('karplus', '{"engine": 36, "page": 84}'), ('macroosc', '{"engine": 256, "page": 61}'),
+                    ('gone', '{"engine": 62, "page": 61}')]
+        self.check(raw_companion(machines), {0: [41, PRISM]}, tracks=tracks)
 
     def test_numbers_above_the_stock_imm7_bound_are_mapped(self):
         # The relocated engine table runs to 256: a machine numbered past 63 there that
@@ -1542,7 +1183,6 @@ class FirmwareReader(unittest.TestCase):
             'no binding': json.dumps({k: v for k, v in document.items() if k != 'project'}).encode(),
             'uppercase crc': edited(document, project={'bytes': len(PROJECT), 'crc32': document['project']['crc32'].upper()}),
             'float bytes': edited(document, project={'bytes': float(len(PROJECT)), 'crc32': document['project']['crc32']}),
-            'bad section name': edited(document, sections=dict(document['sections'], Bad={'version': 1})),
             'section without version': edited(document, sections=dict(document['sections'], **{'a.b': {}})),
             'machine with a float': edited(document, sections={MACHINES: dict(machines, machines={'karplus': {'engine': 41.0, 'page': 90}})}),
             'machine without page': edited(document, sections={MACHINES: dict(machines, machines={'karplus': {'engine': 41}})}),
@@ -1562,22 +1202,23 @@ class FirmwareReader(unittest.TestCase):
 
     def test_the_loader_log_learns_what_the_reader_made_of_the_companion(self):
         # sdk_companion_outcome (ProjectCompanion.hpp), which the machine loader logs.
-        def outcome(raw, project=PROJECT):
+        def outcome(raw, project=PROJECT, engine=41):
             with tempfile.TemporaryDirectory(prefix='companion-') as directory:
                 song = Path(directory) / 'song.xy'
                 song.write_bytes(project)
                 if raw is not None:
                     (Path(directory) / 'song.oxy').write_bytes(raw)
-                run = subprocess.run([str(self.reader), str(song), '1', '0:41'], capture_output=True, text=True,
+                run = subprocess.run([str(self.reader), str(song), '1', f'0:{engine}'], capture_output=True, text=True,
                                      timeout=30)
             self.assertEqual(run.returncode, 0, run.stderr)
             return run.stderr.split()
         self.assertEqual(outcome(None), ['companion=0'])
-        self.assertEqual(outcome(b'{'), ['companion=1'])
+        self.assertEqual(outcome(b'{'), ['companion=0'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED), project=PROJECT + b'!'), ['companion=0'])  # saved since by stock
         self.assertEqual(outcome(companion(PROJECT, SAVED, profile='opxy-9.9.9')), ['companion=1'])
-        # Saved since without it (as stock saves): the numbers stay as saved.
-        self.assertEqual(outcome(companion(PROJECT, SAVED), project=PROJECT + b'!'), ['companion=2'])
-        self.assertEqual(outcome(companion(PROJECT, SAVED)), ['companion=4'])
+        # It lists timestretch, which isn't here: no pattern has it, so nothing is lost.
+        self.assertEqual(outcome(companion(PROJECT, SAVED)), ['companion=2'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED), engine=35), ['companion=2', 'left-out'])
 
     def test_exactly_64_kib_is_read(self):
         raw = companion(PROJECT, SAVED)
@@ -1626,10 +1267,10 @@ class PlayerTypes(unittest.TestCase):
     def tearDownClass(cls):
         cls.folder.cleanup()
 
-    def load(self, raw, players, here=HERE_PLAYERS, current=None, project=PROJECT, machines=None):
+    def load(self, raw, players, here=HERE_PLAYERS, project=PROJECT, machines=None, current=None):
         """Each track's pattern player types after the firmware with players `here` loads `project`,
-        saved with types `players` by track, beside companion bytes `raw`; `current` selects tracks'
-        patterns in the current scene, `machines` gives tracks' engine numbers."""
+        saved with types `players` by track, beside companion bytes `raw`;
+        `machines` gives tracks' engine numbers, `current` their patterns in the current scene."""
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             song = Path(directory) / 'song.xy'
             song.write_bytes(project)
@@ -1644,8 +1285,8 @@ class PlayerTypes(unittest.TestCase):
         return {int(t[1:]): [int(n) for n in numbers.split(',')]
                 for t, numbers in (line.split(':') for line in run.stdout.split()) if t.startswith('p')}
 
-    def check(self, raw, players, expected, here=HERE_PLAYERS, current=None, **kwargs):
-        loaded = self.load(raw, players, here, current, **kwargs)
+    def check(self, raw, players, expected, here=HERE_PLAYERS, **kwargs):
+        loaded = self.load(raw, players, here, **kwargs)
         self.assertEqual(loaded, expected)
         # tooling/projects.py agrees: the same translation of every saved type.
         try:
@@ -1653,8 +1294,7 @@ class PlayerTypes(unittest.TestCase):
         except (ValueError, TypeError):
             document = None
         layout = player_layout(here, HERE)
-        selected = {t: types[(current or {}).get(t, 0)] for t, types in players.items() if (current or {}).get(t, 0) < len(types)}
-        table = projects.player_translation(document, kwargs.get('project', PROJECT), layout, selected) if document else {}
+        table = projects.player_translation(document, kwargs.get('project', PROJECT), layout) if document else {}
         self.assertEqual(loaded, {t: [table.get(n, n) for n in types] for t, types in players.items()}, 'tooling/projects.py agrees')
 
     def test_players_keep_their_machines_whatever_their_numbers(self):
@@ -1663,6 +1303,13 @@ class PlayerTypes(unittest.TestCase):
         self.check(raw, saved, {t: [n] for t, n in enumerate(HERE_PLAYERS.values())})
         # Without the companion, as stock reads them: types no player has here.
         self.assertEqual(self.load(None, saved), saved)
+
+    def test_the_loader_numbers_players_that_are_missing(self):
+        raw = companion(PROJECT, player_layout({'probeplayer': 7, 'probegone': 8, 'probelost': 9}))
+        with mock.patch.dict(os.environ, LOADER='32'):
+            self.assertEqual(self.load(raw, {0: [7, 8, 9, 3], 4: [8]}), {0: [6, 0x10020, 0x10021, 3], 4: [0x10020]})
+            self.assertEqual(self.load(None, {0: [0x10001, 3]}), {0: [ARPEGGIO, 3]})  # no companion says whose
+        self.check(raw, {0: [7, 8, 9, 3]}, {0: [6, ARPEGGIO, ARPEGGIO, 3]})
 
     def test_two_players_trade_numbers_at_once(self):
         saving = {'probeplayer': 7, 'probetones': 6}
@@ -1713,66 +1360,52 @@ class PlayerTypes(unittest.TestCase):
     def test_an_invalid_entry_voids_the_section_and_nothing_else(self):
         document = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
         for players in ({'probeplayer': 6, 'Bad': 7}, {'probeplayer': 1.5}, {'probeplayer': -1}, {'probeplayer': True},
-                        {'probeplayer': '6'}, [], {f'p{i}': 6 + i % 26 for i in range(33)}):
+                        {'probeplayer': '6'}, []):
             with self.subTest(players=players):
                 document['sections'][projects.PLAYER_TYPES]['players'] = players
                 raw = json.dumps(document).encode()
                 self.check(raw, {0: [31, 19]}, {0: [31, 19]})
-        # A valid section repeated: the last counts.
-        valid = parse(companion(PROJECT, player_layout(SAVING_PLAYERS)))
-        valid['sections'][projects.PLAYER_TYPES]['players'] = {'probeplayer': 19, 'probeplayer2': 6}
-        text = json.dumps(valid)
-        self.check(text.replace('"probeplayer2": 6', '"probeplayer": 31').encode(), {0: [31, 19]}, {0: [6, 19]})
 
-    def test_a_project_saved_before_the_section_follows_the_players_it_names(self):
-        # open-xy.players names track 0's and 5's players: each one's current pattern's type was it.
+    def before_the_section(self, players, *args, state='AQID', types=None, **kwargs):
+        """load() with a companion as 0.0.8.9 wrote it, whose open-xy.players names `players` by track."""
         document = parse(companion(PROJECT, SAVED))
         document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': {
-            '0': {'player': 'probesaved', 'state': 'AQID'}, '5': {'player': 'probegone', 'state': 'AQ=='}}}
-        raw = json.dumps(document).encode()
-        here = {'probesaved': 19, 'probeplayer': 31}
-        # The type means that player in every pattern; a player missing here becomes Arpeggio.
-        self.check(raw, {0: [8, 31], 5: [12], 6: [31]}, {0: [8, 19], 5: [ARPEGGIO], 6: [19]}, here, current={0: 1})
-        # A stock type, or a current pattern the track does not have: nothing is certain.
-        self.check(raw, {0: [3, 31], 5: [3]}, {0: [3, 31], 5: [3]}, here, current={0: 0})
-        self.check(raw, {0: [31]}, {0: [31]}, here, current={0: 1})
-        # Without player state, as saved.
-        self.check(companion(PROJECT, SAVED), {0: [31], 5: [12]}, {0: [31], 5: [12]}, here)
+            str(t): {'player': player, 'state': state} for t, player in players.items()}}
+        if types:
+            document['sections'][projects.PLAYER_TYPES] = types
+        return self.load(projects.canonical_json(document), *args, **kwargs)
 
-    def test_a_project_saved_before_the_section_acts_only_where_certain(self):
-        document = parse(companion(PROJECT, SAVED))
-        tracks = {'0': {'player': 'probesaved', 'state': 'AQID'}, '1': {'player': 'probeheld', 'state': 'AQID'},
-                  '2': {'player': 'probesaved', 'state': 'AQID'}, '3': {'player': 'probeloop', 'state': 'AQID'},
-                  '4': {'player': 'probetones', 'state': ''}, '7': {'player': 'probeplayer', 'state': 'AQ'}}
-        document['sections'][projects.PLAYERS] = {'version': 1, 'tracks': tracks}
-        raw = json.dumps(document).encode()
-        here = {'probesaved': 10, 'probeheld': 8, 'probeloop': 9, 'probetones': 7, 'probeplayer': 6}
-        # 20 named twice for one player, 21 and 22 once each: certain. No bytes, or invalid base64: not named.
-        saved = {0: [20], 1: [21], 2: [20], 3: [22], 6: [21], 4: [23], 7: [24]}
-        self.check(raw, saved, {0: [10], 1: [8], 2: [10], 3: [9], 6: [8], 4: [23], 7: [24]}, here)
-        # Then 21 named for two players, and probeloop at both 22 and 21: neither is certain.
-        document['sections'][projects.PLAYERS]['tracks']['6'] = {'player': 'probeloop', 'state': 'AQID'}
-        self.check(json.dumps(document).encode(), saved, {0: [10], 1: [21], 2: [10], 3: [22], 6: [21], 4: [23], 7: [24]}, here)
-        # A section of the player types, even one that does not apply, is never second-guessed.
-        document['sections'][projects.PLAYER_TYPES] = {'version': 2}
-        self.check(json.dumps(document).encode(), saved, saved, here)
+    def test_a_companion_from_before_the_section_names_its_players(self):
+        # 6 and 7 are other players here. The type means the player in every pattern.
+        self.assertEqual(self.before_the_section(
+            {0: 'probesaved', 5: 'probeheld'}, {0: [8, 6], 2: [7], 5: [7], 6: [6]},
+            {'probesaved': 7, 'probeheld': 9, 'probeplayer': 6}, current={0: 1}), {0: [8, 7], 2: [9], 5: [9], 6: [7]})
+        # One that is missing here becomes Arpeggio.
+        self.assertEqual(self.before_the_section({0: 'probegone'}, {0: [12]}), {0: [ARPEGGIO]})
 
-    def test_every_save_lists_each_players_type_by_id(self):
-        players = {'probetones': 7, 'probeplayer': 31}
-        with tempfile.TemporaryDirectory(prefix='companion-') as directory:
-            folder = Path(directory)
-            writer, project = host_writer(folder, 'project_companion.cpp'), folder / 'song.xy'
-            run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env(players))
-            self.assertEqual(run.returncode, 0)
-            raw = (folder / 'song.oxy').read_bytes()
-            # The reference writer's bytes, from the same layout: sorted by ID, in canonical form.
-            self.assertEqual(raw, companion(project.read_bytes(), player_layout(players), kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
-            self.assertLess(raw.index(b'"open-xy.player-types"'), len(raw))
-            # Without players, no section: the companion before it.
-            run = subprocess.run([str(writer), str(project), '1'], timeout=30, env=players_env({}))
-            raw = (folder / 'song.oxy').read_bytes()
-            self.assertEqual(raw, companion(project.read_bytes(), SAVED, kept={'morph': b'stat\xff'}, home=own_home(raw, project)))
-            self.assertNotIn(b'player-types', raw)
+    def test_a_companion_from_before_the_section_counts_only_where_certain(self):
+        here = {'probesaved': 10, 'probeheld': 8, 'probeloop': 9}
+        players = {0: 'probesaved', 1: 'probeheld', 2: 'probesaved', 3: 'probeloop'}
+        saved = {0: [20], 1: [21], 2: [20], 3: [22], 6: [21]}
+        self.assertEqual(self.before_the_section(players, saved, here), {0: [10], 1: [8], 2: [10], 3: [9], 6: [8]})
+        # 21 for two players, and probeloop at both 22 and 21.
+        self.assertEqual(self.before_the_section(players | {6: 'probeloop'}, saved, here),
+                         {0: [10], 1: [21], 2: [10], 3: [22], 6: [21]})
+        # A stock type, or a current pattern the track does not have.
+        self.assertEqual(self.before_the_section(players, {0: [3, 31]}, here), {0: [3, 31]})
+        self.assertEqual(self.before_the_section(players, {0: [31]}, here, current={0: 1}), {0: [31]})
+        # Players without data, and a companion that has the section, in a version this reader doesn't know.
+        self.assertEqual(self.before_the_section(players, saved, here, state=''), saved)
+        self.assertEqual(self.before_the_section(players, saved, here, types={'version': 2}), saved)
+
+    def test_every_save_lists_each_player(self):
+        with tempfile.TemporaryDirectory(prefix='project-') as directory:
+            song = Path(directory) / 'song.openxy'
+            writer = host_writer(Path(directory), 'project_companion.cpp')
+            for players in ({'probetones': 7, 'probeplayer': 31}, {}):
+                run = subprocess.run([str(writer), str(song), '1'], timeout=30, env=players_env(players))
+                self.assertEqual(run.returncode, 0)
+                self.assertEqual({mod['id']: mod['player'] for mod in opened(song).mods if 'player' in mod}, players)
 
     def test_a_control_reads_the_open_projects_name(self):
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
@@ -1781,22 +1414,6 @@ class PlayerTypes(unittest.TestCase):
                 run = subprocess.run([str(writer), name, '1', 'name'], capture_output=True, text=True, timeout=30)
                 self.assertEqual(run.returncode, 0, name)
                 self.assertEqual(run.stdout.strip('\n'), f'{name}|{name[:12]}||0')
-
-    def test_an_older_reader_keeps_the_companion(self):
-        # open-xy.player-types is any other owner's section to a reader before it, which then still
-        # applies the machines; a player row in open-xy.machines would void the whole companion.
-        raw = companion(PROJECT, player_layout(SAVING_PLAYERS))
-        document = parse(raw)
-        self.assertEqual(document['sections'][projects.PLAYER_TYPES],
-                         {'players': SAVING_PLAYERS, 'profile': config()['id'], 'version': 1})
-        self.assertNotIn('probeplayer', document['sections'][MACHINES]['machines'])
-        with_row = json.loads(raw)
-        with_row['sections'][MACHINES]['machines']['probeplayer'] = {'player': 31, 'page': 201}
-        with self.assertRaisesRegex(ValueError, 'invalid numbers'):
-            parse(json.dumps(with_row).encode())
-        # The firmware reader: karplus's 36 is 41 here; a row with "player" voids the whole companion.
-        self.assertEqual(self.engines(raw), ['0:41'])
-        self.assertEqual(self.engines(json.dumps(with_row).encode()), ['0:36'])
 
     def engines(self, raw):
         """Track 0's engine 36 after a load beside companion bytes `raw`, as the reader prints it."""
@@ -1852,38 +1469,32 @@ class PlayerTypesWithState(unittest.TestCase):
                 f'0:gamma:state:40:{player_sum(player_bytes(9, 40))}', f'0:gamma:words:{words}',
                 f'5:gamma:1024:{player_sum(player_bytes(5, 1024))}']
 
+    @staticmethod
+    def listed(song):
+        return {mod['id']: mod['player'] for mod in opened(song).mods if 'player' in mod}
+
     def test_state_and_kept_copies_follow_their_players_and_saving_again_gives_the_same_bytes(self):
-        song = self.path('song.xy')
-        self.run_build(self.FIRST, 'save', str(song))
-        first = song.with_suffix('.oxy').read_bytes()
-        # delta's ID (longest-machine) is no machine ID, which a reader would refuse: never listed.
-        listed = lambda build: {name: n for name, n in build.items() if name != 'longest-machine'}
-        self.assertEqual(parse(first)['sections'][projects.PLAYER_TYPES]['players'], listed(self.FIRST))
+        song, again, last, same = (self.path(name + '.openxy') for name in ('song', 'again', 'last', 'same'))
+        self.run_build(self.FIRST, 'save', str(song), patterns='0:6,8;5:8')
+        # Only the players a pattern has, so never beta.
+        self.assertEqual(self.listed(song), {name: self.FIRST[name] for name in ('alpha', 'gamma')})
         # Opened where the players have other numbers: each pattern keeps its player, each player its
         # bytes and the track's kept copies theirs; then saved there.
-        again = self.path('again.xy')
         lines = self.run_build(self.SECOND, 'load', str(song), str(again), patterns='0:6,8;5:8')
         self.assertEqual(lines, self.expected(9, 6))
-        second = again.with_suffix('.oxy').read_bytes()
-        self.assertEqual(parse(second)['sections'][projects.PLAYER_TYPES]['players'], listed(self.SECOND))
+        self.assertEqual(self.listed(again), {name: self.SECOND[name] for name in ('alpha', 'gamma')})
         # Back in the first build, from the second's numbers: the same, and the same bytes saved.
-        last = self.path('last.xy')
         self.assertEqual(self.run_build(self.FIRST, 'load', str(again), str(last), patterns='0:9,6;5:6'),
                          self.expected(6, 8))
-        self.assertEqual(last.with_suffix('.oxy').read_bytes(), first)
+        self.assertEqual(last.read_bytes(), song.read_bytes())
         # And saved again in the same build: the same bytes.
-        same = self.path('same.xy')
         self.run_build(self.SECOND, 'load', str(again), str(same), patterns='0:9,6;5:6')
-        self.assertEqual(same.with_suffix('.oxy').read_bytes(), second)
+        self.assertEqual(same.read_bytes(), again.read_bytes())
 
-    def test_a_project_saved_before_the_section_follows_its_players_state(self):
-        song = self.path('song.xy')
-        self.run_build(self.FIRST, 'save', str(song))
-        document = parse(song.with_suffix('.oxy').read_bytes())
-        del document['sections'][projects.PLAYER_TYPES]
-        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-        # Track 0's entry names alpha at its current pattern's 6, track 5's gamma at 8: certain.
-        self.assertEqual(self.run_build(self.SECOND, 'load', str(song), patterns='0:6,8;5:8'), self.expected(9, 6))
+    def test_the_list_has_no_player_the_project_does_not_use(self):
+        song = self.path('song.openxy')
+        self.run_build(self.FIRST, 'save', str(song), patterns='0:1,2;9:7')  # stock players, and beta on an aux track
+        self.assertEqual(self.listed(song), {'beta': 7})
 
 
 class PlayerBytesAcrossBuilds(unittest.TestCase):
@@ -1891,10 +1502,9 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     every reason one may not, and back to a build that has them built in: the same bytes
     (tests/fixtures/waiting_players.cpp, with the loader's own stand-ins and rooms)."""
 
-    # Five players as a built-in image numbers them, and as a loader base's state.json does.
+    # Five players as a built-in image numbers them. A loader base goes by their slots.
     BUILT = 'probeplayer:31:64,probetones:30:1024,probeheld:29:3728,probeloop:27:1024,probesaved:19:64'
-    LOADER = 'probeplayer:6:64,probetones:7:1024,probeheld:8:3728,probeloop:9:1024,probesaved:10:64'
-    REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory')
+    REASONS = ('running', 'nomodules', 'off', 'missing', 'refused', 'crash', 'nomemory', 'absent')
 
     @classmethod
     def setUpClass(cls):
@@ -1911,8 +1521,9 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
             for unit in ('PlayerMachines.cpp', 'PlayerLifecycle.cpp'):
                 copy_unit(out, unit)
             (out / 'loader_players.inc').write_text(
-                loadable_source.piece('waiting player') + '\n' + loadable_source.piece('player rooms'), encoding='utf-8')
+                '\n'.join(map(loadable_source.piece, ('slot lookup', 'waiting player', 'player rooms'))), encoding='utf-8')
             (out / 'loader_answers.inc').write_text(loadable_source.piece('player room answers'), encoding='utf-8')
+            (out / 'loader_missing.inc').write_text(loadable_source.piece('missing'), encoding='utf-8')
             return host_writer(out, 'waiting_players.cpp', flags)
         cls.built = build('built', ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probeplayer,64) '
                                     'OPXY_PROJECT_BIG(probeheld,3728) OPXY_PROJECT_SIZE(probesaved,64)',))
@@ -1934,39 +1545,49 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
         """The built-in image's edits, saved: what it prints of them."""
         self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
         self.addCleanup(shutil.rmtree, self.work, True)
-        before = self.run_build(self.built, self.BUILT, 'builtin', edit, 'save', 'song.xy', 'print')
-        self.assertEqual(self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'print'), before)
+        before = self.run_build(self.built, self.BUILT, 'builtin', edit, 'save', 'song.openxy', 'print')
+        self.assertEqual(self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'print'), before)
         return before
 
+    def saved(self, name):
+        return opened(Path(self.work) / (name + '.openxy'))
+
     def reopened(self):
-        return self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'print')
+        return self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'print')
 
     def trip(self, edit, reason, first, opening='open'):
         """The built-in image's edits, saved; opened and saved twice in the loader base; opened in the built-in image."""
         before = self.edited(edit)
-        first_companion = (Path(self.work) / 'song.oxy').read_bytes()
-        self.run_build(self.loader, self.LOADER, f'loader:{reason}:{first}', opening, 'song.xy', 'save', 'song.xy',
-                       'save', 'song.xy')
-        # Saved there: its own numbers, so a companion of its own.
-        companion = parse((Path(self.work) / 'song.oxy').read_bytes())
-        self.assertNotEqual(companion, parse(first_companion))
-        self.assertEqual(companion['sections'][projects.PLAYER_TYPES]['players'],
-                         {p.split(':')[0]: int(p.split(':')[1]) for p in self.LOADER.split(',')})
+        self.run_build(self.loader, self.BUILT, f'loader:{reason}:{first}', opening, 'song.openxy', 'save', 'song.openxy',
+                       'save', 'song.openxy')
+        # Saved there: its own numbers.
+        players = {mod['id']: mod['player'] for mod in self.saved('song').mods if 'player' in mod}
+        self.assertEqual({p.split(':')[0] for p in self.BUILT.split(',')}, set(players))
+        self.assertEqual(sorted(players.values()), [0x10000 + first + i for i in range(5)])
         return before, self.reopened()
 
     def test_every_reason_a_player_may_not_run_keeps_its_bytes(self):
         for reason in self.REASONS:
-            for first in (0, 37):  # the players first (a start of enabled mods), or after held slots
+            for first in (0, 9):  # the players first, or after other mods
                 with self.subTest(reason=reason, first=first):
                     before, after = self.trip('edit', reason, first)
                     self.assertIn('5:probeheld:3728:3003069944', before)
                     self.assertEqual(after, before)
 
-    def test_bytes_in_the_players_part_come_back_too(self):
+    def test_a_player_only_a_track_has_keeps_its_bytes(self):
+        self.edited()
+        project = self.saved('song')
+        del project.parts[projects.PLAYERS]['kept']
+        stored(Path(self.work) / 'song.openxy', project)
+        before = self.reopened()
+        self.assertIn('5:probeheld:3728:3003069944', before)
+        self.run_build(self.loader, self.BUILT, 'loader:absent:0', 'open', 'song.openxy', 'save', 'song.openxy')
+        self.assertEqual(self.reopened(), before)
+
+    def test_a_copy_of_every_player_on_every_track_comes_back(self):
         for reason in self.REASONS:
             with self.subTest(reason=reason):
                 before, after = self.trip('edit-all', reason, 0)
-                self.assertTrue((Path(self.work) / 'song@players.oxy').exists())
                 self.assertEqual(len([line for line in before if line.startswith('kept')]), 40)
                 self.assertEqual(after, before)
 
@@ -1980,76 +1601,94 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
                 self.assertEqual(after, before)
         with self.subTest(build='builtin'):
             before = self.edited()
-            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.xy', 'save', 'song.xy', 'save',
-                           'song.xy')
+            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.openxy', 'save', 'song.openxy', 'save',
+                           'song.openxy')
             self.assertEqual(self.reopened(), before)
 
-    def test_a_build_during_the_save_writes_what_it_measured(self):
+    def test_a_build_or_a_change_during_the_save_loses_nothing_else(self):
         for reason in ('running', 'nomodules'):
             with self.subTest(reason=reason, between='update'):
                 before = self.edited()
-                self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
-                               'song.xy', between='update')
+                self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
+                               'song.openxy', between='update')
                 self.assertEqual(self.reopened(), before)
-            # Another player picked on track 5 (its big entry, spilled without modules) between the save's measure and
-            # its write, in the menu or by the sequencer's pattern change: the song file, written before, names the old
-            # player, and the companion its bytes as measured. The block a spilled entry leaves is given back later on
-            # the worker, never on the sequencer (the fixture's heap ends the run there).
+            # Another player picked on track 5 (its big entry, spilled without modules) between stock's copy of the
+            # project and the write, in the menu or by the sequencer's pattern change: what the old player had goes, as in
+            # a save just after it, and the rest stays. The block a spilled entry leaves is given back later on the
+            # worker, never on the sequencer (the fixture's heap ends the run there).
             for between in ('pick:5:0', 'seqpick:5:0'):
                 with self.subTest(reason=reason, between=between):
                     before = self.edited()
-                    self.run_build(self.loader, self.LOADER, f'loader:{reason}:0', 'open-lazy', 'song.xy', 'save',
-                                   'song.xy', between=between)
-                    self.assertEqual(self.reopened(), before)
+                    self.run_build(self.loader, self.BUILT, f'loader:{reason}:0', 'open-lazy', 'song.openxy', 'save',
+                                   'song.openxy', between=between)
+                    self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
+
+    @staticmethod
+    def without_track_5(lines, player):
+        """What a build prints when track 5 has `player`, with nothing kept."""
+        return [line.replace('5:probeheld:3728:3003069944', f'5:{player}:0:0') for line in lines]
 
     # A track's entry its player has taken (a spilled one: kept as the entry's, the stand-in having no room), and the
-    # sequencer's pattern change to another player: between the save's measure and write, or before the save.
+    # sequencer's pattern change to another player: during the save, or before it.
     def test_the_sequencer_s_player_change_takes_and_gives_no_memory(self):
         before = self.edited()
-        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'save', 'song.xy',
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'save', 'song.openxy',
                        between='seqpick:5:0')
-        self.assertEqual(self.reopened(), before)
+        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeheld'))
         before = self.edited()
-        self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'seqpick', '5', '0', 'save',
-                       'song.xy')
-        self.assertEqual(self.reopened(), [line.replace('5:probeheld:3728:3003069944', '5:probeplayer:0:0')
-                                           for line in before])
+        self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'seqpick', '5', '0', 'save',
+                       'song.openxy')
+        self.assertEqual(self.reopened(), self.without_track_5(before, 'probeplayer'))
 
     # A project with a spilled kept copy (no room without modules), then one without kept copies: the first project's
     # block goes at that publication, and no copy of the second's is written with the first project's bytes.
     def test_the_last_project_s_spilled_copies_go_with_it(self):
         self.edited()
-        first = parse((Path(self.work) / 'song.oxy').read_bytes())['sections'][projects.PLAYERS]['kept']['0']
-        self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.xy')
-        out = self.run_build(self.loader, self.LOADER, 'loader:nomodules:0', 'open', 'song.xy', 'heap', 'open',
-                             'empty.xy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
-                             'other.xy')
+        first = self.saved('song').parts[projects.PLAYERS]['kept']['0']
+        self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.openxy')
+        out = self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', 'open', 'song.openxy', 'heap', 'open',
+                             'empty.openxy', 'heap', 'pick', '0', '2', 'change', '0', '9', 'pick', '0', '0', 'save',
+                             'other.openxy')
         self.assertNotEqual(out[0], 'heap:0')
         self.assertEqual(out[1], 'heap:0')
-        kept = parse((Path(self.work) / 'other.oxy').read_bytes())['sections'].get(projects.PLAYERS, {}).get('kept', {})
+        kept = self.saved('other').parts.get(projects.PLAYERS, {}).get('kept', {})
         self.assertNotEqual(kept.get('0', {}).get('probeheld', {}).get('state'), first['probeheld']['state'])
+
+    def test_a_project_that_cant_be_opened_takes_nothing_from_the_open_one(self):
+        before = self.edited()
+        whole = (Path(self.work) / 'song.openxy').read_bytes()
+        stored(Path(self.work) / 'stock.openxy', self.saved('song')._replace(data=b'\xff' * 4))
+        for name, raw in (("stock's data", whole[:42] + b'?' + whole[43:]),
+                          ("stock can't read it", (Path(self.work) / 'stock.openxy').read_bytes())):
+            for opening in ('open', 'open-lazy'):
+                with self.subTest(name, opening=opening):
+                    (Path(self.work) / 'song.openxy').write_bytes(whole)
+                    (Path(self.work) / 'damaged.openxy').write_bytes(raw)
+                    self.run_build(self.loader, self.BUILT, 'loader:nomodules:0', opening, 'song.openxy', 'refuse',
+                                   'damaged.openxy', 'save', 'song.openxy')
+                    self.assertEqual(self.reopened(), before)
 
     # A big room's entry waiting for its track's build when the player's file leaves (its room given back, no copy
     # of it kept anywhere): its bytes go to a spilled block, which the next save writes.
     def test_a_room_given_back_keeps_the_entries_waiting_in_it(self):
         self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
         self.addCleanup(shutil.rmtree, self.work, True)
-        before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.xy', 'print')
+        before = self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.openxy', 'print')
         self.assertIn('5:probeheld:3728:3003069944', before)
-        self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2', 'save',
-                       'song.xy')
+        self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
+                       'song.openxy')
         self.assertEqual(self.reopened(), before)
         # With no budget past what the start counts: the room's own bytes make way for the entry's.
         with self.subTest('a full budget'):
-            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'save', 'song.xy')
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2', 'save',
-                           'song.xy', tight='1')
+            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'save', 'song.openxy')
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2', 'save',
+                           'song.openxy', tight='1')
             self.assertEqual(self.reopened(), before)
         # The sequencer builds the tracks' players while the worker takes that block: whole bytes still.
         with self.subTest('the players built meanwhile'):
-            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.xy', 'save', 'song.xy')
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'arm', 'leave', '2',
-                           'save', 'song.xy', taking='update')
+            self.run_build(self.built, self.BUILT, 'builtin', 'open', 'song.openxy', 'save', 'song.openxy')
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'arm', 'leave', '2',
+                           'save', 'song.openxy', taking='update')
             self.assertEqual(self.reopened(), before)
 
     # A spilled entry whose player has its room again: the save gives the block back, and the sequencer's pattern change
@@ -2057,33 +1696,33 @@ class PlayerBytesAcrossBuilds(unittest.TestCase):
     def test_a_block_given_back_as_the_sequencer_lets_its_entry_go_goes_once(self):
         self.work = tempfile.mkdtemp(prefix='player-bytes-song-')
         self.addCleanup(shutil.rmtree, self.work, True)
-        self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.xy')
-        out = self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'leave', '2',
-                             'update', 'place', '2', 'change', '5', '9', 'heap', 'arm', 'save', 'song.xy', 'save', 'song.xy',
+        self.run_build(self.built, self.BUILT, 'builtin', 'edit-tracks', 'save', 'song.openxy')
+        out = self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'leave', '2',
+                             'update', 'place', '2', 'change', '5', '9', 'heap', 'arm', 'save', 'song.openxy', 'save', 'song.openxy',
                              'heap', giving='5:0')
         self.assertEqual(int(out[1].split(':')[1]), int(out[0].split(':')[1]) - 1)
 
     def test_what_the_user_does_while_an_entry_waits_wins(self):
         with self.subTest('another player picked'):
             before = self.edited()
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'pick', '4', '0',
-                           'save', 'song.xy')
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'pick', '4', '0',
+                           'save', 'song.openxy')
             expect = ['4:probeplayer:0:0' if line.startswith('4:') else line for line in before]
             self.assertEqual(self.reopened(), expect)
         with self.subTest('the player built, then edited'):
             before = self.edited()
-            self.run_build(self.loader, self.LOADER, 'loader:running:0', 'open-lazy', 'song.xy', 'update', 'change',
-                           '3', '55', 'save', 'song.xy')
+            self.run_build(self.loader, self.BUILT, 'loader:running:0', 'open-lazy', 'song.openxy', 'update', 'change',
+                           '3', '55', 'save', 'song.openxy')
             after = self.reopened()
             self.assertNotIn('3:probeplayer:64:233663456', after)
             self.assertEqual([line for line in after if not line.startswith('3:')],
                              [line for line in before if not line.startswith('3:')])
         with self.subTest('another project opened'):
             self.edited()
-            self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.xy')
-            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.xy', 'open', 'empty.xy', 'save',
-                           'other.xy')
-            self.assertNotIn(projects.PLAYERS, parse((Path(self.work) / 'other.oxy').read_bytes())['sections'])
+            self.run_build(self.built, self.BUILT, 'builtin', 'save', 'empty.openxy')
+            self.run_build(self.built, self.BUILT, 'builtin', 'open-lazy', 'song.openxy', 'open', 'empty.openxy', 'save',
+                           'other.openxy')
+            self.assertNotIn(projects.PLAYERS, self.saved('other').parts)
 
 
 class EffectNumbersGivenUp(unittest.TestCase):

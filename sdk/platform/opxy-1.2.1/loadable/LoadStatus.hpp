@@ -128,7 +128,7 @@ const char* stateOf(u32 reason, bool active, bool accelerated)
     if (!reason) {
         return accelerated ? "accelerated" : "loaded";
     }
-    if (reason == 22 || reason == 25 || reason == contract::kNoNumber) {
+    if (reason == 22 || reason == 25) {
         return "off";
     }
     return reason == 24 ? "skipped" : "refused";
@@ -160,7 +160,7 @@ void statusRow(contract::Out& w, const char* id, u32 reason, bool active, bool a
 void writeStatus(bool (*stop)())
 {
     status_due = false;
-    const u32 room = 4096 + 256 * (slot_count + left_count) + 28 * installed_count;
+    const u32 room = 4096 + 300 * (slot_count + left_count) + 28 * installed_count;
     char* const json = static_cast<char*>(heapTake(room));
     if (!json) {
         return;
@@ -176,7 +176,6 @@ void writeStatus(bool (*stop)())
     w << "],\n\"settings\": \"" << contract::kHows[settings_how] << "\", \"next_start\": \""
       << contract::kHows[next_start_how] << "\", \"state\": \"" << contract::kHows[state_how]
       << "\", \"no_modules\": " << (noModules ? "true" : "false")
-      << ", \"numbers_given\": " << numbers_given << ", \"numbers_moved\": " << numbers_moved
       << ", \"startup\": \"" << kStartupStates[startup_state]
       << "\", \"startup_attempts\": " << startup_attempts
       << (audio_role ? ", \"agreed\": " : ", \"answered\": ")

@@ -81,6 +81,13 @@ struct ExtensionRecord {
     u32 lfos = 0; ///< Not 0: it turns Four LFOs on, which every loader base has.
 };
 
+/// What a project file says of an extension that keeps data with the project.
+struct ExtensionMod {
+    const char* id;      ///< Its ID.
+    const char* name;    ///< Its name.
+    const char* version; ///< Its version, or null.
+};
+
 /// What a start has one of, from the active extension that supplies it: null while none does.
 struct ExtensionParts {
     const LiveInput* live;        ///< ExtensionRecord::live.
@@ -122,6 +129,13 @@ bool sdkExtensionsRelease(opxy::u32 row) __asm__("sdk_extensions_release");
 /// @return The processor, or null for a row without one or not active.
 const opxy::platform::master_processor::Registration*
 sdkExtensionsMaster(opxy::u32 row) __asm__("sdk_extensions_master");
+/// @brief Name the extension that a master processor belongs to.
+/// @param row A row with one (sdkExtensionsMaster).
+/// @return The extension's ID.
+const char* sdkExtensionsMasterMod(opxy::u32 row) __asm__("sdk_extensions_master_mod");
+/// @brief List what the build's own extensions call themselves (tooling/extensions.py).
+/// @return Them, up to one without an ID, or null in a build without any.
+const opxy::platform::ExtensionMod* sdkExtensionsMods() __asm__("sdk_extensions_mods");
 /// @brief Name the extension whose callback runs, which a crash in stock's code is then put down
 /// to.
 /// @return Its record, or null between callbacks.

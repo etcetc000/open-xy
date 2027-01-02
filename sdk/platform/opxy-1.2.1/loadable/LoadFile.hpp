@@ -3,9 +3,17 @@
 /// processor's budget.
 #pragma once
 
+#include "../audio/AudioOwner.hpp"
+#include "../drum/DrumKitControls.hpp"
 #include "../drum/DrumMachines.hpp"
+#include "../drum/DrumModelEdit.hpp"
+#include "../drum/DrumSend.hpp"
 #include "../runtime/MachineRecord.hpp"
 #include "../runtime/Registration.hpp"
+#include "../sample/SampleMachines.hpp"
+#include "../synth/Lfo.hpp"
+#include "../synth/TrackStage.hpp"
+#include "../track/TrackControl.hpp"
 #include "LoadBytes.hpp"
 #include "LoadDescriptor.hpp"
 #include "LoadHeap.hpp"
@@ -14,6 +22,7 @@
 #include "LoadOnChip.hpp"
 #include "LoadPart.hpp"
 #include "LoadPlan.hpp"
+#include "LoadRooms.hpp"
 #include "LoadSlots.hpp"
 #include "LoadStock.hpp"
 #include "LoadedVoices.hpp"
@@ -75,7 +84,7 @@ u32 buildMachine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio,
     }
     const unsigned char* row = descRecord(d, bytes, 1, kShiftBytes);
     s.machine =
-        loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(s.number), shape,
+        loaded::build(atAddress(at), sdk_loaded_vtables, static_cast<u8>(&s - slots), shape,
                       reinterpret_cast<const loaded::Audio*>(atAddress(audio.entries[0])),
                       (get32(d + 8) & 1) != 0, row ? row + 1 : nullptr, row ? row + 9 : nullptr,
                       reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements.pointer()),
@@ -216,6 +225,13 @@ u32 place(Slot& s, File* file, Placed& o)
     stageEnd(StageRead);
     if (!reason) {
         reason = placeFile(s, f, size, o);
+    }
+    if (!reason) { // for an extension, whose manifest nothing else reads (readManifest)
+        contract::Json j{};
+        if (contract::parse(j, f + get32(f + 20), get32(f + 24),
+                            reinterpret_cast<contract::Token*>(f + size))) {
+            contract::modVersion(j, s.version);
+        }
     }
     heapGive(f);
     if (reason) {

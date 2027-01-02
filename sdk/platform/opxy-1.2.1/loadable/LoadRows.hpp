@@ -13,6 +13,7 @@
 #include "../runtime/Barrier.hpp"
 #include "../runtime/CodeCache.hpp"
 #include "../runtime/MachineRecord.hpp"
+#include "../runtime/ModNumbers.hpp"
 #include "../runtime/Registration.hpp"
 #include "../sample/SampleMachines.hpp"
 #include "../synth/Lfo.hpp"
@@ -525,15 +526,12 @@ bool inParts(const Slot& s)
 {
     return s.kind ? s.kind->code == contract::kSynth : s.pool == contract::Engines;
 }
-/// Stock's registry of each pool's numbers: the SDK's checked registration and check, and stock's
-/// records.
+/// Stock's registry of each pool's numbers: the SDK's checked registration and check.
 struct Registrar {
     /// Registers a record: 1 added, 2 already there, less than 1 refused.
     int (*add)(const Record*);
     /// Whether the record, and its page when a screen is given, are in place: 1 when they are.
     int (*ready)(const Record*, const opxy::platform::Screen*);
-    /// Stock's records, 48 bytes each, by number; null for players, which have none.
-    char* records;
 };
 /// A player has no stock record: its row (addPlayers) and its page are all of it.
 /// @return 1.
@@ -549,9 +547,9 @@ int playerReady(const Record*, const opxy::platform::Screen*)
 }
 /// Each pool's Registrar, by contract::Pools; pages and extensions have none.
 const Registrar kRegistrars[contract::Extensions + 1] = {
-    {&sdk_register_engine, &sdk_engine_ready, stock_engine_records},
-    {&sdk_register_effect, &sdk_effect_ready, stock_effect_records},
-    {&registerPlayer, &playerReady, nullptr}};
+    {&sdk_register_engine, &sdk_engine_ready},
+    {&sdk_register_effect, &sdk_effect_ready},
+    {&registerPlayer, &playerReady}};
 /// Registers a slot's record with stock.
 /// @param s The slot.
 /// @return What Registrar::add gives; 0 for a pool without one.
@@ -792,22 +790,61 @@ void stopControl(u32 k)
 
 // END control rows
 
-/// Every player's slot in the shared player table, once the plan is read (waiting_players).
-void addPlayers()
+/// Gives a player's slot its row in the shared player table, for good.
+/// @param k The slot.
+void addPlayer(u32 k)
 {
-    waiting_count = 0;
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool != contract::Players || waiting_count == kPlayerNumbers) {
-            continue;
-        }
-        waitForPlayer(waiting_players[waiting_count], k, kReady[k]);
-        opxy::platform::barrier();
-        const_cast<opxy::platform::PlayerEntry*>(sdk_players)[sdk_player_count] =
-            kPlayerRows[waiting_count++];
-        opxy::platform::barrier();
-        ++sdk_player_count;
-    }
+    waitForPlayer(k, kReady[k]);
+    opxy::platform::barrier();
+    const_cast<opxy::platform::PlayerEntry*>(sdk_players)[sdk_player_count] = {kPlayerRows[k]};
+    opxy::platform::barrier();
+    ++sdk_player_count;
 }
+
+// Stock's record for each slot, whose number is its place there (ModNumbers.hpp). They are there before the slots
+// register, and for the slots nothing has yet: whatever number a project holds, stock finds silence and a page.
+
+// BEGIN records
+/// Stock's record of an engine or effect, as its registrar writes it.
+struct ModRecord {
+    /// @var ModRecord::factory
+    /// The slot's factory.
+    /// @var ModRecord::parameterName
+    /// What gives its parameters' names.
+    /// @var ModRecord::flag
+    /// 1 for a kit or sample engine.
+    /// @var ModRecord::page
+    /// Its page number.
+    u32 factory, parameterName, flag, page;
+    /// Its name.
+    char name[32];
+};
+static_assert(sizeof(ModRecord) == 48, "Stock's record");
+/// Each slot's, then the one for every number past them; in the slot block.
+ModRecord* mod_records;
+/// The last one until there is a slot block, and for good without one.
+ModRecord no_slot_record;
+/// Fills in the records and gives them to stock.
+/// @param rows Room for one more than there are slots.
+void startRecords(ModRecord* rows)
+{
+    mod_records = rows;
+    for (u32 k = 0; k <= slot_room; ++k) {
+        const bool slot = k < slot_room;
+        ModRecord& r = rows[k];
+        r = {};
+        r.factory = value(reinterpret_cast<const char*>(slot ? kFactories[k] : &slotFactory<kSlots>));
+        r.parameterName = value(reinterpret_cast<const char*>(slot ? kNames[k] : &slotName<kSlots>));
+        r.page = slot ? slots[k].page : 1;
+        r.name[0] = '-';
+    }
+    opxy::platform::barrier();
+    sdk_mod_records = reinterpret_cast<const char*>(rows);
+    opxy::platform::barrier(); // never more records than the ones at hand hold
+    sdk_mod_record_count = slot_room;
+}
+
+// END records
 
 /// A registered slot's companion row, loaded or not (its numbers). A player has none.
 /// @param s The slot.

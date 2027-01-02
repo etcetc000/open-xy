@@ -71,35 +71,26 @@ version requests a start with modules off and stays on disk.
 }
 ```
 
-A number is named after the pool it comes from, which the package's kind
-decides: `engine`, `effect` or `player`. An engine and an effect never share a
-number, because the OS reads a send track's effect number as its engine;
-players are numbered apart. Every mod holds a page.
+`numbers` says which machine a project meant by a small number, saved without a [companion](projects.md) by a firmware
+that gave machines from files such numbers (up to 0.9.8). A number is named after what it is: `engine`, `effect` or
+`player`. An engine and an effect never share one, because the OS reads a send track's effect number as its engine;
+players are numbered apart. The machines with [fixed numbers](rules.md#identity) had those in every firmware, listed here
+or not.
 
-Held numbers remain held when a module is turned off or removed. A mod whose
-installed package takes its number from another pool gets a new one. The loader
-assigns enabled IDs in bytewise order from the base's pools.
-For each pool it starts at the ID's FNV-1a hash modulo pool size and walks to
-the next free number, skipping reservations, built-in IDs' numbers and held
-numbers. The machines with [fixed numbers](rules.md#identity) get those, whatever
-the file says, and no other mod does, whether or not they are installed, except
-when its pool has no free number left: then a mod keeps the one it holds, and the
-machine whose number it is gets a free one. A number
-the site [reserves](catalog.md#reserved-machine-numbers) is given only when no other
-is free, and a mod that holds one keeps it. A mod that finds no free page gets its number all the same: its entry has no
-`page`, until one is free. Only an Open-XY before 0.9.5 needs the page, and leaves such a mod off with reason 26. A manager can seed unused numbers from its build layout and preserves
-numbers the device already holds. It seeds a machine on a stock page, which has no
-page of its own in a layout, with its number and a free page. When `state.json` is missing on a fresh
-device, the loader assigns numbers from the pools and writes the initial
-`state.json`. When it is missing or cut short and an interrupted replacement left a `state.previous.json`, it restores that instead. A held number that a new base takes for itself moves to a free one: the
-log names the module and the status counts it (`numbers_moved`), as projects that name the
-old number no longer find it. A damaged state file hands out no numbers and is moved aside as
-`state.damaged.json`, which continues to hold off new number assignment until a
-manager repairs or removes it. Until then the modules whose numbers can still be read from it
-stay registered with them and silent, the enabled ones with reason 26. A file with a newer `schema_version` can contribute readable holds,
-and the loader leaves it as-is. The start plans enabled IDs first, then disabled machines with saved numbers.
-There is room for all 256 saved machines and 16 extension rows. Built-in extensions count toward
-the 16 rows. An extension without a free row stays off with reason 19.
+A module gets no number from this file. The start plans a slot for each enabled ID, in bytewise order, and a
+module's number is `0x10000` and its slot, whatever its kind, until the next start
+([numbers](loadable.md#numbers)). The loader never adds or changes an entry of `numbers`, and keeps those of modules that
+are off or removed. It writes the file only when a skip is added or goes. A manager may seed the numbers of a build
+layout it knows, beside those the device already has. It gives a machine on a stock page, which has no page of its own in
+a layout, a free one, or no `page` when none is free: an older loader that is installed again starts with these numbers.
+One before 0.9.5 needs the page, and leaves a module without it off with reason 26.
+
+There are 16 rows for extensions, and built-in ones count toward them. An extension without a free row stays off with
+reason 19.
+
+When the file is missing or cut short and an interrupted replacement left a `state.previous.json`, the loader restores that.
+It moves a damaged file aside as `state.damaged.json` until a manager repairs or removes it, and goes by the numbers that
+can still be read from it. It leaves a file with a newer `schema_version` as it is, and goes by what it can read.
 
 A later version may add to this file without raising `schema_version`. A loader that doesn't know an addition works
 with the rest and keeps the addition as it stands when it rewrites the file:
@@ -107,7 +98,7 @@ with the rest and keeps the addition as it stands when it rewrites the file:
 | A later version may add | What an older loader does with it |
 | --- | --- |
 | A field of the file, or of an entry it otherwise knows | Uses the entry as before. The field goes when its entry does. |
-| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page` (before 0.9.5), or under a name that is no module ID | Gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
+| An entry of another form in `numbers`: without one of `engine`, `effect` and `player` or with several, without a `page` (before 0.9.5), or under a name that is no module ID | Up to 0.9.8: gives that module no number, so it stays off with reason 26 and a project opens its track without it. Prefer a new field. |
 | An entry of another form in `skipped`: without `crc32` or `reason`, or under a name that is no module ID | Loads the module. If it crashes, `crc32` and `reason` are added to the entry. |
 
 It must keep to this:
@@ -115,12 +106,12 @@ It must keep to this:
 - The fields above keep their meaning and range: `engine`, `effect`, `player` and `page` are whole numbers from 1 to
   255, `crc32` is eight lowercase hexadecimal digits, `reason` is 1 to 23 of `a-z`, `0-9` and `-`. Anything else there is
   damage.
-- A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so an older loader gives
+- A whole number from 1 to 255 in an addition to `numbers`, at any depth, counts as held in every pool, so a loader up to 0.9.8 gives
   it to no other module. Write one that isn't a held number as text, or outside `numbers`.
 - The file stays within 32 KiB, 2,048 JSON values, 256 modules in `numbers` and 32 skips. A rewrite past the first two isn't
   written.
 
-Anything else needs a higher `schema_version`, and then an older loader gives out no numbers. A manager follows the same rules.
+Anything else needs a higher `schema_version`, and then a loader up to 0.9.8 gives out no numbers. A manager follows the same rules.
 
 A skip applies only to the package with the recorded CRC. A replacement
 package can load at the next start. The loader uses a temporary `.part` file

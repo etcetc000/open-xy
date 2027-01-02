@@ -432,21 +432,13 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertEqual(info0['loader']['capabilities'], report['capabilities'])
                 self.assertEqual(info0['exports'], report['exports'])
                 self.assertFalse(info0['has_xymod_svg'])
-                # Verify the linked Blackfin binary encodes the exact taken bitmask words in module.bin
-                # and leaves fresh numbers available for loadable synths on a fresh device (state=missing).
-                from tooling import contract
+                # Verify the linked Blackfin binary encodes the exact taken bitmask words in module.bin.
                 from tooling.formats import elf32
                 _sections, symbols = elf32((built / 'analysis/module.elf').read_bytes())
                 base_addr = memory_profile(config(), memory)['module_base']
                 offset = symbols['sdk_loader_taken']['value'] - base_addr
                 actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(32)]
                 self.assertEqual(actual_words, [w for words in report['taken'].values() for w in words])
-                self.assertEqual(info0['loader']['reserved'], report['reserved'])
-                pools, _taken = contract.pools(config()['identities'])
-                taken = {pool: {w * 32 + b for w, word in enumerate(words) for b in range(32) if word & (1 << b)}
-                         for pool, words in report['taken'].items()}
-                assigned = contract.assign(['additive', 'gem'], {}, pools, taken)
-                self.assertEqual(set(assigned), {'additive', 'gem'})
                 if not with_l2:
                     self.assertEqual(set(info0['rejected']),
                                      {'missing_pkg', 'missing_artifact', 'bad_sha256', 'bad_interface', 'unmet_need'})

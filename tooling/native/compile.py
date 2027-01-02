@@ -343,7 +343,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     development). `loadable_drop`: the first of these board messages is lost (development). `loadable_leave`:
     machines leave memory after this many ms, and what they give back is filled (development)."""
     from . import (
-        active_services, check_companion_room, check_l2_services, check_module, check_native_object,
+        active_services, check_l2_services, check_module, check_native_object,
         compile_machine_cxx, execute, in_parallel, l2_loader_step, l2_wide_on, linked_machines,
         module_bytes, no_truncated_relocations, normalize_object, object_owners, one_definition,
         plain_extension_variants, runtime_objects, selected_members, selected_services, service_users,
@@ -380,7 +380,6 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     check_track_controls(machines)
 
     data_services = selected_services(profile, machines)
-    check_companion_room(machines, data_services)
     # The layout places each synth's voices (voice_heap.py): a heap synth's go to module memory
     # with the experimental larger one, as the builder's units for it do (layout_objects).
     memory = memory_of(profile, config())
@@ -551,7 +550,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     if has_loader(linked):
         exports = [symbols[name]['value'] for name in loader_source.export_symbols(linked_services)]
         summaries = link_loaded(directory, tools, linked, parts)
-        _pools, taken = loader_source.base_numbers(linked, rules=profile['identities'])
+        taken = loader_source.taken_numbers(linked, rules=profile['identities'])
         loading = dict(folder=loader_source.folder_of(loadable_root),
                        **({'base': True} if is_loader_base(linked) else {}),
                        **({'link_address': part_link.SYNTHETIC_LINK_ADDRESS} if summaries else {}),
@@ -561,8 +560,6 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                        capabilities=list(xymod.CAPABILITIES),
                        built_rows=loader_source.records_space_bytes(len(built_in(linked)))[0],
                        taken=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(taken))),
-                       reserved=dict(zip(loader_source.TAKEN_POOLS, loader_source.taken_words(
-                           loader_source.reserved_numbers(rules=profile['identities'])))),
                        exports=dict(zip(xymod.EXPORT_NAMES, exports)),
                        order=list(summaries), machines=summaries)
     if stage := local_platform.ACTIVE.get():

@@ -100,7 +100,7 @@ class Benchmark(unittest.TestCase):
             source = generate(folder, [synth], sweep=True).read_text(encoding='utf-8')
             self.assertEqual(rows(source, 'benchmark_settings'), ['{%d, %d},' % (c, v) for c, _l, v, _o in settings])
             self.assertIn('benchmark_defaults[8] = {%s};' % ', '.join(map(str, defaults)), source)
-            self.assertIn(f'benchmark_runs, 1, benchmark_settings, {len(settings)}, benchmark_defaults\n', source)
+            self.assertIn(f'benchmark_runs, 1, benchmark_settings, {len(settings)}, benchmark_defaults}}', source)
             self.assertNotIn('benchmark_settings', generate(folder, [effect], sweep=True).read_text(encoding='utf-8'))
             self.assertNotIn('benchmark_settings', generate(folder, [synth]).read_text(encoding='utf-8'))
         runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark/Benchmark.cpp').read_text(encoding='utf-8')

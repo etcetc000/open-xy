@@ -216,7 +216,7 @@ void giveBack(Slot& s)
         switchSites();
     }
     if (s.machine) {
-        loaded::byEngine[s.number] = nullptr;
+        loaded::bySlot[&s - slots] = nullptr;
         s.machine = nullptr;
     }
     s.made = nullptr;

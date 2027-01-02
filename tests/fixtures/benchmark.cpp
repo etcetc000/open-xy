@@ -43,12 +43,12 @@ int unfamiliar_ready() { return available && !(lose_after_stock && calls >= 9); 
 
 // One synth's record (MachineRecord.hpp) and its standard run, as the selection lists it.
 static const Run unfamiliar_runs[] = {{"unfamiliar", unfamiliar_engine_id, unfamiliar_ready, nullptr, 5, nullptr, 0}};
-static const MachineRecord unfamiliar_record = {
+static const NamedRecord unfamiliar_record = {{
     opxy::platform::machine_kind::kSynth, nullptr, nullptr, unfamiliar_ready, nullptr, nullptr, unfamiliar_engine_id,
     nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
     nullptr,
-    unfamiliar_runs, 1};
-const MachineRecord* const sdk_machine_records[] = {&unfamiliar_record};
+    unfamiliar_runs, 1}, nullptr, nullptr};
+const NamedRecord* const sdk_machine_records[] = {&unfamiliar_record};
 const u32 sdk_machine_record_count = 1;
 
 namespace opxy { namespace platform {

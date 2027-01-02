@@ -105,6 +105,17 @@ int registerPage(u32 k)
                : sdk_register_screen(&slots[k].record, &screens[k]);
 }
 
+/// Registers a slot's page for the first time.
+/// @param k The slot.
+/// @return As registerPage.
+int startPage(u32 k)
+{
+    slots[k].record.page = reinterpret_cast<const char*>(static_cast<Address>(slots[k].page));
+    screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
+                  static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
+    return registerPage(k);
+}
+
 /// A placed synth's descriptor and display. The part page shows once the slot is active
 /// (activateGui), the generic one until then.
 /// @param k The slot.
@@ -140,9 +151,7 @@ void guiSlot(u32 k)
     if (!preparedReason && !o.head) {
         keepPage(k, o);
     }
-    screens[k] = {reinterpret_cast<char*>(&pages[k]), sizeof(Page),
-                  static_cast<const char*>(vtableOf(k)), assetOf(k), &constructPage};
-    const int page = registerPage(k);
+    const int page = startPage(k);
     const int result = publishSlot(k, o, preparedReason, page);
     const u32 reason = s.reason;
     u32 at = put(
@@ -213,6 +222,9 @@ void guiLoadAll()
         for (u32 k = 0; k < slot_count; ++k) {
             guiReregister(k);
         }
+        for (u32 k = slot_count; k < slot_room; ++k) {
+            registerPage(k);
+        }
         return;
     }
     gui_loaded = true;
@@ -229,6 +241,9 @@ void guiLoadAll()
                 } else {
                     guiSlot(k);
                 }
+            }
+            for (u32 k = slot_count; k < slot_room; ++k) { // for what a project names that isn't here
+                startPage(k);
             }
         }
         heapHold(kArtworkRoom);
@@ -291,7 +306,7 @@ __attribute__((noinline)) void noteExtensions()
             note.add(s.id, kMessages[reason & 63], reason == contract::kConflict ? s.need : "");
         }
     }
-    // For two seconds, as ProjectCompanion.cpp's notice.
+    // For two seconds, as ProjectLoad.cpp's notice.
     if (note.count) {
         stock<void(const char*, u32, u32, u32)>(OPXY_STOCK(8d549168))(extension_note, 1, 0,
                                                                       0x40000000u);
@@ -306,7 +321,7 @@ const char* activateGui(u32 k)
     const char* shown = nullptr;
     s.active = true;
     if (kPreload && s.machine) {
-        loaded::byEngine[s.number] = s.machine;
+        loaded::bySlot[k] = s.machine;
     }
     // Preloading, the benchmark's loads take its blob into L2 on this role too (L2Loader.cpp
     // sdkL2Add).
@@ -344,6 +359,7 @@ void stopGui(u32 k)
 {
     Slot& s = slots[k];
     const bool ownScreen = s.made && s.made->register_screen;
+    s.ran = true; // before its data can be saved without it
     stopMachine(s);
     if (ownScreen) {
         leavePage(k);

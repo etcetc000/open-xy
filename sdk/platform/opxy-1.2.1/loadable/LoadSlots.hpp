@@ -4,6 +4,7 @@
 #pragma once
 
 #include "../runtime/MachineRecord.hpp"
+#include "../runtime/ModNumbers.hpp"
 #include "LoadExtensions.hpp"
 #include "LoadStock.hpp"
 
@@ -106,12 +107,14 @@ struct Slot {
     /// The record stock's registry gets for it: name, number, page, factory and flag (prepareSlot).
     Record record; // built from the file and state.json's numbers
     /// @var Slot::id
-    /// The mod's ID, padded with NULs.
+    /// The mod's ID, padded with NULs. Only one that a project names can be longer than a file's.
     /// @var Slot::name
     /// Its display name; the start of its ID until the file has been read.
-    char id[contract::kIdBytes], name[16];
+    char id[opxy::platform::kModIdBytes + 1], name[16];
+    /// Its version as its manifest states it, empty until the file has been read.
+    char version[24];
     /// @var Slot::number
-    /// Its engine, effect or player number, or an extension's row in the extension table.
+    /// Its engine, effect or player number (ModNumbers.hpp), or an extension's row in the extension table.
     /// @var Slot::page
     /// Its screen page number, its slot's (ModPages.hpp); 0 for an extension.
     u32 number, page;
@@ -173,6 +176,9 @@ struct Slot {
     /// GUI: a set without it was made, so it waits for the audio processor's answer even if it is
     /// active here.
     bool away; // GUI: wanted no more, so the audio role may not have it
+    /// GUI: it has run since the open project was loaded, and stopped (stopGui): what it kept for the
+    /// project is its own.
+    bool ran;
     /// GUI: a pattern named it, or a track held it, at the last scan (followUse).
     bool used; // GUI: something used it since the last scan that found nothing
     /// @var Slot::usedAt
@@ -271,12 +277,44 @@ struct Slot {
     u32 artAt, artBytes, artCrc;
 };
 // Once the plan is known, slotsTake allocates slot_count rows in one block. Only the
-// stock entry points are fixed at kSlots. Loaded synths publish by engine number.
+// stock entry points are fixed at kSlots. Loaded synths publish by slot.
 /// The start's slots, in the plan's order; the same on both processors when they read the same
 /// files.
 Slot* slots;
-/// How many slots there are, at most kSlots; 0 until the plan is read.
+/// How many slots there are, at most kSlots; 0 until the plan is read. On the GUI role a project adds one for a machine
+/// that isn't here (LoadMissing.hpp).
 u32 slot_count;
+/// How many the slot block has room for.
+u32 slot_room;
+// BEGIN slot lookup
+/// The slot with a number.
+/// @param pool The contract::Pools value the number is from.
+/// @param number An engine, effect or player number.
+/// @return Its slot, or slot_count when it is no mod's of that pool.
+u32 slotNumbered(u32 pool, u32 number)
+{
+    const u32 k = number - opxy::platform::kFirstModNumber;
+    return k < slot_count && slots[k].pool == pool ? k : slot_count;
+}
+/// The slot with an ID.
+/// @param pool The contract::Pools value its number is from.
+/// @param id The ID, not necessarily ended by a NUL.
+/// @param length Its characters.
+/// @return The slot, or slot_count when no mod of that pool has it.
+u32 slotNamed(u32 pool, const char* id, u32 length)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        u32 n = 0;
+        while (n < length && slots[k].id[n] && slots[k].id[n] == id[n]) {
+            ++n;
+        }
+        if (slots[k].pool == pool && n == length && !slots[k].id[n]) {
+            return k;
+        }
+    }
+    return slot_count;
+}
+// END slot lookup
 /// Why a slot isn't running: for good this session, or for now.
 /// @param s The slot.
 /// @return The reason, 1-31, or 0.

@@ -368,7 +368,7 @@ def merge_contract(device, files):
         theirs = stored = device_file(device, parts)
         if stored is None and name == contract.STATE and \
                 device_file(device, (contract.FOLDER, contract.STATE_DAMAGED)) is not None:
-            del out[parts]  # it holds off new numbers until it is repaired (docs/loadable-standard.md)
+            del out[parts]  # a new file would hide it from whoever repairs it (docs/loadable-standard.md)
             print('the device\'s damaged state waits for repair: no numbers added', flush=True)
             continue
         if parse(stored)[2] in (contract.MISSING, contract.INVALID):  # what a browser's interrupted send left

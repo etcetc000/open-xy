@@ -41,6 +41,7 @@
 #include "Players.hpp"
 #include "PlayerControls.hpp"
 #include "MachineRecord.hpp"
+#include "CodeCache.hpp"
 #include "Stock.hpp"
 
 extern "C" {
@@ -78,7 +79,7 @@ const u32 kPlayerSlots = 16;
 // Players.cpp's layout of a track's slot: the stock object below 0x480, State at
 // 0x800, the input after it, the turn counts (PlayerTurns, 0x1048..0x107c, SDK 1.44);
 // then the lifecycle words (0x1080..0x10fc) and, from 0x1100, one kept copy of State
-// and input per owned type (6..31, the profile's player range; the counts are not kept).
+// and input for each of the first kKeptPlayers players a project has on the track (the counts are not kept).
 /// Profile layout value for state offset in player activation and reset.
 const u32 kStateOffset = 0x800;
 /// Profile constant for input end in player activation and reset.
@@ -89,10 +90,9 @@ const u32 kWords = 8;
 const u32 kKeptOffset = 0x1100, /**< Profile layout value for kept offset in player activation and reset. */
     kKeptBytes = opxy::player::state_bytes + sizeof(PlayerInput) + kWords * 4; /**< Byte budget for kept in player activation and reset. */
 const u32 kKeptStride = (kKeptBytes + 15) & ~15u, /**< Profile constant for kept stride in player activation and reset. */
-    kFirstOwned = 6, /**< Profile constant for first owned in player activation and reset. */
-    kOwnedTypes = 26; /**< Profile constant for owned types in player activation and reset. */
+    kFirstOwned = 6; /**< Profile constant for first owned in player activation and reset. */
 static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lifecycle words overlap the kept copies");
-static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
+static_assert(kKeptOffset + kKeptPlayers * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
 /// (track): stock's removal, all-notes-off and reset first.
 OPXY_STOCK_AT(kRemove, 8d57ed9a);
 /// () -> the active project.
@@ -100,14 +100,16 @@ OPXY_STOCK_AT(kActiveProject, 8d584210);
 /// (track): stock's track update, which builds the pattern's player when the track has none and the player
 ///     is on there (8d57f004, which stock ran just before publishing).
 OPXY_STOCK_AT(kTrackUpdate, 8d57f004);
-// Which types' copies hold this boot's state, per track (zero at boot), and which
+/// Whose copy each of a track's areas holds, by type, in the order the project's players first needed one; 0 for none.
+u32 kept_type[kPlayerSlots][kKeptPlayers];
+// Which areas hold this boot's state, per track (zero at boot), and which
 // of them hold the parameter words the player menu overwrote.
 u32 kept[kPlayerSlots], /**< Fixed storage for kept in player activation and reset. */
     kept_words[kPlayerSlots]; /**< 32-bit slots used by kept. */
-// Per track: the lifecycle type (plus one) whose copy the last reset or all-notes-off
-// kept, until the next build; the menu build's leaving and arriving types (plus one);
+// Per track: the lifecycle type whose copy the last reset or all-notes-off
+// kept, until the next build; the menu build's leaving and arriving types (each 0 for none);
 // and the slot, which never moves.
-u8 leaving[kPlayerSlots], /**< Fixed storage for leaving in player activation and reset. */
+u32 leaving[kPlayerSlots], /**< Fixed storage for leaving in player activation and reset. */
     menu_from[kPlayerSlots], /**< Fixed storage for menu from in player activation and reset. */
     menu_to[kPlayerSlots]; /**< Fixed storage for menu to in player activation and reset. */
 /// Reference to slot of used by player activation and reset.
@@ -125,7 +127,7 @@ OPXY_STOCK_AT(kSlotBase, 84efc7a8);
 /// @return The encoded result `stock<char>(kSlotBase + (track << 16))`.
 char* slot_base(u32 track) { return stock<char>(kSlotBase + (track << 16)); }
 /// Byte displacement to pool in the stock record.
-const u32 kPoolOffset = kKeptOffset + kOwnedTypes * kKeptStride;
+const u32 kPoolOffset = kKeptOffset + kKeptPlayers * kKeptStride;
 static_assert(kPoolOffset <= 0x10000 && (kPoolOffset & 3) == 0, "No room for a project's copies past the kept ones");
 // What tooling/definitions.py KEPT_POOL_BYTES holds every collection's projectState players within.
 static_assert(0x10000 - kPoolOffset == 5024, "tooling/definitions.py KEPT_POOL_BYTES");
@@ -134,23 +136,42 @@ static_assert(0x10000 - kPoolOffset == 5024, "tooling/definitions.py KEPT_POOL_B
 /// @param track Zero-based stock track index.
 /// @param type Firmware type discriminator.
 /// @return Whether the keepable check succeeded.
-bool keepable(u32 track, u32 type) {
-    return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;
+bool keepable(u32 track, u32 type) { return track < kPlayerSlots && type >= kFirstOwned; }
+/// @brief Find the area a player's copy on a track is in.
+/// @param track Zero-based stock track index.
+/// @param type Firmware type discriminator.
+/// @param take Give it a free area when it has none.
+/// @return Its index, or kKeptPlayers for none.
+u32 area_of(u32 track, u32 type, bool take = false) {
+    if (!keepable(track, type)) return kKeptPlayers;
+    const InterruptsMasked masked;  // the worker installs a project's while the sequencer resets a player
+    for (u32 i = 0; i < kKeptPlayers; ++i) {
+        u32& here = kept_type[track][i];
+        if (here && here != type) continue;
+        if (!here && !take) return kKeptPlayers;
+        here = type;
+        return i;
+    }
+    return kKeptPlayers;
 }
+/// @brief Whether an area's copy is kept.
+/// @param bits kept or kept_words.
+/// @param track Zero-based stock track index.
+/// @param area From area_of.
+/// @return False for kKeptPlayers.
+bool holds(const u32* bits, u32 track, u32 area) { return area < kKeptPlayers && (bits[track] >> area & 1); }
 /// @brief Resolve kept area for player activation and reset.
 /// @param object Borrowed object supplied by the current stock callback.
-/// @param type Firmware type discriminator.
+/// @param area From area_of.
 /// @return Pointer into the storage used for player activation and reset.
-char* kept_area(void* object, u32 type) {
-    return static_cast<char*>(object) + kKeptOffset + (type - kFirstOwned) * kKeptStride;
-}
+char* kept_area(void* object, u32 area) { return static_cast<char*>(object) + kKeptOffset + area * kKeptStride; }
 /// @brief Resolve kept word for player activation and reset.
 /// @param object Borrowed object supplied by the current stock callback.
-/// @param type Firmware type discriminator.
+/// @param area From area_of.
 /// @param k Key or position being inspected.
 /// @return Pointer into the storage used for player activation and reset.
-opxy::i32* kept_word(void* object, u32 type, u32 k) {
-    return reinterpret_cast<opxy::i32*>(kept_area(object, type) + opxy::player::state_bytes + sizeof(PlayerInput)) + k;
+opxy::i32* kept_word(void* object, u32 area, u32 k) {
+    return reinterpret_cast<opxy::i32*>(kept_area(object, area) + opxy::player::state_bytes + sizeof(PlayerInput)) + k;
 }
 /// @brief Resolve owned for player activation and reset.
 /// @param type Firmware type discriminator.
@@ -174,11 +195,18 @@ const Player* owned(u32 type) {
 bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
     *state = nullptr;
     *words = nullptr;
-    if (!keepable(track, type)) return false;
-    char* slot = slot_base(track);
-    if (kept[track] >> (type - kFirstOwned) & 1) *state = kept_area(slot, type);
-    if (kept_words[track] >> (type - kFirstOwned) & 1) *words = kept_word(slot, type, 0);
+    const u32 area = area_of(track, type);
+    if (holds(kept, track, area)) *state = kept_area(slot_base(track), area);
+    if (holds(kept_words, track, area)) *words = kept_word(slot_base(track), area, 0);
     return *state || *words;
+}
+
+/// @brief List the players a track keeps something of.
+/// @param track Zero-based stock track index.
+/// @param area 0 to kKeptPlayers - 1.
+/// @return The type of the one in that area, or 0.
+u32 player_kept_type(u32 track, u32 area) {
+    return holds(kept, track, area) || holds(kept_words, track, area) ? kept_type[track][area] : 0;
 }
 
 /// @brief Resolve player kept install for player activation and reset.
@@ -187,15 +215,16 @@ bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
 /// @return Borrowed pointer, null if no matching record is available.
 void* player_kept_install(u32 track, u32 type) {
     const Player* p = owned(type);
-    if (!keepable(track, type) || !p) return nullptr;
+    const u32 at = p ? area_of(track, type, true) : kKeptPlayers;
+    if (at == kKeptPlayers) return nullptr;
     char* slot = slot_base(track);
-    char* area = kept_area(slot, type);
+    char* area = kept_area(slot, at);
     __builtin_memset(area, 0, opxy::player::state_bytes);
     PlayerInput input;
     __builtin_memset(&input, 0, sizeof input);
     for (u32 i = 0; i < 8; ++i) input.shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
     __builtin_memcpy(area + opxy::player::state_bytes, &input, sizeof input);
-    kept[track] |= 1u << (type - kFirstOwned);
+    kept[track] |= 1u << at;
     slot_of[track] = slot;
     return area;
 }
@@ -205,10 +234,11 @@ void* player_kept_install(u32 track, u32 type) {
 /// @param type Firmware type discriminator.
 /// @param words Contiguous words in firmware order.
 void player_kept_install_words(u32 track, u32 type, const i32* words) {
-    if (!keepable(track, type)) return;
+    const u32 area = area_of(track, type, true);
+    if (area == kKeptPlayers) return;
     char* slot = slot_base(track);
-    for (u32 k = 0; k < kWords; ++k) *kept_word(slot, type, k) = words[k];
-    kept_words[track] |= 1u << (type - kFirstOwned);
+    for (u32 k = 0; k < kWords; ++k) *kept_word(slot, area, k) = words[k];
+    kept_words[track] |= 1u << area;
     slot_of[track] = slot;
 }
 
@@ -231,12 +261,13 @@ u8* player_kept_pool(u32 track, u32& size) {
 /// @param type Firmware type discriminator.
 void player_keep_state(void* object, u32 type) {
     const u32 track = *reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4);
-    if (!keepable(track, type)) return;
-    __builtin_memcpy(kept_area(object, type), player_state(object), opxy::player::state_bytes);
-    __builtin_memcpy(kept_area(object, type) + opxy::player::state_bytes,
+    const u32 area = area_of(track, type, true);
+    if (area == kKeptPlayers) return;
+    __builtin_memcpy(kept_area(object, area), player_state(object), opxy::player::state_bytes);
+    __builtin_memcpy(kept_area(object, area) + opxy::player::state_bytes,
                      const_cast<const PlayerInput*>(player_input(object)), sizeof(PlayerInput));
-    kept[track] |= 1u << (type - kFirstOwned);
-    leaving[track] = static_cast<opxy::u8>(type + 1);
+    kept[track] |= 1u << area;
+    leaving[track] = type;
     slot_of[track] = object;
 }
 }}
@@ -262,7 +293,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
         // The player menu's defaults follow this build: note the player that left
         // (its reset kept a copy since its own build) and the one that arrives.
         menu_from[track] = flag ? leaving[track] : 0;
-        menu_to[track] = flag && keepable(track, type) ? static_cast<opxy::u8>(type + 1) : 0;
+        menu_to[track] = flag && keepable(track, type) ? type : 0;
         leaving[track] = 0;
     }
     // State changes from here until both restores are done: the project save's copy
@@ -284,10 +315,10 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     player_roots(object).clear(); // Ownership is transient, even when restoring a kept state.
     life->global_seen = 0;  // globalState: the stored bytes again (PlayerGlobal.cpp)
     life->turns_seen = 0;   // encoderTurns: the build zeroed the turn counts' events (Players.cpp)
-    if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
-        __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
+    if (const u32 area = area_of(track, type); holds(kept, track, area)) {
+        __builtin_memcpy(player_state(object), kept_area(object, area), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
-                         kept_area(object, type) + opxy::player::state_bytes, sizeof(PlayerInput));
+                         kept_area(object, area) + opxy::player::state_bytes, sizeof(PlayerInput));
     }
     // The first build on the track since its project was published: the bytes the
     // project saved for this player, if any (PlayerProject.cpp).
@@ -306,14 +337,14 @@ void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
     void* slot = track < kTracks && k < kWords ? slot_of[track] : nullptr;
     if (slot) {
         const u32 from = menu_from[track], to = menu_to[track];
-        if (from && keepable(track, from - 1u) && (kept[track] >> (from - 1u - kFirstOwned) & 1)) {
+        const u32 left = area_of(track, from), arrives = area_of(track, to);
+        if (holds(kept, track, left)) {
             const opxy::i32 own = stock<const opxy::i32*(u32)>(kParameters)(track)[k];
-            *kept_word(slot, from - 1u, k) = own;
-            if (k == kWords - 1) kept_words[track] |= 1u << (from - 1u - kFirstOwned);
+            *kept_word(slot, left, k) = own;
+            if (k == kWords - 1) kept_words[track] |= 1u << left;
             if (from == to) value = own;  // the same player chosen again keeps its words
         }
-        if (to && to != from && (kept_words[track] >> (to - 1u - kFirstOwned) & 1))
-            value = *kept_word(slot, to - 1u, k);
+        if (to != from && holds(kept_words, track, arrives)) value = *kept_word(slot, arrives, k);
         if (k == kWords - 1) menu_from[track] = menu_to[track] = 0;
     }
     stock<void(u32, u32, opxy::i32)>(kSetParameter)(track, k, value);
@@ -343,6 +374,7 @@ u32 sdk_life_project() {
             }
         }
         kept[track] = kept_words[track] = 0;
+        for (u32& type : kept_type[track]) type = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
     // The project's own copies of the players its tracks had (PlayerProject.cpp), if any.

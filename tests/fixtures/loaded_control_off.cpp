@@ -8,8 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <MachineRecord.hpp>
-#include "host_heap.hpp"
+#include "project_stock.hpp"
+#include "player_machines.hpp"
+#include "project_master.hpp"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include <LoadWanted.hpp>
 #include <TrackControlProject.cpp>
@@ -22,19 +23,10 @@ using opxy::platform::ControlMachine;
 extern "C" void sdk_control_forget() {}
 void opxy::platform::control_loaded(const ControlMachine&) {}
 opxy::platform::AuxService sdk_aux;
-extern "C" { const char* sdk_project_saving; }
 namespace opxy { namespace platform { void barrier() {} } }
 
-namespace {
-u32 write_file(const void* data, u32 size, u32 count, void* file) {
-    return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
-}
-void no_path(unsigned char* to) { for (u32 i = 0; i < 24; ++i) to[i] = 0; }   // stock's string: no project is open
-}
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
-    if (address == 0x8fed0780) return reinterpret_cast<Address>(&write_file);
-    if (address == 0x8d4e1980) return reinterpret_cast<Address>(&no_path);
-    if (const Address at = host_heap::at(address)) return at;
+    if (const Address at = project_stock::at(address)) return at;
     std::abort();
 }
 
@@ -55,7 +47,7 @@ Slot slotOf(u32 number, const char* id) {
 }
 Slot slot_state[kSlots] = {slotOf(100, "first"), slotOf(101, "second")};
 Slot* slots = slot_state;
-namespace loaded { void* byEngine[256]; }
+namespace loaded { void* bySlot[256]; }
 const u32 slot_count = kSlots, runtime_rows = kSlots;
 ControlMachine runtime_control[kSlots];
 unsigned char records[kSlots][kControlBytes];
@@ -245,7 +237,17 @@ int main(int argc, char** argv) {
         if (slots[0].refused != (damaged ? 0 : 17) || slots[0].reason != (damaged ? 4 : 0) || !slots[0].leaving) return 10;
         giveBack(slots[0]);  // as the worker does
     }
-    sdk_control_kept_write(stdout);
+    std::FILE* const file = std::tmpfile();
+    opxy::platform::project_file::ZipWriter zip;
+    zip.start(file);
+    opxy::platform::project_file::PartWriter part(zip, opxy::platform::project_file::modMemory.next());
+    part.begin("kept");
+    sdk_control_kept_write(&part, "/fat32/projects/workspace.openxy");
+    part.end();
+    zip.end();
+    std::fseek(file, 30 + 4, SEEK_SET);  // past the entry's header and name
+    for (int c; (c = std::fgetc(file)) != EOF;) std::putchar(c);
+    std::fclose(file);
     // A new project gives each machine nothing back, and holds nothing.
     forget_kept();
     return host_heap::blocks ? 4 : 0;

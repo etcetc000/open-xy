@@ -21,7 +21,7 @@ run in a workbench without importing firmware headers.
 | Strings, numbers, notes and time divisions | `opxy/text`, `opxy/music`, `opxy/time` |
 | Fixed-point arithmetic, tables, filters | `opxy/math` and `opxy/dsp` |
 | Retained graphics and UI state | [Display](display.md) and `opxy/ui` |
-| Playback, saving and restoration | [Player lifecycle](player-lifecycle.md) and [project companions](projects.md) |
+| Playback, saving and restoration | [Player lifecycle](player-lifecycle.md) and [projects](projects.md) |
 | Host doubles and recorded frames | `opxy/testing` in host tests |
 | Shared controllers | [Extensions](extensions.md), with `opxy/extension` available to extension code |
 | Native memory placement and services | [Platform CPU capabilities](cpu-capabilities.md) |

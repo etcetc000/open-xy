@@ -53,7 +53,7 @@ int benchmarkSlot(u32 k, const char** id, u32* engine, void* (**factory)(u32))
         return 3;
     }
     const bool synth =
-        (s.machine && loaded::byEngine[s.number]) || (s.running && s.kind && s.kind->code == contract::kWhole);
+        (s.machine && loaded::bySlot[k]) || (s.running && s.kind && s.kind->code == contract::kWhole);
     if (!s.registered || s.reason || !synth) {
         return 2;
     }
@@ -164,27 +164,28 @@ int sdkLoaderEffectReady(const Record* record, const opxy::platform::Screen* scr
 {
     return sdk_effect_ready(record, nullptr) == 1 && ownPageReady(record, screen);
 }
-/// Whether a page is a loaded machine's own. A machine that isn't running shows the generic page,
-/// which counts too.
+// BEGIN page owner
+/// Whether a page is a slot's own, which is painted under stock's popups. A machine that isn't running
+/// or isn't here shows the generic page, which counts too.
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderOwned(u32 page)
 {
     const u32 k = page - opxy::platform::kFirstModPage;
-    return k < slot_count && slots[k].pool != contract::Players && slots[k].registered &&
-           readyOf(k) == 1 && (!slots[k].running || slots[k].made->page);
+    return k < slot_count && slots[k].pool != contract::Players && pageObject(k) &&
+           (!slots[k].running || slots[k].made->page);
 }
+// END page owner
 /// When a slot has this engine number and no machine active there: 2 for one that can be chosen, as
 /// it is only not loaded, 1 for one missing, off or refused; else 0. What a project keeps for it is
 /// still its machine's (startup.cpp.in sdk_engine_waiting).
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 int sdkLoaderWaiting(u32 engine)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        if (slots[k].pool == contract::Engines && slots[k].number == engine) {
-            return slots[k].active ? 0 : slots[k].reason ? 1 : 2;
-        }
+    if (engine < opxy::platform::kFirstModNumber) {
+        return 0;
     }
-    return 0;
+    const u32 k = slotNumbered(contract::Engines, engine);
+    return k == slot_count || slots[k].reason ? 1 : slots[k].active ? 0 : 2;
 }
 // The own screen page of the loaded sample engine with this number when that screen is ready, else
 // 0 (startup.cpp.in sdk_sample_screen). Its slot's page is that screen's; its record's is the
@@ -195,15 +196,12 @@ int sdkLoaderWaiting(u32 engine)
 // NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
 u32 sdkLoaderSampleScreen(u32 engine)
 {
-    for (u32 k = 0; k < slot_count; ++k) {
-        const Slot& s = slots[k];
-        if (!s.running || s.pool != contract::Engines || s.number != engine) {
-            continue;
-        }
-        const opxy::platform::MachineRecord& m = *s.made;
-        return m.screen_ready && m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
+    const u32 k = slotNumbered(contract::Engines, engine);
+    if (k == slot_count || !slots[k].running) {
+        return 0;
     }
-    return 0;
+    const opxy::platform::MachineRecord& m = *slots[k].made;
+    return m.screen_ready && m.ready() == 1 && m.screen_ready() == 1 ? value(m.screen_page) : 0;
 }
 
 // END sample screen
@@ -291,6 +289,9 @@ void sdkLoaderProject(void* project)
     for (u32& w : project_uses) {
         w = 0;
     }
+    for (u32 k = 0; k < slot_count; ++k) {
+        slots[k].ran = false;
+    }
     eachPattern(project, [&](u32 track, const u32* block) {
         eachNamed(track, block, [&](u32 k) {
             if (project_uses[k / 32] >> k % 32 & 1) {
@@ -312,6 +313,27 @@ void sdkLoaderProject(void* project)
         return false;
     });
 }
+
+// BEGIN mod name
+// An ID comes without the padding of a slot's.
+// NOLINTNEXTLINE(misc-definitions-in-headers) The loader is the one unit that includes this.
+u32 sdkLoaderMod(u32 number, const char* id, const char** name, const char** version)
+{
+    for (u32 k = 0; k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        const bool runs = s.active && !s.away;
+        if ((number && s.number != number) || !sameText(s.id, id)) {
+            continue;
+        }
+        if (runs || s.ran) {
+            *name = s.name;
+            *version = s.version[0] ? s.version : nullptr;
+            return runs ? 1 : 2;
+        }
+    }
+    return 0;
+}
+// END mod name
 
 // A chosen or auditioned preset, which stock's worker parses in a job of one of three types and
 // applies on another task once the job has run: until then the track plays its old sound (abi:
@@ -371,11 +393,8 @@ u32 sdkLoaderPreset(u32* preset, u32 track, const void* json)
 {
     const u32 read = stock<u32(u32*, u32, const void*)>(OPXY_STOCK(8d4e4074))(preset, track, json);
     const PresetJob& job = *reinterpret_cast<const PresetJob*>(runningJob());
-    for (u32 k = 0; read && k < slot_count; ++k) {
-        if (slots[k].pool != contract::Engines || slots[k].number != preset[74] ||
-            chosenAgain(job)) {
-            continue;
-        }
+    const u32 k = slotNumbered(contract::Engines, preset[74]);
+    if (read && k < slot_count && !chosenAgain(job)) {
         ask(k); // one that is here stays
         workGui(k);
         waitLoaded([&] {

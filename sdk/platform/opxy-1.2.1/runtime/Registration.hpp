@@ -63,10 +63,10 @@ static_assert(sizeof(StockString) == 28, "Stock string layout");
 // Addresses are integers so the stock tables are constant data, not constructors.
 /// One stock record table of 48-byte records and the name map beside it.
 struct Registry {
-    /// Storage for the registered machines.
-    Address records;
-    /// IDs below this have a record.
-    u32 limit;
+    /// The address that 48 times an ID more is its record.
+    Address (*base)(u32 id);
+    /// The bound a valid ID is below.
+    u32 (*limit)(u32 id);
     /// Resolver result for an unknown name.
     u32 missing;
     /// Word 1 stays null until initialized.

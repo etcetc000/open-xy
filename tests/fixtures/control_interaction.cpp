@@ -18,6 +18,8 @@ const void* sdk_drumline_get() { return nullptr; }
 extern "C" opxy::u32 sdk_project_locks_held_value(opxy::u32, opxy::u32, opxy::u32, opxy::i32*) { std::abort(); }
 extern "C" opxy::u32 sdk_project_locks_held_set(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::i32) { std::abort(); }
 extern "C" void sdk_project_locks_frame() {}
+extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
+void sdk_project_notice_frame() {}
 
 namespace {
 using opxy::i32;
