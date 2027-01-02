@@ -691,6 +691,14 @@ adapters' own cut never fires (only the idle sends act). The hook is the
 
 ## Synth voices
 
+The common onset path reads the parent voice's key byte at +0x50 and
+velocity byte at +0x54 before calling method +16 at `8d51b1ae`. With
+[`synthNoteKey`](machines/synth.md#original-note-key), the adapter keeps
+the key separately for each of the 256 stock indices until that owner
+starts. A file using the key carries the whole adapter. The split
+voice entry keeps its owner and strike convention.
+
+
 Stock asks the factory for a voice object per voice index and calls
 it through an 11-entry method table (for sample engines the index is a voice
 wrapper's number, 0..26, see [sample engines](#sample-engines); the synth

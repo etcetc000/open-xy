@@ -159,6 +159,14 @@ inline int probe_start(void* h) { return loaded::start(h, 60, 127); }
             result = run([self.host_build(folder, [driver, stub], v2=True, strike=True)])
             self.assertEqual(result.returncode, 0, 'loaded velocity step %d failed' % result.returncode)
 
+    def test_note_key_keeps_its_adapter_without_changing_the_split_start_entry(self):
+        from tooling.loadable import eligible
+        m = probe(1)
+        for strike in ((), ('synthVelocity',)):
+            m.experimental = strike + ('synthNoteKey',)
+            self.assertTrue(eligible.whole(m))
+            self.assertFalse(eligible.in_parts(m))
+
     def test_strike_requires_a_compatible_loader_only_when_requested(self):
         for enabled in (False, True):
             m = probe(1)

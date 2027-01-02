@@ -8,6 +8,7 @@ LIFECYCLE = {
     'step': 'experimental',
     'globalState': 'experimental',
     'synthVelocity': 'experimental',
+    'synthNoteKey': 'experimental',
     'heldRootUpdates': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
@@ -42,7 +43,7 @@ def machine_features(record, version, definition, timed_step):
         used.add('step')
     allowed = used | ({'settled'} if record.get('kind') in ('synth', 'drum') else set())
     if record.get('kind') == 'synth':
-        allowed.add('synthVelocity')
+        allowed.update(('synthVelocity', 'synthNoteKey'))
     unused = set(names) - allowed
     require(not unused, f'Remove unused experimental features from machine.json: {sorted(unused)}')
     for name in sorted(used):

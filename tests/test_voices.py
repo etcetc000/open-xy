@@ -56,7 +56,7 @@ class SynthVoices(unittest.TestCase):
             definition['resources']['voiceCapacity'] = capacity
             validate_definition(definition, 'sample')
 
-    def run_fixture(self, capacity, source, engine=ENGINE, idle=False, compile_error=None, *, v2=False, strike=False):
+    def run_fixture(self, capacity, source, engine=ENGINE, idle=False, compile_error=None, *, v2=False, strike=False, key=False):
         definition = copy.deepcopy(fixture('probesynth').definition)
         definition['id'] = 'probe'
         for i in range(4):
@@ -78,6 +78,7 @@ class SynthVoices(unittest.TestCase):
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                        *(['-DOPXY_SYNTH_VELOCITY=1'] if strike else ()),
+                       *(['-DOPXY_SYNTH_NOTE_KEY=1'] if key else ()),
                        *(['-DOPXY_SDK_V2=1'] if v2 else ()),
                        *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp')]
@@ -102,6 +103,23 @@ class SynthVoices(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_velocity_follows_the_owner_through_restarts_and_waits(self):
         self.run_fixture(1, VELOCITY_DRIVER, VELOCITY_ENGINE, v2=True, strike=True)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_note_key_survives_waits_and_tracks_the_latest_start(self):
+        for strike in (False, True):
+            with self.subTest(strike=strike):
+                self.run_fixture(1, KEY_DRIVER, KEY_ENGINE, v2=True, strike=strike, key=True)
+
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS fixture required')
+    def test_stock_onset_passes_parent_key_in_r1(self):
+        from tooling.formats import ldr, mapped_offset
+        data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        # R1 = B[P4+0x50], R2 = B[P4+0x54]; method +16; CALL(P0).
+        for address, expected in ((0x8d51b188, 'a1e45000a2e45400'),
+                                  (0x8d51b1a4, '00ad'), (0x8d51b1ae, '6000')):
+            raw = bytes.fromhex(expected)
+            offset = mapped_offset(ldr(data), address, len(raw))
+            self.assertEqual(data[offset:offset + len(raw)], raw)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_without_opt_in_helpers_named_note_are_ignored(self):
@@ -222,6 +240,52 @@ inline void render(Voice& v, Shared&, opxy::u32, opxy::Output out, opxy::Paramet
 }
 }
 '''
+KEY_ENGINE = VELOCITY_ENGINE + r'''
+namespace probe {
+unsigned keys[257], strikes[257];
+inline void start(Voice& v, Shared& shared, opxy::u32 owner, opxy::u32 key) {
+    keys[owner] = key;
+    strikes[owner] = v.notes;
+    start(v, shared, owner);
+}
+}
+'''
+KEY_DRIVER = r'''#include "voice.cpp"
+opxy::u32 sdk_voice_ticks() { return 0; }
+opxy::u32 sdk_synth_title_slot(opxy::u32, opxy::u32 index) { return index; }
+int main() {
+    void* a = probe_factory(0);
+    void* b = probe_factory(1);
+    void* waiting = probe_factory(255);
+    opxy::i32 out[opxy::block_frames], controls[8] = {};
+    probe_start(a, 127, 80);
+    probe_render(a, out, controls);
+    probe_start(b, 60, 90);
+    probe_render(b, out, controls);
+    if (probe::keys[1] != 127 || probe::keys[2] != 60) return 1;
+    probe_start(waiting, 37, 100);
+    probe_start(waiting, 42, 33);
+    probe_render(waiting, out, controls);
+    if (probe::starts != 2) return 2;
+    probe_start(b, 0, 82);
+    probe_render(a, out, controls);
+    probe_render(waiting, out, controls);
+    if (probe::keys[256] != 42 || probe::keys[2] != 0) return 3;
+#ifdef OPXY_SYNTH_VELOCITY
+    if (probe::strikes[256] != 33 || probe::strikes[2] != 82) return 4;
+#else
+    if (probe::hooks) return 5;
+#endif
+    probe_start(waiting, 255, 20);
+    if (probe::keys[256] != 128) return 6;
+    probe_start(waiting, 0, 20);
+    if (probe::keys[256] != 0) return 7;
+    probe_start(waiting);
+    if (probe::keys[256] != 128) return 8;
+    return 0;
+}
+'''
+
 VELOCITY_DRIVER = r'''#include "voice.cpp"
 opxy::u32 sdk_voice_ticks() { return 0; }
 opxy::u32 sdk_synth_title_slot(opxy::u32, opxy::u32 index) { return index; }

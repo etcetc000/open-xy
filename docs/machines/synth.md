@@ -202,6 +202,27 @@ elsewhere, a `note` defined only in the aliasing namespace is invisible.
 The compiler rejects near matches such as `const Shared&`, `int` velocity
 or a velocity passed by reference, including `const opxy::u32&`. Opting in requires a callback the adapter can find.
 
+### Original note key
+
+To distinguish the played key from the changing pitch buffer, use
+`"sdk": "^2.1"` and add `"synthNoteKey"` to the `experimental` list in
+`machine.json`. Replace the three-argument start callback with
+
+```cpp
+void start(Voice& voice, Shared& shared, opxy::u32 owner, opxy::u32 key);
+```
+
+The fourth argument is a MIDI key from 0 to 127, or 128 when unknown.
+Check the range before indexing a table. A waiting voice receives the
+key from its latest start. Pitch bends and legato changes without a new
+start leave that identity alone. Continue to use the pitch buffer for
+the sounding frequency. The callback runs on the audio thread.
+
+This option works with or without `synthVelocity`. When both are enabled,
+`note` delivers velocity immediately before `start`. Browser previews use
+the played key and the host CPU test uses A4 (69). Key-aware synths
+package their own voice adapter in a [whole file](../loadable.md#a-machines-part).
+
 Storage begins zeroed; `owner` is a stable nonzero voice ID, the stock voice
 index plus one. A large voice may declare `static constexpr unsigned
 zeroed_bytes` (a multiple of 4 for word stores) to have only that leading

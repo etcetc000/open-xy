@@ -44,14 +44,26 @@ void opxy_note(Voice* voice, opxy::u32 velocity) {
 #endif
 }
 #endif
+#if @SYNTH@ && defined(OPXY_SYNTH_NOTE_KEY)
+// Older WebAssembly hosts omit the second argument, which becomes zero.
+// Encode a supplied MIDI key as key + 1 so key 0 stays distinguishable.
+void opxy_start(Voice* voice, opxy::u32 key_code = 0) {
+#else
 void opxy_start(Voice* voice) {
+#endif
 #if @SYNTH@ && defined(OPXY_SYNTH_VELOCITY)
     auto& velocity = note_velocity[voice - voices];
     sdk_voice_note::call(*voice, shared, velocity);
     // An unprimed retrigger, like any start from an older runner, gets a full strike.
     velocity = sdk_voice_note::kFullVelocity;
 #endif
+#if @SYNTH@ && defined(OPXY_SYNTH_NOTE_KEY)
+    using Start = void (*)(Voice&, Shared&, opxy::u32, opxy::u32);
+    const opxy::u32 key = key_code && key_code <= 128 ? key_code - 1 : 128;
+    static_cast<Start>(&@NAMESPACE@::start)(*voice, shared, owner(voice), key);
+#else
     @NAMESPACE@::start(*voice, shared, owner(voice));
+#endif
 }
 void opxy_release(Voice* voice) { @RELEASE_CALLBACK@ }
 void opxy_destroy(Voice* voice) { @NAMESPACE@::destroy(*voice, shared, owner(voice)); }

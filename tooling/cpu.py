@@ -96,7 +96,11 @@ int main() {
 #ifdef OPXY_SDK_V2
         sdk_voice_note::call(voice, shared);
 #endif
+#ifdef OPXY_SYNTH_NOTE_KEY
+        @NS@::start(voice, shared, 1, 69);  // A4, matching the 440 Hz pitch buffer
+#else
         @NS@::start(voice, shared, 1);
+#endif
     }, [&](const opxy::i32* parameters, int b) {
         @NS@::render(voice, shared, 1, output, parameters, pitch@AUDIO_ARGUMENT@);
         sink = sink + output[b & (opxy::block_frames * @CHANNELS@ - 1)];

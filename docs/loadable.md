@@ -9,7 +9,7 @@ the loader holds a synth's [voices](#voices), a pool larger than module memory i
 every loader base links. SDK 1.x and 2.x synths, and SDK 2.x controllers,
 load alike: the callbacks' C signatures are the same, so one base plays both. The loader draws affine
 pages with closed, counted or quadratic paths, including full-canvas pages.
-A synth whose page uses another drawing option, or that has a track stage or its own audio on screen, is
+A synth whose page uses another drawing option, or that has a track stage, its own audio on screen or [note keys](machines/synth.md#original-note-key), is
 packaged [whole](#a-machines-part). Every enabled file is registered at start, and is loaded into stock's heap when a
 project or a track names it ([loading](#loading)); with the `l2_loader` capability its hot code is copied
 to L2 as a built-in synth's is ([L2](#l2)).

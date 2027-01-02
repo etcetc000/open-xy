@@ -185,8 +185,8 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
     def test_custom_preview_build_gates_the_strike_hook_on_the_contract(self):
         compiler = self.wasm_compiler()
         # The preview contract plays notes at default velocity and checks the synth export.
-        for sdk, expected in ((None, 0), ('1.47', 0), ('^2.1', 102)):
-            with self.subTest(sdk=sdk), tempfile.TemporaryDirectory() as tmp:
+        for sdk, expected, keyed in ((None, 0, False), ('1.47', 0, False), ('^2.1', 102, False), ('^2.1', 102, True)):
+            with self.subTest(sdk=sdk, keyed=keyed), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp).resolve()
                 folder = root / 'machine'
                 with redirect_stdout(io.StringIO()):
@@ -198,7 +198,7 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
                     # Keep the schema-1 definition but use the v2 display callback.
                     record = json.loads(manifest.read_text())
                     record['sdk'] = sdk
-                    record['experimental'] = ['synthVelocity']
+                    record['experimental'] = ['synthVelocity'] + (['synthNoteKey'] if keyed else [])
                     manifest.write_text(json.dumps(record))
                     display = folder / 'display.cpp'
                     text = display.read_text().replace('opxy::draw::Input', 'opxy::SynthScreenInput')
@@ -208,7 +208,8 @@ void note(Voice&, Shared&, opxy::u32) { __builtin_trap(); }
 namespace strikecheck {
 inline void initialize(Voice& v, Shared&, opxy::u32) { v.phase = 0; }
 inline void note(Voice& v, Shared&, opxy::u32 velocity) { v.phase += velocity; }
-inline void start(Voice& v, Shared&, opxy::u32) {
+inline void start(Voice& v, Shared&, opxy::u32@KEY@) {
+    @CHECK_KEY@
     if (v.phase != @EXPECTED@) __builtin_trap();
     v.phase = 0;
 }
@@ -217,7 +218,8 @@ inline void render(Voice&, Shared&, opxy::u32, opxy::Output out, opxy::Parameter
     for (unsigned i = 0; i < opxy::block_frames; ++i) out[i] = 1000;
 }
 }
-'''.replace('@EXPECTED@', str(expected)))
+'''.replace('@EXPECTED@', str(expected)).replace('@KEY@', ', opxy::u32 key' if keyed else '')
+                    .replace('@CHECK_KEY@', 'if (key < 48 || key > 80 || (key & 1)) __builtin_trap();' if keyed else ''))
                 with redirect_stdout(io.StringIO()):
                     custom_preview.build(compiler, folder, root / 'preview')
 
