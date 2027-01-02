@@ -15,7 +15,9 @@ typedef opxy::u32 u32;
 typedef __UINTPTR_TYPE__ Address;
 namespace contract = opxy::platform::contract;
 extern "C" {
-opxy::u8 sdk_drum_possible[256], sdk_mod_marks[256];
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8* sdk_mod_marks = nullptr;
+opxy::u32 sdk_mod_mark_count = 0;
 }
 namespace opxy {
 namespace platform {

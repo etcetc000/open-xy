@@ -39,17 +39,17 @@ extensions_drum_classify:
     [--SP] = P0;
     [--SP] = P1;
     [--SP] = R1;
-    /* The low byte's mark: a mod's number (ModNumbers.hpp) has its own table. */
+    /* The low byte's mark, or for a mod's number (ModNumbers.hpp) its slot's. */
     P0.H = sdk_drum_possible; P0.L = sdk_drum_possible;
     R1 = R0 >> 16;
     CC = R1 == 0;
-    IF CC JUMP .Lmarks;
-    P0.H = sdk_mod_marks; P0.L = sdk_mod_marks;
-.Lmarks:
+    IF !CC JUMP .Lmod;
     R1 = R0.B (Z);
     P1 = R1;
+.Lmark:
     P0 = P0 + P1;
     R1 = B[P0] (Z);
+.Lmarked:
     CC = R1 == 0;
     R1 = [SP++];
     P1 = [SP++];
@@ -67,6 +67,17 @@ extensions_drum_classify_file:
     CC = R0 < 3 (IU);
     LINK 0;
     JUMP.L stock_drum_classify_tail;
+.Lmod:
+    R1 = R0.L (Z);
+    P1 = R1;
+    P0.H = sdk_mod_mark_count; P0.L = sdk_mod_mark_count;
+    P0 = [P0];
+    R1 = 0; /* no mark past the last slot */
+    CC = P1 < P0 (IU);
+    IF !CC JUMP .Lmarked;
+    P0.H = sdk_mod_marks; P0.L = sdk_mod_marks;
+    P0 = [P0];
+    JUMP .Lmark;
 .size extensions_drum_classify_file, .-extensions_drum_classify_file
 .size extensions_drum_classify, .-extensions_drum_classify
 

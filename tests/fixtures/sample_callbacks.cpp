@@ -5,7 +5,9 @@
 #include <initializer_list>
 #include "DrumMachines.hpp"
 // This fixture contains only a sample engine; synthesis-kit ownership is absent.
-opxy::u8 sdk_drum_possible[256], sdk_mod_marks[256];
+opxy::u8 sdk_drum_possible[256] = {};
+opxy::u8* sdk_mod_marks = nullptr;
+opxy::u32 sdk_mod_mark_count = 0;
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
 bool sdk_drum_kit_engine(opxy::u32) { return false; }
 // The probe's engine ID: on the device the linker supplies the symbol's value;

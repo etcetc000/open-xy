@@ -3120,8 +3120,8 @@ from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 object), which the drum services already call, and stock's drum predicate
 `8d5b79f0` on that engine (1 for engine 3 or 4, else 0). The drums service
 hooks the predicate's entry (`extensions_drum_classify`) to alias an SDK kit
-to 4 first. Both built-in and loaded kits mark their engine's low byte in
-`sdk_drum_possible` before publishing their rows (`DrumMark`, `DrumMachines.hpp`).
+to 4 first. Both built-in and loaded kits mark their engine before publishing their rows
+(`DrumMark`, `DrumMachines.hpp`): a built-in one its low byte in `sdk_drum_possible`, a loaded one its slot in `sdk_mod_marks`.
 A zero byte skips the registry scan. A built-in kit's mark still requires an exact
 engine match and a ready kit. A loadable kit's number is marked as a kit's for good
 when its slot registers, and answers 4 without a scan while the kit is off, refused

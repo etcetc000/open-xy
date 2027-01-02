@@ -175,9 +175,13 @@ extern opxy::u32 sdk_drum_machine_count __asm__("sdk_drum_machine_count");
 /// By an engine's low byte, what kits may have it (DrumMark): zero rules one out. For numbers below kFirstModNumber.
 /// @return The table's address: a byte of DrumMark bits for each value of the low byte.
 extern opxy::u8 sdk_drum_possible[256] __asm__("sdk_drum_possible");
-/// The same for the mods' numbers, by slot. A table of its own, as files can import the other one, with its size.
+/// The same for the mods' numbers: exact, a byte for each slot, the loader's. A table of its own, as files can import
+/// the other one, with its size.
 /// @return The table's address.
-extern opxy::u8 sdk_mod_marks[256] __asm__("sdk_mod_marks");
+extern opxy::u8* sdk_mod_marks __asm__("sdk_mod_marks");
+/// How many slots sdk_mod_marks has a byte for, set after it.
+/// @return The count's address, on this processor.
+extern opxy::u32 sdk_mod_mark_count __asm__("sdk_mod_mark_count");
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32 engine) __asm__("sdk_drum_machine");
 /// @brief Whether an engine is a kit's: one that plays, or a loadable one that is out of memory or refused, whose
 ///     pads stock must go on reading as Drumline's in projects and presets. Only sdk_drum_machine gives its callbacks.
@@ -251,7 +255,8 @@ namespace opxy { namespace platform {
 /// @param engine Its number, below 256 or a slot's.
 /// @param marks DrumMark bits, added to those it has.
 inline void drum_mark_engine(u32 engine, u32 marks) {
-    u8& mark = (engine < kFirstModNumber ? sdk_drum_possible : sdk_mod_marks)[engine & 255];
+    const u32 slot = engine - kFirstModNumber;
+    u8& mark = slot < sdk_mod_mark_count ? sdk_mod_marks[slot] : sdk_drum_possible[engine & 255];
     mark = static_cast<u8>(mark | marks);
 }
 /// @brief An engine's marks.
@@ -259,7 +264,8 @@ inline void drum_mark_engine(u32 engine, u32 marks) {
 /// @return DrumMark bits, 0 for a number that is neither below 256 nor a slot's.
 inline u32 drum_marks(u32 engine) {
     if (engine < 256) return sdk_drum_possible[engine];
-    return engine - kFirstModNumber < 256 ? sdk_mod_marks[engine & 255] : 0;
+    const u32 slot = engine - kFirstModNumber;
+    return slot < sdk_mod_mark_count ? sdk_mod_marks[slot] : 0;
 }
 /// @brief Whether a loadable machine's file may state these marks for its number.
 /// @param marks DrumMark bits, 0 for a machine that is neither a kit nor a sample engine.

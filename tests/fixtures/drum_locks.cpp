@@ -134,7 +134,9 @@ static const DrumMachine sdk_drum_machines_rows[] = {
 };
 const DrumMachine* sdk_drum_machines = sdk_drum_machines_rows;
 u32 sdk_drum_machine_count = 3;
-u8 sdk_drum_possible[256] = {}, sdk_mod_marks[256] = {};
+u8 sdk_drum_possible[256] = {};
+u8* sdk_mod_marks = nullptr;
+u32 sdk_mod_mark_count = 0;
 }
 
 u32 opxy::platform::step_locks::take_step(u32 track) {

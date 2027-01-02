@@ -302,6 +302,7 @@ bool slotsTake(u32 count, u32 left, u32 saved)
         saved_numbers = carve<contract::Held>(at, saved);
         ModRecord* const records = carve<ModRecord>(at, count + 1);
         entries = carve<EntryPoints>(at, count + 1);
+        u8* const marks = carve<u8>(at, count);
         newest.says = carve<u8>(at, count);
         newest.crcs = carve<u32>(at, count);
         newest.coming = carve<u8>(at, count * contract::kWantRowBytes);
@@ -340,6 +341,9 @@ bool slotsTake(u32 count, u32 left, u32 saved)
             sdk_mod_pages = page_objects;
             sdk_mod_page_count = count; // on both roles: the audio role's records name the pages too
             slot_room = count;
+            sdk_mod_marks = marks;
+            opxy::platform::barrier();
+            sdk_mod_mark_count = count;
             for (u32 k = 0; k < count; ++k) {
                 slots[k].number = opxy::platform::kFirstModNumber + k;
                 slots[k].page = opxy::platform::kFirstModPage + k;
