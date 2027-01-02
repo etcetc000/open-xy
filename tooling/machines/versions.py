@@ -8,7 +8,7 @@ IDLE_SDK = (1, 22)
 PLAYER_DRAWING_SDK = (1, 26)
 MACHINE_TITLE_SDK = (1, 32)
 SDK_VERSION = (1, 47)  # frozen v1 ceiling and default for v1 starters
-V2_VERSION = (2, 0, 0)
+V2_VERSION = (2, 1, 0)
 # Select one contract per machine. A definition schema is independent of that selection.
 V2_RANGE = re.compile(r'(?:\^2\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?|'
                       r'>=2\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))? <3)')

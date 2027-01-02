@@ -72,6 +72,7 @@ for (let corner = 0; corner < 16; ++corner) {
 // A drum kit's keys and names, as the builder reads them (builder/core.mjs kitKey, kitModel):
 // each key's model within the kit and its controls 0..127, each model's name and labels text.
 const models = Number(process.argv[5] || 0);
+assert.equal(typeof engine.api.opxy_note, models ? 'undefined' : 'function', 'Only synth previews accept a strike');
 if (models) {
   const api = engine.api, bytes = () => new Uint8Array(api.memory.buffer);
   const text = (address, what) => {

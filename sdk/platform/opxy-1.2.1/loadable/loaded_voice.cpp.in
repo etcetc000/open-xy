@@ -7,6 +7,9 @@
 #include "core.h"
 #include "engine.cpp"
 #include "VoiceZero.hpp"
+#if defined(OPXY_SYNTH_VELOCITY)
+#include <opxy/synth/VoiceNote.hpp>
+#endif
 @CLOCK_INCLUDE@using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
@@ -25,7 +28,14 @@ static Shared& shared_of(void* shared) { return *static_cast<Shared*>(shared); }
 static void initialize(void* voice, void* shared, opxy::u32 owner) {
     @NAMESPACE@::initialize(voice_of(voice), shared_of(shared), owner);
 }
-static void start(void* voice, void* shared, opxy::u32 owner) { @NAMESPACE@::start(voice_of(voice), shared_of(shared), owner); }
+static void start(void* voice, void* shared, opxy::u32 owner) {
+#if defined(OPXY_SYNTH_VELOCITY)
+    // The base sends the voice ID in the low half and the strike in the high half.
+    sdk_voice_note::call(voice_of(voice), shared_of(shared), owner >> 16);
+    owner &= 0xffffu;
+#endif
+    @NAMESPACE@::start(voice_of(voice), shared_of(shared), owner);
+}
 static void destroy(void* voice, void* shared, opxy::u32 owner) {
     @NAMESPACE@::destroy(voice_of(voice), shared_of(shared), owner);
 }

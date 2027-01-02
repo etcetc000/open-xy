@@ -69,7 +69,7 @@ def reference_expand(template, values, destination, **kwargs):
         # The reference keeps the adapter's release handling in its own text, as the template had it
         # before the pool moved into VoicePool.hpp (static voices, machine `probe`).
         release = values['RELEASE_METHOD'] == 'probe_release'
-        values = dict(values, VOICE_START_GUARD='', RELEASE_STATE=', released' if release else '',
+        values = dict(values, VOICE_START_GUARD='',
                       RELEASE_CLEAR='    handle->released = 0;' if release else '',
                       RELEASE_PENDING='    if (handle->released) probe::release(slot.voice, shared, id);' if release else '',
                       RELEASE_FUNCTION='''int probe_release(void* self) {

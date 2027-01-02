@@ -820,6 +820,14 @@ The audio part's one entry, `audio`, is a table of five callbacks with fixed C s
 Shift row's eight. The base reads the table at each call, so the on-chip loader re-points its
 render word at the copy in L2 as it did a method table's (`tooling/l2_hot.py` `LOADED_VTABLE`),
 and the eight shared render words at the pool's copy (`POOL_VTABLES`).
+
+A split synth that opts in to [strike velocity](machines/synth.md#lifecycle)
+requires `synth.velocity` in its manifest and sets flag 16 in `DESC`. For
+that file alone, the base packs the strike (1–127) into the high 16 bits
+of the third argument to `start`. The file's adapter calls `note` with the
+strike and passes the original voice ID (1–256) to the engine's `start`.
+Other files still receive the voice ID alone.
+
 `DESC` 1.4's voice record says what the base holds: the voice's bytes, alignment and zeroed
 prefix (`zeroed_bytes`, [API](api.md)), the voice capacity, the shared state's bytes and
 alignment, and the output level (the packer reads the zeroed prefix and shared alignment from the
@@ -843,7 +851,7 @@ is inside the part, the blob or the record, and every ordinal is within the expo
 invalid or unrecognized record falls back to RAM. The loader's limits apply (`L2PL_LIMITS`).
 
 `DESC` 1.1: a head of eight words (record flag, output peak, flags: 1 stereo, 2 release
-callback, 4 press, 8 paged; hidden pages; parameter count; head bytes; parameter record
+callback, 4 press, 8 paged, 16 strike velocity; hidden pages; parameter count; head bytes; parameter record
 bytes; choice count), one 20-byte record per parameter (label, 16 bytes NUL-terminated;
 the slot its encoder press moves to; enum steps; LFO strip position; flags: 1
 continuous, 2 absent), then the choices the captions name, 16 bytes each. Both roles check it

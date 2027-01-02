@@ -60,9 +60,9 @@ PARAMETER = struct.Struct('<16sBBBB')  # label next steps lfo flags
 CONTINUOUS, ABSENT = 1, 2  # parameter flags
 
 
-def encode_desc(definition, record_flag=0, artwork=None, voice=None):
+def encode_desc(definition, record_flag=0, artwork=None, voice=None, *, strike=False):
     """DESC: the record's flag, the output peak, flags (1 stereo, 2 release callback, 4 press,
-    8 paged), the hidden-pages mask, where its records are, then a PARAMETER record per
+    8 paged, 16 synth.velocity), the hidden-pages mask, where its records are, then a PARAMETER record per
     parameter, the pool of enum choices, (with `artwork`, (ID stem, file name, flags), and a
     display in the definition) the display record, the track control and Shift row records,
     the voice record and the captions. The values are those a built-in machine's record gives
@@ -72,6 +72,8 @@ def encode_desc(definition, record_flag=0, artwork=None, voice=None):
     resources, parameters = definition['resources'], definition['parameters']
     flags = (1 if resources.get('stereoOutput') else 0) | (2 if resources.get('releaseCallback') else 0) | \
         (4 if definition.get('press') else 0) | (8 if paged(definition) else 0)
+    if strike:
+        flags |= 16  # LoadFile.hpp passes the strike with the owner at start.
     mask = hidden_pages(definition)
     following = control_cycles(definition) or list(range(8))
     lfo = [(i if position is None else position) % 4 for i, position in enumerate(control_positions(definition))]

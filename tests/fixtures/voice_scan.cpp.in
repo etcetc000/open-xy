@@ -42,7 +42,15 @@ const opxy::u32 kVoiceIndices = 256;
 // seen: the block it last rendered in; asked: the block its note began to wait
 // for a voice; slot: its voice plus one, or 0; wants: its note started but lost
 // its wait for a voice.
-struct Handle { const void* const* vtable; opxy::u16 seen, asked; opxy::u8 slot, wants@RELEASE_STATE@; };
+// The trace compares every byte, including the default strike and unused machine slot.
+struct Handle {
+    const void* const* vtable;
+    opxy::u16 seen, asked;
+    opxy::u8 slot;
+    opxy::u8 wants : 1;
+    opxy::u8 released : 1;
+    opxy::u8 velocity, machine;
+};
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 // owner: a voice ID, or 0 when free. born: the block its note started in,
 // since: the tick. next: the voice ID of a note waiting while this one fades.
@@ -185,7 +193,7 @@ static void acquire(Handle* handle, opxy::u32 now, bool steal) {
 extern "C" {
 extern const void* const @PREFIX@_vtable[];
 @IDLE_SETTLED@// A note keeps its handle's voice or takes one (see acquire).
-int @PREFIX@_start(void* self) {
+int @PREFIX@_start(void* self, opxy::u32, opxy::u32) {
 @VOICE_START_GUARD@    Handle* handle = static_cast<Handle*>(self);
 @RELEASE_CLEAR@
     const opxy::u32 now = sdk_voice_ticks();
@@ -229,6 +237,7 @@ void* @PREFIX@_factory(opxy::u32 index) {
     Handle* handle = &handles[index];
     end(handle);
     handle->vtable = @PREFIX@_vtable;
+    handle->velocity = 127;
     return handle;
 }
 int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
