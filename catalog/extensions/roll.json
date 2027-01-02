@@ -1,0 +1,10 @@
+{
+  "id": "roll",
+  "kind": "extension",
+  "maintainer": "kristapskristaps",
+  "status": "published",
+  "repository": "https://github.com/kristapskristaps/xy-machines",
+  "tag": "roll-v1.0.1",
+  "commit": "dbc00ac14b8715cdc6f5a0a00da94740f0967939",
+  "path": "extensions/roll"
+}
