@@ -355,3 +355,9 @@ meaning. If its OS has moved something, it binds the new address. If a layout or
 or a copy with the old form behind the export. If it can do neither for an export, it leaves that one unbound and refuses
 only the files that import it (reason 32, `missing-export:<name>` in the status file), or it states another major version.
 A base without a service's code, a build for named machines only, binds that service's exports the same way.
+
+## Optional usage text
+
+The top-level manifest and its package index entry may include `how_to`, a plain string of
+1 to 240 printable ASCII characters. Display it as text, never markup. Omit the guide when absent or invalid.
+It is for people and has no effect on the required loader interface. See [How to use](loadable.md#how-to-use).

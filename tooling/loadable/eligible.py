@@ -138,6 +138,8 @@ def disqualified(m):
     serves the most room and extra state a player may declare."""
     if m.kind == 'extension':
         return disqualified_extension(m)
+    if 'instrumentScreen' in getattr(m, 'experimental', ()):
+        return 'instrumentScreen needs a built-in controller on this loader interface'
     if m.kind not in KINDS:
         return f'the loader does not load {m.kind} machines yet'
     definition = m.definition
