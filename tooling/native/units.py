@@ -428,7 +428,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'voice_recount', 'audio_relief', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'dev_tools', 'stock_browser',
              'multi_lfo_state', 'multi_lfo_frame', 'multi_lfo_recall', 'multi_lfo_dots', 'multi_lfo_presets', 'multi_lfo_send', 'multi_lfo_audio', 'multi_lfo_audio_stock', 'multi_lfo_hooks', 'multi_lfo_control', 'page_layer_hooks',
-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
+             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'extension_loop', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
@@ -480,6 +480,7 @@ UNIT_SERVICES['input_monitor_ui'] = 'input_overlay'
 UNIT_SERVICES.update(dict.fromkeys(('aux_menu', 'aux_menu_hooks'), 'input_overlay'))
 
 UNIT_SERVICES['checkpoint'] = 'checkpoint'
+UNIT_SERVICES['extension_loop'] = 'bar_loop'
 UNIT_SERVICES['checkpoint_control'] = 'checkpoint_control'
 UNIT_SERVICES['drum_hooks'] = 'drums'
 UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
@@ -708,6 +709,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'cxx', TEMPLATES + 'extension/MultiLfoState.cpp', includes(), (*defines, '-DOPXY_MULTI_LFO_ROOM')
         if step == 'extension_stock':
             return extension_cxx(TEMPLATES + 'extension/ExtensionStock.cpp')
+        if step == 'extension_loop':
+            return extension_cxx(TEMPLATES + 'extension/ExtensionLoop.cpp')
         if step == 'extension_collection':
             members = linked_extensions(machines)
             if not input_features:

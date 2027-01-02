@@ -204,5 +204,32 @@
   {
     "exports": 290,
     "detectable": true
+  },
+  {
+    "exports": 290,
+    "detectable": true,
+    "shown": {
+      "sdk/include/opxy/extension/Extension.hpp const sequencer_tracks": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Context, longer": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Control, longer": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Actions, longer": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp BarLoop": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp Sequencer": [
+        "extension hooks"
+      ],
+      "sdk/include/opxy/extension/Extension.hpp SequencerTrack": [
+        "extension hooks"
+      ]
+    }
   }
 ]

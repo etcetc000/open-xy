@@ -252,7 +252,7 @@ A minor version only adds, so what was built for an older one keeps working:
   `tooling/loadable_abi.py` `SIZES`). A longer one keeps its old size in its list as a number, `{<first minor>,
   <bytes>}`, and adds `{<new minor>, sizeof(...)}` after it;
 - a field at the end of what the base fills and hands to a mod: a page's `Input`, track control's `Input` and `Overlay`
-  (whose outputs the base clears before each call), an extension's `Context` (`BASE_FILLED`). A package may hold an
+  (whose outputs the base clears before each call), an extension's `Context`, `Control` and `Actions` (`BASE_FILLED`). A package may hold an
   older, shorter one itself and pass it to the base: a routine that was there before the new field neither reads nor
   writes it.
 

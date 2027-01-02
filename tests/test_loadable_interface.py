@@ -69,10 +69,24 @@ class LowestVersion(unittest.TestCase):
 
     def test_a_file_with_nothing_new_loads_on_every_older_base(self):
         with next_version():
-            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind not in ('synth', 'sample'))]
+            files = [packed(synthetic_file()), packed(gui_file()), *(whole(kind) for kind in xymod.KINDS if kind not in ('synth', 'sample', 'extension'))]
         for data in files:
             self.assertEqual(minor_of(data), 0)
             self.assertEqual([refusal(data, minor) for minor in range(NEXT + 1)], [0] * (NEXT + 1))
+
+    def test_older_extension_files_keep_their_original_version_on_a_new_base(self):
+        old = re.sub(r'kHooksSizes\[\] = [^;]*;', 'kHooksSizes[] = {{0, 32}};', TABLES)
+        with base(8, interface.MINORS[:9], old):
+            data = whole('extension')
+            self.assertEqual(minor_of(data), 0)
+            sections = [(b'MACH', container.encode_part(synthetic_part()))]
+            self.assertEqual(interface.lowest_minor(dict(kind='extension', uses=['multi_lfo']), sections), 7)
+        self.assertEqual(refusal(data), 0)
+
+    def test_extension_hooks_need_the_longer_table(self):
+        extension = whole('extension')
+        self.assertEqual(minor_of(extension), 11)
+        self.assertEqual([refusal(extension, m) for m in range(12)], [7] * 11 + [0])
 
     def test_sample_encoder_options_need_the_longer_record(self):
         sample = whole('sample')
@@ -100,9 +114,10 @@ class LowestVersion(unittest.TestCase):
         part = synthetic_part(imports=[ordinal], fixups=[])
         for kind in ('synth', 'extension'):
             data = whole(kind, part)
-            self.assertEqual(minor_of(data), first)
-            self.assertEqual(refusal(data, first - 1), 7)
-            self.assertEqual(refusal(data, first), 0)
+            needed = max(first, interface.tables_minor(kind) if kind == 'extension' else 0)
+            self.assertEqual(minor_of(data), needed)
+            self.assertEqual(refusal(data, needed - 1), 7)
+            self.assertEqual(refusal(data, needed), 0)
 
     def test_a_new_export_needs_the_version_that_added_it_in_every_part(self):
         new = synthetic_part(imports=[0, NEW_EXPORT], fixups=[])
@@ -141,7 +156,7 @@ class LowestVersion(unittest.TestCase):
                 for kind in xymod.KINDS.keys() - {'synth'}:
                     data = whole(kind)
                     self.assertEqual((minor_of(data), refusal(data)), (NEXT, 7) if kind in kinds else
-                                     (5 if kind == 'sample' else 0, 0), kind)
+                                     ({'sample': 5, 'extension': 11}.get(kind, 0), 0), kind)
                 self.assertEqual(minor_of(packed(gui_file())), 0)  # a synth in parts has none of these tables
 
     def test_what_a_file_does_not_show_raises_every_file(self):
@@ -217,11 +232,23 @@ class Lists(unittest.TestCase):
     def test_every_table_with_sizes_is_a_whole_files(self):
         machine, extension = interface.table_lists('drum'), interface.table_lists('extension')
         self.assertEqual(sorted([*machine, *extension]), sorted(loadable_abi.SIZES.values()))
-        self.assertEqual({interface.tables_minor(kind) for kind in ('drum', 'extension')}, {0})
+        self.assertEqual(interface.tables_minor('drum'), 0)
+        self.assertEqual(interface.tables_minor('extension'), 11)
 
 
 class Check(unittest.TestCase):
     """The interface check keeps the entry of each version (tooling/loadable_abi.py)."""
+
+    def test_extension_growth_preserves_the_whole_field_prefix(self):
+        for record in ('Hooks', 'Control', 'Actions'):
+            key = 'sdk/include/opxy/extension/Extension.hpp ' + record
+            old = f'u32 a ; bool b ; constexpr {record} ( ) {{ }}'
+            new = f'u32 a ; bool b ; u32 c ; constexpr {record} ( u32 x ) : c ( x ) {{ }}'
+            self.assertTrue(loadable_abi.extension_growth(key, old, new))
+            for bad in (new.replace('u32 a', 'i32 a'), new.replace('a ; bool b', 'b ; bool a'),
+                        new.replace('u32 c ; ', ''), new + ' virtual void changed ( ) ;',
+                        new.replace('bool b', 'u32 c ; bool b')):
+                self.assertFalse(loadable_abi.extension_growth(key, old, bad))
 
     THREE = dict(exports=('sdk_a', 'sdk_b', 'sdk_c'), abi=(1, 2))
 

@@ -78,6 +78,7 @@ def service_users(machines):
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in inputs) else []) +
+            (['barLoop'] if any(set(e.actions) & set(extensions.LOOP_ACTIONS) for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in inputs) else []) +
             (['live_input'] if any(e.live_input for e in inputs) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
@@ -279,6 +280,8 @@ def service_fallbacks(services, shared=False):
     fallbacks['loadable'] = dict.fromkeys((*LOADER_CONTENT_CALLS, LOADER_PLAYER_ID), 'kit_absent')
     # Every build: the project companion lists the players' types by ID (open-xy.player-types); none without players.
     fallbacks['players'] = {PLAYER_MACHINE: 'kit_absent'}
+    if 'bar_loop' in services:
+        fallbacks['bar_loop'] = {'sdk_loop_backend': 'kit_absent'}
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:

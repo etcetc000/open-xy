@@ -41,13 +41,18 @@ def table_lists(kind):
             for name in re.findall(r'placedTable\(r, (\w+),', re.search(rf'\b{function}\(TableRoom.*?\n}}', text, re.S)[0])]
 
 
+def table_versions(name):
+    """Versions in which a base started reading a longer copy of this table."""
+    sizes = re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', tables_source())[1]
+    return [int(minor) for minor in re.findall(r'\{(\d+), ', sizes)]
+
+
 def tables_minor(kind):
     """The last minor version that made one of those tables longer. Its file has the longer ones, used or not."""
-    text = tables_source()
-    return max(int(minor) for name in table_lists(kind)
+    return max(minor for name in table_lists(kind)
                if (kind == 'sample' or name != 'kSampleMachineSizes') and  # only samples have a SampleMachine row
                name != 'kExtensionSizes'  # what is new in it is null, and `uses` names it when it is not (extensions.ROOMS)
-               for minor in re.findall(r'\{(\d+), ', re.search(rf'\b{name}\[\] = \{{([^;]*)\}};', text)[1]))
+               for minor in table_versions(name))
 
 
 def fields(value, at=''):

@@ -76,6 +76,7 @@ def disqualified_extension(e):
     if built_in:
         return f'the {built_in[0]} capability (capabilities), which is part of the base'
     refused = [f'{text} ({field})' for field, text in EXTENSION_REFUSED.items() if getattr(e, field)]
+    refused += ['bar transport (actions)'] if set(e.actions) & {'loop_bars', 'play_from'} else []
     refused += ['checkpoint (actions)'] if 'checkpoint' in e.actions else []
     refused += ['a sample editor beside a master processor'] if e.sample_studio and e.master_processor is not None else []
     if refused:
