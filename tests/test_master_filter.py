@@ -1,13 +1,16 @@
 """Shared master-filter adapter, using a passthrough probe extension."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit, host_source
 
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import config
 import test_sample_services as services
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -130,6 +133,11 @@ class MasterFilter(unittest.TestCase):
             self.assertEqual(load('master-two'),'parameters:2,777,888,0,0,0')
             self.assertEqual(load('master-two-reverse'),'parameters:1,777,888,0,0,0')
             self.assertEqual(load('master-multi'),'parameters:0,1073741824,100,200,0,300')
+            # The first version kept one value, the first parameter's whatever its name, in 10 bits.
+            section.clear();section.update(processor='second',version=1,sweep=600)
+            path.write_text(json.dumps(document))
+            self.assertEqual(load('master-two'),f'parameters:2,{600<<21},4321,0,0,0')
+            section.clear();section.update(version=2)
             section['processor']='probe';section['parameters']={'sweep':12345}
             path.write_text(json.dumps(document))
             self.assertEqual(load('master-two'),'parameters:1,12345,0,0,0,0')
@@ -181,22 +189,22 @@ class MasterFilter(unittest.TestCase):
     def test_mix_hooks_selector_transport_and_project_reset(self):
         with tempfile.TemporaryDirectory(prefix='master-hooks-') as folder:
             folder = Path(folder)
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/Stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            for name in ('stock_browser.hpp', 'stock_browser.cpp'):
-                (folder / name).write_bytes((PLATFORM / name).read_bytes())
-            (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'master_filter_stock.cpp').read_bytes())
+            (folder / 'Stock.hpp').write_text(stock)
+            for name in ('StockBrowser.hpp', 'StockBrowser.cpp'):
+                copy_unit(folder, name)
+            (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'extension/MasterFilterStock.cpp').read_bytes())
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
-            command = [services.HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                       '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+            command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
+                       '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
-                       str(PLATFORM / 'master_filter_state.cpp'),
-                       str(folder / 'stock_browser.cpp'),
+                       str(PLATFORM / 'extension/MasterFilterState.cpp'),
+                       str(folder / 'StockBrowser.cpp'),
                        '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -235,7 +243,7 @@ class MasterFilter(unittest.TestCase):
                 extensions.extension_at(folder.declare(master_filter={'artwork':'../panel.svg'}))
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
-    def test_registered_processors_have_independent_bindings_and_can_be_omitted(self):
+    def test_registered_processors_have_independent_bindings_and_numbers_with_gaps(self):
         import json
         from tooling import extensions
         from test_extensions import Folder
@@ -244,10 +252,8 @@ class MasterFilter(unittest.TestCase):
             # Compile generated panels on a 64-bit host; all production layout
             # assertions except the pointer-sized screen base remain active.
             # Native release verification checks the unchanged 32-bit assertion.
-            for name in ('master_processor_panel.hpp','retained_drawing.hpp','screen_header.hpp','screen.hpp'):
-                text=(PLATFORM/name).read_text()
-                if name=='screen.hpp':
-                    text=text.replace('static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");','')
+            for name in ('MasterProcessorPanel.hpp','RetainedDrawing.hpp','ScreenHeader.hpp','Screen.hpp'):
+                text=host_source(name)
                 (folder/name).write_text(text)
             for index,fixture in enumerate((first,second)):
                 name=('first','second')[index]
@@ -271,31 +277,31 @@ class MasterFilter(unittest.TestCase):
                 entry=extensions.extension_at(fixture.root);entries.append(entry)
                 source=extensions.generate_extension(folder,entry);obj=folder/(name+'.o');objects.append(obj)
                 panel=folder/('panel_'+name)/'panel.cpp'
-                panel.write_text(panel.read_text().replace((PLATFORM/'master_processor_panel.hpp').as_posix(),(folder/'master_processor_panel.hpp').as_posix()))
-                result=subprocess.run([services.HOST_CXX,'-std=c++11','-O2','-Wall','-Werror',
-                    '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
+                panel.write_text(panel.read_text().replace((PLATFORM/'extension/MasterProcessorPanel.hpp').as_posix(),(folder/'MasterProcessorPanel.hpp').as_posix()))
+                result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
+                    '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-            registry=extensions.generate_master_collection(folder,extensions.check_collection(entries))
-            for omitted in (False,True):
-                main=folder/'main.cpp'
-                main.write_text('#include "master_processor.hpp"\n#include <cstring>\nusing namespace opxy::platform::master_processor;\n'+
-                    ('extern "C" const opxy::master::Processor* first_processor() __asm__("sdk_extension_first_processor");\n'
-                     'extern "C" const Display* first_panel() __asm__("sdk_extension_first_panel");\n'
-                     'extern "C" const opxy::master::Processor* first_processor(){return nullptr;}\n'
-                     'extern "C" const Display* first_panel(){return nullptr;}\n' if omitted else '')+
-                    'int main(){if(processor_count()!='+('1' if omitted else '2')+')return 1;\n'
-                    'if(std::strcmp(registration(1).id,"'+('second' if omitted else 'first')+'"))return 2;\n'
-                    'if(!registration(1).display || registration(0).processor)return 3;\n'+
-                    ('' if omitted else 'if(registration(1).display==registration(2).display)return 4;\n')+'return 0;}\n')
-                binary=folder/('registry.exe' if os.name=='nt' else 'registry')
-                result=subprocess.run([services.HOST_CXX,'-std=c++11','-O2','-Wall','-Werror',
-                    '-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),str(main),str(registry),
-                    str(PLATFORM/'master_filter_state.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
-                    capture_output=True,text=True,timeout=120)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
-                result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            main=folder/'main.cpp'
+            main.write_text('#include "MasterProcessor.hpp"\n#include <cstring>\nusing namespace opxy::platform;\n'
+                'using namespace opxy::platform::master_processor;\n'
+                'extern "C" const ExtensionRecord* first() __asm__("sdk_extension_first_entry");\n'
+                'extern "C" const ExtensionRecord* second() __asm__("sdk_extension_second_entry");\n'
+                'const Registration* sdkExtensionsMaster(opxy::u32 row){return row==1 ? first()->master : row==4 ? second()->master : nullptr;}\n'
+                'int main(){const Registration* a=registration(2);const Registration* b=registration(5);\n'
+                'if(!a || !b || registration(0) || registration(1) || registration(3) || registration(17) || first_processor()!=2)return 1;\n'
+                'if(std::strcmp(a->id,"first") || std::strcmp(b->id,"second"))return 2;\n'
+                'if(std::strcmp(a->processor->label,"first") || a->display==b->display || !a->display->frame)return 3;\n'
+                'if(std::strcmp(first()->artwork,"first.svg") || std::strcmp(second()->artwork,"second.svg"))return 4;\n'
+                'return a->parameterCount!=1;}\n')
+            binary=folder/('registry.exe' if os.name=='nt' else 'registry')
+            result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
+                '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,str(main),
+                str(PLATFORM/'extension/MasterFilterState.cpp'),*map(str,objects),'-o',str(binary)],
+                capture_output=True,text=True,timeout=120)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_state_identity_survives_an_extension_rename(self):
         from tooling import extensions
@@ -304,9 +310,8 @@ class MasterFilter(unittest.TestCase):
             (folder.root/'panel.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="renamed_filter_node_0" d="M 0 0 L 1 1" fill="none" stroke="#000000" stroke-width="1"/><path id="renamed_filter_palette_0" d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" stroke="#000000" stroke-width="1"/></svg>')
             e=extensions.extension_at(folder.declare(id='renamed_filter',
                 master_filter={'artwork':'panel.svg','state_id':'original_filter'}))
-            source=extensions.generate_master_collection(folder.root,[e]).read_text()
-            self.assertIn('sdk_extension_renamed_filter_processor',source)
-            self.assertIn('return {"original_filter",p,parameters,1,',source)
+            source=extensions.generate_processor_panel(folder.root/'panel',e).read_text()
+            self.assertIn('"original_filter", &opxy::extensions::renamed_filter::filter, master_parameters',source)
             for invalid in ('eq','bad-id','',True):
                 with self.subTest(state_id=invalid), self.assertRaises(ValueError):
                     extensions.extension_at(folder.declare(master_filter={'artwork':'panel.svg','state_id':invalid}))

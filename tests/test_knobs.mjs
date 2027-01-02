@@ -16,7 +16,7 @@ function fixture(value = 0.5, onGesture) {
   Object.assign(range, { min: '0', max: '1', step: '0.001', value: String(value) });
   const edits = [];
   range.addEventListener('input', () => edits.push(Number(range.value)));
-  bindKnob(knob, range, onGesture);
+  const dispose = bindKnob(knob, range, onGesture);
   function pointer(type, clientY = 100, extra = {}) {
     knob.dispatchEvent(Object.assign(new Event(type, { cancelable: true }),
       { pointerId: 1, button: 0, clientY, shiftKey: false, ...extra }));
@@ -24,7 +24,7 @@ function fixture(value = 0.5, onGesture) {
   function key(key, shiftKey = false) {
     knob.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key, shiftKey }));
   }
-  return { knob, range, doc, edits, classes, pointer, key };
+  return { knob, range, doc, edits, classes, pointer, key, dispose };
 }
 
 test('gesture callback receives the original event after the parameter is updated', () => {
@@ -39,6 +39,15 @@ test('gesture callback receives the original event after the parameter is update
   f.range.value = '0.2';
   f.range.dispatchEvent(new Event('input'));
   assert.equal(seen.length, 3, 'automation does not emit a physical gesture');
+});
+
+test('disposing a replaced knob releases capture and removes its event handlers', () => {
+  const f = fixture();
+  f.pointer('pointerdown'); f.dispose();
+  assert.equal(f.knob.hasPointerCapture(1),false);
+  f.pointer('pointermove',0); f.key('ArrowUp'); f.pointer('pointerdown');
+  assert.deepEqual(f.edits,[]);
+  assert.equal(f.knob.hasPointerCapture(1),false);
 });
 
 test('relative dragging uses the existing range input without a jump and releases capture', () => {

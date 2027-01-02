@@ -1,4 +1,4 @@
-// SDK ABI fixture: an effect with a bus shift (send_bus.hpp) sees the block
+// SDK ABI fixture: an effect with a bus shift (SendBus.hpp) sees the block
 // raised by SHIFT bits, saturating, and stock gets its result lowered by
 // SHIFT, rounded to nearest (halves up), through the generated method table.
 // With IDLE (a build with the idle capability) its init records its vtable and

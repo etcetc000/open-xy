@@ -1,4 +1,4 @@
-"""The reviewed experimental 3.8 MiB layout the builder and `sdk.py build --memory expanded` offer as an opt-in.
+"""The reviewed experimental 3.84 MiB layout the builder and `sdk.py build --memory expanded` offer as an opt-in.
 
 profiles/opxy-1.2.1.json `experimental_memory` moves only the module base and the
 two heap immediates (builder/core.mjs expandedProfile, tooling/memory.py). These checks
@@ -43,19 +43,19 @@ class ExperimentalMemory(unittest.TestCase):
     def test_larger_layout_ends_where_the_reviewed_reservation_ends(self):
         p, x = self.profile, self.layout
         self.assertEqual(set(x), {'module_base', 'reserved_bytes', 'heap_after'})
-        # 3888 KiB: the most 16 KiB steps (LAYOUT_STEP) within 3.8 MiB, so the base keeps the
+        # 3936 KiB: the most 16 KiB steps (LAYOUT_STEP) within 3.85 MiB, so the base keeps the
         # standard layout's offset within 16 KiB, and so its section padding and data-cache sets.
-        self.assertEqual(x['reserved_bytes'], 3888 * 1024)
+        self.assertEqual(x['reserved_bytes'], 3936 * 1024)
         self.assertEqual(x['reserved_bytes'] % LAYOUT_STEP, 0)
-        self.assertLessEqual(x['reserved_bytes'], 3.8 * 1024 * 1024)
-        self.assertGreater(x['reserved_bytes'] + LAYOUT_STEP, 3.8 * 1024 * 1024)
+        self.assertLessEqual(x['reserved_bytes'], 3.85 * 1024 * 1024)
+        self.assertGreater(x['reserved_bytes'] + LAYOUT_STEP, 3.85 * 1024 * 1024)
         self.assertEqual(x['module_base'] % LAYOUT_STEP, p['module_base'] % LAYOUT_STEP)
-        self.assertEqual(x['module_base'], 0x8d104380)
+        self.assertEqual(x['module_base'], 0x8d0f8380)
         self.assertEqual(x['module_base'] + x['reserved_bytes'], stock_tables.RESERVATION_END)
         self.assertEqual(p['module_base'] + p['reserved_bytes'], stock_tables.RESERVATION_END)
         self.assertLessEqual(x['module_base'] + x['reserved_bytes'] - p['table_bytes'], stock_tables.TABLES_START)
-        # Still inside the unchanged stock zero-fill, leaving 16592 KiB (about 16.2 MiB) of heap below it.
-        self.assertEqual(x['module_base'] - p['heap_fill_base'], 16592 * 1024)
+        # Still inside the unchanged stock zero-fill, leaving 16544 KiB (about 16.2 MiB) of heap below it.
+        self.assertEqual(x['module_base'] - p['heap_fill_base'], 16544 * 1024)
 
     def test_heap_edits_change_only_the_immediate(self):
         heaps = [e for e in self.profile['patches'] if e['kind'] == 'heap']
@@ -82,8 +82,8 @@ class ExperimentalMemory(unittest.TestCase):
             self.assertEqual(changed, {'after', 'name'} if reviewed['kind'] == 'heap' else set())
             if reviewed['kind'] == 'heap':
                 self.assertEqual(edit['after'], self.layout['heap_after'])
-                self.assertEqual(edit['name'], 'IN-MEMORY application heap 0x1400000 -> 0x1034000 '
-                                               '(3888 KiB module reservation, experimental)')
+                self.assertEqual(edit['name'], 'IN-MEMORY application heap 0x1400000 -> 0x1028000 '
+                                               '(3936 KiB module reservation, experimental)')
         derived = ('module_base', 'reserved_bytes', 'patches', 'experimental_memory')
         self.assertNotIn('experimental_memory', expanded)  # it offers no further layout
         self.assertEqual({k: v for k, v in expanded.items() if k not in derived},
@@ -125,7 +125,7 @@ class ExperimentalMemory(unittest.TestCase):
         self.assertEqual(len(reviewed), len(derived))
         # The region tools/check_browser_kit.mjs writes for the builder's GNU reference links.
         self.assertEqual(changed, [('MEMORY { MODULE (rwx) : ORIGIN = 0x8d2d0380, LENGTH = 0x1fc000 }',
-                                    'MEMORY { MODULE (rwx) : ORIGIN = 0x8d104380, LENGTH = 0x3c8000 }')])
+                                    'MEMORY { MODULE (rwx) : ORIGIN = 0x8d0f8380, LENGTH = 0x3d4000 }')])
         with self.assertRaisesRegex(ValueError, 'module region differs'):
             linker_text('MEMORY { }', self.profile, profile)
 
@@ -146,7 +146,7 @@ class ExperimentalMemory(unittest.TestCase):
             path = Path(directory) / 'layout.json'
             path.write_text(json.dumps(layout_document({}, x)), encoding='utf-8')
             self.assertEqual((read_layout(path), layout_memory(path)), ({}, 'expanded'))
-            path.write_text(json.dumps(dict(layout_document({}), memory='expanded', reserved_bytes=3981312.0)), encoding='utf-8')
+            path.write_text(json.dumps(dict(layout_document({}), memory='expanded', reserved_bytes=4030464.0)), encoding='utf-8')
             self.assertEqual(layout_memory(path), 'expanded')  # as JavaScript's JSON.parse reads it
             # A layout from the first experimental size, 4 MiB, keeps its numbers but not its memory.
             path.write_text(json.dumps(layout_document({}, 4 * 1024 * 1024)), encoding='utf-8')
@@ -161,10 +161,10 @@ class ExperimentalMemory(unittest.TestCase):
             self.assertEqual(layout_memory(path), 'standard')
 
     def test_sizes_are_named_as_the_builder_names_them(self):
-        self.assertEqual([mib_name(n) for n in (3981312, 4194304, 2097152, 8 * 1024 * 1024)],
-                         ['3.8 MiB', '4 MiB', '2 MiB', '8 MiB'])
+        self.assertEqual([mib_name(n) for n in (4030464, 3981312, 4194304, 2097152, 8 * 1024 * 1024)],
+                         ['3.84 MiB', '3.8 MiB', '4 MiB', '2 MiB', '8 MiB'])
         self.assertTrue(summary(expanded_profile(self.profile)).startswith(
-            '3.8 MiB experimental memory (3872 KiB for machines;'))
+            '3.84 MiB experimental memory (3920 KiB for machines;'))
 
     def test_a_layout_memory_choice_has_the_shape_the_builder_accepts(self):
         with tempfile.TemporaryDirectory() as directory:

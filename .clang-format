@@ -1,0 +1,54 @@
+# The SDK's C++ style (docs/style.md). CI checks new C++ files under sdk/ with it.
+Language: Cpp
+Standard: c++17
+IndentWidth: 4
+UseTab: Never
+ColumnLimit: 100
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterClass: false
+  AfterStruct: false
+  AfterEnum: false
+  AfterNamespace: false
+  AfterControlStatement: Never
+  AfterCaseLabel: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeCatch: false
+  BeforeElse: false
+  BeforeLambdaBody: false
+  BeforeWhile: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: false
+  SplitEmptyNamespace: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortLambdasOnASingleLine: None
+AllowShortEnumsOnASingleLine: false
+EnumTrailingComma: Insert
+InsertBraces: true
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+NamespaceIndentation: None
+FixNamespaceComments: true
+CompactNamespaces: false
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeCategories:
+  - Regex: '^<opxy/'
+    Priority: 2
+  - Regex: '^"'
+    Priority: 3
+  - Regex: '^<'
+    Priority: 4
+IncludeIsMainRegex: '$'
+AccessModifierOffset: -4
+IndentCaseLabels: true
+SpaceBeforeParens: ControlStatements
+BinPackParameters: true
+AlignAfterOpenBracket: Align

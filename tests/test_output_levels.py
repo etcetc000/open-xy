@@ -1,5 +1,6 @@
 """Stock's output and input levels on a screen (docs/display.md#output-levels): raw words,
 read from stock's level table only by a display that declares outputLevels."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -8,10 +9,12 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from tooling import adapters, definitions, native, preview
 from tooling.machines import machine_at
 import test_display_extension as fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -27,7 +30,7 @@ inline void display(DisplayState& state, const opxy::draw::WithOutputLevels<opxy
 }
 }
 '''
-HOST = r'''#include "output_levels.hpp"
+HOST = r'''#include "OutputLevels.hpp"
 namespace host { opxy::i32 table[40]; unsigned char role; }
 namespace opxy { namespace platform {
 Address host_stock_address(Address address) {
@@ -40,8 +43,14 @@ Address host_stock_address(Address address) {
 int main() {
     for (int i = 0; i < 40; ++i) host::table[i] = 1000 + i;
     host::table[1] = -7;
-    if (opxy::platform::output_levels().available) return 1;
+    opxy::i32 input = 0, output = 0;
+    using opxy::platform::send_levels;
+    if (send_levels(14, &input, &output) || opxy::platform::output_levels().available) return 1;
     host::role = 1;
+    host::table[29] = -49;
+    if (!send_levels(14, &input, &output) || input != 1026 || output != 1028) return 3;
+    if (!send_levels(15, &input, &output) || input != 1027 || output != -49) return 4;
+    if (send_levels(13, &input, &output) || send_levels(16, &input, &output)) return 5;
     const opxy::draw::OutputLevels l = opxy::platform::output_levels();
     if (!l.available || l.output_left != 1000 || l.output_right != -7 || l.input != 1002) return 2;
     return 0;
@@ -77,7 +86,7 @@ class OutputLevels(unittest.TestCase):
             header = (folder / 'display_binding.hpp').read_text()
             self.assertIn('using DisplayInput = draw::WithOutputLevels<draw::AudioInput>;', header)
             # Read only on the device: the binding includes stock's table only there.
-            self.assertIn('#if defined(__bfin__)\n#include "output_levels.hpp"\nnamespace opxy { namespace binding {\n'
+            self.assertIn('#if defined(__bfin__)\n#include "OutputLevels.hpp"\nnamespace opxy { namespace binding {\n'
                           'inline void snapshot_levels(DisplayInput& input) { input.levels = platform::output_levels(); }',
                           header)
             # The levels are an input, not a renderer option.
@@ -99,18 +108,18 @@ class OutputLevels(unittest.TestCase):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
-            stock = (platform / 'stock.hpp').read_text()
+            stock = (platform / platform_files.relative('Stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile u8*', 'const volatile unsigned char*'):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
-            (folder / 'output_levels.hpp').write_bytes((platform / 'output_levels.hpp').read_bytes())
+            (folder / 'Stock.hpp').write_text(stock)
+            copy_unit(folder, 'OutputLevels.hpp')
             (folder / 'test.cpp').write_text(HOST)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform), folder / 'test.cpp', '-o', binary])
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, folder / 'test.cpp', '-o', binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM compiler and Node required')

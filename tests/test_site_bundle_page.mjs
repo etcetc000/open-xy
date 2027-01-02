@@ -23,7 +23,7 @@ let focused = null;
 // A bundle sealed to `file` (bytes), and to each of `others` (other builds of it): its JSON bytes, a random content key
 // wrapped once for each. `plain`, when given, is sealed in place of its payload.
 async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain,
-  generated}) {
+  generated, listedKind = 'synth', sealedMachine = {}}) {
   // Fixed bytes in place of random ones, so the same bundle seals to the same file (its SHA-256 is its ID).
   const contentKey = new Uint8Array(32).fill(5), wraps = [];
   for (const [n, each] of [file, ...others].entries()) {
@@ -32,10 +32,10 @@ async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fi
     wraps.push(b64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, fileKey, contentKey))])));
   }
   const listing = {format: Bundles.BUNDLE_FORMAT, requires, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
-    machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
+    machines: ids.map(id => ({id, name: id.toUpperCase(), kind: listedKind, description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), wraps: wraps.sort(), ...(help === undefined ? {} : {help}),
       ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
-  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
+  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id, ...sealedMachine})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
   // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file.
   if (generated !== undefined) payload.generated = {generator: GENERATOR, data: [], previews: [],
@@ -78,8 +78,10 @@ const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(di
   put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
   retain: async keep => { const keeping = keep(); for (const d of [...map.keys()]) if (!keeping.has(d)) map.delete(d); }});
 
-async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store} = {}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+// `memory` stands in for the core's memory functions and link (the memory limit's tests): {profile, core}.
+async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store,
+  memory} = {}) {
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset: {step: String(step)}}));
@@ -134,7 +136,7 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
       ...(probeTitle === undefined ? {} : {title: probeTitle})}, ...others],
     objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null, sha256: STARTUP}],
     bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
-    profile: {experimental_memory: {}}};
+    profile: {experimental_memory: {}, ...memory?.profile}};
   const machine = m => ({controls: [], identity: {}, origin: 'personal', ...m});
   const opened = [];
   const fakeCore = {...Core,
@@ -147,6 +149,7 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
       throw Object.assign(new Error('The selected machines need more memory than is available'), {capacity: true});
     },
     recoverFirmware: async () => ({stock: Uint8Array.of(1)}),
+    ...memory?.core,
   };
   const wizard = {invalidate() {}, navigate() {}, previewLink: () => false, clearSourceBackup() {}, setFirmwareState() {},
     supportsQuickInstall: () => false};
@@ -191,40 +194,60 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
 const A = () => ({title: 'Bundle A', url: 'bundles/a.json', file: utf8.encode('file A'), ids: ['wisp', 'glint']});
 const B = () => ({title: 'Bundle B', url: 'bundles/b.json', file: utf8.encode('file B'), ids: ['moss'], salt: new Uint8Array(32).fill(9)});
 
+test('a controller keeps its label across unlock and requires the Aux service', async t => {
+  const controller = {...B(), listedKind:'controller', sealedMachine:{kind:'synth', features:['auxTrack']}};
+  const invalid = {...A(), listedKind:'controller', sealedMachine:{kind:'synth'}};
+  const page = await bundlePage(t, {bundles:[controller, invalid]});
+  await page.tick(() => page.locked().length === 3);
+  page.ofClass(page.card('moss'), 'card-open')[0].onclick();
+  assert.equal(page.$('detail-kind').textContent, 'Controller · Aux 12 (CV)');
+  await page.unlock('Bundle B', controller.file);
+  assert.ok(page.listed().includes('moss'));
+  assert.equal(Core.browseKind(page.lastKit().machines.find(m => m.id === 'moss')), 'controller');
+  await page.unlock('Bundle A', invalid.file);
+  assert.ok(page.locked().includes('WISP'));
+  assert.match(page.result(), /Unsupported site bundle/);
+});
+
 test('locked cards show in the side panel but cannot be selected; Select all takes a whole unlocked section', async t => {
   // Only one machine fits: Select all still selects both, and the memory warning says they do not fit.
   const page = await bundlePage(t, {bundles: [A()], fits: selection => selection.length <= 1});
   await page.tick(() => page.locked().length);
   const wisp = () => page.card('wisp');
   assert.deepEqual(page.ofClass(wisp(), 'card-check'), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'section-select'), []);   // nothing to select while locked
   page.ofClass(wisp(), 'card-open')[0].onclick();
   assert.equal(page.$('inspect-select').hidden, true);
   assert.equal(page.$('detail-name').textContent, 'WISP');
   // One banner for the section, not one per card, saying which file unlocks it.
   assert.equal(page.ofClass(page.section('Bundle A'), 'unlock-banner').length, 1);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-disclaimer'), []);
   assert.match(page.ofClass(page.ofClass(page.section('Bundle A'), 'unlock-banner')[0], 'unlock-what')[0].textContent,
     /^Drop Bundle A file here/);
   await page.unlock('Bundle A', A().file);
   assert.deepEqual(page.locked(), []);
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
   const choose = () => page.ofClass(page.section('Bundle A'), 'section-select')[0];
-  assert.equal(choose().textContent, 'Select all 2');
+  const drop = () => page.ofClass(page.section('Bundle A'), 'section-select')[1];
+  const usable = button => button['aria-disabled'] !== 'true';
+  assert.deepEqual([choose(), drop()].map(b => [b.textContent, usable(b)]), [['Select all 2', true], ['Deselect all', false]]);
   // On the machines page; a search that shows one of the bundle's machines, then none: Select all still takes the
   // whole bundle, and the section, with Forget unlock, stays.
   page.steps[1].onclick();
   await page.tick(); // The browser navigates through hashchange when no OS is loaded.
   const search = query => page.$('machine-search').oninput({target: {value: query}});
   search('wisp');
-  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '1 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0/2 machines selected · 1 shown');
   search('nothing like it');
-  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0/2 machines selected · 0 shown');
   assert.equal(page.ofClass(page.section('Bundle A'), 'section-forget').length, 1);
   assert.equal(choose().textContent, 'Select all 2');
   choose().onclick();
   search('');
   assert.deepEqual(['wisp', 'glint'].map(id => page.ofClass(page.card(id), 'card-check')[0].checked), [true, true]);
   assert.equal(page.$('selection-count').textContent, '2 selected');
-  // Said beside the memory bar, not again at the top of the page; announced once, as the selection stops fitting.
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '2/2 machines selected');
+  // Said beside Choose extensions, not again at the top of the page; announced once, as the selection stops fitting.
   assert.match(page.$('selection-warning').textContent, /need more memory/);
   assert.equal(page.$('status').textContent, '');
   const announced = page.$('selection-announcement').textContent;
@@ -236,8 +259,19 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   assert.equal(page.$('selection-announcement').textContent, 'heard');
   page.ofClass(page.card('probe'), 'card-check')[0].checked = false;
   page.ofClass(page.card('probe'), 'card-check')[0].onchange();
-  assert.equal(choose().textContent, 'Deselect all');
+  assert.deepEqual([usable(choose()), usable(drop())], [false, true]);
+  // A dimmed button does nothing: what was built from this selection stays (invalidate would disable step 4).
+  page.steps[3].disabled = false;
   choose().onclick();
+  assert.equal(page.steps[3].disabled, false);
+  // The other sections have them too, each for its own machines.
+  assert.deepEqual(page.ofClass(page.section('Yours'), 'section-select').map(b => [b.textContent, usable(b)]),
+    [['Select all 1', true], ['Deselect all', false]]);
+  // With some of them selected, both are offered.
+  page.ofClass(page.card('wisp'), 'card-check')[0].checked = false;
+  page.ofClass(page.card('wisp'), 'card-check')[0].onchange();
+  assert.deepEqual([usable(choose()), usable(drop())], [true, true]);
+  drop().onclick();
   assert.equal(page.$('selection-count').textContent, '0 selected');
   assert.equal(page.$('selection-warning').textContent, '');
   assert.equal(page.$('selection-announcement').textContent, '');
@@ -271,14 +305,9 @@ test('on a narrow screen a card opens the panel as a dialog, and closing it retu
   }
 });
 
-test('the page names a machine to people by its title: its Favorite button and the memory map', async t => {
+test('the page names a machine to people by its title: its Favorite button', async t => {
   const page = await bundlePage(t, {probeTitle: 'Probe Pad'});
   assert.equal(page.ofClass(page.card('probe'), 'card-favorite')[0]['aria-label'], 'Favorite Probe Pad');
-  page.steps[1].onclick();
-  const check = page.ofClass(page.card('probe'), 'card-check')[0];
-  check.checked = true; check.onchange();
-  assert.match(page.$('memory-map')['aria-label'], /^Probe Pad: /);
-  assert.ok(page.$('memory-legend').children.some(legend => legend.textContent.startsWith('Probe Pad ')));
 });
 
 test("a bundle's machines carry its tag: the site's for it, else its listing's, else its title", async t => {
@@ -431,7 +460,8 @@ test('a bundle whose site parts this release changed stays out', async t => {
 const released = {repository: 'https://github.com/someone/machines', tag: 'v1.0.0', commit: '0'.repeat(40), maintainer: 'someone'};
 const OTHERS = [
   {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
-  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
+  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released,
+    cpu: {peak_percent: 9}}];
 
 test("a site's bundles are listed after its own machines and before the community's", async t => {
   const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
@@ -442,6 +472,47 @@ test("a site's bundles are listed after its own machines and before the communit
   // Unlocked, in the same place.
   await page.unlock('Bundle B', B().file);
   assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+});
+
+test("a released machine's card links to its exact source, beside its face; sealed, locked and own ones do not", async t => {
+  // A bundle's machines link nowhere, even one that names a release.
+  const page = await bundlePage(t, {bundles: [{...A(), sealedMachine: {origin: 'official', source: released}}, B()], others: OTHERS});
+  await page.tick(() => page.locked().length === 3);
+  await page.unlock('Bundle A', A().file);
+  await page.tick(() => page.locked().length === 1);
+  const link = id => page.ofClass(page.card(id), 'card-source');
+  const room = id => page.ofClass(page.card(id), 'card-source-room');
+  for (const id of ['own', 'shared']) {
+    const [source] = link(id);
+    assert.equal(source.tagName, 'A', id);
+    assert.equal(source.href, 'https://github.com/someone/machines/tree/' + '0'.repeat(40));
+    assert.equal(source.target, '_blank');
+    assert.equal(source.rel, 'noopener noreferrer');
+    assert.equal(source['aria-label'], 'Source of ' + id[0].toUpperCase() + id.slice(1) + ' (opens in a new tab)');
+    // A sibling of the face's button, never inside it, right after it in the card; the face keeps room for it at the
+    // end of its tags, hidden from assistive technology.
+    const card = page.card(id), face = page.ofClass(card, 'card-open')[0];
+    assert.deepEqual(page.ofClass(face, 'card-source'), []);
+    assert.equal(card.children.indexOf(source), card.children.indexOf(face) + 1);
+    assert.equal(room(id).length, 1);
+    assert.equal(room(id)[0]['aria-hidden'], 'true');
+    assert.equal(page.ofClass(face, 'card-tags')[0].children.at(-1), room(id)[0]);
+    assert.equal(room(id)[0].textContent, source.textContent);
+    // The page gives it no handler of its own: following it leaves the selection and the side panel as they were.
+    // (This minimal DOM does not bubble clicks; that it is outside the face is what keeps it from the face's.)
+    const check = page.ofClass(card, 'card-check')[0], shown = page.$('detail-name').textContent;
+    assert.equal(source.onclick, undefined);
+    source.click();
+    assert.equal(check.checked, false);
+    assert.equal(face['aria-pressed'], 'false');
+    assert.equal(page.$('detail-name').textContent, shown);
+  }
+  // A CPU-high machine's badge is still its badge, with its spoken warning, before the room.
+  const badge = page.ofClass(page.card('shared'), 'card-cpu-high')[0];
+  assert.equal(badge.children[0], 'CPU-high');
+  assert.equal(page.ofClass(badge, 'sr-only').length, 1);
+  // An unlocked bundle's machine (wisp), a locked one (moss) and your own (probe).
+  for (const id of ['wisp', 'glint', 'moss', 'probe']) assert.deepEqual([link(id), room(id)], [[], []], id);
 });
 
 test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {
@@ -463,7 +534,7 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   fold('Community').onclick();
   assert.equal(fold('Community')['aria-expanded'], 'false');
   assert.deepEqual(page.ofClass(page.section('Community'), 'machine-card'), []);
-  assert.equal(page.ofClass(page.section('Community'), 'section-count')[0].textContent, '1 machine');
+  assert.equal(page.ofClass(page.section('Community'), 'section-count')[0].textContent, '0/1 machine selected');
   fold('Bundle A').onclick();
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
   // A folded locked section still takes its file.
@@ -599,6 +670,11 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   await page.tick(() => page.locked().length);
   const input = page.ofClass(page.section('Bundle G'), 'unlock-file')[0];
   assert.equal(input.webkitdirectory, true);
+  // Under its heading, one line on whose files they must be; a bundle unlocked with a single file has none.
+  const disclaimer = 'Open-XY does not condone piracy. Use only files from a device you own.';
+  assert.deepEqual(page.ofClass(page.section('Bundle G'), 'unlock-disclaimer').map(p => p.textContent), [disclaimer]);
+  const children = page.section('Bundle G').children, at = children.findIndex(c => c.className === 'unlock-disclaimer');
+  assert.equal(children[at - 1].className, 'section-head');
   const read = [];
   const entry = (path, text) => ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length,
     arrayBuffer: async () => { read.push(path); return utf8.encode(text).buffer; }});
@@ -608,6 +684,7 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   await input.onchange({target: {files: folder, value: ''}});
   await page.tick(() => !page.locked().length);
   assert.deepEqual(page.locked(), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle G'), 'unlock-disclaimer'), []);  // gone once unlocked
   assert.deepEqual(read.sort(), ['Copy/Content/Art.txt', 'Copy/UPGRADE/Key.bin']);
   assert.equal(page.lastKit().machines.find(m => m.id === 'wisp').artwork, '<g id="wisp_panel" />');
   assert.equal(store.map.size, 1);
@@ -649,11 +726,13 @@ test('a bundle sealed to two builds unlocks from either, and names the version o
   await page.tick(() => page.locked().length);
   await choose(page, folder('a third build', '9.9.9+0@abc\n'));
   await page.tick(() => /support yet/.test(page.result()));
+  const need = 'These machines accept Bundle G file. If the device runs another version, update it, copy the folder ' +
+    'over again and choose it here; if not, please report it.';
   assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet (version 9.9.9+0@abc). ' +
-    'Please report it.');
+    need);
   await choose(page, folder('a third build'));
   await page.tick(() => /support yet\. /.test(page.result()));
-  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet. Please report it.');
+  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet. ' + need);
   assert.deepEqual(page.locked(), ['WISP']);
   // A single file that unlocks nothing is still only the wrong file.
   await page.drop(page.ofClass(page.section('Bundle G'), 'unlock-banner')[0], utf8.encode('a third build'));
@@ -799,4 +878,69 @@ test('parts another tab keeps while this visit is pruning stay: the lists are re
   opening.resolve();
   await page.tick(() => pruned);
   assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
+});
+
+// A link in KiB: each selected machine's own share, then shared code, against the profile's module memory; a selection that does not fit fails with its sizes, as core.linkKit's capacity error carries them.
+const KIB = 1024;
+function memoryLink(own, shared) {
+  const profile = {reserved_bytes: 2112 * KIB, table_bytes: 64 * KIB, experimental_memory: {}};
+  return {profile, own, core: {
+    moduleBytes: p => p.reserved_bytes - p.table_bytes, offersExpandedMemory: () => true,
+    memoryKit: (kit, expanded) => expanded ? {...kit, profile: {...kit.profile, reserved_bytes: 4096 * KIB}} : kit,
+    linkKit: (memory, selection) => {
+      const segments = [...selection.map(id => ({owner: id, size: own[id] * KIB})), {owner: null, size: shared.kib * KIB}];
+      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes;
+      if (allocated > limit) throw Object.assign(new Error(`These machines need more than the ${limit / KIB} KiB available`),
+        {capacity: true, sizes: {allocated, limit, over: allocated - limit}});
+      return {segments, numbers: {}, sizes: {allocated, limit, available: limit - allocated, initialized: allocated, bss: 0}};
+    }}};
+}
+const machinesOf = ids => ids.map(id => ({id, prefix: id, kind: 'synth', name: id[0].toUpperCase() + id.slice(1), description: '',
+  origin: 'personal'}));
+
+async function memoryPage(t, own, shared) {
+  const memory = memoryLink(own, shared);
+  const page = await bundlePage(t, {others: machinesOf(Object.keys(own).filter(id => id !== 'probe')), memory});
+  page.steps[1].onclick();
+  await page.tick();
+  // Standard memory, as a saved selection keeps it; the larger one is offered.
+  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
+  const choose = (id, on = true) => { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = on; check.onchange(); };
+  return {...page, choose};
+}
+
+test('a selection over the limit says how far over in one short line, announced once, and cannot be built', async t => {
+  // 1000 + 600 + 300 + 160 shared = 2060 KiB, 12 KiB over 2048; gamma's 20 KiB make it 32.
+  const page = await memoryPage(t, {probe: 1000, alpha: 600, beta: 300, gamma: 20}, {kib: 160});
+  for (const id of ['probe', 'alpha']) page.choose(id);
+  assert.equal(page.$('selection-warning').textContent, '');
+  assert.equal(page.$('selection-announcement').textContent, '');
+  for (const id of ['beta', 'gamma']) page.choose(id);
+  // Said beside Choose extensions, not at the top: how far over, and the larger memory when it would make room. No
+  // machine is listed with its size, and nothing is suggested for removal.
+  const short = 'Over the memory limit by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) in Extensions to make room.';
+  assert.equal(page.$('selection-warning').textContent, short);
+  assert.equal(page.$('status').textContent, '');
+  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; why is shown beside Choose extensions\.$/);
+  // On the extensions page the top says the same short line.
+  page.steps[2].onclick();
+  await page.tick();
+  page.choose('gamma', false); page.choose('gamma');
+  assert.equal(page.$('status').textContent, short);
+  assert.equal(page.$('build').disabled, true);
+});
+
+test('a selection over the larger memory too says only how far over', async t => {
+  // 100 + 150 + 3900 shared = 4150 KiB, 118 KiB over 4032 KiB: nothing to turn on.
+  const page = await memoryPage(t, {probe: 100, beta: 150}, {kib: 3900});
+  page.$('expanded-memory').checked = true; page.$('expanded-memory').onchange();
+  for (const id of ['probe', 'beta']) page.choose(id);
+  assert.equal(page.$('selection-warning').textContent, 'Over the memory limit by 118.0 KiB.');
+});
+
+test('a selection only just over says so in bytes', async t => {
+  // 1000 + 1000 + 48 KiB and 100 bytes of shared code: 100 bytes over.
+  const page = await memoryPage(t, {probe: 1000, alpha: 1000}, {kib: 48 + 100 / 1024});
+  page.choose('probe'); page.choose('alpha');
+  assert.match(page.$('selection-warning').textContent, /^Over the memory limit by 100 bytes\./);
 });

@@ -1,9 +1,13 @@
 # Local preview and patch protocol
 
+Schema 2 parameter descriptors drive the captions in the machine's
+WebAssembly display. Compare the resulting strings with the
+[caption fixtures](../tests/fixtures/captions.json) before adding a custom formatter.
+
 Browser previews audition synths, drum kits and send effects: their controls,
 alternates included, their sound and their own screen. An effect is previewed
 through a synth, as [Send effects](#send-effects) describes.
-A note player that [draws its own page](api.md#a-players-own-drawn-page-sdk-126)
+A note player that [draws its own page](machines/player.md#a-players-own-drawn-page)
 gets a silent preview of that page in the builder: its keys run the player, and
 the page draws from its State as on the device. Its note activity and held notes
 follow the keys pressed, not the notes the player sends its instrument as on the device,
@@ -32,7 +36,7 @@ The first play action enables audio automatically. Escape/Stop all and loss
 of window focus release notes. Drag knobs up or down to adjust their values;
 hold Shift for finer movement. The sliders beneath them edit the same values.
 Focused knobs also accept arrow keys, Page Up/Down and Home/End.
-A synth with a [Shift row](api.md#a-synths-shift-row) adds **Shift**, which
+A synth with a [Shift row](machines/synth.md#a-synths-shift-row) adds **Shift**, which
 holds the row in the screen's header, and **Press**, which switches pages as an
 encoder press does, the row following with Shift on.
 Volume controls preview playback separately from engine parameters.
@@ -99,7 +103,7 @@ Send section.
 The device's send bus level is not known to the effect, so the preview assumes
 one, which scales the synth into the effect's input and does not change the dry
 mix: **Assumed send bus level** defaults to −84 dB and ranges from −108 to −6 dB.
-An effect must not depend on it ([send buffers](api.md#effects)).
+An effect must not depend on it ([send buffers](machines/effect.md#effects)).
 
 A **Synth / Send** selector, shown only with an effect, switches the screen.
 The effect's own page is drawn on send track 14 with its shift choices, zero
@@ -117,7 +121,7 @@ previews only synths, drum kits and drawing players.
 
 A kit with its own screen previews like a synth, with the device's keys. Its
 module also reports what the device's adapter reads from the kit
-([API](api.md#synthesis-drum-kits)): each key's model and eight controls from
+([API](machines/drum.md#synthesis-drum-kits)): each key's model and eight controls from
 `drum_defaults`, each model's name and the labels and count of its controls.
 The SDK workbench chooses the model with **Shift + 1 / Model**. On the builder's
 machine page:
@@ -177,6 +181,16 @@ The SDK-owned AudioWorklet transport accepts `{type: 'parameters', value}`
 (Q31 array), `{type: 'on', note, velocity}`, `{type: 'off', note}` and
 `{type: 'panic'}`. It reports readiness/layout or an error. Contributors use the
 C++ callbacks; they do not implement this transport themselves.
+
+For a [synth strike](machines/synth.md#lifecycle), the runner rounds
+`velocity * 127` to the nearest integer, with a minimum of 1. The audition
+mixer still uses the original normalized velocity. The optional ABI 1 export
+`opxy_note(voice, velocity)` sets the strike for that voice's next `opxy_start`
+only. Without that call, even on a retrigger, the raw ABI strike defaults to
+127. In contrast, `noteOn(midi)` supplies the default 0.8, a strike of 102.
+The runner skips the export on older modules. Newly built synth modules
+export it. Only synths that opt in to `synthVelocity` dispatch the callback.
+Drum kits do neither.
 
 Preview modules expose ABI version 1, compiled state/buffer sizes, static voice
 addresses and lifecycle/render exports, and `opxy_preview_model`, the model a

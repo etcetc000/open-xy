@@ -1,5 +1,5 @@
-// The player_lifecycle service (player_lifecycle.cpp, SDK 1.38) against doubles of
-// players.cpp and stock: the factory entry's lifecycle words and kept copies, and the
+// The player_lifecycle service (PlayerLifecycle.cpp, SDK 1.38) against doubles of
+// Players.cpp and stock: the factory entry's lifecycle words and kept copies, and the
 // turn entry's Shift row in parameter words 4..7.
 #include <cstdio>
 #include <cstdlib>
@@ -60,7 +60,7 @@ void* player_object(u32 track, const void* const* vtable) {
     return track<2 && tables[track]==vtable ? slot(track) : nullptr;
 }
 }}
-// players.cpp's build of an owned type (6..31 here): State zeroed, the input at its
+// Players.cpp's build of an owned type (6..31 here): State zeroed, the input at its
 // defaults, the track at +4 and the type's table; -1 for any other type. As on the
 // device, it builds the Maestro through stock's factory, whose entry is the service's
 // hook: sdk_life_build is entered again from inside its own build (type 4, no flag).
@@ -101,7 +101,9 @@ int main() {
     using opxy::platform::player_keep_state;
     // A build of an owned type clears its lifecycle words; any other continues stock.
     std::memset(slot(1)+0x1080,0xff,0x80);
+    player_roots(slot(1)).take(60);
     char* object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(!player_roots(object).owns(60));
     require(object==slot(1) && player_life(object)->quiet==0 && player_life(object)->seen==0);
     require(player_life(object)->global_seen==0 && player_life(object)->turns_seen==0);
     // The kept copies hold State, the 72-byte input and eight words: SDK 1.44's turn counts
@@ -160,7 +162,7 @@ int main() {
     *reinterpret_cast<u32*>(object+4)=1;
     player_keep_state(object,5); player_keep_state(object,32);
     // Shift + a turn on a saveShift player edits word 4 + k through stock's setter, one
-    // choice a detent, and sums its detents as players.cpp does; nothing else passes on.
+    // choice a detent, and sums its detents as Players.cpp does; nothing else passes on.
     // (The restored input's Shift turns start from zero here.)
     for(u32 i=0;i<8;++i) opxy::platform::player_input(object)->shift_turns[i]=0;
     selected=7; fake_shift=true;
@@ -175,7 +177,7 @@ int main() {
     require(sdk_life_turn(2,up)==1 && sets==4 && set_slot==4 && opxy::platform::player_input(object)->shift_turns[2]==1);
     require(sdk_life_turn(1,none)==1 && sets==4);
     require(passed_turns==0);
-    // Without Shift, on a player keeping its row in its input, or past the indices, players.cpp's turn.
+    // Without Shift, on a player keeping its row in its input, or past the indices, Players.cpp's turn.
     fake_shift=false; require(sdk_life_turn(1,up)==5 && passed_turns==1);
     fake_shift=true; selected=8; sdk_life_build(1,8,1);
     require(sdk_life_turn(1,up)==5 && passed_turns==2 && sets==4);
