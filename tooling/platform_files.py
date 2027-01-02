@@ -5,6 +5,8 @@ BASE = 'sdk/platform/opxy-1.2.1'
 PLATFORM = ROOT / BASE
 COMMON = ROOT / 'sdk/platform/common/extension'
 DOMAINS = {
+    'bar': ('BarInput.cpp', 'BarDisplay.cpp', 'BarStorage.cpp', 'bar_gate.s', 'BarService.hpp',
+            'BarDenseView.hpp', 'BarEdit.hpp', 'bar_edit_read.inc', 'bar_edit_write.inc', 'BarNoteDisplay.hpp'),
     'audio': (
         'AmpEnvelope.hpp', 'AudioOwner.hpp', 'DspBlock.cpp', 'dsp_block_hooks.s', 'effect_slot.s', 'fx_object.cpp.in',
         'IdleCut.cpp', 'IdleCut.hpp', 'MasterBus.cpp', 'Mixer.cpp', 'mixer_hooks.s', 'SendBus.hpp',
@@ -32,6 +34,7 @@ DOMAINS = {
         'LockHandles.hpp', 'LockPool.hpp', 'pad_assignment.s', 'PadAssignmentStock.cpp',
     ),
     'extension': (
+        'PerformanceRuntime.hpp', 'PerformanceCopies.inc', 'PerformanceGain.inc', 'PerformanceStock.inc', 'PerformanceMic.inc',
         'MultiLfo.hpp', 'MultiLfoInternal.hpp', 'MultiLfoDots.cpp', 'MultiLfoLocks.hpp', 'MultiLfoRecall.cpp', 'MultiLfoFrame.cpp', 'MultiLfoPresets.cpp', 'MultiLfoAudio.cpp', 'MultiLfoAudio.hpp', 'MultiLfoAudioStock.cpp', 'MultiLfoControl.cpp', 'MultiLfoSend.cpp', 'MultiLfoState.cpp', 'multi_lfo_hooks.s', 'page_layer_hooks.s',
         'DevTools.cpp', 'ExtensionStock.cpp', 'InputMonitor.hpp', 'InputMonitorAbsent.cpp', 'InputMonitorAudio.cpp',
         'input_monitor_hooks.s', 'InputMonitorPopup.hpp', 'InputMonitorStock.cpp', 'InputMonitorUi.cpp',
@@ -62,6 +65,7 @@ DOMAINS = {
         'TrackInstrument.cpp', 'track_instrument_hooks.s',
     ),
     'project': (
+        'PerformanceRecords.inc', 'PerformanceRead.inc',
         'Checkpoint.cpp', 'Checkpoint.hpp', 'CheckpointControl.cpp', 'CheckpointControl.hpp',
         'FileDelete.hpp', 'folder_hooks.s', 'Presets.cpp', 'ProjectCompanion.cpp', 'ProjectCompanion.hpp',
         'ProjectFiles.hpp',

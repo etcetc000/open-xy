@@ -1,3 +1,6 @@
+#ifdef OPXY_PANEL
+#include "PerformanceRuntime.hpp"
+#endif
 /// @file
 
 // Stock OS 1.2.1 side of note players. Stock dispatches player types 2..4
@@ -386,6 +389,9 @@ u32 sdk_player_ui_type() {
 /// @return Whether the gesture was handled by this path.
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
+#ifdef OPXY_PANEL
+    if (::opxy::platform::performance::turn(selected_track(),index,event,shift_held()))return 1;
+#endif
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
     if (!p) return 0;
     const u32 track = selected_track();

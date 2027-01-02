@@ -161,6 +161,8 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False, loader
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
     # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
+    from ..performance import select_profile
+    profile = select_profile(profile, machines.extensions, memory, loader_base)
     profile = memory_profile(profile, memory)
     if stage := local_platform.ACTIVE.get():
         profile = stage.profile(profile)

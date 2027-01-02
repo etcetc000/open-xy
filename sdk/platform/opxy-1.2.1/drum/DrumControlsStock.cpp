@@ -1,3 +1,6 @@
+#ifdef OPXY_PANEL
+#include "PerformanceRuntime.hpp"
+#endif
 /// @file
 
 // Stock OS 1.2.1 drum-page encoder and key bridge. Each hook replaces a CALL
@@ -783,6 +786,10 @@ void stock_shift_turn(u32 object, u32 encoder, opxy::u8 code, u32 track, const u
 /// @return Whether the gesture was handled by this path.
 u32 sdk_sample_page_turn(u32 object, u32 encoder, const u32* event) {
     if (replaying) return stock<u32()>(OPXY_STOCK(8d5b7c28))();
+#ifdef OPXY_PANEL
+    if (::opxy::platform::performance::turn(byte(kSelectedTrack), encoder,
+            reinterpret_cast<const opxy::i32*>(event), shift_held())) return 1;
+#endif
     const u32 track = byte(kSelectedTrack);
     const u32 id = track < kTracks && word(kInstrumentPage) == 0 ? track_engine(track) : kNoEngine;
     const SynthControls* controls = own_controls(id);

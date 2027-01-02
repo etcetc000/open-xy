@@ -1,4 +1,7 @@
 /// @file
+#ifdef OPXY_PROJECTRECORD
+#include "PerformanceRuntime.hpp"
+#endif
 
 // Track control's data kept with each project (docs/projects.md, open-xy.control):
 // what each machine keeps, and which machine holds each aux track it took over
@@ -880,7 +883,12 @@ u32 sdk_control_project_copied() { return given_copy; }
 u32 sdk_project_clear(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588114))(a, b, c);
-    if (cleared) forget_kept();
+    if (cleared) {
+        forget_kept();
+#ifdef OPXY_PROJECTRECORD
+        opxy::platform::performance::clearRecords();
+#endif
+    }
     return result;
 }
 
@@ -892,6 +900,11 @@ u32 sdk_project_clear(u32 a, u32 b, u32 c) {
 u32 sdk_project_clear_random(u32 a, u32 b, u32 c) {
     const bool cleared = !opxy::platform::word(kProjectLoading);
     const u32 result = stock<u32(u32, u32, u32)>(OPXY_STOCK(8d588988))(a, b, c);
-    if (cleared) forget_kept();
+    if (cleared) {
+        forget_kept();
+#ifdef OPXY_PROJECTRECORD
+        opxy::platform::performance::clearRecords();
+#endif
+    }
     return result;
 }

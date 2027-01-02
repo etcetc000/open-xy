@@ -331,7 +331,9 @@ def own_unit_defines(m):
 def sdk_defines(machines):
     """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
     without a modelEdit kit, but a loader base, which may load one."""
-    return ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
+    from ..performance import platform_defines
+    flags = platform_defines((*extensions_of(machines), *getattr(machines, 'loaded_extensions', ())))
+    return flags + ((MODEL_EDIT_DEFINE,) if is_loader_base(machines) or any(model_edit(m) for m in built_in(machines)) or
             'model_edit' in site_features() else ())
 
 
@@ -424,6 +426,7 @@ def sdk_plan(services, headers, linked, shared=False):
 
 # The SDK's shared objects, after every machine's. Sources are TEMPLATES/<unit>.cpp
 # or .s, except the generated units and the Blackfin runtime.
+BAR_UNITS = ('bar_input', 'bar_display', 'bar_storage', 'bar_gate')
 SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_clock', 'voice_clock',
              'hook', 'effect_slot', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
@@ -446,7 +449,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'loadable', 'tape_host',
+             rom_float.UNIT, 'loadable', 'tape_host', *BAR_UNITS,
              # Last of the units a build links, as a browser kit places them (browser_kit.loader_position).
              'l2_loader', 'l2_loader_hooks', *full_memory.UNITS)
 # SDK units that exist only for a profile service, linked when a machine needs it.
@@ -461,6 +464,7 @@ UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # (tooling/l2_loader.py).
 UNIT_SERVICES.update(dict.fromkeys(('l2_loader', 'l2_loader_hooks'), l2_loader.SERVICE))
 UNIT_SERVICES.update(dict.fromkeys(full_memory.UNITS, full_memory.SERVICE))
+UNIT_SERVICES.update(dict.fromkeys(BAR_UNITS, 'bar_editing'))
 # The startup loader of synths kept in their own files (tooling/loadable/).
 UNIT_SERVICES['loadable'] = 'loadable'
 # Stock's shapes, faster: rectangles from their corners, outlines sorted by rows (display/ShapeFill.cpp).
